@@ -354,6 +354,29 @@ describe('useSkillsData', () => {
 
       expect(toastMocks.error).toHaveBeenCalledTimes(1)
     })
+
+    // 防呆: skill.save 非法名返回 {success:false,error} 信封(不抛异常),
+    // 旧实现只 catch 异常 → 假成功 toast + 清空表单,内容实际未保存。
+    it('保存返回失败信封: toast.error 且保留表单内容', async () => {
+      mocks.save.mockResolvedValue({ success: false, error: 'Invalid skill name' })
+      const { result } = await renderLoaded()
+
+      act(() => {
+        result.current.setNewName('../evil')
+        result.current.setNewContent('precious content')
+        result.current.setShowNewForm(true)
+      })
+      await act(async () => {
+        await result.current.handleCreate()
+      })
+
+      expect(toastMocks.error).toHaveBeenCalledTimes(1)
+      expect(toastMocks.success).not.toHaveBeenCalled()
+      // 表单不得被清空(用户内容还在,可改名重试)
+      expect(result.current.showNewForm).toBe(true)
+      expect(result.current.newName).toBe('../evil')
+      expect(result.current.newContent).toBe('precious content')
+    })
   })
 
   describe('handleImport / handleFileSelected', () => {
@@ -385,6 +408,22 @@ describe('useSkillsData', () => {
       })
 
       expect(toastMocks.error).toHaveBeenCalledTimes(1)
+    })
+
+    // 防呆: 导入同样必须检查失败信封,不得假报"已导入"。
+    it('导入返回失败信封: toast.error 不报成功', async () => {
+      mocks.save.mockResolvedValue({ success: false, error: 'Invalid skill name' })
+      const { result } = await renderLoaded()
+      const file = new File(['# X'], '..md', { type: 'text/markdown' })
+
+      await act(async () => {
+        await result.current.handleFileSelected({
+          target: { files: [file], value: 'x' },
+        } as unknown as React.ChangeEvent<HTMLInputElement>)
+      })
+
+      expect(toastMocks.error).toHaveBeenCalledTimes(1)
+      expect(toastMocks.success).not.toHaveBeenCalled()
     })
   })
 

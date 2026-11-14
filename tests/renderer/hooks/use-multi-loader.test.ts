@@ -97,3 +97,50 @@ describe('useMultiLoader — fallbacks 归一化模式', () => {
     expect(result.current.data.a).toEqual(['v'])
   })
 })
+
+describe('useMultiLoader — deps 变更语义(跨上下文不串数据)', () => {
+  it('deps 变更后拉取失败: 不得保留上一上下文的旧数据', async () => {
+    // 场景: 仪表盘切换考试,新考试的成绩拉取失败 —
+    // 旧考试成绩不得挂在新考试标题下(数据串台)。
+    let exam = 'exam-1'
+    const { result, rerender } = renderHook(() =>
+      useMultiLoader(
+        {
+          grades: () =>
+            exam === 'exam-1' ? Promise.resolve(['old-grades']) : Promise.reject(new Error('net')),
+        },
+        { deps: [exam] },
+      ),
+    )
+    await waitFor(() => expect(result.current.data.grades).toEqual(['old-grades']))
+
+    exam = 'exam-2'
+    rerender()
+    await waitFor(() => expect(result.current.errors.grades?.message).toBe('net'))
+    // 修复点: deps 变更即重置 data,失败 key 无旧值可串
+    expect(result.current.data.grades).toBeUndefined()
+  })
+
+  it('deps 变更后成功: 正常替换为新数据', async () => {
+    let exam = 'e1'
+    const { result, rerender } = renderHook(() =>
+      useMultiLoader({ grades: () => Promise.resolve([exam]) }, { deps: [exam] }),
+    )
+    await waitFor(() => expect(result.current.data.grades).toEqual(['e1']))
+    exam = 'e2'
+    rerender()
+    await waitFor(() => expect(result.current.data.grades).toEqual(['e2']))
+  })
+
+  it('手动 reload(同 deps)仍保留旧值基线(语义不变)', async () => {
+    let fail = false
+    const { result } = renderHook(() =>
+      useMultiLoader({ k: () => (fail ? Promise.reject(new Error('x')) : Promise.resolve('v')) }),
+    )
+    await waitFor(() => expect(result.current.data.k).toBe('v'))
+    fail = true
+    result.current.reload()
+    await waitFor(() => expect(result.current.errors.k?.message).toBe('x'))
+    expect(result.current.data.k).toBe('v')
+  })
+})

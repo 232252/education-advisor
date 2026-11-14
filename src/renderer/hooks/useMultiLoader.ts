@@ -71,7 +71,7 @@ export function useMultiLoader<T extends Record<string, unknown>>(
   // 注意：data 作为合并基线避免覆盖并发 reload 中间结果;fetchers 每次渲染都变,
   //   由 deps 显式控制重载时机（页面层应 memo fetchers 以避免无谓重载）
   // biome-ignore lint/correctness/useExhaustiveDependencies: data/fetchers 故意不进依赖,避免重渲染死循环
-  const load = useCallback(() => {
+  const load = useCallback((opts?: { reset?: boolean }) => {
     if (!enabled) {
       setLoading(false)
       return
@@ -80,6 +80,9 @@ export function useMultiLoader<T extends Record<string, unknown>>(
     setLoading(true)
     setErrors({})
     setReadyKeys(new Set())
+    // deps 变更 = 上下文切换(如换考试): 旧数据不得挂在新上下文下,
+    // 失败 key 若无重置会串台。手动 reload(同 deps)仍保留旧值基线。
+    if (opts?.reset) setData({})
     const entries = Object.entries(fetchers) as Array<[keyof T & string, () => Promise<unknown>]>
     // 逐 key settle 即写入(渐进渲染),全屏障只负责关闭 loading
     let pendingCount = entries.length
@@ -112,7 +115,7 @@ export function useMultiLoader<T extends Record<string, unknown>>(
   //   enabled 作为额外守卫;显式列出 enabled 会与 load 双重触发
   // biome-ignore lint/correctness/useExhaustiveDependencies: load 已编码 enabled+deps,无需重复
   useEffect(() => {
-    if (enabled) load()
+    if (enabled) load({ reset: true })
   }, [load])
 
   // fallbacks 模式: 未加载/失败的 key 落到兜底值,data 变为覆盖全部 key 的完整对象。

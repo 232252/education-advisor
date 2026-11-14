@@ -56,6 +56,8 @@ export function useGradingData() {
       return
     }
     const r = await getAPI().grading.getTask(id)
+    // 竞态守卫: 快切 A→B 时 A 的迟到响应不得覆盖 B 详情/回写 ref
+    if (detailIdRef.current !== id) return
     if (r.success && r.data) {
       setDetail(r.data)
       detailIdRef.current = r.data.id

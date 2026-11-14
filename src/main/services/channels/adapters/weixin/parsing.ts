@@ -146,8 +146,13 @@ export function parseWeixinMessage(
   const attachments = extractAttachmentsFromItems(msg.item_list)
   if (!text && attachments.length === 0) return null
 
+  // 防呆: context_token 是会话级稳定值,不能作为消息标识 —
+  // connection 按 providerMessageId 去重,同会话第二条起会被静默丢弃。
+  // 缺 msg_id/message_id 时合成逐条唯一 id(会话+时间+随机段)。
   const providerMessageId = String(
-    msg.msg_id || msg.message_id || msg.context_token || `${fromUserId}_${receivedAt}`,
+    msg.msg_id ||
+      msg.message_id ||
+      `${fromUserId}_${receivedAt}_${Math.random().toString(36).slice(2, 10)}`,
   )
 
   const inbound: InboundMessage = {

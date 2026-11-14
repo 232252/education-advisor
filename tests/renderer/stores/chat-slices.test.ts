@@ -143,6 +143,39 @@ describe('model-slice', () => {
       warn.mockRestore()
     }
   })
+
+  // 防呆: 启动窗口内用户手选模型后,settings 迟到响应不得覆盖手选
+  // (fetchModelInfo 已有同款守卫,initFromSettings 此前没有)。
+  it('initFromSettings: await 期间用户手选模型 → 迟到设置不覆盖', async () => {
+    let resolveSettings!: (v: unknown) => void
+    mockSettingsGet.mockReturnValueOnce(
+      new Promise((res) => {
+        resolveSettings = res
+      }),
+    )
+    mockListModels.mockResolvedValue([])
+    const initing = store().initFromSettings()
+    // 用户在设置返回前手选了模型
+    store().setModel('user-p', 'user-m')
+    resolveSettings({
+      models: { defaultProvider: 'stale-p', defaultModel: 'stale-m' },
+      chat: {},
+    })
+    await initing
+    expect(store().currentProvider).toBe('user-p')
+    expect(store().currentModel).toBe('user-m')
+  })
+
+  it('initFromSettings: 用户未手选(空串)时正常恢复设置', async () => {
+    mockSettingsGet.mockResolvedValue({
+      models: { defaultProvider: 'p', defaultModel: 'm' },
+      chat: {},
+    })
+    mockListModels.mockResolvedValue([])
+    await store().initFromSettings()
+    expect(store().currentProvider).toBe('p')
+    expect(store().currentModel).toBe('m')
+  })
 })
 
 describe('messages-slice', () => {

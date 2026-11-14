@@ -139,7 +139,13 @@ export function useSkillsData() {
         newDesc.trim() || tr('page.skills.defaultContentDesc', { name: name })
       }\n---\n\n# ${name}\n\n${t('page.skills.defaultContentBody')}\n`
     try {
-      await getAPI().skill.save(name, content)
+      // 防呆: save 失败返回 {success:false,error} 信封(不抛异常),
+      // 必须检查 — 否则非法名假报成功且清空表单,用户内容丢失。
+      const r = await getAPI().skill.save(name, content)
+      if (r && r.success === false) {
+        toast.error(r.error || t('toast.skills.createFailed'))
+        return
+      }
       setShowNewForm(false)
       setNewName('')
       setNewDesc('')
@@ -169,7 +175,13 @@ export function useSkillsData() {
       // 从文件名提取技能名称
       const name = file.name.replace(/.md$/i, '')
       // 尝试从 frontmatter 提取描述（暂不持久化，前端不展示）
-      await getAPI().skill.save(name, text)
+      // 防呆: 与创建同理,失败信封必须检查,不得假报"已导入"。
+      const r = await getAPI().skill.save(name, text)
+      if (r && r.success === false) {
+        toast.error(r.error || t('toast.skills.importFailed'))
+        e.target.value = ''
+        return
+      }
       toast.success(tr('page.skills.imported', { name: name }))
       await loadSkills()
     } catch (_err) {

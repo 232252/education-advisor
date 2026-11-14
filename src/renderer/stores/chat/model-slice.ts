@@ -48,7 +48,10 @@ export function createModelSlice(
           s.models?.highQualityModel ||
           s.models?.lowCostModel ||
           ''
-        if (provider || model) {
+        // 竞态守卫: 启动窗口内用户可能已手选模型(setModel),
+        // 迟到的 settings 不得覆盖手选(与 fetchModelInfo 守卫同语义)。
+        const userPicked = get().currentProvider !== '' || get().currentModel !== ''
+        if ((provider || model) && !userPicked) {
           set({ currentProvider: provider, currentModel: model })
           if (provider && model) {
             void get().fetchModelInfo(provider, model)
