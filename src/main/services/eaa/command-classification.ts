@@ -63,6 +63,9 @@ export const WRITE_COMMANDS = new Set<string>([
   'import',
   'init',
   'privacy',
+  // replay 全量重放事件重建分数/排名 — 是写操作,需串行化,
+  // 成功后经写钩子失效读缓存(此前被当静态读缓存 30s,二次点击不执行)
+  'replay',
 ])
 
 /**

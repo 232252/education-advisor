@@ -202,4 +202,23 @@ describe('eaa handlers-system', () => {
     expect(r.success).toBe(true)
     expect(mocks.invalidateStudentsCacheNow).toHaveBeenCalledTimes(1)
   })
+
+  it('replay 是写操作: 每次都执行,不得命中 30s 静态缓存', async () => {
+    await call(IPC.IPC_EAA_REPLAY)
+    await call(IPC.IPC_EAA_REPLAY)
+    expect(mocks.execute).toHaveBeenCalledTimes(2)
+    expect(mocks.execute).toHaveBeenLastCalledWith({ command: 'replay', args: [] })
+  })
+
+  it('replay 成功后联动失效排行/学生缓存(重放改变分数)', async () => {
+    await call(IPC.IPC_EAA_RANKING, 3)
+    await call(IPC.IPC_EAA_LIST_STUDENTS)
+    expect(mocks.execute).toHaveBeenCalledTimes(2)
+    await call(IPC.IPC_EAA_REPLAY)
+    expect(mocks.execute).toHaveBeenCalledTimes(3)
+    // 重放后排行与学生列表必须重拉,不得用旧缓存
+    await call(IPC.IPC_EAA_RANKING, 3)
+    await call(IPC.IPC_EAA_LIST_STUDENTS)
+    expect(mocks.execute).toHaveBeenCalledTimes(5)
+  })
 })

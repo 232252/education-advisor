@@ -64,8 +64,20 @@ export function registerSystemHandlers({
   // ----- info: 系统信息 (缓存 30s) -----
   registerCachedStatic(IPC.IPC_EAA_INFO, 'info')
 
-  // ----- replay: 全量重放排名 (缓存 30s) -----
-  registerCachedStatic(IPC.IPC_EAA_REPLAY, 'replay')
+  // ----- replay: 全量重放排名 -----
+  // 写操作: 每次点击都必须真正执行(不得命中静态缓存),
+  // 成功后联动失效排行/学生等读缓存(重放改变分数)。
+  handleIpc(
+    IPC.IPC_EAA_REPLAY,
+    async () => {
+      const result = await eaaBridge.execute({ command: 'replay', args: [] })
+      if (result && typeof result === 'object' && (result as { success?: boolean }).success) {
+        invalidateStudentsCache()
+      }
+      return result
+    },
+    { onError: eaaReject },
+  )
 
   // ----- tag: 标签管理 (缓存 30s,标签在运行期间很少变化;复合缓存 key) -----
   registerCachedStatic(IPC.IPC_EAA_TAG, 'tag', (raw) => {
