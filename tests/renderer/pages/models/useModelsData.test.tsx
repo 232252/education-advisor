@@ -386,7 +386,7 @@ describe('useModelsData', () => {
   })
   describe('自定义模型增删改', () => {
     it('handleAddCustomModel 成功: 调用 API + toast + 刷新模型列表', async () => {
-      mocks.addCustomModel.mockResolvedValue(undefined)
+      mocks.addCustomModel.mockResolvedValue({ success: true })
       mocks.listModels.mockResolvedValue([])
       const { result } = await renderLoaded()
       mocks.listModels.mockClear()
@@ -458,7 +458,7 @@ describe('useModelsData', () => {
     })
 
     it('handleDeleteCustomModel 成功: toast.success 并刷新', async () => {
-      mocks.deleteCustomModel.mockResolvedValue(undefined)
+      mocks.deleteCustomModel.mockResolvedValue({ success: true })
       const { result } = await renderLoaded()
 
       await act(async () => {
@@ -478,6 +478,36 @@ describe('useModelsData', () => {
       })
 
       expect(toastMocks.error).toHaveBeenCalledWith('删除模型失败: x')
+    })
+
+    // 防呆(假成功): 主进程返回 {success:false}(校验失败/未删到)时,
+    // 旧实现不检查信封,直接 toast 成功并刷新 → 用户以为操作生效。
+    it('handleAddCustomModel success=false: toast.error 不刷新', async () => {
+      mocks.addCustomModel.mockResolvedValue({ success: false })
+      const { result } = await renderLoaded()
+      mocks.listModels.mockClear()
+
+      await act(async () => {
+        await result.current.handleAddCustomModel('openai', 'my-model')
+      })
+
+      expect(toastMocks.error).toHaveBeenCalled()
+      expect(toastMocks.success).not.toHaveBeenCalled()
+      expect(mocks.listModels).not.toHaveBeenCalled()
+    })
+
+    it('handleDeleteCustomModel success=false: toast.error 不刷新', async () => {
+      mocks.deleteCustomModel.mockResolvedValue({ success: false })
+      const { result } = await renderLoaded()
+      mocks.listModels.mockClear()
+
+      await act(async () => {
+        await result.current.handleDeleteCustomModel('openai', 'my-model')
+      })
+
+      expect(toastMocks.error).toHaveBeenCalled()
+      expect(toastMocks.success).not.toHaveBeenCalled()
+      expect(mocks.listModels).not.toHaveBeenCalled()
     })
   })
 

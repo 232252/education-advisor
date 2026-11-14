@@ -40,8 +40,12 @@ export interface AiAPI {
     maxOutputTokens?: number
     supportsReasoning?: boolean
     supportsImage?: boolean
-  }) => Promise<ModelInfo>
-  deleteCustomModel: (providerId: string, modelId: string) => Promise<{ success: boolean }>
+    // 成功返回 ModelInfo;参数校验失败返回 {success:false,error}(处理器信封)
+  }) => Promise<ModelInfo | { success: false; error?: string }>
+  deleteCustomModel: (
+    providerId: string,
+    modelId: string,
+  ) => Promise<{ success: boolean; error?: string }>
   updateCustomModel: (params: {
     providerId: string
     modelId: string

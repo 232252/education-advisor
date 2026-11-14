@@ -229,7 +229,13 @@ export function useModelsData() {
   const handleAddCustomModel = useCallback(
     async (providerId: string, modelId: string) => {
       try {
-        await getAPI().ai.addCustomModel({ providerId, modelId, name: modelId })
+        const result = await getAPI().ai.addCustomModel({ providerId, modelId, name: modelId })
+        // 防呆(假成功): 主进程校验失败返回 {success:false} 而非抛错,
+        // 旧实现不查信封直接 toast 成功 → 用户以为已添加。成功返回 ModelInfo(无 success 字段)。
+        if ('success' in result && result.success === false) {
+          toast.error(tr('models.toast.modelAddFailed', { err: result.error ?? '' }))
+          return
+        }
         toast.success(tr('models.toast.modelAdded', { model: modelId }))
         // 刷新该 provider 的模型列表（封装在 hook 内）
         await invalidateAndRefresh(providerId)
@@ -266,7 +272,12 @@ export function useModelsData() {
   const handleDeleteCustomModel = useCallback(
     async (providerId: string, modelId: string) => {
       try {
-        await getAPI().ai.deleteCustomModel(providerId, modelId)
+        const result = await getAPI().ai.deleteCustomModel(providerId, modelId)
+        // 防呆(假成功): 未删到返回 {success:false} 而非抛错,旧实现直接 toast 成功。
+        if (result && result.success === false) {
+          toast.error(tr('models.toast.modelDeleteFailed', { err: result.error ?? '' }))
+          return
+        }
         toast.success(tr('models.toast.modelDeleted', { model: modelId }))
         await invalidateAndRefresh(providerId)
       } catch (err) {
