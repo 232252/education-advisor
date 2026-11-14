@@ -111,6 +111,14 @@ describe('gradeToNumber', () => {
     expect(gradeToNumber('高三')).toBe('12')
   })
 
+  it('初中别名优先于「一/二/三」: 初一 → 7, 初二 → 8, 初三 → 9', () => {
+    expect(gradeToNumber('初一')).toBe('7')
+    expect(gradeToNumber('初二')).toBe('8')
+    expect(gradeToNumber('初三')).toBe('9')
+    expect(gradeToNumber('初中二年级')).toBe('8')
+    expect(gradeToNumber('初 2')).toBe('8')
+  })
+
   it('无法识别返回 null(含空字符串)', () => {
     expect(gradeToNumber('')).toBeNull()
     expect(gradeToNumber('Prep')).toBeNull()
@@ -143,6 +151,12 @@ describe('computeAutoClassId', () => {
     expect(computeAutoClassId('', '3班')).toBeNull()
     expect(computeAutoClassId('七年级', '无数字')).toBeNull()
     expect(computeAutoClassId('Prep', '3班')).toBeNull()
+  })
+
+  it('初中别名不与小学撞车: 初一3班 → G7-3（而非 G1-3）', () => {
+    expect(computeAutoClassId('初一', '3班')).toBe('G7-3')
+    expect(computeAutoClassId('', '初二3班')).toBe('G8-3')
+    expect(computeAutoClassId('初三', '1班')).toBe('G9-1')
   })
 })
 

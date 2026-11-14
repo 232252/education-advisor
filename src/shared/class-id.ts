@@ -2,7 +2,7 @@
 // 班级编号生成 — 渲染端表单与 Agent 建班工具共用
 //
 // 规则：年级数字-班号，如 七年级 + 3班 → G7-3；高一 + 4班 → G10-4。
-// 高中必须先于「一/二/三」匹配，否则「高一」会被当成一年级。
+// 高中/初中别名必须先于「一/二/三」匹配，否则「高一」「初一」会被当成一年级。
 // =============================================================
 
 /** 年级文本 → 年级数字（七年级 → 7，高一 → 10），无法识别返回 null */
@@ -12,6 +12,11 @@ export function gradeToNumber(grade: string): string | null {
   if (grade.includes('高三') || /高\s*3/.test(grade)) return '12'
   if (grade.includes('高二') || /高\s*2/.test(grade)) return '11'
   if (grade.includes('高一') || /高\s*1/.test(grade)) return '10'
+  // 初中别名同理先匹配：初一/初二/初三（含「初中二年级」「初 2」）不能掉进小学表，
+  // 否则「初一」会被当成一年级，班级编号与小学撞车（G1-3）
+  if (/初\s*中?\s*[三3]/.test(grade)) return '9'
+  if (/初\s*中?\s*[二2]/.test(grade)) return '8'
+  if (/初\s*中?\s*[一1]/.test(grade)) return '7'
   const cnMap = ['一', '二', '三', '四', '五', '六', '七', '八', '九']
   for (let i = 0; i < cnMap.length; i++) {
     if (grade.includes(cnMap[i])) return String(i + 1)
