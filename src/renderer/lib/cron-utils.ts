@@ -36,10 +36,13 @@ function validateCronField(
   const subFields = field.split(',')
   for (const sub of subFields) {
     if (sub === '') return `空字段 "${field}"`
-    // 处理 */n
+    // 处理 */n（步长必须纯数字 — parseInt 会吞 '5x' 的尾部垃圾,
+    // 导致渲染端判合法而 node-cron 拒绝,设置静默回退默认）
     if (sub.startsWith('*/')) {
-      const step = Number.parseInt(sub.slice(2), 10)
-      if (Number.isNaN(step) || step < 1) return `步长 "${sub}" 无效`
+      const stepStr = sub.slice(2)
+      if (!/^\d+$/.test(stepStr)) return `步长 "${sub}" 无效`
+      const step = Number.parseInt(stepStr, 10)
+      if (step < 1) return `步长 "${sub}" 无效`
       continue
     }
     // 处理 a-b 或 a-b/n
@@ -60,9 +63,10 @@ function validateCronField(
       }
       continue
     }
-    // 处理纯数字
+    // 处理纯数字（必须整段是数字 — parseInt('3x')=3 会吞尾部垃圾,
+    // 与 node-cron 口径不一致会让坏表达式静默落盘后回退默认）
+    if (!/^\d+$/.test(sub)) return `"${sub}" 不是有效数字`
     const num = Number.parseInt(sub, 10)
-    if (Number.isNaN(num)) return `"${sub}" 不是有效数字`
     // 周的特殊处理: 0 和 7 都表示周日
     const effectiveMax = range.name === '周' && num === 7 ? 7 : range.max
     if (num < range.min || num > effectiveMax) return `${num} 超出范围 ${range.min}-${range.max}`

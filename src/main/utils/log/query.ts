@@ -41,6 +41,9 @@ function safeSize(p: string): number {
 
 /** 读文件 tail */
 export async function readLogTail(name: string, lines = 100): Promise<string> {
+  // lines<=0 返回空串 — slice(-0) 等价 slice(0) 会返回整个文件,
+  // 负数则跳过开头返回部分文件,都不是「读 0 行」的语义
+  if (!Number.isFinite(lines) || lines <= 0) return ''
   try {
     // Use path.resolve + path.relative for the path-traversal check
     // rather than `file.startsWith(logsDir)`. The startsWith check is
@@ -65,6 +68,7 @@ export async function readLogTailByLevel(
   levels: string[],
   lines = 200,
 ): Promise<string> {
+  if (!Number.isFinite(lines) || lines <= 0) return ''
   if (levels.length === 0) return readLogTail(name, lines)
   const tail = await readLogTail(name, 1000) // 读更多再过滤
   return tail
@@ -76,6 +80,7 @@ export async function readLogTailByLevel(
 
 /** T3: 文本搜索(子串匹配,大小写不敏感) */
 export async function searchLog(name: string, query: string, lines = 200): Promise<string> {
+  if (!Number.isFinite(lines) || lines <= 0) return ''
   if (!query.trim()) return readLogTail(name, lines)
   const tail = await readLogTail(name, 2000)
   const q = query.toLowerCase()

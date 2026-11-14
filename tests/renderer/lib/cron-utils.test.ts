@@ -103,6 +103,26 @@ describe('cron-utils', () => {
       // 基本格式校验通过，不做语义检查
       expect(validateCron('5-1 * * * *')).toEqual({ valid: true })
     })
+
+    it('数字带尾部垃圾 "3x" 应无效(parseInt 不得吞垃圾)', () => {
+      expect(validateCron('3x * * * *').valid).toBe(false)
+    })
+
+    it('步长带尾部垃圾 "*/5x" 应无效', () => {
+      expect(validateCron('*/5x * * * *').valid).toBe(false)
+    })
+
+    it('与 node-cron 口径一致: 渲染端判合法的,调度端必须也接受', async () => {
+      const cron = await import('node-cron')
+      for (const expr of ['3x * * * *', '*/5x * * * *', '0 8 * * *', '*/5 * * * *', '1-5/2 * * * *']) {
+        const ours = validateCron(expr).valid
+        const theirs = cron.validate(expr)
+        // 我们判合法 ⇒ node-cron 必须接受(否则设置静默回退默认)
+        if (ours) expect(theirs).toBe(true)
+        // 我们判非法的垃圾表达式, node-cron 同样拒绝
+        if (!ours) expect(theirs).toBe(false)
+      }
+    })
   })
 
   describe('宏表达式', () => {

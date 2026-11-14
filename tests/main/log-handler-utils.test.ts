@@ -98,6 +98,28 @@ describe('logger.ts 纯函数 (listLogFiles / readLogTail / searchLog / readLogT
         expect(lines).toEqual(['l4', 'l5'])
       })
     })
+
+    it('lines=0 应返回空串,不得返回整个文件(slice(-0) 边界)', async () => {
+      const date = todayStr()
+      const file = path.join(tmp.dir, `main-${date}.log`)
+      fs.writeFileSync(file, ['l1', 'l2', 'l3', 'l4', 'l5'].join('\n') + '\n', 'utf-8')
+      expect(await logger.readLogTail(`main-${date}.log`, 0)).toBe('')
+    })
+
+    it('lines 为负数应返回空串,不得跳过开头返回部分文件', async () => {
+      const date = todayStr()
+      const file = path.join(tmp.dir, `main-${date}.log`)
+      fs.writeFileSync(file, ['l1', 'l2', 'l3', 'l4', 'l5'].join('\n') + '\n', 'utf-8')
+      expect(await logger.readLogTail(`main-${date}.log`, -2)).toBe('')
+    })
+
+    it('readLogTailByLevel/searchLog 的 lines<=0 同样返回空串', async () => {
+      const date = todayStr()
+      const file = path.join(tmp.dir, `main-${date}.log`)
+      fs.writeFileSync(file, '[ERROR] boom\n[INFO] ok\n', 'utf-8')
+      expect(await logger.readLogTailByLevel(`main-${date}.log`, ['error'], 0)).toBe('')
+      expect(await logger.searchLog(`main-${date}.log`, 'boom', 0)).toBe('')
+    })
   })
 
   // =================================================================

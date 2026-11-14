@@ -260,6 +260,52 @@ describe('academicService — 成绩读写与级联删除', () => {
     expect(await academicService.getGrades('小刚')).toEqual([])
   })
 
+  it('batchSetGrades: fullMark=NaN 不得击穿负分守卫', async () => {
+    const exam = await academicService.createExam({
+      name: 'NaN满分防呆考试',
+      type: 'other',
+      date: '2026-05-07',
+      semester: '2025-2026-2',
+      subjects: [],
+    })
+    await expect(
+      academicService.batchSetGrades([
+        {
+          examId: exam.id,
+          studentName: '小刚',
+          subjectId: 'custom-subject',
+          score: -5,
+          fullMark: Number.NaN,
+        },
+      ]),
+    ).rejects.toThrow()
+    expect(await academicService.getGrades('小刚')).toEqual([])
+  })
+
+  it('batchSetGrades: 显式 fullMark 必须是有限正数', async () => {
+    const exam = await academicService.createExam({
+      name: '满分校验考试',
+      type: 'other',
+      date: '2026-05-08',
+      semester: '2025-2026-2',
+      subjects: [],
+    })
+    for (const bad of [Number.NaN, -100, 0, Number.POSITIVE_INFINITY]) {
+      await expect(
+        academicService.batchSetGrades([
+          {
+            examId: exam.id,
+            studentName: '小刚',
+            subjectId: 'custom-subject',
+            score: 50,
+            fullMark: bad,
+          },
+        ]),
+      ).rejects.toThrow('fullMark')
+    }
+    expect(await academicService.getGrades('小刚')).toEqual([])
+  })
+
   it('batchSetGrades: 多学生分组写入各自文件', async () => {
     const exam = await academicService.createExam({
       name: '多人考试',

@@ -206,6 +206,14 @@ class AcademicService {
       if (r.score !== null && (typeof r.score !== 'number' || !Number.isFinite(r.score))) {
         throw new Error(`batchSetGrades: records[${i}].score 必须是有限数字或 null`)
       }
+      // 显式 fullMark 必须是有限正数 — NaN 会让下方两道范围守卫
+      // (fullMark>0 / fullMark<=0)全部跳过,负分得以入库
+      if (
+        r.fullMark !== undefined &&
+        (typeof r.fullMark !== 'number' || !Number.isFinite(r.fullMark) || r.fullMark <= 0)
+      ) {
+        throw new Error(`batchSetGrades: records[${i}].fullMark 必须是有限正数`)
+      }
       // 同 setGrade: fullMark 缺失时从科目配置推导, 越界分数(如 9999)必须被拒
       if (r.score !== null) {
         const fullMark = r.fullMark ?? fullMarkBySubject.get(r.subjectId) ?? 0
