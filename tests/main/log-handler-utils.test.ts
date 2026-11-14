@@ -120,6 +120,24 @@ describe('logger.ts 纯函数 (listLogFiles / readLogTail / searchLog / readLogT
       expect(await logger.readLogTailByLevel(`main-${date}.log`, ['error'], 0)).toBe('')
       expect(await logger.searchLog(`main-${date}.log`, 'boom', 0)).toBe('')
     })
+
+    it('readLogTailByLevel 请求行数超过固定回看窗口时不得静默截断', async () => {
+      const date = todayStr()
+      const file = path.join(tmp.dir, `main-${date}.log`)
+      const lines = Array.from({ length: 1500 }, (_, i) => `[ERROR] line ${i}`)
+      fs.writeFileSync(file, lines.join('\n') + '\n', 'utf-8')
+      const out = await logger.readLogTailByLevel(`main-${date}.log`, ['error'], 1500)
+      expect(out.split('\n').filter((l) => l.length > 0).length).toBe(1500)
+    })
+
+    it('searchLog 请求行数超过固定回看窗口时不得静默截断', async () => {
+      const date = todayStr()
+      const file = path.join(tmp.dir, `main-${date}.log`)
+      const lines = Array.from({ length: 2500 }, (_, i) => `ERROR marker ${i}`)
+      fs.writeFileSync(file, lines.join('\n') + '\n', 'utf-8')
+      const out = await logger.searchLog(`main-${date}.log`, 'marker', 2500)
+      expect(out.split('\n').filter((l) => l.length > 0).length).toBe(2500)
+    })
   })
 
   // =================================================================

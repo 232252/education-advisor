@@ -70,7 +70,9 @@ export async function readLogTailByLevel(
 ): Promise<string> {
   if (!Number.isFinite(lines) || lines <= 0) return ''
   if (levels.length === 0) return readLogTail(name, lines)
-  const tail = await readLogTail(name, 1000) // 读更多再过滤
+  // 回看窗口至少覆盖请求行数(+1 补偿文件末尾换行 split 出的空元素),
+  // 否则 lines>1000 时静默截断
+  const tail = await readLogTail(name, Math.max(1000, lines) + 1)
   return tail
     .split('\n')
     .filter((l) => levels.some((lv) => l.toUpperCase().includes(`[${lv.toUpperCase()}]`)))
@@ -82,7 +84,9 @@ export async function readLogTailByLevel(
 export async function searchLog(name: string, query: string, lines = 200): Promise<string> {
   if (!Number.isFinite(lines) || lines <= 0) return ''
   if (!query.trim()) return readLogTail(name, lines)
-  const tail = await readLogTail(name, 2000)
+  // 回看窗口至少覆盖请求行数(+1 补偿文件末尾换行 split 出的空元素),
+  // 否则 lines>2000 时静默截断
+  const tail = await readLogTail(name, Math.max(2000, lines) + 1)
   const q = query.toLowerCase()
   return tail
     .split('\n')

@@ -32,7 +32,15 @@ export function registerClassAssignHandlers(): void {
       if (!classExists) {
         return { success: false, error: `class_id "${classId}" does not exist` }
       }
-      const names = params.student_names.map((n) => String(n))
+      // 整批预校验: 非法名必须在零写入前拒绝。旧实现在写循环内逐个
+      // sanitizeName,['张三','李/四'] 会先把张三写入 EAA 再抛错,
+      // 造成部分写入 + 失败信封不含明细 + 缓存不失效。
+      let names: string[]
+      try {
+        names = params.student_names.map((n) => sanitizeName(String(n), 'student_name'))
+      } catch (err) {
+        return { success: false, error: err instanceof Error ? err.message : String(err) }
+      }
       const total = names.length
       const failed: string[] = []
       let assigned = 0
@@ -40,8 +48,7 @@ export function registerClassAssignHandlers(): void {
       const sendProgress = makeProgressSender(e, IPC.IPC_CLASS_ASSIGN_PROGRESS, 'assigned')
       // 开始前先发一次 0/total，让前端立即进入「处理中」状态
       sendProgress(0, total, 0, '')
-      for (const rawName of names) {
-        const name = sanitizeName(rawName, 'student_name')
+      for (const name of names) {
         const res = await eaaBridge.execute({
           command: 'set-student-meta',
           args: [name, '--class-id', classId],

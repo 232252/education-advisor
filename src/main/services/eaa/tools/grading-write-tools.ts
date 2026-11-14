@@ -9,6 +9,7 @@ import type { AgentTool } from '@main/services/llm-contracts'
 import { GRADING_STRATEGIES, normalizeGradingStrategy } from '@shared/grading-helpers'
 import type { GradingStrategy } from '@shared/types'
 import { Type } from 'typebox'
+import { invalidateOnExamsWrite, invalidateOnGradesWrite } from '../../../ipc/academic/cache'
 import { startGradingFromFiles } from '../../grading/batch-from-files'
 import { assertDualModelConfigured } from '../../grading/dual-model-guard'
 import { gradingService } from '../../grading/grading-service'
@@ -156,6 +157,11 @@ export const gradingPublishTool: AgentTool<typeof publishParams> = {
       throw new Error('发布成绩前请向教师复述任务，再将 confirm 设为 true。这不是教师点击确认。')
     }
     const published = await gradingService.publishTask(params.task_id)
+    // 与 IPC 发布路径同口径: 写后失效学业缓存,否则 UI 5s TTL 内读旧数据
+    invalidateOnExamsWrite()
+    invalidateOnGradesWrite(
+      published.task.papers.map((p) => p.studentName ?? '').filter((n) => n.length > 0),
+    )
     return jsonResult(
       {
         task_id: published.task.id,

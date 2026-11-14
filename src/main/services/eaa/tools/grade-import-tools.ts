@@ -13,6 +13,7 @@ import {
 } from '@shared/grade-sheet'
 import type { ExamType } from '@shared/types'
 import { Type } from 'typebox'
+import { invalidateOnExamsWrite, invalidateOnGradesWrite } from '../../../ipc/academic/cache'
 import { readExcelSheets, validateExcelFilePath } from '../../../ipc/students/excel-import'
 import { sanitizeClassId } from '../../../utils/sanitize'
 import { academicService } from '../../academic-service'
@@ -205,6 +206,9 @@ export const importGradesTool: AgentTool<typeof importGradesParams> = {
       }
     }
     const written = await academicService.batchSetGrades(records)
+    // 与 IPC 路径同口径: 写后失效学业缓存,否则 UI 5s TTL 内读旧数据
+    invalidateOnExamsWrite()
+    invalidateOnGradesWrite(records.map((r) => r.studentName))
     return jsonResult(
       {
         dry_run: false,
