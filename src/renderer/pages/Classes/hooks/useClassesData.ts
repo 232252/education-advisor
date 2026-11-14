@@ -37,12 +37,14 @@ export function useClassesData() {
     lastErrorRef.current = classesError
   }, [classesError, t])
 
-  // 页面重载(挂载/班级变更后): 班级 force 刷新;
-  // 学生非强制 — TTL 内复用其他页刚拉的数据,过期则后台重拉(不阻塞班级显示)
+  // 页面重载(挂载/班级变更后): 班级与学生都 force 刷新 —
+  // 转班/调班后 3s TTL 内的非强制学生会命中旧缓存,人数统计失真。
+  // 学生加载仍不阻塞班级列表显示(loading 仅跟踪班级);
+  // 跨页挂载去重由 store 的 _pending/TTL 语义承担,不靠这里的非强制。
   const loadClasses = useCallback(async () => {
     await Promise.all([
       useClassStore.getState().fetchItems({ force: true }),
-      useStudentStore.getState().fetchItems(),
+      useStudentStore.getState().fetchItems({ force: true }),
     ])
   }, [])
 

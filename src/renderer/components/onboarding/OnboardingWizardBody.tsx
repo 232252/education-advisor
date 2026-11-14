@@ -16,6 +16,7 @@ import { getAPI } from '../../lib/ipc-client'
 import { CARD_BASE, cn } from '../../lib/ui-utils'
 import { computeAutoClassId } from '../../pages/Classes/class-id'
 import { invalidateClassCache } from '../../stores/class/store'
+import { invalidateStudentCache } from '../../stores/student/store'
 import { toast } from '../../stores/toastStore'
 import { markOnboardingDone } from './onboarding-done'
 import { StepIndicator, type WizardStepDef } from './StepIndicator'
@@ -184,6 +185,8 @@ export function OnboardingWizardBody() {
         }
       }
       setSummary((s) => ({ ...s, studentsAdded: added, studentsFailed: failed }))
+      // 写后使学生共享缓存失效: 向导结束后学生页立即读到新名单
+      if (added > 0) invalidateStudentCache()
       if (added > 0)
         toast.success(tr('onboarding.studentsAdded', { 0: String(added) }, '已添加 {0} 名学生'))
       if (failed > 0) {

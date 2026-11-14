@@ -13,6 +13,7 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useNavigate: () => navigate }
 })
 
+import { resetStudentStoreForTest, useStudentStore } from '../../../stores/student/store'
 import { useToastStore } from '../../../stores/toastStore'
 import { ToastContainer } from '../../ToastContainer'
 import { OnboardingWizard } from '../OnboardingWizard'
@@ -56,6 +57,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   useToastStore.getState().clear()
+  resetStudentStoreForTest()
   navigate.mockReset()
   classListMock.mockResolvedValue({ success: true, data: [] })
   classCreateMock.mockResolvedValue({ success: true, data: {} })
@@ -234,6 +236,20 @@ describe('OnboardingWizard — 学生步骤', () => {
       expect(screen.getByText('启用智能 Agent')).toBeDefined()
     })
     expect(addStudentMock).not.toHaveBeenCalled()
+  })
+
+  it('批量添加成功 → 学生共享缓存 TTL 归零(学生页立即可见新名单)', async () => {
+    // 模拟向导背后已有页面拉过学生(缓存新鲜)
+    useStudentStore.setState({ items: [], lastFetchedAt: Date.now(), settled: true })
+    await openStudentsStep()
+    fireEvent.change(screen.getByPlaceholderText(/张三/), {
+      target: { value: '张三\n李四' },
+    })
+    fireEvent.click(screen.getByText('添加 2 名学生并继续'))
+    await waitFor(() => {
+      expect(screen.getByText('启用智能 Agent')).toBeDefined()
+    })
+    expect(useStudentStore.getState().lastFetchedAt).toBe(0)
   })
 })
 

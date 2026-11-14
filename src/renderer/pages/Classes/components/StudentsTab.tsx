@@ -19,6 +19,7 @@ import {
   TABLE_TD,
   TABLE_TH,
 } from '../../../lib/ui-utils'
+import { invalidateStudentCache } from '../../../stores/student/store'
 import { toast } from '../../../stores/toastStore'
 
 /** 学生名单 Tab：含转出到其他班级 */
@@ -57,6 +58,8 @@ export function StudentsTab({
             delete next[studentName]
             return next
           })
+          // 写后使学生共享缓存失效: 其他页非强制读取不得命中旧归属
+          invalidateStudentCache()
           onRefresh()
         },
         failMsg: (r) =>

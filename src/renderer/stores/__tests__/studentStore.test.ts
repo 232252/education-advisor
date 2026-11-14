@@ -7,7 +7,12 @@
 import type { EAAStudent } from '@shared/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeStudent as makeStudentBase } from '../../../../tests/renderer/__fixtures__/make'
-import { refreshStudents, resetStudentStoreForTest, useStudentStore } from '../student/store'
+import {
+  invalidateStudentCache,
+  refreshStudents,
+  resetStudentStoreForTest,
+  useStudentStore,
+} from '../student/store'
 
 const apiMocks = vi.hoisted(() => ({
   listStudents: vi.fn(),
@@ -154,6 +159,15 @@ describe('studentStore (M20 共享数据层)', () => {
     apiMocks.invalidateCache.mockRejectedValue(new Error('no eaa'))
     apiMocks.listStudents.mockResolvedValue({ success: true, data: { students: studentsB } })
     const result = await refreshStudents()
+    expect(result).toEqual(studentsB)
+    expect(apiMocks.listStudents).toHaveBeenCalledTimes(2)
+  })
+
+  it('invalidateStudentCache: 写后重置 TTL,下一处非强制 fetch 重拉', async () => {
+    await useStudentStore.getState().fetchItems() // 1 次,缓存新鲜
+    apiMocks.listStudents.mockResolvedValue({ success: true, data: { students: studentsB } })
+    invalidateStudentCache()
+    const result = await useStudentStore.getState().fetchItems() // 非强制
     expect(result).toEqual(studentsB)
     expect(apiMocks.listStudents).toHaveBeenCalledTimes(2)
   })

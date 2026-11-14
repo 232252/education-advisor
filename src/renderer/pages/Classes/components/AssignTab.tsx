@@ -10,6 +10,7 @@ import { useIpcSubscription } from '../../../hooks/useIpcSubscription'
 import { tr, useT } from '../../../i18n'
 import { errText, getAPI } from '../../../lib/ipc-client'
 import { btnStyle } from '../../../lib/ui-utils'
+import { invalidateStudentCache } from '../../../stores/student/store'
 import { toast } from '../../../stores/toastStore'
 
 /** 调班 Tab：勾选未分班/其他班学生批量分入本班 */
@@ -83,6 +84,8 @@ export function AssignTab({
         )
       }
       setSelected(new Set())
+      // 写后使学生共享缓存失效: 其他页非强制读取不得命中旧归属
+      invalidateStudentCache()
       onRefresh()
     } catch (err) {
       toast.error(tr('page.classes.profile.assign.failed', { 0: errText(err) }))

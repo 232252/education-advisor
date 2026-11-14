@@ -26,5 +26,15 @@ export async function refreshStudents(): Promise<EAAStudent[]> {
   return useStudentStore.getState().fetchItems({ force: true })
 }
 
+/**
+ * 学生写操作(转班/调班/向导批量添加)成功后调用:
+ * 重置 TTL 时间戳,使下一处非强制 fetch(如班级页人数统计)绕过 3s 缓存
+ * 强制重拉。否则转班后立刻看班级详情,名单/人数仍是旧归属
+ * (与班级侧 invalidateClassCache 同型,见 class/store.ts)。
+ */
+export const invalidateStudentCache = (): void => {
+  useStudentStore.setState({ lastFetchedAt: 0 })
+}
+
 /** 测试辅助: 重置为初始状态(vitest 单文件多用例间隔离用) */
 export const resetStudentStoreForTest = (): void => resetSharedListStore(useStudentStore)
