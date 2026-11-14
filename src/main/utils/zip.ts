@@ -22,6 +22,8 @@ const MAX_ZIP_SIZE = 0xffffffff // 4GB - 1 (zip64 不支持)
 // 防 zip bomb: 单条目解压输出上限。应用数据(名单/事件/设置)量级远小于此;
 // 恶意备份包可把几 KB 压缩流声明成 GB 级输出,无上限会 OOM。
 const MAX_ENTRY_UNCOMPRESSED = 512 * 1024 * 1024 // 512MB
+// 防多条目合计炸弹: 每条目都合法但总量 GB 级仍会 OOM(全量驻留内存)。
+const MAX_TOTAL_UNCOMPRESSED = 1024 * 1024 * 1024 // 1GB
 
 // ---------- CRC32 ----------
 
@@ -181,6 +183,7 @@ export function readZipBuffer(buf: Buffer): ZipEntry[] {
 
   const entries: ZipEntry[] = []
   let pos = cdOffset
+  let totalUncompressed = 0
 
   for (let i = 0; i < entryCount; i++) {
     if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== SIG_CENTRAL) {
@@ -219,6 +222,13 @@ export function readZipBuffer(buf: Buffer): ZipEntry[] {
     // 防 zip bomb: 声明解压尺寸超上限的条目在解压前就拒绝(不分配内存)。
     if (usize > MAX_ENTRY_UNCOMPRESSED) {
       throw new Error(`zip entry "${name}" uncompressed size too large (${usize} bytes)`)
+    }
+    // 防多条目合计炸弹: 累计声明总量超上限同样在解压前拒绝。
+    totalUncompressed += usize
+    if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED) {
+      throw new Error(
+        `zip total uncompressed size too large (> ${MAX_TOTAL_UNCOMPRESSED} bytes)`,
+      )
     }
     let data: Buffer
     if (method === METHOD_STORE) {

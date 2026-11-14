@@ -334,7 +334,10 @@ export async function runAutoBackupOnce(): Promise<AutoBackupInfo | null> {
 /** 检查是否到期(纯函数,便于测试) */
 export function isAutoBackupDue(lastAutoAt: number | undefined, intervalHours: number): boolean {
   if (!lastAutoAt || lastAutoAt <= 0) return true
-  return Date.now() - lastAutoAt >= intervalHours * 3600_000
+  // 防呆: 负数/0 使比较恒真(每小时备份+修剪),NaN 使比较恒假(永不备份)。
+  // 非法间隔回退默认 24h,而不是按脏值计算。
+  const hours = Number.isFinite(intervalHours) && intervalHours > 0 ? intervalHours : 24
+  return Date.now() - lastAutoAt >= hours * 3600_000
 }
 
 /** 启动自动备份调度(每小时检查一次设置) */

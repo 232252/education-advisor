@@ -176,6 +176,17 @@ describe('settings/validation — validateUpdate', () => {
       'expected array, got non-array',
     )
   })
+
+  // 防呆: backup.intervalHours 只过类型校验(number),负数/0 使
+  // isAutoBackupDue 恒真 → 每小时备份+修剪。schema 层必须拒绝非正数。
+  it.each([[-5], [0], [-0.5]])('backup.intervalHours=%j 被拒绝(必须为正数)', (bad) => {
+    expect(() => validateUpdate('backup.intervalHours', bad)).toThrow('positive')
+  })
+
+  it('backup.intervalHours 合法正数(含小数)通过', () => {
+    expect(() => validateUpdate('backup.intervalHours', 24)).not.toThrow()
+    expect(() => validateUpdate('backup.intervalHours', 0.5)).not.toThrow()
+  })
 })
 
 describe('settings/validation — getObjectDepth', () => {

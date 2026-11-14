@@ -141,6 +141,22 @@ describe('isAutoBackupDue', () => {
   it('超过间隔 → 到期', () => {
     expect(isAutoBackupDue(Date.now() - 25 * 3600_000, 24)).toBe(true)
   })
+
+  // 防呆: intervalHours=-5/0/NaN 类型合法但语义非法 —
+  // 负数/0 使比较恒真(每小时备份+修剪),NaN 使比较恒假(永不备份)。
+  // 非法间隔必须回退默认 24h,而不是按脏值计算。
+  it.each([[-5], [0], [Number.NaN], [Number.POSITIVE_INFINITY]])(
+    '非法间隔 %j 回退默认 24h',
+    (bad) => {
+      expect(isAutoBackupDue(Date.now() - 3600_000, bad)).toBe(false)
+      expect(isAutoBackupDue(Date.now() - 25 * 3600_000, bad)).toBe(true)
+    },
+  )
+
+  it('小数间隔合法生效(0.5h)', () => {
+    expect(isAutoBackupDue(Date.now() - 31 * 60_000, 0.5)).toBe(true)
+    expect(isAutoBackupDue(Date.now() - 29 * 60_000, 0.5)).toBe(false)
+  })
 })
 
 describe('createBackup / restoreFromZip', () => {

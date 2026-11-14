@@ -93,6 +93,12 @@ export function validateUpdate(dotPath: string, value: unknown): void {
       throw new Error(`Type mismatch for ${dotPath}: expected ${defaultType}, got ${valueType}`)
     }
   }
+
+  // 防呆: backup.intervalHours 负数/0 使 isAutoBackupDue 恒真(每小时备份+修剪)。
+  // 类型校验只保证 number,语义上必须为正数。
+  if (dotPath === 'backup.intervalHours' && typeof value === 'number' && value <= 0) {
+    throw new Error(`backup.intervalHours must be a positive number, got ${value}`)
+  }
 }
 
 /** 计算对象最大嵌套深度(防御恶意深嵌套对象) */

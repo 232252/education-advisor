@@ -724,4 +724,44 @@ describe('M30 验证: 50 行样例导入', () => {
     expect(result.failed).toHaveLength(5)
     expect(result.failed[0]).toEqual({ row: 42, name: '补测41', error: 'write failed 41' })
   })
+
+  // 防呆: 解析端有 5000 行上限,但 import-excel 直接收 rows 数组可被绕过 —
+  // 超长 rows 逐条 await 写库长时间阻塞主进程。导入端必须复用同一上限。
+  it('rows 超过 5000 行上限: 整体拒绝且零写入', async () => {
+    const rows = Array.from({ length: 5001 }, (_, i) => ({
+      row: i + 2,
+      name: `超限生${i}`,
+      classId: null,
+    }))
+    const { event } = makeEvent()
+    const importExcel = handlers.get(IPC.IPC_STUDENTS_IMPORT_EXCEL) as (
+      e: unknown,
+      p: unknown,
+    ) => Promise<unknown>
+    const result = (await importExcel(event, { rows })) as {
+      success: boolean
+      error?: string
+      imported: number
+    }
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('5000')
+    expect(result.imported).toBe(0)
+    expect(mocks.eaaExecute).not.toHaveBeenCalled()
+  })
+
+  it('恰好 5000 行不被上限误伤(走正常导入)', async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => ({
+      row: i + 2,
+      name: `边界生${i}`,
+      classId: null,
+    }))
+    const { event } = makeEvent()
+    const importExcel = handlers.get(IPC.IPC_STUDENTS_IMPORT_EXCEL) as (
+      e: unknown,
+      p: unknown,
+    ) => Promise<unknown>
+    const result = (await importExcel(event, { rows })) as { success: boolean; imported: number }
+    expect(result.success).toBe(true)
+    expect(result.imported).toBe(5000)
+  })
 })

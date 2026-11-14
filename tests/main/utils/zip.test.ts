@@ -157,4 +157,27 @@ describe('损坏/恶意 zip 拒绝', () => {
     const zip = Buffer.concat([localHeader, centralDir, eocd])
     expect(() => readZipBuffer(zip)).toThrow(/too large/)
   })
+
+  // 防呆: 单条目有 512MB 上限,但条目总量无上限 —
+  // 3 个 400MB 条目(每个都合法)合计 1.2GB 全量驻留内存,恶意备份包可 OOM。
+  it('条目解压总量超上限被拒绝(多条目合计炸弹)', () => {
+    const chunk = Buffer.alloc(400 * 1024 * 1024) // 全零,deflate 后极小
+    const zip = createZip([
+      { name: 'eaa-data/a.bin', data: chunk },
+      { name: 'eaa-data/b.bin', data: chunk },
+      { name: 'eaa-data/c.bin', data: chunk },
+    ])
+    expect(() => readZipBuffer(zip)).toThrow(/total.*too large|too large.*total/i)
+  })
+
+  it('总量在上限内的多条目正常读取', () => {
+    const chunk = Buffer.alloc(1024 * 1024)
+    const out = readZipBuffer(
+      createZip([
+        { name: 'eaa-data/a.bin', data: chunk },
+        { name: 'eaa-data/b.bin', data: chunk },
+      ]),
+    )
+    expect(out).toHaveLength(2)
+  })
 })

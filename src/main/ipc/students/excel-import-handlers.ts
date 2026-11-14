@@ -29,6 +29,7 @@ import { invalidateStudentsCacheNow } from '../eaa/cache'
 import { handleIpc } from '../handle'
 import {
   buildClassIndex,
+  MAX_IMPORT_ROWS,
   parseStudentImportMatrix,
   readExcelMatrix,
   TEMPLATE_HEADERS,
@@ -81,6 +82,17 @@ export function registerStudentExcelHandlers(): void {
         return {
           success: false,
           error: 'params.rows must not be empty',
+          total: 0,
+          imported: 0,
+          failed: [],
+        }
+      }
+      // 防呆: 解析端有 5000 行上限,但 import-excel 直收 rows 可被绕过 —
+      // 超长 rows 逐条 await 写库长时间阻塞主进程。复用同一上限,超限零写入。
+      if (params.rows.length > MAX_IMPORT_ROWS) {
+        return {
+          success: false,
+          error: `数据行数过多: ${params.rows.length}（上限 ${MAX_IMPORT_ROWS} 行）`,
           total: 0,
           imported: 0,
           failed: [],

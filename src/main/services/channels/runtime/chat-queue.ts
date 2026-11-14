@@ -68,12 +68,10 @@ interface ChatState {
   /** 合并窗口中累积的消息 */
   buffer: QueueItem[]
   bufferTimer: ReturnType<typeof setTimeout> | null
-  /** 本批占位会话的创建 Promise(冲刷时等待,保证批拿到自己的会话) */
+  /** 本批占位会话的创建 Promise(批执行时等待,保证批拿到自己的会话) */
   placeholderPromise: Promise<ReplySession | null> | null
-  /** 已入链未开始的批数(排队位置) */
+  /** 已入链未完成的批数(入链同步,排队位置直接取此值) */
   queuedBatches: number
-  /** 正在冲刷(占位已发、批即将入链) — 排队位置计算含这一批 */
-  flushing: boolean
 }
 
 /** 按会话串行的消息批队列 */
@@ -115,24 +113,25 @@ export class ChatMessageQueue {
 
     const st = this.ensureChat(item.parsed.chatId)
 
-    // 斜杠命令:立即冲刷当前合并窗口成批,命令自身单独成批(无占位、不等待)
+    // 斜杠命令:立即关闭当前合并窗口成批,命令自身单独成批(无占位、不等待)。
+    // 关键: 批的入链顺序必须在 submit 内同步确定 — 若等 flushBuffer 的
+    // await 占位完成后再 startBatch,后提交的命令/窗口会先入链 → 倒序执行。
     if (item.parsed.text.trimStart().startsWith('/')) {
-      void this.flushBuffer(st).then(() => {
-        this.startBatch(st, [item], null)
-      })
+      this.flushBuffer(st)
+      this.startBatch(st, [item], Promise.resolve(null))
       return true
     }
 
     st.buffer.push(item)
     if (st.buffer.length === 1 && !st.placeholderPromise) {
       // 首条:立即秒回占位 + 开合并窗口
-      const queuePos = st.queuedBatches + (st.flushing ? 1 : 0)
+      const queuePos = st.queuedBatches
       st.placeholderPromise = this.hooks.onPlaceholder(item, queuePos).catch((err) => {
         log('warn', 'channel-queue', `placeholder failed: ${err}`)
         return null
       })
       st.bufferTimer = setTimeout(() => {
-        void this.flushBuffer(st)
+        this.flushBuffer(st)
       }, this.mergeWindowMs)
     }
     return true
@@ -170,8 +169,11 @@ export class ChatMessageQueue {
     }
   }
 
-  /** 冲刷合并窗口:取出缓冲消息成批入链(等待占位会话就绪) */
-  private async flushBuffer(st: ChatState): Promise<void> {
+  /**
+   * 冲刷合并窗口:同步取出缓冲并立即入链(顺序在调用时刻确定),
+   * 占位会话由批在执行时异步等待 — 入链不再被占位创建延迟,防倒序。
+   */
+  private flushBuffer(st: ChatState): void {
     if (st.bufferTimer) {
       clearTimeout(st.bufferTimer)
       st.bufferTimer = null
@@ -179,27 +181,28 @@ export class ChatMessageQueue {
     if (st.buffer.length === 0) return
     const items = st.buffer
     st.buffer = []
-    const placeholder = st.placeholderPromise
+    const placeholder = st.placeholderPromise ?? Promise.resolve(null)
     st.placeholderPromise = null
-    // flushing 只标记"窗口已关、批即将入链(尚未计入 queuedBatches)"的间隙,
-    // 供排队位置计算;批入链后立即复位,避免与 queuedBatches 双重计数
-    st.flushing = true
-    try {
-      // 等占位会话创建完成(CardKit 创建约百毫秒级;内部已 catch 不会 reject)
-      const session = (await placeholder) ?? null
-      this.startBatch(st, items, session)
-    } finally {
-      st.flushing = false
-    }
+    this.startBatch(st, items, placeholder)
   }
 
-  /** 把一批挂到会话串行链上 */
-  private startBatch(st: ChatState, items: QueueItem[], session: ReplySession | null): void {
+  /**
+   * 把一批挂到会话串行链上(同步调用,顺序即提交序)。
+   * sessionPromise: 该批占位会话的创建 Promise(命令批为 resolve(null));
+   * 批开始执行时才等待,不阻塞后续批入链。
+   */
+  private startBatch(
+    st: ChatState,
+    items: QueueItem[],
+    sessionPromise: Promise<ReplySession | null>,
+  ): void {
     st.queuedBatches++
     const queuePosAtStart = st.queuedBatches - 1
     st.chain = st.chain
       .catch(() => {})
       .then(async () => {
+        // 等占位会话创建完成(CardKit 创建约百毫秒级;内部已 catch 不会 reject)
+        const session = (await sessionPromise.catch(() => null)) ?? null
         try {
           if (this.stopped) {
             // 排队期间服务被停止:通知用户而非静默吞掉
@@ -227,7 +230,6 @@ export class ChatMessageQueue {
         bufferTimer: null,
         placeholderPromise: null,
         queuedBatches: 0,
-        flushing: false,
       }
       this.chats.set(chatId, st)
     }

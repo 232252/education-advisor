@@ -33,8 +33,8 @@ export const TEMPLATE_HEADERS = ROSTER_TEMPLATE_HEADERS
 /** 模板工作表名 */
 export const TEMPLATE_SHEET_NAME = 'students'
 
-/** 数据区最大行数（与 agent 侧 read_excel 的 MAX_EXCEL_ROWS 对齐） */
-const MAX_IMPORT_ROWS = 5000
+/** 数据区最大行数（与 agent 侧 read_excel 的 MAX_EXCEL_ROWS 对齐；导入端复用同一上限） */
+export const MAX_IMPORT_ROWS = 5000
 
 export type HeaderIndexes = RosterHeaderIndexes
 

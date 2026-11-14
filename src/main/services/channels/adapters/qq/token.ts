@@ -29,7 +29,10 @@ export async function fetchQqAccessToken(
   }
   const data = (await res.json()) as { access_token?: string; expires_in?: number }
   if (!data.access_token) throw new Error(`No access_token in response: ${JSON.stringify(data)}`)
-  const expiresIn = Number(data.expires_in ?? 7200)
+  // 防呆: expires_in 脏值("abc"/负数/0)经 Number 变 NaN/非正数,
+  // expiresAt=NaN 使缓存判断永假 → 每条消息重取 token,易触发官方限流。
+  const rawExpiresIn = Number(data.expires_in ?? 7200)
+  const expiresIn = Number.isFinite(rawExpiresIn) && rawExpiresIn > 0 ? rawExpiresIn : 7200
   return {
     accessToken: data.access_token,
     expiresAt: Date.now() + expiresIn * 1000,
