@@ -6,10 +6,10 @@ import { resolve } from 'path'
 // React SPA + HMR 开发服务器
 export default defineConfig({
   plugins: [react()],
-  root: resolve(__dirname, 'src/renderer'),
+  root: resolve(import.meta.dirname, 'src/renderer'),
   base: './',
   build: {
-    outDir: resolve(__dirname, 'dist/renderer'),
+    outDir: resolve(import.meta.dirname, 'dist/renderer'),
     // RISK 修复: outDir 不在 project root 内,vite 默认不会 empty
     // 显式开启 emptyOutDir 避免多次构建后旧 index-*.js 残留污染 dist
     emptyOutDir: true,
@@ -18,7 +18,7 @@ export default defineConfig({
     // (原 600 KB 阈值过宽松, Chat 等路由 500 KB 也静默通过)
     chunkSizeWarningLimit: 400,
     rollupOptions: {
-      input: resolve(__dirname, 'src/renderer/index.html'),
+      input: resolve(import.meta.dirname, 'src/renderer/index.html'),
       output: {
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return
@@ -47,8 +47,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@renderer': resolve(__dirname, 'src/renderer'),
-      '@shared': resolve(__dirname, 'src/shared'),
+      '@renderer': resolve(import.meta.dirname, 'src/renderer'),
+      '@shared': resolve(import.meta.dirname, 'src/shared'),
     },
   },
   server: {

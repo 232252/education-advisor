@@ -18,7 +18,9 @@ export default defineConfig({
     rollupOptions: {
       external: ['electron'],
       output: {
-        inlineDynamicImports: true,
+        // vite 8 / rolldown: inlineDynamicImports 已弃用,等价新写法。
+        // preload 必须单文件内联(sandboxed require 只允许 'electron')。
+        codeSplitting: false,
       },
     },
     target: 'node24',

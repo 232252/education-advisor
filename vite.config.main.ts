@@ -12,7 +12,7 @@ export default defineConfig({
     emptyOutDir: false,
     lib: {
       entry: {
-        index: resolve(__dirname, 'src/main/index.ts'),
+        index: resolve(import.meta.dirname, 'src/main/index.ts'),
         // preload 移至 vite.config.preload.ts 独立单文件内联构建
         // (sandboxed preload 的 require 只允许 'electron',不能有共享 chunk)
       },
@@ -60,8 +60,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@main': resolve(__dirname, 'src/main'),
-      '@shared': resolve(__dirname, 'src/shared'),
+      '@main': resolve(import.meta.dirname, 'src/main'),
+      '@shared': resolve(import.meta.dirname, 'src/shared'),
       // The @earendil-works/* packages are resolved through node_modules
       // (Junction links to ../pi/packages/*) — we intentionally do NOT
       // alias to ../pi/.../dist/index.js here, because electron-builder's
