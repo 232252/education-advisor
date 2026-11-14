@@ -52,7 +52,11 @@ export function useConductEvents(
     let cancelled = false
     void (async () => {
       try {
-        const res = await getAPI().eaa.range(examA.date, examB.date, limit)
+        // 选择器不限 A/B 先后;区间必须升序,否则 range(start>end) 被拒
+        // → 操行对比整列静默消失。ISO 日期串可直接字典序比较。
+        const [start, end] =
+          examA.date <= examB.date ? [examA.date, examB.date] : [examB.date, examA.date]
+        const res = await getAPI().eaa.range(start, end, limit)
         if (!cancelled) setEvents(res.success && res.data ? res.data.events : null)
       } catch (err) {
         console.warn('[useExamPair] eaa.range failed:', err)

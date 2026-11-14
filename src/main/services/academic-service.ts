@@ -236,8 +236,18 @@ class AcademicService {
       }
     }
 
+    // 落盘前回填推导的 fullMark: 调用方通常不传,校验虽用 config 推导,
+    // 但写盘若不带 fullMark,读取端 meanPct 会把真实分数当缺考。
+    // 同时按 (学生,考试,科目) 去重(末条生效): 重复行会让 count 虚高、
+    // applyAutoClassRanks 把同一学生当多人致名次虚增。
+    const deduped = new Map<string, Omit<GradeRecord, 'updatedAt'>>()
+    for (const r of records) {
+      const fullMark = r.fullMark ?? fullMarkBySubject.get(r.subjectId)
+      const normalized = fullMark !== undefined ? { ...r, fullMark } : r
+      deduped.set(`${r.studentName}\0${r.examId}\0${r.subjectId}`, normalized)
+    }
     // Auto classRank: >=2 students per exam+subject -> competition ranks (see shared/class-rank.ts)
-    const rankedRecords = applyAutoClassRanks(records)
+    const rankedRecords = applyAutoClassRanks([...deduped.values()])
 
     const byStudent = new Map<string, Omit<GradeRecord, 'updatedAt'>[]>()
     for (const r of rankedRecords) {

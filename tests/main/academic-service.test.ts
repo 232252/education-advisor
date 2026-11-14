@@ -306,6 +306,40 @@ describe('academicService — 成绩读写与级联删除', () => {
     expect(await academicService.getGrades('小刚')).toEqual([])
   })
 
+  it('batchSetGrades: 省略 fullMark 时落盘必须回填科目配置满分', async () => {
+    const exam = await academicService.createExam({
+      name: '满分回填考试',
+      type: 'quiz',
+      date: '2026-05-09',
+      semester: '2025-2026-2',
+      subjects: [],
+    })
+    await academicService.batchSetGrades([
+      { examId: exam.id, studentName: '回填甲', subjectId: 'math', score: 120 },
+    ])
+    const grades = await academicService.getGrades('回填甲')
+    // math 配置满分 150;落盘不得为 undefined(否则 meanPct 当缺考)
+    expect(grades.find((g) => g.subjectId === 'math')?.fullMark).toBe(150)
+  })
+
+  it('batchSetGrades: 同(学生,考试,科目)重复行去重,计数与落盘一致', async () => {
+    const exam = await academicService.createExam({
+      name: '去重考试',
+      type: 'quiz',
+      date: '2026-05-10',
+      semester: '2025-2026-2',
+      subjects: [],
+    })
+    const n = await academicService.batchSetGrades([
+      { examId: exam.id, studentName: '去重乙', subjectId: 'math', score: 90 },
+      { examId: exam.id, studentName: '去重乙', subjectId: 'math', score: 95 },
+    ])
+    expect(n).toBe(1)
+    const grades = await academicService.getGrades('去重乙')
+    expect(grades.filter((g) => g.subjectId === 'math')).toHaveLength(1)
+    expect(grades.find((g) => g.subjectId === 'math')?.score).toBe(95)
+  })
+
   it('batchSetGrades: 多学生分组写入各自文件', async () => {
     const exam = await academicService.createExam({
       name: '多人考试',
