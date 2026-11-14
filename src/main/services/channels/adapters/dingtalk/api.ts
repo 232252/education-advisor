@@ -10,6 +10,7 @@
 // fetch 可注入(vitest 用假 fetch 锚定请求形状)。
 // =============================================================
 
+import { delay as sleep } from '../../../../utils/delay'
 import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
 import { type SavedAttachment, writeAttachmentBytes } from '../../runtime/attachment-store'
@@ -98,10 +99,6 @@ class CardRateLimiter {
     this.tokens = 0
     this.lastRefill = this.backoffUntil
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /** 进程级共享限流器(卡片 API 按企业维度限流,跨连接共享) */

@@ -5,6 +5,7 @@
 // 两类瞬态失败做带退避的重试。读/写路径共用同一策略，单点维护。
 // =============================================================
 
+import { delay } from '../../utils/delay'
 import type { EAAResult } from './types'
 
 /**
@@ -18,10 +19,6 @@ const OS_ERROR5_RETRY_DELAY_MS = 100
  * 递增以错开并发峰值。
  */
 const EMPTY_STDOUT_RETRY_BASE_DELAY_MS = 80
-
-export function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 /**
  * 对瞬态失败(os error 5 / [EAA_EMPTY_STDOUT])做最多 2 次延迟重试

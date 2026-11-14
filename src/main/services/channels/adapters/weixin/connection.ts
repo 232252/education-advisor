@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events'
 import path from 'node:path'
 import type { InboundAttachment, ReplySession } from '@shared/types'
 import { app, type BrowserWindow } from 'electron'
+import { delay as sleep } from '../../../../utils/delay'
 import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
 import { runAgentStreaming } from '../../bridge/agent-runner'
@@ -380,10 +381,6 @@ async function clientSendBusy(
   } catch {
     /* ignore */
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms))
 }
 
 export const weixinBotService = new WeixinBotService()

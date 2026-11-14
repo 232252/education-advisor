@@ -10,15 +10,12 @@
 
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { delay } from './delay'
 
 const RENAME_MAX_RETRIES = 5
 const RENAME_RETRY_DELAY_MS = 100
 const WRITE_MAX_RETRIES = 3
 const WRITE_RETRY_DELAY_MS = 50
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 async function renameWithRetry(src: string, dest: string, attempt = 0): Promise<void> {
   try {
