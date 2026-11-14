@@ -4,6 +4,7 @@
 // 显式浅色(打印不走暗色主题),单一来源防样式漂移。
 // =============================================================
 
+import { todayIsoDate } from '@shared/academic-time'
 import type { ExamDef, GradeRecord } from '@shared/types'
 import type { ReactNode } from 'react'
 
@@ -58,9 +59,10 @@ export function fmtDate(iso: string): string {
 /**
  * [R2-21 豁免] 打印文件名戳用本地时区 ISO 日期(YYYY-MM-DD),
  * 与展示用 formatDate(截取 ISO 字符串)语义不同,勿合并。
+ * 实现收口复用 shared/academic-time.todayIsoDate(同为本地时区口径)。
  */
 export function printStamp(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return todayIsoDate(d)
 }
 
 /** 按考试分组的成绩行(考试日期倒序;limit 截取最近 N 场) */
