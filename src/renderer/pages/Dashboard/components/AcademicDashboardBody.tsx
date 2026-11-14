@@ -21,7 +21,7 @@ import {
   rankStudentGrades,
   watchlistStudents,
 } from '../dashboard-academic-stats'
-import { EXAM_FILTER_ALL, SUBJECT_FILTER_ALL } from '../dashboard-lens'
+import { EXAM_FILTER_ALL } from '../dashboard-lens'
 import { AcademicShortcutsCard } from './AcademicShortcutsCard'
 import { AcademicStatsRow } from './AcademicStatsRow'
 import { DashboardCardSkeleton } from './DashboardCardSkeleton'

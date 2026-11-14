@@ -31,18 +31,18 @@ describe('TtlLruCache - 构造参数校验', () => {
     expect(() => new TtlLruCache<string>({ ttlMs: Number.NaN, maxEntries: 10 })).toThrow(
       'ttlMs must be positive',
     )
-    expect(() => new TtlLruCache<string>({ ttlMs: Number.POSITIVE_INFINITY, maxEntries: 10 })).toThrow(
-      'ttlMs must be positive',
-    )
+    expect(
+      () => new TtlLruCache<string>({ ttlMs: Number.POSITIVE_INFINITY, maxEntries: 10 }),
+    ).toThrow('ttlMs must be positive')
   })
 
   it('maxEntries 为 NaN/Infinity 抛错(不得静默放行)', () => {
     expect(() => new TtlLruCache<string>({ ttlMs: 1000, maxEntries: Number.NaN })).toThrow(
       'maxEntries must be positive',
     )
-    expect(() => new TtlLruCache<string>({ ttlMs: 1000, maxEntries: Number.POSITIVE_INFINITY })).toThrow(
-      'maxEntries must be positive',
-    )
+    expect(
+      () => new TtlLruCache<string>({ ttlMs: 1000, maxEntries: Number.POSITIVE_INFINITY }),
+    ).toThrow('maxEntries must be positive')
   })
 })
 
