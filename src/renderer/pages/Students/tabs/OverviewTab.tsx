@@ -14,6 +14,7 @@ import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
 import { CARD_BASE, riskColor } from '../../../lib/ui-utils'
 import { EventMiniCard, InfoRow, MetricCard } from '../components'
+import { computeOverviewStats } from './overview-stats'
 
 export function OverviewTab({
   student,
@@ -48,23 +49,11 @@ export function OverviewTab({
     return totals.slice(-3).reverse()
   }, [recentGrades])
   const recentEvents = history?.events?.slice(0, 5) ?? []
-  const bonusCount = history?.events?.filter((e) => e.score_delta > 0).length ?? 0
-  const deductCount = history?.events?.filter((e) => e.score_delta < 0).length ?? 0
-
-  const scoreTimeline = useMemo(() => {
-    if (!history?.events || history.events.length === 0)
-      return { dates: [] as string[], scores: [] as number[] }
-    let cumulative = 0
-    const dates: string[] = []
-    const scores: number[] = []
-    const events = history.events.slice(-20)
-    for (const evt of events) {
-      cumulative += evt.score_delta
-      dates.push(new Date(evt.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' }))
-      scores.push(cumulative)
-    }
-    return { dates, scores }
-  }, [history])
+  // 加/扣分计数与趋势统一走纯函数,排除已撤销/REVERT 补偿事件
+  const overviewStats = useMemo(() => computeOverviewStats(history?.events ?? []), [history])
+  const bonusCount = overviewStats.bonusCount
+  const deductCount = overviewStats.deductCount
+  const scoreTimeline = overviewStats.timeline
 
   // 接入 Phase 1 useChartTheme（替代手写 axisColor/gridColor）
   // 颜色映射与 Dashboard Task 10 一致：axisColor→legendColor，gridColor→gridColor

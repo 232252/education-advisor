@@ -30,6 +30,7 @@ import { btnStyle, cn } from '../../../lib/ui-utils'
 import { useClassStore } from '../../../stores/class/store'
 import { toast } from '../../../stores/toastStore'
 import { useGradingMarksPrint } from '../hooks/useGradingMarksPrint'
+import { progressPercent } from '../lib/progress'
 import { ExtremeAiConfirmDialog, useExtremeStrategyGate } from './ExtremeAiConfirm'
 import { PapersTable } from './PapersTable'
 import { ReviewWorkbench } from './ReviewWorkbench'
@@ -703,10 +704,7 @@ export function TaskDetail({
                           })}
                   </span>
                   <span className="font-mono">
-                    {(progress.index ?? 0) / (progress.total ?? 1) > 0
-                      ? Math.round(((progress.index ?? 0) / (progress.total ?? 1)) * 100)
-                      : 0}
-                    %
+                    {progressPercent(progress.index ?? 0, progress.total ?? 0)}%
                   </span>
                 </div>
                 {progress.phase === 'stage' && (
@@ -722,7 +720,7 @@ export function TaskDetail({
                   <div
                     className="h-full rounded-full bg-amber-400 transition-all"
                     style={{
-                      width: `${Math.min(100, Math.round(((progress.index ?? 0) / (progress.total ?? 1)) * 100))}%`,
+                      width: `${progressPercent(progress.index ?? 0, progress.total ?? 0)}%`,
                     }}
                   />
                 </div>

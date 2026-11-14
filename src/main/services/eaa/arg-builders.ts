@@ -18,7 +18,14 @@ export function buildAddEventArgs(params: AddEventParams): string[] {
   // delta 未提供时,自动从 reason-codes.json 查找默认值
   // 避免 EAA 二进制默认 0.0 导致校验失败
   const delta = params.delta ?? lookupReasonCodeDelta(params.reasonCode)
-  if (delta !== undefined) args.push('--delta', String(delta))
+  if (delta !== undefined) {
+    // 非有限数(Infinity/NaN)经 String() 变成 '--delta Infinity' 直达
+    // Rust CLI,会写坏数据 — 与 fullMark 同口径在组装阶段拒绝
+    if (typeof delta !== 'number' || !Number.isFinite(delta)) {
+      throw new Error(`add 事件 delta 必须是有限数字: ${delta}`)
+    }
+    args.push('--delta', String(delta))
+  }
   // 修复: note/reason 用 sanitizeFreeText(允许 / \ . () 等正常文本)
   // 此前用 sanitizeName 会拒绝 "迟到/早退" 等正常 note 文本
   if (params.note) args.push('--note', sanitizeFreeText(params.note, 'note', 500))
