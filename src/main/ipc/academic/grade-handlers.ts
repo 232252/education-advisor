@@ -89,7 +89,9 @@ export function registerAcademicGradeHandlers(): void {
       const safeNames = studentNames.map((n) => sanitizeName(n, 'name'))
       // R136 优化: TTL 缓存 key = sortedNames|examId|subjectId
       // (排序保证不同顺序的同集合命中同一 key)
-      const cacheKey = `${safeNames.slice().sort().join(',')}|${examId}|${subjectId ?? 'all'}`
+      // 用 JSON.stringify 而非 join(','): 姓名含逗号时 join 会让
+      // ["a,b","c"] 与 ["a","b,c"] 同键,命中彼此缓存返回错误班级数据
+      const cacheKey = `${JSON.stringify(safeNames.slice().sort())}|${examId}|${subjectId ?? 'all'}`
       const cached = academicCache.classGrades.get(cacheKey)
       if (cached) {
         return { success: true, data: cached }

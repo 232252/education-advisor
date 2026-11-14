@@ -33,6 +33,11 @@ export function registerAcademicExamHandlers(): void {
       if (!exam.name || typeof exam.name !== 'string') {
         throw new Error('exam.name is required')
       }
+      // date 必须是非空字符串: number 等非法值落盘后,渲染端
+      // sortByDateDesc 对 number 调 .localeCompare 抛 TypeError
+      if (typeof exam.date !== 'string' || exam.date.trim().length === 0) {
+        throw new Error('exam.date must be a non-empty string (YYYY-MM-DD)')
+      }
       if (!Array.isArray(exam.subjects)) {
         throw new Error('exam.subjects must be an array')
       }
