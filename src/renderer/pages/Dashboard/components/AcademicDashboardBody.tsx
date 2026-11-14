@@ -17,6 +17,7 @@ import {
   computeGradeBands,
   computeStudentGradeRows,
   flattenClassGrades,
+  formatAvgLabel,
   rankStudentGrades,
   watchlistStudents,
 } from '../dashboard-academic-stats'
@@ -67,12 +68,7 @@ export function AcademicDashboardBody({
     [flatGrades, subjects],
   )
 
-  const avgLabel = useMemo(() => {
-    const scored = rows.filter((r) => r.displayScore != null)
-    if (scored.length === 0) return '—'
-    const avg = scored.reduce((acc, r) => acc + (r.displayScore as number), 0) / scored.length
-    return subjectId === SUBJECT_FILTER_ALL ? `${avg.toFixed(1)}%` : avg.toFixed(1)
-  }, [rows, subjectId])
+  const avgLabel = useMemo(() => formatAvgLabel(rows, subjectId), [rows, subjectId])
 
   const openStudentAi = (entityId: string) => {
     navigate(`/students?entity_id=${encodeURIComponent(entityId)}&tab=ai`)

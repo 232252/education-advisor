@@ -12,6 +12,7 @@ import {
   computeGradeBands,
   computeStudentGradeRows,
   flattenClassGrades,
+  formatAvgLabel,
   GRADE_BAND_ORDER,
   pickLatestExamId,
   rankStudentGrades,
@@ -181,5 +182,26 @@ describe('flattenClassGrades / computeExamSubjectAvgs', () => {
       { id: 'math', name: '数学', category: 'core', fullMark: 150 },
     ])
     expect(avgs).toEqual([{ id: 'chinese', name: '语文', avg: 75 }])
+  })
+})
+
+describe('formatAvgLabel — 均分标签(收口 ClassGradesTab/AcademicDashboardBody 重复)', () => {
+  const row = (displayScore: number | null) => ({ displayScore }) as never
+
+  it('全科均分带 % 后缀', () => {
+    expect(formatAvgLabel([row(80), row(90)], SUBJECT_FILTER_ALL)).toBe('85.0%')
+  })
+
+  it('单科均分不带 % 后缀', () => {
+    expect(formatAvgLabel([row(80), row(90)], 'chinese')).toBe('85.0')
+  })
+
+  it('无有效分数返回 —', () => {
+    expect(formatAvgLabel([], SUBJECT_FILTER_ALL)).toBe('—')
+    expect(formatAvgLabel([row(null), row(null)], 'chinese')).toBe('—')
+  })
+
+  it('忽略 null 分数只算有效项', () => {
+    expect(formatAvgLabel([row(80), row(null), row(90)], 'chinese')).toBe('85.0')
   })
 })

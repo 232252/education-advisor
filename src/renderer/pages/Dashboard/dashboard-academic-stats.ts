@@ -52,6 +52,20 @@ export function formatStudentScore(row: StudentGradeRow): string {
   return row.kind === 'percent' ? `${n}%` : n
 }
 
+/**
+ * 均分标签: 有效 displayScore 的均值,全科加 % 后缀,无有效分返回 —。
+ * 收口 ClassGradesTab / AcademicDashboardBody 两处逐字重复的 useMemo 逻辑。
+ */
+export function formatAvgLabel(
+  rows: ReadonlyArray<Pick<StudentGradeRow, 'displayScore'>>,
+  subjectId: string,
+): string {
+  const scored = rows.filter((r) => r.displayScore != null)
+  if (scored.length === 0) return '—'
+  const avg = scored.reduce((acc, r) => acc + (r.displayScore as number), 0) / scored.length
+  return subjectId === SUBJECT_FILTER_ALL ? `${avg.toFixed(1)}%` : avg.toFixed(1)
+}
+
 export interface AcademicStatsSummary {
   examCount: number
   studentCount: number
