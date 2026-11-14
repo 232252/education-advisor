@@ -136,8 +136,13 @@ export function useGradeEntry({
     }
 
     if (mode === 'single-subject') {
-      // 单科模式: 加载所有学生在该考试该科目的成绩
-      setSingleScores(buildSingleScores(currentGrades, selectedExamId, selectedSubjectId))
+      // 单科模式: 合并而非整体替换 — 保存后 onSaved 只重拉选中学生,
+      // currentGrades 可能仅含单人;整体重建会清空其他学生单元格。
+      // 切换考试/科目时 depsChanged 已先清空,合并不会残留旧考试数据。
+      setSingleScores((prev) => ({
+        ...prev,
+        ...buildSingleScores(currentGrades, selectedExamId, selectedSubjectId),
+      }))
     } else {
       // 全科模式: 加载当前学生在该考试所有科目的成绩
       setAllScores(buildAllScores(currentGrades, selectedExamId, entryStudentName))
@@ -420,15 +425,18 @@ export function useGradeEntry({
    */
   const saveRecords = useCallback(
     async (
-      records: Array<Omit<GradeRecord, 'updatedAt'>>,
+      buildRecords: () => Array<Omit<GradeRecord, 'updatedAt'>>,
       successKey: 'page.academics.toast.savedNGrades' | 'page.academics.toast.savedNSubjects',
     ) => {
-      if (records.length === 0) {
-        toast.error(t('page.academics.toast.noGradesToSave'))
-        return
-      }
       setSaving(true)
       try {
+        // 记录构建(严格解析)可能抛校验错误 — 必须在 try 内,
+        // 以错误提示告知教师,而不是未处理拒绝
+        const records = buildRecords()
+        if (records.length === 0) {
+          toast.error(t('page.academics.toast.noGradesToSave'))
+          return
+        }
         const examId = await resolveExamForSave()
         if (!examId) return
         const finalRecords = records.map((r) => ({ ...r, examId }))
@@ -458,7 +466,7 @@ export function useGradeEntry({
     if (!subject) return
 
     await saveRecords(
-      buildSingleSaveRecords(singleScores, selectedSubjectId, subject),
+      () => buildSingleSaveRecords(singleScores, selectedSubjectId, subject),
       'page.academics.toast.savedNGrades',
     )
   }, [selectedSubjectId, subjectMap, singleScores, saveRecords, t])
@@ -471,7 +479,7 @@ export function useGradeEntry({
     }
 
     await saveRecords(
-      buildAllSaveRecords(allScores, entryStudentName, subjectMap),
+      () => buildAllSaveRecords(allScores, entryStudentName, subjectMap),
       'page.academics.toast.savedNSubjects',
     )
   }, [entryStudentName, subjectMap, allScores, saveRecords, t])
