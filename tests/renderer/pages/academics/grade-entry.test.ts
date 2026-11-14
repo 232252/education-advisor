@@ -258,14 +258,21 @@ describe('buildSingleSaveRecords', () => {
     expect(records[1]).toMatchObject({ studentName: '李四', score: 85, classRank: undefined })
   })
 
-  it('非法数字回退 null/undefined', () => {
-    const records = buildSingleSaveRecords(
-      { 张三: { score: 'abc', rank: 'xyz' } },
-      'chinese',
-      subject,
-    )
-    expect(records[0].score).toBeNull()
-    expect(records[0].classRank).toBeUndefined()
+  it('0 分是合法分数,不得被当成缺考(null)', () => {
+    const records = buildSingleSaveRecords({ 张三: { score: '0', rank: '' } }, 'chinese', subject)
+    expect(records[0].score).toBe(0)
+  })
+
+  it('非数字分数必须报错,不得静默存成缺考', () => {
+    expect(() =>
+      buildSingleSaveRecords({ 张三: { score: 'abc', rank: '' } }, 'chinese', subject),
+    ).toThrow('张三')
+  })
+
+  it('非数字排名必须报错,不得静默丢弃', () => {
+    expect(() =>
+      buildSingleSaveRecords({ 张三: { score: '90', rank: 'xyz' } }, 'chinese', subject),
+    ).toThrow('张三')
   })
 
   it('全部为空返回空数组', () => {
@@ -306,5 +313,16 @@ describe('buildAllSaveRecords', () => {
     expect(
       buildAllSaveRecords({ chinese: { score: '', rank: '' } }, '张三', subjectMap),
     ).toEqual([])
+  })
+
+  it('0 分是合法分数,不得被当成缺考(null)', () => {
+    const records = buildAllSaveRecords({ chinese: { score: '0', rank: '' } }, '张三', subjectMap)
+    expect(records[0].score).toBe(0)
+  })
+
+  it('非数字分数必须报错,不得静默存成缺考', () => {
+    expect(() =>
+      buildAllSaveRecords({ chinese: { score: 'abc', rank: '' } }, '张三', subjectMap),
+    ).toThrow('chinese')
   })
 })

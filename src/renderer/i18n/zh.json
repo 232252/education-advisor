@@ -672,6 +672,8 @@
   "page.academics.toast.selectStudent": "请先选择学生",
   "page.academics.toast.noGradesToSave": "没有可保存的成绩",
   "page.academics.toast.saveFailedWithError": "保存失败: {error}",
+  "page.academics.toast.invalidScore": "{label} 的分数「{raw}」不是数字，请修改后再保存",
+  "page.academics.toast.invalidRank": "{label} 的排名「{raw}」不是正整数，请修改后再保存",
   "page.academics.toast.savedNGrades": "已保存 {count} 条成绩",
   "page.academics.toast.savedNSubjects": "已保存 {count} 个科目成绩",
   "page.classes.title": "班级管理",

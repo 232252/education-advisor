@@ -8,6 +8,7 @@
 // =============================================================
 
 import type { EAAStudent, GradeRecord, SubjectDef } from '@shared/types'
+import { tr } from '../../../i18n'
 
 /** 录入单元格值: 字符串便于受控输入,空串 = 未录入 */
 export interface ScoreEntry {
@@ -138,9 +139,34 @@ export function parseAIGradesText(fullText: string, studentNames: string[]): AIP
   }
 }
 
+/** 十进制分数文本(可带正负号/小数);0x10、1e3、abc 都不是分数 */
+const DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/
+
+/**
+ * 严格解析录入分数: 空串=未录入(调用方先过滤);0 是合法分数。
+ * 旧版 parseFloat(v)||null 会把 0 分与非数字都静默存成缺考(null)。
+ */
+function parseEntryScore(raw: string, label: string): number {
+  const t = raw.trim()
+  if (!DECIMAL_RE.test(t)) {
+    throw new Error(tr('page.academics.toast.invalidScore', { label, raw }))
+  }
+  return Number(t)
+}
+
+/** 严格解析排名: 空串=不填;必须为正整数(旧版静默丢弃非法排名) */
+function parseEntryRank(raw: string, label: string): number | undefined {
+  const t = raw.trim()
+  if (t === '') return undefined
+  if (!/^\d+$/.test(t) || Number(t) < 1) {
+    throw new Error(tr('page.academics.toast.invalidRank', { label, raw }))
+  }
+  return Number(t)
+}
+
 /**
  * 单科模式: 构建待保存记录 (examId 为占位空串,由调用方解析考试后统一填充)。
- * 只保留分数非空的条目。
+ * 只保留分数非空的条目;非法分数/排名抛错,由调用方提示教师。
  */
 export function buildSingleSaveRecords(
   singleScores: Record<string, ScoreEntry>,
@@ -148,14 +174,14 @@ export function buildSingleSaveRecords(
   subject: SubjectDef,
 ): Array<Omit<GradeRecord, 'updatedAt'>> {
   return Object.entries(singleScores)
-    .filter(([, v]) => v.score !== '')
+    .filter(([, v]) => v.score.trim() !== '')
     .map(([name, v]) => ({
       examId: '', // 占位,下面填充
       subjectId,
       studentName: name,
-      score: parseFloat(v.score) || null,
+      score: parseEntryScore(v.score, name),
       fullMark: subject.fullMark,
-      classRank: v.rank ? parseInt(v.rank, 10) || undefined : undefined,
+      classRank: parseEntryRank(v.rank, name),
     }))
 }
 
@@ -169,16 +195,16 @@ export function buildAllSaveRecords(
   subjectMap: Record<string, SubjectDef>,
 ): Array<Omit<GradeRecord, 'updatedAt'>> {
   return Object.entries(allScores)
-    .filter(([, v]) => v.score !== '')
+    .filter(([, v]) => v.score.trim() !== '')
     .map(([subjectId, v]) => {
       const subject = subjectMap[subjectId]
       return {
         examId: '', // 占位,下面填充
         subjectId,
         studentName,
-        score: parseFloat(v.score) || null,
+        score: parseEntryScore(v.score, subjectId),
         fullMark: subject?.fullMark ?? 100,
-        classRank: v.rank ? parseInt(v.rank, 10) || undefined : undefined,
+        classRank: parseEntryRank(v.rank, subjectId),
       }
     })
 }

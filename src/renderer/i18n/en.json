@@ -673,6 +673,8 @@
   "page.academics.toast.selectStudent": "Please select a student first",
   "page.academics.toast.noGradesToSave": "No grades to save",
   "page.academics.toast.saveFailedWithError": "Save failed: {error}",
+  "page.academics.toast.invalidScore": "Score \"{raw}\" for {label} is not a number. Please fix it before saving",
+  "page.academics.toast.invalidRank": "Rank \"{raw}\" for {label} is not a positive integer. Please fix it before saving",
   "page.academics.toast.savedNGrades": "Saved {count} grades",
   "page.academics.toast.savedNSubjects": "Saved {count} subject grades",
   "page.classes.title": "Class Management",
