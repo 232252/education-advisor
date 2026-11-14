@@ -9,12 +9,19 @@
 //      渲染层 partial 合并依赖此语义 — UI-1 修复)
 // =============================================================
 
+// 原型污染防护: settings/validation.ts 的 L-9 门禁只拦"点路径更新"入口,
+// 整对象合并(渲染层 partial / settings.json 加载)走本函数 — 危险键在
+// 合并层同样必须丢弃。result['__proto__']=… 会改写 result 自身原型,
+// 嵌套时污染合并产物;constructor/prototype 一并跳过,两层防线缺一不可。
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 export function deepMergeSettings(
   target: Record<string, unknown>,
   source: Record<string, unknown>,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = { ...target }
   for (const key of Object.keys(source)) {
+    if (DANGEROUS_KEYS.has(key)) continue
     const sourceVal = source[key]
     if (sourceVal === undefined) continue
     const targetVal = target[key]

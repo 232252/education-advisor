@@ -71,10 +71,13 @@ async function writeWithRetry(
     await fdWriteWithSync(tmpPath, data, encoding)
   } catch (writeErr) {
     const code = writeErr instanceof Error ? (writeErr as NodeJS.ErrnoException).code : undefined
-    if (code === 'ENOENT') {
-      // 父目录可能被并发清理,重新创建后重试
+    if (code === 'ENOENT' && attempt < WRITE_MAX_RETRIES) {
+      // 父目录可能被并发清理,重新创建后重试。
+      // 防呆: attempt 必须递增 — 若目录反复消失(重建无效),旧实现
+      // attempt 恒 0 → 无限递归挂死主进程;有限次后原样抛出 ENOENT。
       await fsp.mkdir(path.dirname(tmpPath), { recursive: true })
-      return writeWithRetry(tmpPath, data, encoding, attempt)
+      await delay(WRITE_RETRY_DELAY_MS * (attempt + 1))
+      return writeWithRetry(tmpPath, data, encoding, attempt + 1)
     }
     if (
       (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') &&

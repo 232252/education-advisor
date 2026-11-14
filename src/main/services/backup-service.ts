@@ -191,10 +191,14 @@ export async function deleteAutoBackup(fileName: string): Promise<void> {
 
 /** 超出 keep 份数时清理最旧的备份 */
 export async function pruneBackups(keep: number): Promise<number> {
-  if (keep < 1) keep = 1
+  // 防呆(数据丢失级): NaN < 1 为 false,旧逻辑放行后 slice(NaN) 从头切 → 清空全部备份。
+  // settings.json 的 backup.keep 经 ?? 只挡 null/undefined,损坏值(NaN/Infinity/小数)
+  // 会直达这里 — 非有限数回退 1,小数向下取整,再钳到 ≥1。
+  const normalized = Number.isFinite(keep) ? Math.floor(keep) : 1
+  const effectiveKeep = Math.max(1, normalized)
   const infos = await listAutoBackups()
   let removed = 0
-  for (const info of infos.slice(keep)) {
+  for (const info of infos.slice(effectiveKeep)) {
     try {
       await deleteAutoBackup(info.fileName)
       removed++

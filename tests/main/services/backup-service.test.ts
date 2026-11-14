@@ -277,6 +277,36 @@ describe('listAutoBackups / deleteAutoBackup / pruneBackups', () => {
     // 保留的是最新的
     expect(list.map((b) => b.fileName)).toEqual(['auto-4.zip', 'auto-3.zip', 'auto-2.zip'])
   })
+
+  // 防呆(数据丢失级): NaN < 1 为 false → slice(NaN) 从头切 → 清空全部备份。
+  // settings.json 的 backup.keep 经 ?? 只挡 null/undefined,损坏值 NaN 会直达这里。
+  it('pruneBackups(NaN) 不得清空全部备份,应回退保留 1 份', async () => {
+    const dir = backupsDir()
+    for (let i = 0; i < 3; i++) {
+      const p = path.join(dir, `auto-${i}.zip`)
+      await fsp.writeFile(p, `content-${i}`)
+      const t = new Date(Date.now() - (10 - i) * 1000)
+      await fsp.utimes(p, t, t)
+    }
+    await pruneBackups(Number.NaN)
+    const list = await listAutoBackups()
+    expect(list.length).toBe(1)
+    expect(list[0].fileName).toBe('auto-2.zip')
+  })
+
+  it('pruneBackups 小数 keep 向下取整,不产生歧义切片', async () => {
+    const dir = backupsDir()
+    for (let i = 0; i < 3; i++) {
+      const p = path.join(dir, `auto-${i}.zip`)
+      await fsp.writeFile(p, `content-${i}`)
+      const t = new Date(Date.now() - (10 - i) * 1000)
+      await fsp.utimes(p, t, t)
+    }
+    const removed = await pruneBackups(1.9)
+    expect(removed).toBe(2)
+    const list = await listAutoBackups()
+    expect(list.map((b) => b.fileName)).toEqual(['auto-2.zip'])
+  })
 })
 
 describe('createBackup — 缺失文件处理', () => {

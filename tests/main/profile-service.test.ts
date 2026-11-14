@@ -107,4 +107,17 @@ describe('profileService', () => {
     const got = await profileService.get('a/b\\c:d')
     expect(got).toEqual({ x: 1 })
   })
+
+  // 防呆: 空名此前会拼出 ".json" 隐藏文件,所有空名学生共享同一份档案
+  it('空姓名 get 应抛出,不得读共享的 ".json"', async () => {
+    await expect(profileService.get('')).rejects.toThrow('file name must be a non-empty string')
+  })
+
+  it('空姓名 set 应返回结构化错误,不落盘 ".json"', async () => {
+    const result = await profileService.set('', { x: 1 })
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('file name must be a non-empty string')
+    const dir = path.join(tmpDir, 'eaa-data', 'profiles')
+    expect(await fsp.readdir(dir)).not.toContain('.json')
+  })
 })

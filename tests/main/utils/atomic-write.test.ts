@@ -5,8 +5,12 @@
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { atomicWrite, sweepAtomicTmpResidue } from '../../../src/main/utils/atomic-write'
+
+// 在任何 spy 安装前捕获原始函数值: vi.spyOn(fsp,…) 改写的是属性,
+// 已捕获的函数引用不受影响,桩内调用它不会自递归。
+const realMkdir = fsp.mkdir
 
 async function makeDir(): Promise<string> {
   return fsp.mkdtemp(path.join(os.tmpdir(), 'ea-atomic-'))
@@ -56,5 +60,48 @@ describe('sweepAtomicTmpResidue', () => {
     const left = await fsp.readdir(dir)
     expect(left).toEqual(['settings.json'])
     expect(await fsp.readFile(path.join(dir, 'settings.json'), 'utf-8')).toBe('{"a":1}')
+  })
+})
+
+describe('atomicWrite — ENOENT 重试防呆', () => {
+  it('父目录反复消失时有限重试后抛错,而非无限递归', async () => {
+    const dir = await makeDir()
+    // 模拟"父目录被并发清理且重建无效": mkdir 成功但目录立刻又消失,
+    // open 永远 ENOENT。旧实现 attempt 不递增 → 无限递归挂死。
+    const mkdirSpy = vi.spyOn(fsp, 'mkdir').mockResolvedValue(undefined)
+    try {
+      await expect(
+        atomicWrite(path.join(dir, 'ghost-sub', 'settings.json'), '{"a":1}'),
+      ).rejects.toMatchObject({ code: 'ENOENT' })
+      // 首次 + 有限次重试; 上限宽松断言,核心是"会终止"
+      expect(mkdirSpy.mock.calls.length).toBeLessThanOrEqual(8)
+    } finally {
+      mkdirSpy.mockRestore()
+      await fsp.rm(dir, { recursive: true, force: true })
+    }
+  }, 15_000)
+
+  it('父目录被清一次后重建成功 → 写入照常完成(既有语义回归锚)', async () => {
+    const dir = await makeDir()
+    const target = path.join(dir, 'sub', 'settings.json')
+    let removed = false
+    const mkdirSpy = vi.spyOn(fsp, 'mkdir').mockImplementation((async (
+      p: Parameters<typeof fsp.mkdir>[0],
+      o?: Parameters<typeof fsp.mkdir>[1],
+    ) => {
+      const r = await realMkdir(p, o)
+      if (!removed) {
+        removed = true
+        await fsp.rm(path.join(dir, 'sub'), { recursive: true, force: true })
+      }
+      return r
+    }) as typeof fsp.mkdir)
+    try {
+      await atomicWrite(target, '{"ok":true}')
+      expect(await fsp.readFile(target, 'utf-8')).toBe('{"ok":true}')
+    } finally {
+      mkdirSpy.mockRestore()
+      await fsp.rm(dir, { recursive: true, force: true })
+    }
   })
 })
