@@ -7,7 +7,7 @@ import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
 import { sanitizeClassId } from '../../../utils/sanitize'
 import { classService } from '../../class-service'
-import { safeExecute } from './sanitize'
+import { safeExecute, sanitizeArg } from './sanitize'
 import { assertEaaSuccess, textResult } from './shared'
 
 const addStudentParams = Type.Object({
@@ -85,10 +85,20 @@ export const setStudentMetaTool: AgentTool<typeof setStudentMetaParams> = {
     if (params.clearClassId) {
       flags.push('--clear-class-id')
     } else if (params.classId) {
-      flags.push('--class-id', params.classId)
+      // flags 约定免消毒(程序硬编码);用户值必须先消毒,
+      // 否则 --clear-class-id 等会被 CLI 当选项解析(参数注入)
+      const classId = sanitizeClassId(params.classId)
+      sanitizeArg(classId)
+      flags.push('--class-id', classId)
     }
-    if (params.group) flags.push('--group', params.group)
-    if (params.role) flags.push('--role', params.role)
+    if (params.group) {
+      sanitizeArg(params.group)
+      flags.push('--group', params.group)
+    }
+    if (params.role) {
+      sanitizeArg(params.role)
+      flags.push('--role', params.role)
+    }
     // 若除姓名外未提供任何字段,视为无操作,避免无意义调用
     if (flags.length === 0) {
       return textResult(`未提供任何待修改属性 (${params.name}),已跳过`)

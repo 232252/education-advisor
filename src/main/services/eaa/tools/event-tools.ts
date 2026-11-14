@@ -5,6 +5,7 @@
 
 import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
+import { sanitizeFreeText } from '../../../utils/sanitize'
 import { buildAddEventArgs } from '../arg-builders'
 import { executeWithSignal, safeExecute } from './sanitize'
 import { assertEaaSuccess, extractData, textResult } from './shared'
@@ -92,13 +93,12 @@ export const revertEventTool: AgentTool<typeof revertEventParams> = {
     '撤销一条已存在的操行事件（加分/扣分），需提供事件 ID 和撤销原因。会回退该事件对分数的影响',
   parameters: revertEventParams,
   execute: async (_toolCallId, params, signal) => {
-    const result = await safeExecute(
-      'revert',
-      [params.event_id, '--reason', params.reason],
-      [],
-      signal,
-    )
+    // --reason 是程序构造的 flag,必须放 flags(values 会被 sanitizeArg
+    // 拒绝 -- 前缀,旧写法把 flag 混进 values 导致撤销永远失败);
+    // reason 是用户值,进 flags 前先按自由文本消毒(防 -- 注入)
+    const reason = sanitizeFreeText(params.reason, 'reason')
+    const result = await safeExecute('revert', [params.event_id], ['--reason', reason], signal)
     assertEaaSuccess(result, '撤销事件失败')
-    return textResult(`事件 ${params.event_id} 已撤销 (原因: ${params.reason})`)
+    return textResult(`事件 ${params.event_id} 已撤销 (原因: ${reason})`)
   },
 }

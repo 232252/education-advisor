@@ -5,6 +5,7 @@
 
 import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
+import { isValidIsoDate } from '../../../ipc/eaa/date-validation'
 import { profileService } from '../../profile-service'
 import { executeWithSignal, safeExecute } from './sanitize'
 import {
@@ -209,6 +210,14 @@ export const summaryTool: AgentTool<typeof summaryParams> = {
     // 模型在相邻调用间容易串参;两个都传时显式 since/until 优先
     const since = params.since ?? params.start
     const until = params.until ?? params.end
+    // 与 IPC eaa:summary 同口径: 日期必须 YYYY-MM-DD,
+    // 否则 '--limit' 等会被 CLI 当选项解析(参数注入)
+    if (since && !isValidIsoDate(since)) {
+      throw new Error(`since 必须是 YYYY-MM-DD 格式的日期: ${since}`)
+    }
+    if (until && !isValidIsoDate(until)) {
+      throw new Error(`until 必须是 YYYY-MM-DD 格式的日期: ${until}`)
+    }
     const values: string[] = []
     const flags: string[] = []
     if (since) flags.push('--since', since)
