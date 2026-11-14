@@ -16,7 +16,8 @@ export function formatLlmError(raw: string): string {
     return `${raw}\n\n> 未找到可用模型：请到「模型」页配置 API Key，或安装本地模型（Ollama）后重试。`
   }
   const jsonStart = raw.indexOf('{')
-  if (jsonStart > 0) {
+  // >= 0: provider 可能直返裸 JSON 错误体(索引 0),旧 >0 会漏提取
+  if (jsonStart >= 0) {
     try {
       const parsed = JSON.parse(raw.slice(jsonStart)) as {
         error?: { message?: unknown }

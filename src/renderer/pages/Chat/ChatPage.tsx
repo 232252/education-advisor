@@ -102,14 +102,20 @@ export function ChatPage() {
   // 对话模式（DSH 行开关预设）：读 settings.chat.mode，切换即写回。
   // 主进程下一次 runAgent 按新模式生成行开关 patch。
   const [chatMode, setChatMode] = useState('standard')
+  // 压缩触发余量(用户设置):上下文状态条阈值线须与主进程同口径
+  const [reserveTokens, setReserveTokens] = useState(8000)
   const [showFiles, setShowFiles] = useState(false)
   useEffect(() => {
     let alive = true
     getAPI()
       .settings.get()
       .then((s) => {
-        const mode = (s as { chat?: { mode?: string } })?.chat?.mode
+        const chat = (s as { chat?: { mode?: string; compaction?: { reserveTokens?: number } } })
+          ?.chat
+        const mode = chat?.mode
         if (alive && (mode === 'plan' || mode === 'ptc')) setChatMode(mode)
+        const reserve = chat?.compaction?.reserveTokens
+        if (alive && typeof reserve === 'number' && reserve > 0) setReserveTokens(reserve)
       })
       .catch(() => {
         /* 读不到设置按普通模式 */
@@ -463,6 +469,7 @@ export function ChatPage() {
         <ContextStatusBar
           modelContext={currentModelContext}
           modelMaxOutput={currentModelMaxOutput}
+          reserveTokens={reserveTokens}
           lastUsage={lastUsage}
           lastCost={lastCost}
           lastModel={lastModel}

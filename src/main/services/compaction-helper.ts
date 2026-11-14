@@ -10,6 +10,7 @@
 // =============================================================
 
 import type { AgentMessage, Api, CompactionSettings, Model } from '@main/services/llm-contracts'
+import { computeAdaptiveReserve as computeAdaptiveReserveShared } from '@shared/compaction'
 import { errText } from '../utils/err-text'
 import { completeDshText } from './dsh/text-call'
 
@@ -87,7 +88,8 @@ interface CompactionDecision {
  * contextWindow=900K 时相对太小,model.contextWindow=32K 时相对太大。
  */
 export function computeAdaptiveReserve(reserveTokens: number, contextWindow: number): number {
-  return Math.max(4096, Math.min(reserveTokens, Math.floor(contextWindow * 0.1)))
+  // 与渲染层上下文状态条共用 @shared/compaction 同一公式,保证阈值口径一致
+  return computeAdaptiveReserveShared(reserveTokens, contextWindow)
 }
 
 /**

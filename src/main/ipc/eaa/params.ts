@@ -45,7 +45,9 @@ export function buildRangeArgs(start: string, end: string, limit?: number): Comm
   }
   const args: string[] = [start, end]
   if (limit !== undefined && limit > 0) {
-    args.push('--limit', String(Math.min(1000, Math.floor(limit))))
+    // 0<limit<1 时 floor→0 会产生 '--limit 0',使 range 恒标 truncated;
+    // 钳到 ≥1(上限 1000)
+    args.push('--limit', String(Math.min(1000, Math.max(1, Math.floor(limit)))))
   }
   return { ok: true, args }
 }

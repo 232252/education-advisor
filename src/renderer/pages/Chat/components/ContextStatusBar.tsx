@@ -4,6 +4,7 @@
 //              不在 UI 硬编码 900K
 // =============================================================
 
+import { computeAdaptiveReserve } from '@shared/compaction'
 import { memo } from 'react'
 import { useT } from '../../../i18n'
 import { fmtK } from '../lib/format'
@@ -11,6 +12,8 @@ import { fmtK } from '../lib/format'
 interface ContextStatusBarProps {
   modelContext: number
   modelMaxOutput: number
+  /** 用户设置的压缩触发余量;与主进程共用自适应公式(默认 8000) */
+  reserveTokens?: number
   /** 最近一次实际执行的模型(降级链可见性;空串不显示) */
   lastModel?: string
   lastUsage: {
@@ -26,13 +29,15 @@ interface ContextStatusBarProps {
 export const ContextStatusBar = memo(function ContextStatusBar({
   modelContext,
   modelMaxOutput,
+  reserveTokens = 8000,
   lastUsage,
   lastCost,
   lastModel,
 }: ContextStatusBarProps) {
   const { t } = useT()
-  // 压缩阈值(默认 90% = reserve 10%) — 跟主进程 compaction-helper 自适应策略一致
-  const reserve = modelContext > 0 ? Math.max(4096, Math.floor(modelContext * 0.1)) : 0
+  // 压缩阈值与主进程 compaction-helper 共用自适应公式(含用户 reserveTokens),
+  // 旧实现 max(4096,ctx*0.1) 忽略用户值,阈值线与实际压缩时机背离
+  const reserve = modelContext > 0 ? computeAdaptiveReserve(reserveTokens, modelContext) : 0
   const threshold = modelContext - reserve
   const used = lastUsage
     ? (lastUsage.inputTokens ?? 0) +
@@ -114,6 +119,7 @@ export const ContextStatusBar = memo(function ContextStatusBar({
         />
         {modelContext > 0 && (
           <div
+            data-testid="compaction-threshold"
             className="absolute inset-y-0 w-px bg-gray-700 dark:bg-gray-300"
             style={{ left: `${thresholdPct}%` }}
             title={`${t('page.chat.context.threshold', '压缩阈值')} (${fmtK(threshold)} tokens)`}
