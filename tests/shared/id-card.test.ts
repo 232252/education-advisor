@@ -57,6 +57,17 @@ describe('parseChineseIdCard', () => {
     expect(isCorruptedIdCardCell('1.1010120080101e+17')).toBe(true)
     expect(parseChineseIdCard('1.1010120080101e+17')).toBeNull()
   })
+
+  // 防呆: 18 位身份证超出 Number.MAX_SAFE_INTEGER,Excel 存成数字精度已丢失。
+  // 非安全整数 number 输入必须拒绝,不能 String() 后当合法证件解析。
+  // 990000200801011232 为虚构区号(99)证件,Number() 后变 …1200 精度丢失。
+  it('非安全整数 number 输入(精度已丢失)返回 null', () => {
+    expect(parseChineseIdCard(990000200801011232)).toBeNull()
+  })
+
+  it('字符串形式的合法证件仍正常解析(回归锚)', () => {
+    expect(parseChineseIdCard('990000200801011232')?.idCard).toBe('990000200801011232')
+  })
 })
 
 describe('mask', () => {

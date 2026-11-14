@@ -28,6 +28,9 @@ export function formatDateTime(ms: number): string {
 
 /** 人类可读字节大小 */
 export function formatBytes(n: number): string {
+  // 防呆: NaN/负数/Infinity 旧实现输出 "NaN GB"/"-5 B" 等脏文本,
+  // 非法输入统一返回占位符,不污染界面。
+  if (!Number.isFinite(n) || n < 0) return '—'
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`

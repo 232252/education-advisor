@@ -204,6 +204,23 @@ describe('quadIsUsable / quadAreaPx / rescaleQuad', () => {
     expect(scaled.tl.x).toBeCloseTo(15, 6)
     expect(scaled.bl.y).toBeCloseTo(690, 0)
   })
+
+  // 防呆: 新尺寸为 0/NaN/负数时旧实现除零 → Infinity/NaN 坐标污染套打。
+  // 非法尺寸应原样返回 quad,不做重映射。
+  it('rescaleQuad 新尺寸非法(0/NaN/负)时原样返回,不产生 Infinity/NaN', () => {
+    expect(rescaleQuad(BASE, 0, 707)).toBe(BASE)
+    expect(rescaleQuad(BASE, 500, 0)).toBe(BASE)
+    expect(rescaleQuad(BASE, Number.NaN, 707)).toBe(BASE)
+    expect(rescaleQuad(BASE, 500, Number.NaN)).toBe(BASE)
+    expect(rescaleQuad(BASE, -500, 707)).toBe(BASE)
+  })
+
+  it('rescaleQuad 存档尺寸非法(0/NaN)时原样返回,不除零', () => {
+    const zeroWidth = quadOf({ x: 30, y: 20 }, { x: 970, y: 35 }, { x: 985, y: 1390 }, { x: 20, y: 1380 }, { imageWidth: 0 })
+    expect(rescaleQuad(zeroWidth, 500, 707)).toBe(zeroWidth)
+    const nanHeight = quadOf({ x: 30, y: 20 }, { x: 970, y: 35 }, { x: 985, y: 1390 }, { x: 20, y: 1380 }, { imageHeight: Number.NaN })
+    expect(rescaleQuad(nanHeight, 500, 707)).toBe(nanHeight)
+  })
 })
 
 describe('anchorSquarePositionsMm', () => {

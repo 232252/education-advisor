@@ -262,6 +262,18 @@ export function quadToPaperMapper(
 /** 四点存档后图片尺寸变了(重新导入): 按比例重映射到新尺寸 */
 export function rescaleQuad(quad: PageQuad, newWidth: number, newHeight: number): PageQuad {
   if (quad.imageWidth === newWidth && quad.imageHeight === newHeight) return quad
+  // 防呆: 任一尺寸为 0/NaN/负数时旧实现除零 → Infinity/NaN 坐标污染套打。
+  // 非法尺寸原样返回 quad,不做重映射(调用方据 imageWidth 判断是否生效)。
+  const dimsValid =
+    Number.isFinite(newWidth) &&
+    Number.isFinite(newHeight) &&
+    Number.isFinite(quad.imageWidth) &&
+    Number.isFinite(quad.imageHeight) &&
+    newWidth > 0 &&
+    newHeight > 0 &&
+    quad.imageWidth > 0 &&
+    quad.imageHeight > 0
+  if (!dimsValid) return quad
   const sx = newWidth / quad.imageWidth
   const sy = newHeight / quad.imageHeight
   const p = (pt: QuadPoint): QuadPoint => ({ x: pt.x * sx, y: pt.y * sy })

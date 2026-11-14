@@ -8,6 +8,7 @@ import {
   badgeStyle,
   btnStyle,
   cn,
+  formatBytes,
   riskBgColor,
   riskColor,
   riskDotColor,
@@ -154,6 +155,24 @@ describe('ui-utils', () => {
 
     it('包含 border', () => {
       expect(INPUT_BASE).toContain('border')
+    })
+  })
+
+  describe('formatBytes', () => {
+    it('正常值按单位换算(回归锚)', () => {
+      expect(formatBytes(0)).toBe('0 B')
+      expect(formatBytes(512)).toBe('512 B')
+      expect(formatBytes(2048)).toBe('2.0 KB')
+      expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB')
+      expect(formatBytes(3 * 1024 * 1024 * 1024)).toBe('3.0 GB')
+    })
+
+    // 防呆: NaN/负数/Infinity 旧实现输出 "NaN B"/"-5 B"/"Infinity GB" 脏文本
+    it('非法输入(NaN/负数/Infinity)返回占位符而非脏文本', () => {
+      expect(formatBytes(Number.NaN)).toBe('—')
+      expect(formatBytes(-5)).toBe('—')
+      expect(formatBytes(Number.POSITIVE_INFINITY)).toBe('—')
+      expect(formatBytes(Number.NEGATIVE_INFINITY)).toBe('—')
     })
   })
 })

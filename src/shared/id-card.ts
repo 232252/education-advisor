@@ -52,7 +52,11 @@ export function isCorruptedIdCardCell(raw: string): boolean {
  */
 export function parseChineseIdCard(raw: unknown): ParsedChineseIdCard | null {
   if (raw === null || raw === undefined) return null
-  const text = typeof raw === 'number' ? String(raw) : String(raw)
+  // 防呆: 18 位身份证超出 Number.MAX_SAFE_INTEGER,Excel 存成数字精度已丢失,
+  // String() 后可能恰好凑出"合法"校验码(如虚构证 990000200801011232 → …1200)。
+  // 非安全整数 number 输入一律拒绝;字符串形式不受影响。
+  if (typeof raw === 'number' && !Number.isSafeInteger(raw)) return null
+  const text = String(raw)
   if (!text.trim() || isCorruptedIdCardCell(text)) return null
   const id = normalizeIdCard(text)
   if (id.length === 18) {

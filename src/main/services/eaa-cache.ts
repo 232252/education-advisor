@@ -15,8 +15,14 @@ export class TtlLruCache<T> {
   private readonly maxEntries: number
 
   constructor(opts: { ttlMs: number; maxEntries: number }) {
-    if (opts.ttlMs <= 0) throw new Error('ttlMs must be positive')
-    if (opts.maxEntries <= 0) throw new Error('maxEntries must be positive')
+    // 防呆: NaN <= 0 为 false,旧校验放行 NaN/Infinity → TTL 永不过期、
+    // 容量无限增长。必须用"有限正数"校验,非有限数一律拒绝。
+    if (!Number.isFinite(opts.ttlMs) || opts.ttlMs <= 0) {
+      throw new Error('ttlMs must be positive')
+    }
+    if (!Number.isFinite(opts.maxEntries) || opts.maxEntries <= 0) {
+      throw new Error('maxEntries must be positive')
+    }
     this.ttlMs = opts.ttlMs
     this.maxEntries = opts.maxEntries
   }

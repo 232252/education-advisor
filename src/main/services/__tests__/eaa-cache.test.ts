@@ -24,6 +24,26 @@ describe('TtlLruCache - 构造参数校验', () => {
       'maxEntries must be positive',
     )
   })
+
+  // 防呆: NaN <= 0 为 false,旧校验放行 → Date.now()-ts >= NaN 恒 false,
+  // TTL 永不过期;maxEntries=NaN 时 size>=NaN 恒 false,容量无限增长。
+  it('ttlMs 为 NaN/Infinity 抛错(不得静默放行)', () => {
+    expect(() => new TtlLruCache<string>({ ttlMs: Number.NaN, maxEntries: 10 })).toThrow(
+      'ttlMs must be positive',
+    )
+    expect(() => new TtlLruCache<string>({ ttlMs: Number.POSITIVE_INFINITY, maxEntries: 10 })).toThrow(
+      'ttlMs must be positive',
+    )
+  })
+
+  it('maxEntries 为 NaN/Infinity 抛错(不得静默放行)', () => {
+    expect(() => new TtlLruCache<string>({ ttlMs: 1000, maxEntries: Number.NaN })).toThrow(
+      'maxEntries must be positive',
+    )
+    expect(() => new TtlLruCache<string>({ ttlMs: 1000, maxEntries: Number.POSITIVE_INFINITY })).toThrow(
+      'maxEntries must be positive',
+    )
+  })
 })
 
 describe('TtlLruCache - 基础操作', () => {
