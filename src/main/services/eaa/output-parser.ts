@@ -68,10 +68,8 @@ export function parseExportFormatsFromHelp(helpText: string): string[] {
     }
   }
 
-  // 确保至少包含静态列表中的格式（以防帮助文本格式变化）
-  for (const fmt of SUPPORTED_EXPORT_FORMATS) {
-    if (!found.includes(fmt)) found.push(fmt)
-  }
-
+  // 防呆: 不再无条件补全静态列表 — 旧实现第二循环把未匹配的格式全部塞回,
+  // 导致解析永远返回全量、"动态探测"形同虚设(帮助文本变化也察觉不到)。
+  // 探测不到任何格式时返回空, 由编排层 probeExportFormats 降级到静态列表。
   return found
 }

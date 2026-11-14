@@ -106,7 +106,11 @@ export function unscheduleCronJob(state: SchedulerBindingState, id: string): voi
     // (v3 时代需手动 removeAllListeners 防累积, v4 destroy 一站式处理)
     try {
       void job.destroy()
-    } catch {}
+    } catch (err) {
+      // 防呆: destroy 失败不得静默 — 定时器可能残留,排障需要可见线索。
+      // 状态 Map 照常清理(下方),任务不再被本服务引用。
+      log('warn', 'cron', `Task ${id} destroy() failed during unschedule: ${String(err)}`)
+    }
   }
   state.scheduledJobs.delete(id)
   state.nextRunAt.delete(id)
