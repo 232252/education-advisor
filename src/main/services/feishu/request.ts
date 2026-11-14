@@ -26,9 +26,21 @@ export async function feishuApiRequest<T>(opts: {
     ...(opts.body !== undefined && { body: JSON.stringify(opts.body) }),
     signal: AbortSignal.timeout(FEISHU_FETCH_TIMEOUT_MS),
   })
-  const data = (await res.json()) as T & { code: number; msg: string }
+  // 错误可诊断性: 旧实现不查 res.ok,HTML 错误页(网关 502/限流页)res.json()
+  // 抛裸 SyntaxError;code 缺失时报 "code=undefined"。统一带上 HTTP 状态与 path。
+  let data: T & { code?: number; msg?: string }
+  try {
+    data = (await res.json()) as T & { code?: number; msg?: string }
+  } catch {
+    throw new Error(`Feishu API ${opts.path} returned non-JSON (HTTP ${res.status})`)
+  }
+  if (!res.ok) {
+    throw new Error(
+      `Feishu API ${opts.path} HTTP ${res.status}: code=${data.code ?? 'n/a'} msg=${data.msg ?? 'n/a'}`,
+    )
+  }
   if (data.code !== 0) {
-    throw new Error(`code=${data.code} msg=${data.msg}`)
+    throw new Error(`Feishu API ${opts.path} code=${data.code} msg=${data.msg}`)
   }
   return data
 }
