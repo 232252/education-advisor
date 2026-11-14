@@ -193,6 +193,23 @@ describe('classService — CRUD 全流程', () => {
     const list = classService.list()
     void list
   })
+
+  // 防呆: grade/note/teacher 传非字符串时旧实现 .trim() 抛裸 TypeError,
+  // 报错不可诊断。应返回明确字段错误。
+  it('update grade/note/teacher 传数字 → 明确字段错误(非裸 TypeError)', () => {
+    if (skipIfNoDb()) return
+    const created = classService.create({ class_id: 'TYPE-E', name: '班' })
+    const id = created.data!.id
+    const bad = { grade: 123, note: 456, teacher: 789 } as unknown as {
+      grade: string
+      note: string
+      teacher: string
+    }
+    const r = classService.update(id, bad)
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/grade|note|teacher/)
+    expect(r.error).not.toMatch(/trim is not a function/)
+  })
 })
 
 describe('classService — toEntity 转换', () => {

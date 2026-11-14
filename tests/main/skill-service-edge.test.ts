@@ -73,6 +73,16 @@ describe('skillService — saveSkill 名称校验', () => {
     expect(skillService.saveSkill('', '# x').success).toBe(false)
   })
 
+  // 防呆(路径穿越): 全点名称会拼出目录外文件 — '..' → '..md'(父目录),
+  // '...' → '...md'。旧正则不拦点号,save/delete 均可写出技能目录。
+  it('全点名称应被拒(防 ..md 穿越到目录外)', () => {
+    expect(skillService.saveSkill('.', '# x').success).toBe(false)
+    expect(skillService.saveSkill('..', '# x').success).toBe(false)
+    expect(skillService.saveSkill('...', '# x').success).toBe(false)
+    expect(skillService.deleteSkill('..').success).toBe(false)
+    expect(skillService.deleteSkill('...').success).toBe(false)
+  })
+
   it('合法名称应通过(字母数字中文-_)', () => {
     expect(skillService.saveSkill('valid-skill_1', '# 内容').success).toBe(true)
     expect(skillService.saveSkill('中文技能', '# 内容').success).toBe(true)

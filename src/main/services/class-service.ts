@@ -97,6 +97,14 @@ class ClassService {
         teacher?: string | null
       } = {}
       if (fields.name !== undefined) update.name = validateName(fields.name)
+      // 防呆: grade/note/teacher 须为 string 或 null。旧实现直接 .trim(),
+      // 传数字时抛裸 TypeError("trim is not a function")不可诊断。
+      for (const key of ['grade', 'note', 'teacher'] as const) {
+        const v = fields[key]
+        if (v !== undefined && v !== null && typeof v !== 'string') {
+          return { success: false, error: `fields.${key} must be a string or null` }
+        }
+      }
       if (fields.grade !== undefined) update.grade = fields.grade?.trim() || null
       if (fields.note !== undefined) update.note = fields.note?.trim() || null
       if (fields.teacher !== undefined) {

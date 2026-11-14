@@ -15,6 +15,21 @@ import type { Skill } from '@shared/types'
 import { errText } from '../utils/err-text'
 import { getAppPaths, resolveResourceDir } from './paths'
 
+/**
+ * 技能名校验(save/delete 共用)。非法返回错误串,合法返回 null。
+ * 防呆(路径穿越): 全点名称会拼出目录外文件 — '..' → '..md'(父目录)、
+ * '...' → '...md'。保留字符正则不拦点号,必须额外拒绝纯点名称。
+ */
+function validateSkillName(name: string): string | null {
+  if (!name || typeof name !== 'string' || /[/\\:*?"<>|]/.test(name)) {
+    return 'Invalid skill name (contains reserved characters)'
+  }
+  if (/^\.+$/.test(name)) {
+    return 'Invalid skill name (dot-only names escape the skills directory)'
+  }
+  return null
+}
+
 class SkillService {
   private userSkillsDir: string
   private projectSkillsDir: string
@@ -110,8 +125,9 @@ class SkillService {
   /** 保存技能（写入用户级目录） */
   saveSkill(name: string, content: string): { success: boolean; error?: string } {
     try {
-      if (!name || typeof name !== 'string' || /[/\\:*?"<>|]/.test(name)) {
-        return { success: false, error: 'Invalid skill name (contains reserved characters)' }
+      const nameError = validateSkillName(name)
+      if (nameError) {
+        return { success: false, error: nameError }
       }
       if (typeof content !== 'string') {
         return { success: false, error: 'Invalid content (must be a string)' }
@@ -132,8 +148,9 @@ class SkillService {
   /** 删除技能（仅允许删除用户级） */
   deleteSkill(name: string): { success: boolean; error?: string } {
     try {
-      if (!name || typeof name !== 'string' || /[/\\:*?"<>|]/.test(name)) {
-        return { success: false, error: 'Invalid skill name (contains reserved characters)' }
+      const nameError = validateSkillName(name)
+      if (nameError) {
+        return { success: false, error: nameError }
       }
       const filePath = path.join(this.userSkillsDir, `${name}.md`)
       if (fs.existsSync(filePath)) {
