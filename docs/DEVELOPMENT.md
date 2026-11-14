@@ -495,6 +495,32 @@ real Electron process. It's a good integration check.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC
   boundary, not deep in the service layer.
 
+### Local gotcha: file-recycle layer vs. single-process vitest
+
+On machines where the assistant shell wraps file deletes in a
+recycle layer, running many test files in **one** vitest process
+can exhaust that layer mid-run. The symptom is a startup crash —
+`failed to load config … QWEN_RECYCLE_STOPPED` — **not** an
+assertion failure. It is environmental, unrelated to your change,
+and typically hits the tail of a long run.
+
+Reliable pattern: **one fresh vitest process per test file**. The
+repo ships a runner for the DSH/teacher regression set:
+
+```bash
+# Each file gets its own process; any real failure fails the run.
+node tmp/run-dsh-regression.mjs
+
+# "Test it three times" gate — three consecutive full rounds.
+node tmp/run-regression-3x.mjs
+```
+
+The runner auto-retries a file **once** when (and only when) the
+failure is the recycle-layer startup crash; genuine assertion
+failures are never masked. If a whole round dies with
+`QWEN_RECYCLE_STOPPED`, wait for the layer to recover and re-run
+the affected files individually — they pass in isolation.
+
 ---
 
 ## Linting and formatting
