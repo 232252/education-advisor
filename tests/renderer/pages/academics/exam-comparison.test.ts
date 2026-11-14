@@ -151,6 +151,19 @@ describe('aggregateConductDelta', () => {
     expect(aggregateConductDelta(events, '张三')).toBe(8)
   })
 
+  it('撤销对净变化为 0: 原事件与 REVERT 补偿都不计入(与 EAA 核心同口径)', () => {
+    const events = [
+      makeEvent({ event_id: 'orig', score_delta: 5, reverted_by: 'rev-1' }),
+      makeEvent({ event_id: 'rev-1', score_delta: -5, reason_code: 'REVERT' }),
+    ]
+    expect(aggregateConductDelta(events, '张三')).toBe(0)
+  })
+
+  it('REVERT 补偿事件本身不得计入(即使原事件不在列表)', () => {
+    const events = [makeEvent({ score_delta: -5, reason_code: 'REVERT' })]
+    expect(aggregateConductDelta(events, '张三')).toBe(0)
+  })
+
   it('score_delta 缺失按 0 计', () => {
     const events = [makeEvent({ score_delta: undefined as unknown as number })]
     expect(aggregateConductDelta(events, '张三')).toBe(0)

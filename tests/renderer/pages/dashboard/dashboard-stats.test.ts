@@ -256,6 +256,31 @@ describe('computePeriodSummary', () => {
     expect(s.top_gainers).toEqual([])
     expect(s.top_losers).toEqual([])
   })
+
+  it('撤销对不计入统计(与 eaa.stats 同口径): 原事件与 REVERT 补偿都排除', () => {
+    const s = computePeriodSummary(
+      [
+        makeEvent({ entity_id: 'e1', event_id: 'orig', score_delta: 5, reverted_by: 'rev-1' }),
+        makeEvent({ entity_id: 'e1', event_id: 'rev-1', score_delta: -5, reason_code: 'REVERT' }),
+        makeEvent({ entity_id: 'e1', score_delta: 2 }),
+      ],
+      { e1: '甲' },
+    )
+    expect(s.events.total).toBe(1)
+    expect(s.events.bonus_total).toBe(2)
+    expect(s.events.deduct_total).toBe(0)
+    expect(s.top_gainers).toEqual([{ name: '甲', delta: 2 }])
+    expect(s.top_losers).toEqual([])
+  })
+
+  it('仅 REVERT 补偿在窗口内时不得把学生算成退步', () => {
+    const s = computePeriodSummary(
+      [makeEvent({ entity_id: 'e1', score_delta: -5, reason_code: 'REVERT' })],
+      { e1: '甲' },
+    )
+    expect(s.events.total).toBe(0)
+    expect(s.top_losers).toEqual([])
+  })
 })
 
 // ---------- computeClassComparison ----------

@@ -26,7 +26,9 @@ function eventRecordToHistory(rec: EAAEventRecord): EAAHistoryEvent {
     cumulative: 0, // search/range 结果无累计值
     note: rec.note,
     tags: rec.tags,
-    reverted: !rec.is_valid, // is_valid=false 视为已撤销
+    // is_valid=false 或 reverted_by 非空都视为已撤销 —
+    // 否则已撤销事件仍显示撤销入口,二次撤销必报错
+    reverted: !rec.is_valid || !!rec.reverted_by,
   }
 }
 
@@ -87,14 +89,20 @@ export function EventsTab({
       if (start && end) {
         const result = await getAPI().eaa.range(start, end, 100)
         if (result.success && result.data?.events) {
-          setSearchEvents(result.data.events.map(eventRecordToHistory))
+          // range 是全校口径,档案页只展示当前学生的事件
+          setSearchEvents(
+            result.data.events.filter((rec) => rec.name === studentName).map(eventRecordToHistory),
+          )
         } else {
           setSearchEvents([])
         }
       } else if (query.trim()) {
         const result = await getAPI().eaa.search(query, 100)
         if (result.success && result.data?.events) {
-          setSearchEvents(result.data.events.map(eventRecordToHistory))
+          // search 同样是全校口径,按当前学生过滤
+          setSearchEvents(
+            result.data.events.filter((rec) => rec.name === studentName).map(eventRecordToHistory),
+          )
         } else {
           setSearchEvents([])
         }

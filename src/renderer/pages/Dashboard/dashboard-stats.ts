@@ -139,7 +139,16 @@ export function computePeriodSummary(
   let bonusTotal = 0
   let deductTotal = 0
   const deltaByEntity: Record<string, number> = {}
-  for (const e of events) {
+  // 与 eaa.stats 同口径: 已撤销事件(reverted_by 非空)与 REVERT 补偿
+  // 都不计入统计 — 否则撤销对会虚增加扣计数, lone REVERT 还会把学生
+  // 假性算成退步登上 top_losers
+  const counted = events.filter(
+    (e) =>
+      e.is_valid !== false &&
+      (e.reverted_by === null || e.reverted_by === undefined || e.reverted_by === '') &&
+      e.reason_code !== 'REVERT',
+  )
+  for (const e of counted) {
     const d = e.score_delta
     if (d > 0) {
       bonusCount++
@@ -162,7 +171,7 @@ export function computePeriodSummary(
     .map(([eid, d]) => ({ name: entityIdToName[eid], delta: d }))
   return {
     events: {
-      total: events.length,
+      total: counted.length,
       bonus_count: bonusCount,
       deduct_count: deductCount,
       bonus_total: bonusTotal,

@@ -154,7 +154,10 @@ export function aggregateConductDelta(events: EAAEventRecord[], studentName: str
       (e) =>
         e.name === studentName &&
         e.is_valid === true &&
-        (e.reverted_by === null || e.reverted_by === undefined || e.reverted_by === ''),
+        (e.reverted_by === null || e.reverted_by === undefined || e.reverted_by === '') &&
+        // REVERT 补偿事件本身不是真实分变动(与 EAA 核心 compute_scores 同口径);
+        // 否则撤销后原事件被过滤、补偿 -5 被计入,净变化算成负数
+        e.reason_code !== 'REVERT',
     )
     .reduce((sum, e) => sum + (e.score_delta ?? 0), 0)
 }
