@@ -93,6 +93,31 @@ describe('parseGradeSheetMatrix + matchGradeRowsToRoster', () => {
     ])
     expect(parsed.rows[0]?.scores.chinese).toBeNull()
   })
+
+  it('非十进制文本(0x10/1e3/Infinity)不得被静默当分数', () => {
+    const parsed = parseGradeSheetMatrix([
+      ['姓名', '语文'],
+      ['测试甲', '0x10'],
+      ['测试乙', '1e3'],
+      ['测试丙', 'Infinity'],
+    ])
+    expect(parsed.rows).toHaveLength(0)
+    // 每行两条: 「科目不是数字」+「没有可导入的分数」
+    expect(parsed.errors.filter((e) => e.includes('不是数字'))).toHaveLength(3)
+    expect(parsed.errors.filter((e) => e.includes('没有可导入的分数'))).toHaveLength(3)
+  })
+
+  it('合法十进制分数(含小数/千分位/正号)仍正常解析', () => {
+    const parsed = parseGradeSheetMatrix([
+      ['姓名', '语文'],
+      ['测试甲', '85.5'],
+      ['测试乙', '1,000'],
+      ['测试丙', '+90'],
+      ['测试丁', '.5'],
+    ])
+    expect(parsed.errors).toHaveLength(0)
+    expect(parsed.rows.map((r) => r.scores.chinese)).toEqual([85.5, 1000, 90, 0.5])
+  })
 })
 
 describe('花名册考号列', () => {

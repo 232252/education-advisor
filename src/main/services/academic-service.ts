@@ -214,6 +214,10 @@ class AcademicService {
             `batchSetGrades: records[${i}].score ${r.score} 超出范围 [0, ${fullMark}]`,
           )
         }
+        // 未知科目(满分推导为 0)跳过上限校验, 但负分在任何口径下都不合法
+        if (fullMark <= 0 && r.score < 0) {
+          throw new Error(`batchSetGrades: records[${i}].score ${r.score} 不能为负`)
+        }
       }
       const exam = examMap.get(r.examId)
       if (!exam) {

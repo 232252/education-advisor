@@ -142,10 +142,15 @@ export function findGradeSheetHeaderRow(
   return null
 }
 
+/** 十进制分数文本（可带正负号/小数/千分位）；0x10、1e3 等不是分数 */
+const DECIMAL_SCORE_RE = /^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)$/
+
 function parseScoreCell(raw: unknown): number | null | undefined {
   if (raw === null || raw === undefined) return null
   const t = String(raw).trim()
   if (!t || t === '-' || t === '/' || t === '—' || /^(缺|缺考|请假|免考)$/.test(t)) return null
+  // Number() 会把 '0x10'→16、'1e3'→1000 静默当分数入库；只认十进制文本
+  if (!DECIMAL_SCORE_RE.test(t)) return undefined
   const n = Number(t.replace(/,/g, ''))
   if (!Number.isFinite(n)) return undefined
   return n

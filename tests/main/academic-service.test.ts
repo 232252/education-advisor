@@ -244,6 +244,22 @@ describe('academicService — 成绩读写与级联删除', () => {
     expect(grades.find((g) => g.subjectId === 'custom-subject')?.score).toBe(9999)
   })
 
+  it('batchSetGrades: 未知科目(无满分可推导)负分仍必须被拒', async () => {
+    const exam = await academicService.createExam({
+      name: '负分防呆考试',
+      type: 'other',
+      date: '2026-05-06',
+      semester: '2025-2026-2',
+      subjects: [],
+    })
+    await expect(
+      academicService.batchSetGrades([
+        { examId: exam.id, studentName: '小刚', subjectId: 'custom-subject', score: -5 },
+      ]),
+    ).rejects.toThrow('不能为负')
+    expect(await academicService.getGrades('小刚')).toEqual([])
+  })
+
   it('batchSetGrades: 多学生分组写入各自文件', async () => {
     const exam = await academicService.createExam({
       name: '多人考试',
