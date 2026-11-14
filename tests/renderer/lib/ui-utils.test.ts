@@ -9,6 +9,7 @@ import {
   btnStyle,
   cn,
   formatBytes,
+  formatDateTime,
   riskBgColor,
   riskColor,
   riskDotColor,
@@ -173,6 +174,19 @@ describe('ui-utils', () => {
       expect(formatBytes(-5)).toBe('—')
       expect(formatBytes(Number.POSITIVE_INFINITY)).toBe('—')
       expect(formatBytes(Number.NEGATIVE_INFINITY)).toBe('—')
+    })
+  })
+
+  describe('formatDateTime', () => {
+    it('非法输入(NaN/Infinity)返回占位符而非 NaN-NaN-NaN 脏文本', () => {
+      expect(formatDateTime(Number.NaN)).toBe('—')
+      expect(formatDateTime(Number.POSITIVE_INFINITY)).toBe('—')
+      expect(formatDateTime(Number.NEGATIVE_INFINITY)).toBe('—')
+    })
+
+    it('合法时间戳正常格式化', () => {
+      const out = formatDateTime(new Date(2026, 0, 5, 8, 9, 10).getTime())
+      expect(out).toBe('2026-01-05 08:09:10')
     })
   })
 })

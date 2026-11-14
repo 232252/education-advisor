@@ -76,16 +76,28 @@ class AcademicService {
 
   /** 列出考试(可选按学期过滤) */
   async listExams(semester?: string): Promise<ExamDef[]> {
+    let content: string
     try {
-      const content = await fsp.readFile(this.examsPath, 'utf-8')
-      const exams = JSON.parse(content) as ExamDef[]
-      if (semester) {
-        return exams.filter((e) => e.semester === semester)
-      }
-      return exams
-    } catch {
-      return []
+      content = await fsp.readFile(this.examsPath, 'utf-8')
+    } catch (err) {
+      // 文件不存在=空列表(合法);其他读错误(占用/权限)不得当空数据,
+      // 否则后续 createExam/deleteExam 会按空数组整体覆写清空既有考试
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw new Error(`读取考试文件失败,已中止以防数据丢失: ${this.examsPath}`)
     }
+    let exams: ExamDef[]
+    try {
+      exams = JSON.parse(content) as ExamDef[]
+    } catch {
+      throw new Error(`考试文件损坏(非合法 JSON),已中止以防覆写清空: ${this.examsPath}`)
+    }
+    if (!Array.isArray(exams)) {
+      throw new Error(`考试文件结构异常(应为数组),已中止以防覆写清空: ${this.examsPath}`)
+    }
+    if (semester) {
+      return exams.filter((e) => e.semester === semester)
+    }
+    return exams
   }
 
   /** 新建考试 */
@@ -155,12 +167,26 @@ class AcademicService {
 
   /** 读取学生全部成绩记录 */
   async getGrades(studentName: string): Promise<GradeRecord[]> {
+    const filePath = this.gradePath(studentName)
+    let content: string
     try {
-      const content = await fsp.readFile(this.gradePath(studentName), 'utf-8')
-      return JSON.parse(content) as GradeRecord[]
-    } catch {
-      return []
+      content = await fsp.readFile(filePath, 'utf-8')
+    } catch (err) {
+      // 文件不存在=空成绩(合法);其他读错误不得当空数据,
+      // 否则 batchSetGrades 会按空数组整体覆写丢掉其他科成绩
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw new Error(`读取成绩文件失败,已中止以防数据丢失: ${filePath}`)
     }
+    let grades: GradeRecord[]
+    try {
+      grades = JSON.parse(content) as GradeRecord[]
+    } catch {
+      throw new Error(`成绩文件损坏(非合法 JSON),已中止以防覆写清空: ${filePath}`)
+    }
+    if (!Array.isArray(grades)) {
+      throw new Error(`成绩文件结构异常(应为数组),已中止以防覆写清空: ${filePath}`)
+    }
+    return grades
   }
 
   /** 写入学生全部成绩记录(内部) */

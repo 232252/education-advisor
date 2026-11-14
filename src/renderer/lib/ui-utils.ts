@@ -21,6 +21,9 @@ export function todayISO(): string {
 
 /** YYYY-MM-DD HH:mm:ss(epoch ms) */
 export function formatDateTime(ms: number): string {
+  // 防呆: NaN/Infinity 旧实现输出 "NaN-NaN-NaN NaN:NaN:NaN" 脏文本,
+  // 与同文件 formatBytes 口径一致,非法输入返回占位符
+  if (!Number.isFinite(ms)) return '—'
   const d = new Date(ms)
   const pad = (x: number) => String(x).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`

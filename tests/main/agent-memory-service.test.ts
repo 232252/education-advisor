@@ -92,6 +92,23 @@ describe('MemoryService CRUD', () => {
     expect(svc.getMemorySection('bug-hunter')).toBe('')
   })
 
+  it('畸形条目(缺 createdAt)不得让 getMemorySection 崩溃', () => {
+    // 合法 JSON 但条目缺 createdAt — new Date(undefined).toISOString() 抛 RangeError
+    fs.writeFileSync(
+      path.join(tmpDir, 'memory', 'malformed.json'),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          { id: 'a', content: '正常条目', category: 'fact', createdAt: Date.now() },
+          { id: 'b', content: '缺时间戳', category: 'fact' },
+        ],
+      }),
+      'utf-8',
+    )
+    expect(() => svc.getMemorySection('malformed')).not.toThrow()
+    expect(svc.getMemorySection('malformed')).toContain('正常条目')
+  })
+
   it('非法 agentId 被拒绝(防路径穿越)', async () => {
     // 读取路径: 静默返回空(fail-safe)
     expect(svc.listEntries('../evil')).toEqual([])
