@@ -6,6 +6,7 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { deflateRawSync } from 'node:zlib'
 import { createZip, isSafeEntryName, readZipBuffer, readZipFile } from '../../../src/main/utils/zip'
 
 describe('isSafeEntryName', () => {
@@ -105,5 +106,55 @@ describe('损坏/恶意 zip 拒绝', () => {
     const dataStart = 30 + nameLen
     zip[dataStart] ^= 0xff
     expect(() => readZipBuffer(zip)).toThrow('CRC mismatch')
+  })
+
+  // 防呆: 条目名长度越界时旧实现 toString 静默截断,可能把恶意名截成合法名绕过校验。
+  it('条目名长度越界(超出缓冲)抛错,不静默截断', () => {
+    const zip = createZip([{ name: 'a.txt', data: Buffer.from('data', 'utf-8') }])
+    // 定位 central directory 签名,把 nameLen 改成超大值
+    const cdPos = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+    expect(cdPos).toBeGreaterThan(0)
+    zip.writeUInt16LE(0xffff, cdPos + 28)
+    expect(() => readZipBuffer(zip)).toThrow(/name out of range/)
+  })
+
+  // 防呆: 解压无输出上限,恶意备份包(zip bomb)可致 OOM。
+  // 声明 usize 超上限的条目必须在解压前被拒绝。
+  it('声明解压尺寸超上限的条目被拒绝(防 zip bomb)', () => {
+    const small = Buffer.from('hello', 'utf-8')
+    const compressed = deflateRawSync(small)
+    // 手工构造一个 central+local 完整、但 usize 声明为 2GB 的条目
+    const name = Buffer.from('bomb.txt', 'utf-8')
+    const hugeUsize = 2 * 1024 * 1024 * 1024 // 2GB,远超 512MB 上限
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4) // version
+    local.writeUInt16LE(0x0800, 6) // UTF-8 flag
+    local.writeUInt16LE(8, 8) // deflate
+    local.writeUInt32LE(0, 14) // crc(解压前不校验)
+    local.writeUInt32LE(compressed.length, 18) // csize
+    local.writeUInt32LE(hugeUsize, 22) // usize
+    local.writeUInt16LE(name.length, 26)
+    const localHeader = Buffer.concat([local, name, compressed])
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(0x0800, 8)
+    central.writeUInt16LE(8, 10)
+    central.writeUInt32LE(0, 16) // crc
+    central.writeUInt32LE(compressed.length, 20) // csize
+    central.writeUInt32LE(hugeUsize, 24) // usize
+    central.writeUInt16LE(name.length, 28)
+    central.writeUInt32LE(0, 42) // localOffset
+    const centralDir = Buffer.concat([central, name])
+    const eocd = Buffer.alloc(22)
+    eocd.writeUInt32LE(0x06054b50, 0)
+    eocd.writeUInt16LE(1, 8) // entryCount
+    eocd.writeUInt16LE(1, 10)
+    eocd.writeUInt32LE(centralDir.length, 12)
+    eocd.writeUInt32LE(localHeader.length, 16)
+    const zip = Buffer.concat([localHeader, centralDir, eocd])
+    expect(() => readZipBuffer(zip)).toThrow(/too large/)
   })
 })

@@ -19,6 +19,9 @@ const METHOD_DEFLATE = 8
 const METHOD_STORE = 0
 const GP_UTF8 = 0x0800
 const MAX_ZIP_SIZE = 0xffffffff // 4GB - 1 (zip64 不支持)
+// 防 zip bomb: 单条目解压输出上限。应用数据(名单/事件/设置)量级远小于此;
+// 恶意备份包可把几 KB 压缩流声明成 GB 级输出,无上限会 OOM。
+const MAX_ENTRY_UNCOMPRESSED = 512 * 1024 * 1024 // 512MB
 
 // ---------- CRC32 ----------
 
@@ -191,6 +194,11 @@ export function readZipBuffer(buf: Buffer): ZipEntry[] {
     const extraLen = buf.readUInt16LE(pos + 30)
     const commentLen = buf.readUInt16LE(pos + 32)
     const localOffset = buf.readUInt32LE(pos + 42)
+    // 防呆: nameLen 越界时 toString 会静默截断/读入相邻字节,可能把恶意名
+    // 截成合法名绕过白名单。先校验范围,越界直接拒绝。
+    if (pos + 46 + nameLen > buf.length) {
+      throw new Error(`invalid zip: entry name out of range #${i}`)
+    }
     const name = buf.toString('utf-8', pos + 46, pos + 46 + nameLen)
     if (!isSafeEntryName(name)) {
       throw new Error(`unsafe zip entry name: "${name}"`)
@@ -208,11 +216,16 @@ export function readZipBuffer(buf: Buffer): ZipEntry[] {
     }
     const compressed = buf.subarray(dataStart, dataStart + csize)
 
+    // 防 zip bomb: 声明解压尺寸超上限的条目在解压前就拒绝(不分配内存)。
+    if (usize > MAX_ENTRY_UNCOMPRESSED) {
+      throw new Error(`zip entry "${name}" uncompressed size too large (${usize} bytes)`)
+    }
     let data: Buffer
     if (method === METHOD_STORE) {
       data = Buffer.from(compressed)
     } else if (method === METHOD_DEFLATE) {
-      data = inflateRawSync(compressed)
+      // maxOutputLength 是硬上限: 即使声明 usize 造假,实际解压超限也立即中止。
+      data = inflateRawSync(compressed, { maxOutputLength: MAX_ENTRY_UNCOMPRESSED })
     } else {
       throw new Error(`unsupported compression method ${method} for "${name}"`)
     }
