@@ -27,7 +27,11 @@ export function createDetailSlice(
     try {
       await setDoc(id, content)
       const detail = await getAPI().agent.get(id)
-      set({ selectedDetail: detail })
+      // 竞态守卫: 保存期间用户可能已切到其他 Agent,
+      // 迟到的旧详情不得覆盖当前选中(与 selectAgent 令牌同语义)
+      if (get().selectedAgentId === id) {
+        set({ selectedDetail: detail })
+      }
     } catch (err) {
       console.error(`[AgentStore] Failed to save ${docLabel}:`, err)
       toast.error(failToast)
@@ -83,7 +87,10 @@ export function createDetailSlice(
       if (!selectedAgentId) return
       try {
         const detail = await getAPI().agent.get(selectedAgentId)
-        set({ selectedDetail: detail })
+        // 竞态守卫: 刷新期间用户可能已切到其他 Agent,迟到响应丢弃
+        if (get().selectedAgentId === selectedAgentId) {
+          set({ selectedDetail: detail })
+        }
       } catch (err) {
         console.warn('[AgentStore] refreshDetail failed:', err)
       }
