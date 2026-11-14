@@ -120,4 +120,25 @@ describe('profileService', () => {
     const dir = path.join(tmpDir, 'eaa-data', 'profiles')
     expect(await fsp.readdir(dir)).not.toContain('.json')
   })
+
+  it('attendanceRate 数字字符串应归一为 number(表单按字符串写入)', async () => {
+    const result = await profileService.set('出勤甲', { attendanceRate: '95.5' as never })
+    expect(result.success).toBe(true)
+    const got = await profileService.get('出勤甲')
+    expect(got.attendanceRate).toBe(95.5)
+  })
+
+  it('attendanceRate 非数字文本应返回结构化错误', async () => {
+    const result = await profileService.set('出勤乙', { attendanceRate: 'abc' as never })
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('attendanceRate')
+  })
+
+  it('midtermGrades 含非数字值应返回结构化错误', async () => {
+    const result = await profileService.set('成绩丙', {
+      midtermGrades: { math: '90' } as never,
+    })
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('midtermGrades')
+  })
 })

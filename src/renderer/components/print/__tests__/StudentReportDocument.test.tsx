@@ -113,3 +113,26 @@ describe('StudentReportDocument — 学业成绩表', () => {
     expect(screen.getByText('暂无成绩记录')).toBeDefined()
   })
 })
+
+describe('StudentReportDocument — 隐私脱敏防呆', () => {
+  it('历史脏数据: 电话为 number 不崩溃,掩码输出与字符串一致', () => {
+    const { container } = renderDoc({
+      profileData: { parentPhone: 13812345678 as unknown as string },
+    })
+    expect(container.textContent).toContain('138****5678')
+  })
+
+  it('15 位旧身份证掩码长度不变(不得硬编码 11 个星号)', () => {
+    const { container } = renderDoc({
+      profileData: { idCard: '990000080101123' },
+    })
+    expect(container.textContent).toContain('9900********123')
+  })
+
+  it('18 位身份证掩码与共享实现一致', () => {
+    const { container } = renderDoc({
+      profileData: { idCard: '990000200801011232' },
+    })
+    expect(container.textContent).toContain('9900***********232')
+  })
+})

@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { parseChineseIdCard } from '@shared/id-card'
+import { validateProfileFieldTypes } from '@shared/profile-validate'
 import type { StudentProfileData } from '@shared/types'
 import { atomicWrite } from '../utils/atomic-write'
 import { errText } from '../utils/err-text'
@@ -56,8 +57,16 @@ class ProfileService {
   // 同样的唯一临时名+落盘后 rename 语义,额外获得 EPERM/EACCES/EBUSY 重试
   async set(name: string, data: StudentProfileData): Promise<{ success: boolean; error?: string }> {
     try {
+      // 防呆: 数值字段类型校验(档案表单把 attendanceRate 按字符串写入,
+      // 数字字符串归一为 number;非数字文本/非法成绩映射拒绝入库)
+      const typeError = validateProfileFieldTypes(data)
+      if (typeError) return { success: false, error: typeError }
+      const normalized: StudentProfileData =
+        typeof data.attendanceRate === 'string'
+          ? { ...data, attendanceRate: Number(data.attendanceRate) }
+          : data
       const filePath = this.profilePath(name)
-      await atomicWrite(filePath, JSON.stringify(enrichFromIdCard(data), null, 2))
+      await atomicWrite(filePath, JSON.stringify(enrichFromIdCard(normalized), null, 2))
       return { success: true }
     } catch (err) {
       const msg = errText(err)

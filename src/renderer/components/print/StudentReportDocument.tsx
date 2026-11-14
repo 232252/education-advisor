@@ -5,23 +5,24 @@
 // 隐私: 身份证/手机号在报告中部分脱敏。
 // =============================================================
 
+import { maskIdCard as maskIdCardShared, maskPhone as maskPhoneShared } from '@shared/id-card'
 import { useT } from '../../i18n'
 import { examGradeRows, fmtDate, printStamp, SectionTitle, StatBox } from './primitives'
 import type { ReportDocumentBaseProps } from './report-document-props'
 
-/** 手机号脱敏: 保留前3后4 */
+// 脱敏统一走 shared/id-card 权威实现(按长度计算星号、全角归一),
+// 不再本地重复(旧版硬编码 11 星,15 位旧证会输出 18 字符)。
+// String() 归一防历史脏数据: 写入边界校验前的 number 电话不得让打印崩溃。
+/** 手机号脱敏: 保留前3后4;空值显示 — */
 function maskPhone(phone?: string): string {
-  if (!phone) return '—'
-  const digits = phone.replace(/\D/g, '')
-  if (digits.length < 7) return phone
-  return `${digits.slice(0, 3)}****${digits.slice(-4)}`
+  if (phone === undefined || phone === null || phone === '') return '—'
+  return maskPhoneShared(String(phone)) || '—'
 }
 
-/** 身份证脱敏: 保留前4后3 */
+/** 身份证脱敏: 保留前4后3;空值显示 — */
 function maskIdCard(id?: string): string {
-  if (!id) return '—'
-  if (id.length < 8) return id
-  return `${id.slice(0, 4)}***********${id.slice(-3)}`
+  if (id === undefined || id === null || id === '') return '—'
+  return maskIdCardShared(String(id)) || '—'
 }
 
 function InfoItem({ label, value }: { label: string; value: string }) {

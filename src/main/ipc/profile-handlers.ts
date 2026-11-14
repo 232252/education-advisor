@@ -3,6 +3,7 @@
 // =============================================================
 
 import * as IPC from '@shared/ipc-channels'
+import { validateProfileFieldTypes } from '@shared/profile-validate'
 import { fieldsToProfilePatch } from '@shared/roster-profile'
 import type { StudentProfileData } from '@shared/types'
 import { registerRosterPrivacy } from '../services/profile-import'
@@ -78,6 +79,12 @@ export function registerProfileHandlers() {
       const safeName = sanitizeName(name)
       if (!data || typeof data !== 'object') {
         return { success: false, error: 'data must be a non-null object' }
+      }
+      // 防呆: 错误类型的已知字段(如 number 电话)不得入库 —
+      // 否则打印报告掩码 .replace 直接 TypeError
+      const typeError = validateProfileFieldTypes(data)
+      if (typeError) {
+        return { success: false, error: typeError }
       }
       const result = await profileService.update(safeName, data)
       if (result.success) {
