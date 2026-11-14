@@ -6,6 +6,7 @@ import type { ClassEntity, ClassUpsertParams } from '@shared/types'
 import { useState } from 'react'
 import { tr, useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
+import { invalidateClassCache } from '../../../stores/class/store'
 import { toast } from '../../../stores/toastStore'
 import { computeAutoClassId } from '../class-id'
 
@@ -124,6 +125,8 @@ export function useClassForm(classes: ClassEntity[], reload: () => Promise<void>
         }
         toast.success(t('page.classes.create.success'))
       }
+      // 写后使共享班级缓存失效: 学生页等其它消费方立即读到最新班级列表
+      invalidateClassCache()
       closeForm()
       await reload()
     } catch (err) {

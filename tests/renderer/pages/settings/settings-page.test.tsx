@@ -157,8 +157,7 @@ describe('SettingsPage', () => {
     expect(screen.getByText('数据与备份')).toBeTruthy()
     expect(screen.getByText('日志查看')).toBeTruthy()
     expect(screen.getByText('关于')).toBeTruthy()
-    fireEvent.click(screen.getByText('关于'))
-    // 运行时版本来自主进程 IPC（异步），等渲染完成再断言
+    // 关于节默认展开(O3)，运行时版本来自主进程 IPC（异步），等渲染完成再断言
     await waitFor(() => expect(screen.getByText(/dsh 0\.2\.2-rc\.1/)).toBeTruthy())
     expect(screen.getByText(/dsh-im 5\.10\.0/)).toBeTruthy()
     expect(screen.getByText(/pi-ai 1\.4\.0/)).toBeTruthy()

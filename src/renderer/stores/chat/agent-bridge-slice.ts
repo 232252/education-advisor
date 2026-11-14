@@ -244,6 +244,24 @@ export function createAgentBridgeSlice(
                   )
                 : t('page.chat.stoppedNotice', '已停止生成'),
             )
+          } else if (!hasContent) {
+            // O1 修复(CDP 实测 F20): 零输出的非中止 idle 此前纯沉默 —
+            // 无凭据/适配器缺失时主进程以 idle 收尾(result.status='error')，
+            // 空气泡被移除后用户以为消息已发出。现在给出可见提示:
+            //   - 执行结果为 error → 错误 toast + 指引配置模型
+            //   - 其余零输出 → 温和提示(不判死为失败)
+            if (data.result?.status === 'error') {
+              toast.error(
+                t(
+                  'page.chat.emptyRunErrorNotice',
+                  '本轮运行出错且没有输出 — 请到「模型」页检查模型与密钥配置后重试',
+                ),
+              )
+            } else {
+              toast.warning(
+                t('page.chat.emptyRunNotice', '本轮没有生成任何回复 — 可重试或检查模型配置'),
+              )
+            }
           }
           // R2+: 会话自动起名 — 默认标题时用首条用户消息派生(error 轮也起名,见 helper)
           autoNameSessionIfDefault(get, set)

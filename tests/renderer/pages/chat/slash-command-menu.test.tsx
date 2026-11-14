@@ -43,4 +43,15 @@ describe('SlashCommandMenu', () => {
     const { container } = render(<SlashCommandMenu input="/zzz" onSelect={() => {}} />)
     expect(container.firstChild).toBeNull()
   })
+
+  // D1(CDP 实测 F16b): 点选填入"/plan "带尾空格,trim 判定会把空格抹掉导致菜单不收起
+  it('点选填入的带尾空格整行不再渲染菜单', () => {
+    const { container } = render(<SlashCommandMenu input="/plan " onSelect={() => {}} />)
+    expect(container.firstChild).toBeNull()
+  })
+
+  it('指令后接参数时不渲染菜单', () => {
+    const { container } = render(<SlashCommandMenu input="/goal 提高及格率" onSelect={() => {}} />)
+    expect(container.firstChild).toBeNull()
+  })
 })

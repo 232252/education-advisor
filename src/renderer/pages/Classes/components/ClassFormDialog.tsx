@@ -100,6 +100,16 @@ export function ClassFormDialog({
                 ? t('page.classes.form.classId.auto', '根据年级与班号自动生成，可手动修改')
                 : t('page.classes.form.classId.hint')}
             </span>
+            {/* O2 修复(CDP 实测): 名称解析不出阿拉伯数字班号时编号留空,
+                保存被校验拦下却无引导 — 给出明确的手动填写提示 */}
+            {!editingId && autoClassId && !form.class_id.trim() && (form.name ?? '').trim() && (
+              <span className="block text-xs text-amber-600 dark:text-amber-400 mt-0.5">
+                {t(
+                  'page.classes.form.classId.manualHint',
+                  '无法从名称自动识别班号（需含数字，如「七年级1班」），请手动填写班级编号',
+                )}
+              </span>
+            )}
           </label>
           <label className="block">
             <span className="block text-xs text-gray-500 dark:text-gray-400 mb-1">

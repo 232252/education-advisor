@@ -16,3 +16,13 @@ export const useClassStore = createSharedListStore<ClassEntity>(async () => {
 
 /** 测试辅助: 重置为初始状态(vitest 单文件多用例间隔离用) */
 export const resetClassStoreForTest = (): void => resetSharedListStore(useClassStore)
+
+/**
+ * 班级写操作(建班/改班/存档/恢复/删除)成功后调用:
+ * 重置 TTL 时间戳,使下一处非强制 fetch(如学生页的班级下拉)绕过 3s 缓存
+ * 强制重拉。否则建班后立刻去学生页添加学生,下拉仍是旧缓存(空),
+ * 提示"请先创建班级"(CDP 实测复现的缺陷)。
+ */
+export const invalidateClassCache = (): void => {
+  useClassStore.setState({ lastFetchedAt: 0 })
+}

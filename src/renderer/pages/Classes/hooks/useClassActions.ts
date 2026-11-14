@@ -9,6 +9,7 @@ import { useAutoDismiss } from '../../../hooks/useAutoDismiss'
 import { useConfirmAction } from '../../../hooks/useConfirmAction'
 import { tr, useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
+import { invalidateClassCache } from '../../../stores/class/store'
 import { toast } from '../../../stores/toastStore'
 import type { ClassCountMap } from './useClassesData'
 
@@ -32,6 +33,8 @@ export function useClassActions(counts: ClassCountMap, reload: () => Promise<voi
         toast.error(res.error ?? t(failKey))
         return
       }
+      // 写后使共享班级缓存失效: 学生页等其它消费方立即读到最新班级列表
+      invalidateClassCache()
       setActionMessageAuto(okText)
       await reload()
     } catch (err) {

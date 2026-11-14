@@ -15,8 +15,10 @@ interface SlashCommandMenuProps {
 export function SlashCommandMenu({ input, onSelect }: SlashCommandMenuProps) {
   const { t } = useT()
   const trimmed = input.trim()
-  // 只在「以 / 开头、且尚未输入参数」时弹菜单（一旦有空格说明在写参数）
-  if (!trimmed.startsWith('/') || /\s/.test(trimmed)) return null
+  // 只在「以 / 开头、且尚未输入参数」时弹菜单（一旦有空格说明在写参数）。
+  // D1 修复: 空格检测用原始 input 而非 trim 后的值 — 点选填入的 "/plan "
+  // 带尾空格(便于接参数)，trim 会把空格抹掉导致菜单点选后不收起。
+  if (!trimmed.startsWith('/') || /\s/.test(input)) return null
   const matches = matchSlashCommands(trimmed)
   if (matches.length === 0) return null
 

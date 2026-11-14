@@ -15,6 +15,7 @@ import { tr, useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
 import { CARD_BASE, cn } from '../../lib/ui-utils'
 import { computeAutoClassId } from '../../pages/Classes/class-id'
+import { invalidateClassCache } from '../../stores/class/store'
 import { toast } from '../../stores/toastStore'
 import { markOnboardingDone } from './onboarding-done'
 import { StepIndicator, type WizardStepDef } from './StepIndicator'
@@ -135,6 +136,8 @@ export function OnboardingWizardBody() {
         toast.error(res.error ?? t('onboarding.classCreateFailed', '创建班级失败'))
         return
       }
+      // 写后使共享班级缓存失效: 向导结束后学生页等立即读到新班级
+      invalidateClassCache()
       setCreatedClassId(effectiveClassId)
       setSummary((s) => ({ ...s, className: className }))
       setPhase('students')

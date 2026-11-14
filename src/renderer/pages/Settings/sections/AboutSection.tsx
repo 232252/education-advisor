@@ -41,7 +41,8 @@ export function AboutSection() {
   }, [])
 
   return (
-    <Section title={t('settings.section.about')}>
+    // O3(CDP 实测 F27): 版本信息是排障关键,默认展开避免首屏漏看
+    <Section title={t('settings.section.about')} defaultOpen>
       <div className="px-5 py-5 space-y-4">
         <div>
           <div className="text-base text-gray-800 dark:text-gray-100 font-semibold">

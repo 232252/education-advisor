@@ -221,6 +221,60 @@ describe('idle 终止', () => {
     store().handleAgentEvent(ev({ status: 'idle' }))
     expect(mockRenameSession).not.toHaveBeenCalled()
   })
+
+  // O1(CDP 实测 F20): 无凭据/适配器缺失时主进程以 idle+零输出收尾,
+  // 此前空气泡静默移除、无任何提示,用户以为消息已发出
+  it('零输出且执行结果为 error → 错误提示可见', () => {
+    useChatStore.setState({
+      isStreaming: true,
+      streamingAgentId: 'ag1',
+      streamSessionId: 's1',
+      messages: [{ role: 'assistant', content: '', timestamp: 1 }],
+    } as never)
+    store().handleAgentEvent(
+      ev({ status: 'idle', result: { status: 'error', tokenUsage: undefined } }),
+    )
+    expect(toast.error).toHaveBeenCalled()
+    expect(store().messages).toHaveLength(0) // 空气泡仍移除
+    expect(store().isStreaming).toBe(false)
+  })
+
+  it('零输出且无错误标记 → 温和提示而非静默', () => {
+    useChatStore.setState({
+      isStreaming: true,
+      streamingAgentId: 'ag1',
+      streamSessionId: 's1',
+      messages: [{ role: 'assistant', content: '', timestamp: 1 }],
+    } as never)
+    store().handleAgentEvent(ev({ status: 'idle' }))
+    expect(toast.warning).toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('用户主动停止的零输出不重复提示(已有停止 toast)', () => {
+    useChatStore.setState({
+      isStreaming: true,
+      streamingAgentId: 'ag1',
+      streamSessionId: 's1',
+      messages: [{ role: 'assistant', content: '', timestamp: 1 }],
+    } as never)
+    store().handleAgentEvent(ev({ status: 'idle', aborted: true, abortReason: 'user' }))
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalled() // 原「已停止生成」提示保留
+  })
+
+  it('有正常输出时不触发零输出提示', () => {
+    useChatStore.setState({
+      isStreaming: true,
+      streamingAgentId: 'ag1',
+      streamSessionId: 's1',
+      messages: [{ role: 'assistant', content: '正常回答', timestamp: 1 }],
+    } as never)
+    store().handleAgentEvent(ev({ status: 'idle' }))
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
 })
 
 describe('error 终止', () => {

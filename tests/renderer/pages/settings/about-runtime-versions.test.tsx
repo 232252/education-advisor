@@ -6,7 +6,7 @@
 // 约定同 tests/renderer/pages/models/*：mock ipc-client，真实 i18n。
 // =============================================================
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -40,13 +40,24 @@ afterEach(() => {
 })
 
 describe('AboutSection 运行时版本', () => {
+  // O3(CDP 实测 F27): 设置各节默认收起,版本信息首屏不可见,用户/自动化都易漏看
+  it('关于节默认展开，版本信息无需点击即可见', async () => {
+    render(
+      <MemoryRouter>
+        <AboutSection />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/dsh 9\.9\.9-eaa-test/)).toBeTruthy()
+    expect(screen.getByText(/Electron 45\.0\.0/)).toBeTruthy()
+  })
+
   it('dsh 与 dsh-im 版本显示主进程返回的值，而不是写死的旧版本', async () => {
     render(
       <MemoryRouter>
         <AboutSection />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByRole('button', { name: /关于/ }))
+    // 关于节默认展开(O3)，无需点击
     await waitFor(() => expect(getRuntimeVersions).toHaveBeenCalled())
     expect(await screen.findByText(/dsh 9\.9\.9-eaa-test/)).toBeTruthy()
     expect(screen.getByText(/dsh-im 5\.10\.0/)).toBeTruthy()
@@ -59,7 +70,7 @@ describe('AboutSection 运行时版本', () => {
         <AboutSection />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByRole('button', { name: /关于/ }))
+    // 关于节默认展开(O3)，无需点击
     expect(await screen.findByText(/Electron 45\.0\.0/)).toBeTruthy()
     expect(screen.queryByText(/Electron 43\.2/)).toBeNull()
   })
