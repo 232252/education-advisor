@@ -28,6 +28,8 @@ export function useReportsData() {
   // onData 闭包用 ref 读最新选中项,fetchList 依赖收口为稳定引用
   const selectedNameRef = useRef(selectedName)
   selectedNameRef.current = selectedName
+  // select 竞态令牌:快速 A→B 时 A 晚到响应不得覆盖 B 内容
+  const selectReqRef = useRef(0)
 
   // 列表加载收口至 useIpcQuery — 修复: 原实现 fetchList 从未在挂载时
   // 触发,首次进入报告中心列表恒为空,必须手点刷新
@@ -47,9 +49,10 @@ export function useReportsData() {
       keepDataOnError: false,
       onError: (err) => setError(errText(err)),
       onData: (list) => {
-        // 默认选中最新一份(长度已判,?. 仅为满足 lint;取不到时保持 undefined)
+        // 默认选中最新一份;选中项被外部删除(不在列表)时重选首项 —
+        // 原 `cur ?? list[0]` 对非空 cur 恒返回原值,永不重选,预览停留已删报告。
         if (list.length > 0 && !list.some((e) => e.name === selectedNameRef.current)) {
-          setSelectedName((cur) => cur ?? list[0]?.name)
+          setSelectedName(list[0]?.name ?? null)
         }
       },
     },
@@ -57,19 +60,23 @@ export function useReportsData() {
   const entries = entriesData ?? EMPTY_ENTRIES
 
   const select = useCallback(async (name: string) => {
+    const reqId = ++selectReqRef.current
     setSelectedName(name)
     setContentLoading(true)
     try {
       const r = await getAPI().reports.read(name)
+      // 竞态守卫:期间已切到其他报告 → 丢弃本次晚到响应
+      if (reqId !== selectReqRef.current) return
       if (r.success && r.content !== undefined) {
         setContent(r.content)
       } else {
         setContent(tr('reports.readFailed', { err: r.error ?? tr('reports.unknownError', {}) }))
       }
     } catch (err) {
+      if (reqId !== selectReqRef.current) return
       setContent(tr('reports.readError', { err: errText(err) }))
     } finally {
-      setContentLoading(false)
+      if (reqId === selectReqRef.current) setContentLoading(false)
     }
   }, [])
 
@@ -82,7 +89,12 @@ export function useReportsData() {
     setGenerating(true)
     try {
       // fire-and-forget 与 manual run 一致;结果会写入产物目录,生成后刷新列表
-      await getAPI().agent.runManual('weekly-reporter', GENERATE_PROMPT, [])
+      const r = await getAPI().agent.runManual('weekly-reporter', GENERATE_PROMPT, [])
+      // 防呆: 前置校验失败(weekly-reporter 被删/停用)返回 {success:false}
+      // 而非 reject,原只 catch 异常 → 无任何提示。
+      if (r && typeof r === 'object' && 'success' in r && !r.success) {
+        setError(r.message ?? tr('reports.generateFailed', {}))
+      }
     } catch (err) {
       setError(errText(err))
     } finally {

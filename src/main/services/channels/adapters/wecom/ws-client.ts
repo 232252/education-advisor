@@ -159,6 +159,9 @@ export class WecomWsClient extends EventEmitter {
     }
     this.ws = ws
     this.guardAttempts = 0
+    // 防呆: 认证成功清零失败计数 — 原只增不清,"连续失败"实为累计,
+    // 历史失败+成功后再失败 1 次即达上限永久停连。
+    this.authFailures = 0
     this.missedPong = 0
     this.startHeartbeat()
     this.emit('status', 'connected' as WecomClientStatus)

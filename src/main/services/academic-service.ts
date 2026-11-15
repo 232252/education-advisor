@@ -30,6 +30,11 @@ class AcademicService {
    * 同一学生的读-改-写串行执行;不同学生不互斥(各自独立队列)。
    */
   private gradeWriteQueues: Map<string, Promise<unknown>> = new Map()
+  /**
+   * 考试文件(exams.json)读-改-写串行队列:并发 createExam/deleteExam
+   * 读到同一数组后写整体覆盖会丢考试,atomicWrite 仅保单次写原子无互斥。
+   */
+  private examWriteQueue: Promise<unknown> = Promise.resolve()
 
   constructor() {
     // R2-17: 统一经 path-resolver(此前硬编码 userData/eaa-data/academics,
@@ -102,65 +107,73 @@ class AcademicService {
 
   /** 新建考试 */
   async createExam(exam: Omit<ExamDef, 'id' | 'createdAt'>): Promise<ExamDef> {
-    await this.ensureDir()
-    const exams = await this.listExams()
-    const id = `exam-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-    const createdAt = new Date().toISOString()
-    const record: ExamDef = {
-      id,
-      name: exam.name,
-      type: exam.type,
-      date: exam.date,
-      semester: exam.semester,
-      scope: exam.scope,
-      classId: exam.classId,
-      className: exam.className,
-      subjects: Array.isArray(exam.subjects) ? exam.subjects : [],
-      createdAt,
-    }
-    exams.push(record)
-    await atomicWrite(this.examsPath, JSON.stringify(exams, null, 2))
-    log('info', 'academic', `exam created: ${id} (${record.name})`)
-    return record
+    return this.withExamLock(async () => {
+      await this.ensureDir()
+      const exams = await this.listExams()
+      const id = `exam-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      const createdAt = new Date().toISOString()
+      const record: ExamDef = {
+        id,
+        name: exam.name,
+        type: exam.type,
+        date: exam.date,
+        semester: exam.semester,
+        scope: exam.scope,
+        classId: exam.classId,
+        className: exam.className,
+        subjects: Array.isArray(exam.subjects) ? exam.subjects : [],
+        createdAt,
+      }
+      exams.push(record)
+      await atomicWrite(this.examsPath, JSON.stringify(exams, null, 2))
+      log('info', 'academic', `exam created: ${id} (${record.name})`)
+      return record
+    })
   }
 
   /** 删除考试 — 同时级联删除该考试的所有成绩记录 */
   async deleteExam(examId: string): Promise<void> {
-    await this.ensureDir()
-    // 1. 从 exams.json 移除考试
-    const exams = await this.listExams()
-    const next = exams.filter((e) => e.id !== examId)
-    await atomicWrite(this.examsPath, JSON.stringify(next, null, 2))
+    // 考试文件读-改-写串行;级联成绩按学生纳入 withGradeLock,
+    // 避免与 batchSetGrades 交错(级联绕过锁会复活已删成绩/抹掉新成绩)。
+    return this.withExamLock(async () => {
+      await this.ensureDir()
+      // 1. 从 exams.json 移除考试
+      const exams = await this.listExams()
+      const next = exams.filter((e) => e.id !== examId)
+      await atomicWrite(this.examsPath, JSON.stringify(next, null, 2))
 
-    // 2. 级联删除所有学生文件中该考试的成绩
-    let removedGrades = 0
-    try {
-      const files = await fsp.readdir(this.gradesDir)
-      for (const file of files) {
-        if (!file.endsWith('.json')) continue
-        const filePath = path.join(this.gradesDir, file)
-        try {
-          const content = await fsp.readFile(filePath, 'utf-8')
-          const grades = JSON.parse(content) as GradeRecord[]
-          const filtered = grades.filter((g) => g.examId !== examId)
-          if (filtered.length !== grades.length) {
-            removedGrades += grades.length - filtered.length
-            if (filtered.length === 0) {
-              // 文件变空,删除文件
-              await fsp.unlink(filePath)
-            } else {
-              await atomicWrite(filePath, JSON.stringify(filtered, null, 2))
-            }
+      // 2. 级联删除所有学生文件中该考试的成绩
+      let removedGrades = 0
+      try {
+        const files = await fsp.readdir(this.gradesDir)
+        for (const file of files) {
+          if (!file.endsWith('.json')) continue
+          const studentName = file.replace(/\.json$/, '')
+          const filePath = path.join(this.gradesDir, file)
+          try {
+            await this.withGradeLock(studentName, async () => {
+              const content = await fsp.readFile(filePath, 'utf-8')
+              const grades = JSON.parse(content) as GradeRecord[]
+              const filtered = grades.filter((g) => g.examId !== examId)
+              if (filtered.length !== grades.length) {
+                removedGrades += grades.length - filtered.length
+                if (filtered.length === 0) {
+                  await fsp.unlink(filePath)
+                } else {
+                  await atomicWrite(filePath, JSON.stringify(filtered, null, 2))
+                }
+              }
+            })
+          } catch {
+            // 跳过无法解析的文件
           }
-        } catch {
-          // 跳过无法解析的文件
         }
+      } catch {
+        // grades 目录不存在或读取失败,忽略
       }
-    } catch {
-      // grades 目录不存在或读取失败,忽略
-    }
 
-    log('info', 'academic', `exam deleted: ${examId} (cascade removed ${removedGrades} grades)`)
+      log('info', 'academic', `exam deleted: ${examId} (cascade removed ${removedGrades} grades)`)
+    })
   }
 
   // ===== Grades =====
@@ -208,6 +221,16 @@ class AcademicService {
         () => undefined,
         () => undefined,
       ),
+    )
+    return run
+  }
+
+  /** 考试文件读-改-写全局串行(防并发 createExam/deleteExam 互相覆盖) */
+  private withExamLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.examWriteQueue.then(fn, fn)
+    this.examWriteQueue = run.then(
+      () => undefined,
+      () => undefined,
     )
     return run
   }
