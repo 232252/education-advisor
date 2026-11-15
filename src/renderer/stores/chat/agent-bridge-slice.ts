@@ -23,11 +23,24 @@ function autoNameSessionIfDefault(get: ChatGet, set: ChatSet) {
   const derived = firstUser?.content.trim().slice(0, 20)
   if (!derived) return
   const title = derived.replace(/\s+/g, ' ')
+  const prevTitle = sess.title
   set((st) => ({ sessions: st.sessions.map((x) => (x.id === sess.id ? { ...x, title } : x)) }))
   getAPI()
     .chat.renameSession(sess.id, title)
+    .then((res) => {
+      // 防呆: DB 未就绪/异常时 resolve {success:false}(不 reject),仅 .catch
+      // 永不触发 → 本地标题已改 DB 未改,重启回退。查信封失败 → 回滚本地标题。
+      if (res && typeof res === 'object' && 'success' in res && !res.success) {
+        set((st) => ({
+          sessions: st.sessions.map((x) => (x.id === sess.id ? { ...x, title: prevTitle } : x)),
+        }))
+      }
+    })
     .catch(() => {
-      /* 起名失败不影响会话 */
+      // 起名失败回滚本地标题,保持与 DB 一致
+      set((st) => ({
+        sessions: st.sessions.map((x) => (x.id === sess.id ? { ...x, title: prevTitle } : x)),
+      }))
     })
 }
 

@@ -52,6 +52,9 @@ export function installWebBridge(): Promise<boolean> {
     const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
     const listeners = new Map<string, Set<(data: unknown) => void>>()
     let nextId = 1
+    // 防呆: 连接关闭标志 — close 后新 invoke 不得入 pending 永久挂起
+    // (ws.send 静默丢弃且不会再有 close 事件),立即 reject。
+    let closed = false
     const timer = window.setTimeout(() => {
       if (!settled) {
         settled = true
@@ -68,6 +71,11 @@ export function installWebBridge(): Promise<boolean> {
         invoke(channel, ...args) {
           const id = String(nextId++)
           return new Promise((res, rej) => {
+            // 防呆: 连接已关闭 → 立即拒绝,不入 pending 挂起
+            if (closed) {
+              rej(new Error('WebUI connection closed'))
+              return
+            }
             pending.set(id, { resolve: res, reject: rej })
             ws.send(JSON.stringify({ id, type: 'invoke', channel, args }))
           })
@@ -120,6 +128,7 @@ export function installWebBridge(): Promise<boolean> {
       }
     })
     ws.addEventListener('close', () => {
+      closed = true
       for (const waiter of pending.values()) {
         waiter.reject(new Error('WebUI connection closed'))
       }

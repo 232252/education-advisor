@@ -40,6 +40,13 @@ export function createMessagesSlice(
             thinking: msg.thinking,
             timestamp: msg.timestamp,
           })
+          .then((res) => {
+            // 防呆: DB 未就绪/异常时 resolve {success:false,id:-1}(不 reject),
+            // 仅 .catch 永不触发 → 消息 UI 可见但刷新即失。查信封失败 → 可见告警。
+            if (res && typeof res === 'object' && 'success' in res && !res.success) {
+              warnSaveFailed('user', res)
+            }
+          })
           .catch((err) => warnSaveFailed('user', err))
       }
     },
@@ -87,7 +94,13 @@ export function createMessagesSlice(
             }))
             // H-1 配套: 过滤掉 createSession 写入的空 system 占位消息
             .filter((m) => !(m.role === 'system' && (!m.content || m.content.length === 0)))
-          set({ messages: loaded, historyLoaded: true })
+          // 防呆: 加载在途时用户可能已发消息(addMessage),旧快照不得整体覆盖
+          // 抹掉新消息。保留当前内存中 timestamp 晚于快照最大时间戳的消息,
+          // 接在历史快照之后(快照是加载发起时刻的 DB 状态,新消息在其后)。
+          const current = get().messages
+          const maxLoadedTs = loaded.reduce((mx, m) => Math.max(mx, m.timestamp), 0)
+          const newer = current.filter((m) => m.timestamp > maxLoadedTs)
+          set({ messages: [...loaded, ...newer], historyLoaded: true })
         } else {
           set({ historyLoaded: true })
         }
