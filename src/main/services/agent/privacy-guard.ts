@@ -20,10 +20,10 @@
 import { eaaBridge } from '../eaa-bridge'
 import { settingsService } from '../settings-service'
 
-/** 化名格式: 前缀_三位数字(如 S_001 / P_012 / SCH_003),与 Rust format!("{}_{:03}") 一致 */
-const ALIAS_RE = /^[A-Za-z]+_\d{3}$/
+/** 化名格式: 前缀_≥三位数字(如 S_001 / S_1000 / P_012),Rust {:03} 是最小宽度 */
+const ALIAS_RE = /^[A-Za-z]+_\d{3,}$/
 /** privacy list 表格行的列分隔(两列间由 Rust {:<6}/{:<12} 填充产生 ≥2 空格) */
-const LIST_ROW_RE = /^(\S+(?:\s\S+)*)\s{2,}([A-Za-z]+_\d{3})\s{2,}(.+)$/
+const LIST_ROW_RE = /^(\S+(?:\s\S+)*)\s{2,}([A-Za-z]+_\d{3,})\s{2,}(.+)$/
 
 /** 自动脱敏是否在设置中开启(还需隐私引擎已解锁才真正生效) */
 export function isAutoAnonymizeEnabled(): boolean {

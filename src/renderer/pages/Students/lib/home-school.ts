@@ -40,9 +40,11 @@ interface CommunicationContext {
   profileData: StudentProfileData
 }
 
-/** 近期事件格式化为 prompt 片段(默认最近 10 条,倒序;撤销事件不参与) */
+/** 近期事件格式化为 prompt 片段(默认最近 10 条,倒序;撤销事件与 REVERT 补偿不参与) */
 function formatEventsForPrompt(events: EAAHistoryEvent[], limit = 10): string {
-  const valid = events.filter((e) => !e.reverted)
+  // 防呆: REVERT 补偿事件 is_valid=true/reverted_by=None,仅按 reverted 过滤
+  // 漏排 → 撤销扣分被当亮点喂 AI(与 overview-stats isCountedEvent 同口径)。
+  const valid = events.filter((e) => !e.reverted && e.reason_code !== 'REVERT')
   if (valid.length === 0) return '(暂无事件记录)'
   const recent = [...valid].sort((a, b) => b.timestamp.localeCompare(a.timestamp)).slice(0, limit)
   return recent
@@ -103,7 +105,8 @@ export function splitEventsForParent(
   events: EAAHistoryEvent[],
   limitPerGroup = 5,
 ): ParentEventGroups {
-  const valid = events.filter((e) => !e.reverted)
+  // 防呆: 排除 REVERT 补偿(同 formatEventsForPrompt 口径)
+  const valid = events.filter((e) => !e.reverted && e.reason_code !== 'REVERT')
   const sorted = [...valid].sort((a, b) => b.timestamp.localeCompare(a.timestamp))
   return {
     highlights: sorted.filter((e) => e.event_type === 'ConductBonus').slice(0, limitPerGroup),

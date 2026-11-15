@@ -19,7 +19,12 @@ export async function loadPaperImageUrls(
     let url = imageUrlCache.get(cacheKey)
     if (!url) {
       const r = await getAPI().grading.readPaperFile(taskId, f.storedName)
-      if (!r.success || !r.data) continue
+      // 防呆: 失败页占位空串而非 continue — 原 continue 使 urls 短于 files,
+      // PaperScanPages 按下标匹配 overlay.page(原始文件索引)→ 后续页批注错位。
+      if (!r.success || !r.data) {
+        urls.push('')
+        continue
+      }
       url = `data:${r.data.mime};base64,${r.data.base64}`
       imageUrlCache.set(cacheKey, url)
     }

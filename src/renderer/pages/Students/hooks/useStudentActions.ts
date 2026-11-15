@@ -104,20 +104,27 @@ export function useStudentActions({
     try {
       const result = await getAPI().eaa.addStudent(newStudentName.trim())
       // addStudent 不支持直接带 class_id,用 class.assign 串行同步
+      let assignFailed = false
       if (result.success && newStudentClassId) {
         try {
-          await getAPI().class.assign({
+          const assignRes = await getAPI().class.assign({
             class_id: newStudentClassId,
             student_names: [newStudentName.trim()],
           })
+          // 防呆: 目标班被删/名字非法返回 {success:false} 不抛错,
+          // 原忽略返回值 → 学生未分班却假报成功。
+          if (assignRes && typeof assignRes === 'object' && 'success' in assignRes && !assignRes.success) {
+            assignFailed = true
+          }
         } catch (assignErr) {
           console.warn('[Students] addStudent 后分配班级失败:', assignErr)
+          assignFailed = true
         }
       }
       setActionMessageAuto(
-        result.success
+        result.success && !assignFailed
           ? `${t('status.success')}: ${newStudentName}`
-          : `${t('status.failed')}: ${getErrorMessage(result)}`,
+          : `${t('status.failed')}: ${newStudentName}`,
       )
       setNewStudentName('')
       setNewStudentClassId('')

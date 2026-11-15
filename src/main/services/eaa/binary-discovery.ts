@@ -45,7 +45,9 @@ export class ReadCache {
 
   /** 生成读缓存键 */
   static key(command: string, args: readonly string[]): string {
-    return `${command}:${args.join(' ')}`
+    // 防呆: join(' ') 使引号短语单 token 与拆分多 token 同键不同义
+    // (["打架 --limit 5"] vs ["打架","--limit","5"])→ 缓存串档。JSON 精确区分。
+    return `${command}:${JSON.stringify(args)}`
   }
 
   /** 命中且未过期时返回缓存结果,否则返回 null */
