@@ -223,7 +223,15 @@ export function RubricEditor({ value, onChange }: RubricEditorProps) {
                 value={q.fullMark}
                 min={0}
                 step={1}
-                onChange={(e) => patchQuestion(q.id, { fullMark: Number(e.target.value) })}
+                onChange={(e) => {
+                  // 防呆: 清空输入 Number('')=0 会静默把满分塌成 0(总分随之归零)。
+                  // 空串/非法/负数不上抛,保留原值;合法非负数才更新。
+                  const raw = e.target.value
+                  if (raw.trim() === '') return
+                  const v = Number(raw)
+                  if (!Number.isFinite(v) || v < 0) return
+                  patchQuestion(q.id, { fullMark: v })
+                }}
                 title={t('page.grading.rubric.fullMark')}
                 aria-label={t('page.grading.rubric.fullMark')}
                 className={`${INPUT_BASE} w-20`}

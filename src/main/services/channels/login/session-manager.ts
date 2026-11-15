@@ -123,6 +123,9 @@ class ChannelLoginSessionManager {
   private async pollWeixin(session: WeixinSession): Promise<void> {
     try {
       const result = await session.client.getQrcodeStatus(session.qrcode)
+      // 防呆: 长轮询 await 期间用户可能已 cancel(删会话),返回后复查 —
+      // 已取消不得写凭据/启用渠道(否则取消后仍悄悄绑定)。
+      if (session.cancelled) return
       const st = normalizeQrStatus(result.status)
       if (st === 'confirmed') {
         const token = result.botToken
@@ -169,6 +172,9 @@ class ChannelLoginSessionManager {
   private async pollQq(session: QqSession): Promise<void> {
     try {
       const result = await pollQqQrBind(session.pollToken)
+      // 防呆: 长轮询 await 期间用户可能已 cancel,返回后复查 —
+      // 已取消不得写凭据/启用渠道。
+      if (session.cancelled) return
       if (result.status === 'confirmed') {
         const { appId, clientSecret } = result.credentials
         keystoreService.setSecret('qq-client-secret', clientSecret)

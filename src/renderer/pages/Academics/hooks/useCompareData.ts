@@ -62,6 +62,9 @@ export function useCompareData({ students, subjects, exams }: UseCompareDataPara
     if (!examAId || !examBId || examAId === examBId || targetStudentNames.length === 0) {
       setClassGradesA(null)
       setClassGradesB(null)
+      // 防呆: 早退分支须复位 loading — 否则在途加载切到无效组合时,
+      // 旧代际 finally 被守卫跳过,loading 永挂骨架屏。
+      setLoading(false)
       return
     }
     setLoading(true)
