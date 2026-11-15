@@ -70,7 +70,12 @@ export function useClassGradesAiAnalysis() {
           `\n\n--- ${t('page.students.ai.executed', '执行完成')} (${durationMs}ms) ---\n`,
       })
       try {
-        await getAPI().agent.runManual(agentId, prompt)
+        const res = await getAPI().agent.runManual(agentId, prompt)
+        // 防呆: {success:false} 前置校验失败不 reject 也无事件 → settle 挂满
+        // 封顶。显式抛错走 catch 收尾(与 ChatPage 同型)。
+        if (res && typeof res === 'object' && 'success' in res && !res.success) {
+          throw new Error(res.message || t('page.classes.grades.ai.runFailed', 'Agent 启动失败'))
+        }
         await session.settle()
         if (mountedRef.current) {
           setMessageAuto(t('page.classes.grades.ai.done', '班级 AI 分析完成'))

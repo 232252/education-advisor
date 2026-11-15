@@ -33,7 +33,11 @@ export async function refreshStudents(): Promise<EAAStudent[]> {
  * (与班级侧 invalidateClassCache 同型,见 class/store.ts)。
  */
 export const invalidateStudentCache = (): void => {
-  useStudentStore.setState({ lastFetchedAt: 0 })
+  // 防呆: 只清 TTL 不清 _pending 时,写后失效若初始 fetch 仍在途,
+  // 下一处非强制 fetch 会复用写前旧请求 → 旧归属再"新鲜"3s。
+  // 递增 generation 使旧在途响应作废,清 _pending 迫使下次发新请求。
+  const s = useStudentStore.getState()
+  useStudentStore.setState({ lastFetchedAt: 0, _pending: null, _generation: s._generation + 1 })
 }
 
 /** 测试辅助: 重置为初始状态(vitest 单文件多用例间隔离用) */

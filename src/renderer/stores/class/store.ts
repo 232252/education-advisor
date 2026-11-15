@@ -24,5 +24,8 @@ export const resetClassStoreForTest = (): void => resetSharedListStore(useClassS
  * 提示"请先创建班级"(CDP 实测复现的缺陷)。
  */
 export const invalidateClassCache = (): void => {
-  useClassStore.setState({ lastFetchedAt: 0 })
+  // 防呆: 与学生侧同型 — 递增 generation 作废旧在途响应,清 _pending
+  // 迫使下次非强制 fetch 发新请求,避免复用写前旧数据。
+  const s = useClassStore.getState()
+  useClassStore.setState({ lastFetchedAt: 0, _pending: null, _generation: s._generation + 1 })
 }

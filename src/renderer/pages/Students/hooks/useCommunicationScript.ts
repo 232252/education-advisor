@@ -49,7 +49,12 @@ export function useCommunicationScript(
     const session = startSession({ filter: (id) => id === effectiveAgentId })
 
     try {
-      await getAPI().agent.runManual(effectiveAgentId, prompt)
+      const res = await getAPI().agent.runManual(effectiveAgentId, prompt)
+      // 防呆: {success:false} 前置校验失败不 reject 也无事件 → settle 挂满
+      // 封顶。显式抛错走 catch 收尾(与 ChatPage 同型)。
+      if (res && typeof res === 'object' && 'success' in res && !res.success) {
+        throw new Error(res.message || t('page.students.comm.runFailed', 'Agent 启动失败'))
+      }
       // 等待流式输出收尾
       await session.settle()
       if (mountedRef.current) {

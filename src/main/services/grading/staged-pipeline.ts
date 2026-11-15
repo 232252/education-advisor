@@ -459,12 +459,15 @@ export function mapCropBoxToPage(
   inner: GradeAnnotationBox,
 ): GradeAnnotationBox {
   const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
+  const x = clamp01(crop.x + inner.x * crop.w)
+  const y = clamp01(crop.y + inner.y * crop.h)
   return {
     page: crop.page,
-    x: clamp01(crop.x + inner.x * crop.w),
-    y: clamp01(crop.y + inner.y * crop.h),
-    w: Math.min(crop.w * inner.w, 1),
-    h: Math.min(crop.h * inner.h, 1),
+    x,
+    y,
+    // 防呆: w/h 钳至页内剩余空间(1-x/1-y),否则 x+w 可 >1 批注框出页
+    w: Math.min(crop.w * inner.w, 1 - x),
+    h: Math.min(crop.h * inner.h, 1 - y),
   }
 }
 

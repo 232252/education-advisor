@@ -54,12 +54,29 @@ function safeParseContent(content: string): Record<string, unknown> | null {
 function extractPostText(content: string): string {
   const parsed = safeParseContent(content)
   if (!parsed) return ''
+  // 真实 im.message.receive_v1 的 post content 是语言包:
+  // {"zh_cn":{title,content}}。优先 zh_cn,否则取第一个含 content 数组的
+  // 语言包;兼容旧扁平形状(顶层 title/content)。
+  let body: Record<string, unknown> = parsed
+  if (!Array.isArray(parsed.content)) {
+    const zh = parsed.zh_cn
+    if (zh && typeof zh === 'object' && !Array.isArray(zh)) {
+      body = zh as Record<string, unknown>
+    } else {
+      for (const v of Object.values(parsed)) {
+        if (v && typeof v === 'object' && !Array.isArray(v) && Array.isArray((v as { content?: unknown }).content)) {
+          body = v as Record<string, unknown>
+          break
+        }
+      }
+    }
+  }
   const lines: string[] = []
-  const title = parsed.title
+  const title = body.title
   if (typeof title === 'string' && title.trim()) lines.push(title.trim())
-  const body = parsed.content
-  if (Array.isArray(body)) {
-    for (const paragraph of body) {
+  const bodyContent = body.content
+  if (Array.isArray(bodyContent)) {
+    for (const paragraph of bodyContent) {
       if (!Array.isArray(paragraph)) continue
       const segTexts: string[] = []
       for (const seg of paragraph) {

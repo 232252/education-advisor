@@ -126,7 +126,10 @@ export class QqGatewayClient extends EventEmitter {
     const op = payload.op
     if (op === QQ_OP_HELLO) {
       const d = (payload.d as { heartbeat_interval?: number }) || {}
-      const interval = Number(d.heartbeat_interval ?? 41250)
+      // 防呆: heartbeat_interval 脏值(0/负数/非数字)经 Number 变 0/NaN,
+      // setInterval 按 ~1ms 触发 → 心跳帧洪泛自 DoS(官方封禁)。回落默认。
+      const rawInterval = Number(d.heartbeat_interval ?? 41250)
+      const interval = Number.isFinite(rawInterval) && rawInterval > 0 ? rawInterval : 41250
       this.startHeartbeat(interval)
       if (this.sessionId && this.lastSeq != null) {
         this.sendResume()

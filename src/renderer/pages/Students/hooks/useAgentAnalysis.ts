@@ -68,7 +68,12 @@ export function useAgentAnalysis(
         if (!mountedRef.current) break
         session.append(`\n=== 🤖 ${agentId} ===\n`)
         const prompt = `请分析学生"${student.name}"的操行情况。基本信息：- 分数：${student.score}\n- 风险等级：${student.risk}\n- 事件数：${student.events_count}\n\n请从以下维度进行分析：\n1. 操行总结\n2. 风险预警\n3. 行为模式\n4. 教育建议`
-        await getAPI().agent.runManual(agentId, prompt)
+        const res = await getAPI().agent.runManual(agentId, prompt)
+        // 防呆: 前置校验失败(agent 不存在/停用)返回 {success:false} 而非
+        // reject,也不会有事件到达 → settle 挂满封顶。显式抛错走 catch 收尾。
+        if (res && typeof res === 'object' && 'success' in res && !res.success) {
+          throw new Error(res.message || t('page.students.ai.runFailed', 'Agent 启动失败'))
+        }
         // 等待一段时间让流式输出到达
         await session.settle()
       }
