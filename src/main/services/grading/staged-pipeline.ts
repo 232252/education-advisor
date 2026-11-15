@@ -545,7 +545,7 @@ async function cropPaperImage(buf: Buffer, box: GradeAnnotationBox): Promise<Buf
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, outW, outH)
     ctx.drawImage(img, x, y, w, h, 0, 0, outW, outH)
-    return canvas.toBuffer('image/jpeg', 0.9)
+    return canvas.toBuffer('image/jpeg', 90)
   } catch (err) {
     log('warn', 'grading', `crop skipped: ${errText(err)}`)
     return null
@@ -655,7 +655,16 @@ export async function gradePaperStaged(opts: GradePaperStagedOptions): Promise<A
     paper.files.length === templatePages &&
     task.rubric.every((q) => {
       const b = templateBoxes[q.id]
-      return b !== undefined && Number.isFinite(b.x) && Number.isFinite(b.w) && b.w > 0
+      return (
+        b !== undefined &&
+        Number.isFinite(b.x) &&
+        Number.isFinite(b.w) &&
+        b.w > 0 &&
+        // 防呆: box.page 必须在卷页数内,否则裁到不存在的页(模型可能输出越界页号)
+        Number.isInteger(b.page) &&
+        b.page >= 0 &&
+        b.page < paper.files.length
+      )
     })
   if (opts.shared?.boxes && opts.shared.boxes.size > 0) {
     boxes = opts.shared.boxes

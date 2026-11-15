@@ -16,7 +16,7 @@ const requireFromHere = createRequire(import.meta.url)
 const TARGET_LONG_SIDE_PX = 3508
 const MIN_SCALE = 1.5
 const MAX_SCALE = 6
-const JPEG_QUALITY = 0.85
+const JPEG_QUALITY = 85
 
 export interface PdfPageSize {
   width: number

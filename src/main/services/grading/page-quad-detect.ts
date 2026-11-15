@@ -52,6 +52,10 @@ async function toAnalysisGray(buf: Buffer): Promise<{
   const h = Math.max(1, Math.round(img.height * scale))
   const canvas = createCanvas(w, h)
   const ctx = canvas.getContext('2d')
+  // 防呆: 透明底图(扫描 PNG)背景 RGBA 全 0 → 灰度全黑,亮区检测恒失败
+  // 退化 0.4 兜底。先填白底(与 media-prep 入模图同口径)再绘原图。
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, w, h)
   ctx.drawImage(img, 0, 0, w, h)
   const data = ctx.getImageData(0, 0, w, h).data
   return {
@@ -174,7 +178,13 @@ export async function detectQuadsForTask(
         `quad detect: ${taskId}/${paper.id}#${i} → ${quad ? `${quad.source}(${quad.confidence.toFixed(2)})` : `fail(${error ?? '?'})`}`,
       )
     }
-    await gradingService.saveOverlayQuads(taskId, paper.id, quads)
+    // 防呆: 单份落库失败(如 >20 页被 grading-service 拒)不中断整任务,
+    // 记错继续下一份;否则后续卷全跳过、已花 AI 调用白费。
+    try {
+      await gradingService.saveOverlayQuads(taskId, paper.id, quads)
+    } catch (err) {
+      log('warn', 'grading', `save quads failed: ${taskId}/${paper.id}: ${errText(err)}`)
+    }
     results.push({ paperId: paper.id, studentName: paper.studentName, pages })
   }
   return results

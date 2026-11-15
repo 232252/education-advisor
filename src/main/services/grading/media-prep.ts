@@ -15,8 +15,8 @@ export interface PreparedImage {
 /** 送 AI 的图片长边上限(与 template-calibrate.MAX_AI_IMAGE_PX 同值) */
 export const MAX_AI_IMAGE_EDGE = 1600
 
-/** JPEG 重编码质量(与 template-calibrate.toAiJpeg 一致) */
-const JPEG_QUALITY = 0.85
+/** JPEG 重编码质量(0-100 标度,85≈高质量;@napi-rs/canvas toBuffer 非 0-1) */
+const JPEG_QUALITY = 85
 
 /** 图片字节 → JPEG buffer: 白底重绘 + 等比缩放(长边 ≤ maxEdge);解码/编码失败抛错 */
 export async function toAiJpegBuffer(

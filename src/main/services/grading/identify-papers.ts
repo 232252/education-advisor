@@ -122,7 +122,7 @@ export async function buildHeaderCrop(buf: Buffer): Promise<Buffer | null> {
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, outW, outH)
     ctx.drawImage(img, 0, 0, img.width, cropH, 0, 0, outW, outH)
-    return canvas.toBuffer('image/jpeg', 0.9)
+    return canvas.toBuffer('image/jpeg', 90)
   } catch (err) {
     log('warn', 'grading', `header crop skipped: ${errText(err)}`)
     return null

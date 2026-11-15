@@ -106,6 +106,8 @@ describe('detectQuadForBuffer — CV→AI 自动链', () => {
     mocks.loadImage.mockResolvedValue({ width: 2000, height: 1400 })
     mocks.createCanvas.mockReturnValue({
       getContext: () => ({
+        fillStyle: '',
+        fillRect: () => undefined,
         drawImage: () => undefined,
         getImageData: () => ({ data: new Uint8ClampedArray(4) }),
       }),
@@ -175,6 +177,8 @@ describe('detectQuadsForTask — 任务级编排', () => {
     mocks.loadImage.mockResolvedValue({ width: 2000, height: 1400 })
     mocks.createCanvas.mockReturnValue({
       getContext: () => ({
+        fillStyle: '',
+        fillRect: () => undefined,
         drawImage: () => undefined,
         getImageData: () => ({ data: new Uint8ClampedArray(4) }),
       }),
