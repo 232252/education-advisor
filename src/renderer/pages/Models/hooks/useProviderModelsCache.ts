@@ -34,6 +34,8 @@ export function useProviderModelsCache() {
   const [refreshTime, setRefreshTime] = useState<Record<string, number>>({})
   // 追踪正在加载中的 provider（防止重复请求导致闪烁）
   const inflightRef = useRef<Set<string>>(new Set())
+  // 按 provider 记刷新序号:并发增删/刷新时慢的旧响应不得覆盖新结果
+  const reqSeqRef = useRef<Record<string, number>>({})
 
   // ensureLoaded/refresh 共用拉取骨架: inflight 守卫 + loading 置位 + 写缓存
   const fetchModels = useCallback(
@@ -41,9 +43,13 @@ export function useProviderModelsCache() {
       if (opts.skipCached && modelsMap[providerId]) return
       if (inflightRef.current.has(providerId)) return
       inflightRef.current.add(providerId)
+      const seq = (reqSeqRef.current[providerId] ?? 0) + 1
+      reqSeqRef.current[providerId] = seq
       setModelsLoading((p) => ({ ...p, [providerId]: true }))
       try {
         const models = await getAPI().ai.listModels(providerId)
+        // 竞态守卫:期间已有更新的刷新 → 丢弃本次晚到响应
+        if (reqSeqRef.current[providerId] !== seq) return
         setModelsMap((p) => ({ ...p, [providerId]: models }))
         // refreshTime 仅首次拉取(ensureLoaded)记录;手动 refresh 不改(测试锁定语义)
         if (!opts.force) setRefreshTime((p) => ({ ...p, [providerId]: Date.now() }))
@@ -124,12 +130,18 @@ export function useProviderModelsCache() {
   // 自定义模型增删改后调用:强制重新拉取 (不检查 inflight, 不更新 refreshTime, 不 toast 失败)
   // 外层 handler 已就业务结果 (success/failure) 给出 toast
   const invalidateAndRefresh = useCallback(async (providerId: string) => {
+    const seq = (reqSeqRef.current[providerId] ?? 0) + 1
+    reqSeqRef.current[providerId] = seq
     setModelsLoading((p) => ({ ...p, [providerId]: true }))
     try {
       const models = await getAPI().ai.listModels(providerId)
+      // 竞态守卫:连续增删触发多次刷新,仅最新一次响应可写缓存
+      if (reqSeqRef.current[providerId] !== seq) return
       setModelsMap((p) => ({ ...p, [providerId]: models }))
     } finally {
-      setModelsLoading((p) => ({ ...p, [providerId]: false }))
+      if (reqSeqRef.current[providerId] === seq) {
+        setModelsLoading((p) => ({ ...p, [providerId]: false }))
+      }
     }
   }, [])
 

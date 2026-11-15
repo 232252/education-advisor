@@ -64,6 +64,21 @@ export function createChannelPipeline(deps: ChannelPipelineDeps): {
   onBatch: (batch: { items: QueueItem[]; session: ReplySession | null }) => Promise<void>
   onDrop: (items: QueueItem[], session: ReplySession | null) => Promise<void>
 } {
+  // 防呆: 投递信息过期 → createSession 抛错 → session=null,原 session?.finalize
+  // 成空操作,终稿/文件确认/错误全静默丢。null 时经 sendText 兜底送达。
+  const deliver = async (
+    session: ReplySession | null,
+    messageId: string,
+    text: string,
+    kind: 'finalize' | 'fail',
+  ): Promise<void> => {
+    if (session) {
+      if (kind === 'fail') await session.fail(text)
+      else await session.finalize(text)
+      return
+    }
+    await deps.sendText(messageId, text)
+  }
   return {
     /** 批次首条到达 → 立即秒回占位("正在思考…"/"排队中第 N 位") */
     async onPlaceholder(item, queuePos): Promise<ReplySession | null> {
@@ -125,7 +140,7 @@ export function createChannelPipeline(deps: ChannelPipelineDeps): {
             ...failed.map((f) => `- ⚠ ${f}`),
           ]
           const summary = `已接收 ${saved.length} 个文件:\n${lines.join('\n')}\n\n需要我怎么处理,直接说就行。`
-          await session?.finalize(summary)
+          await deliver(session, messageId, summary, 'finalize')
           return
         }
 
@@ -153,10 +168,10 @@ export function createChannelPipeline(deps: ChannelPipelineDeps): {
         const reply = await deps.runStream(prompt, (accumulated) => {
           void session?.update(accumulated)
         })
-        await session?.finalize(reply)
+        await deliver(session, messageId, reply, 'finalize')
       } catch (err) {
         log('error', 'channel-bridge', `batch processing error: ${errText(err)}`)
-        await session?.fail(`处理出错:${errText(err)}`)
+        await deliver(session, messageId, `处理出错:${errText(err)}`, 'fail')
       } finally {
         if (session) deps.activeSessions.delete(session)
         deps.onProcessingEnd()

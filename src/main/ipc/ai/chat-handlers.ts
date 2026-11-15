@@ -73,6 +73,9 @@ export function registerAIChatHandlers(win: BrowserWindow): void {
       }
 
       ;(async () => {
+        // 防呆: 批处理器提升到 try 外,catch 中可 flush — 原 catch 不 flush,
+        // 流中途出错时尾部文本丢失,且 33ms 定时器在 error 后补发 text_delta(乱序)。
+        let deltaBatcher: ReturnType<typeof createDeltaBatcher> | undefined
         try {
           // P1-42 修复:thinking 通过 ModelThinkingLevel 类型安全转换
           // 档位与 dsh THINKING_LEVELS 一致，含 max
@@ -105,7 +108,7 @@ export function registerAIChatHandlers(win: BrowserWindow): void {
           let sawDone = false
           // text_delta 攒批推送(33ms 窗口,见 services/stream-batcher.ts) —
           // 此前对每个 SSE chunk 单独 send,长回复的 IPC send 是千级
-          const deltaBatcher = createDeltaBatcher((merged) => {
+          deltaBatcher = createDeltaBatcher((merged) => {
             sendToChat({ type: 'text_delta', delta: merged })
           })
           for await (const event of stream) {
@@ -133,6 +136,8 @@ export function registerAIChatHandlers(win: BrowserWindow): void {
           }
           deltaBatcher.flush() // 流结束补尾,防最后窗口内的文本丢失
         } catch (err: unknown) {
+          // 错误前刷出缓冲: 尾部文本不丢,且清掉定时器防 error 后幽灵增量
+          deltaBatcher?.flush()
           sendToChat({
             type: 'error',
             message: errText(err),

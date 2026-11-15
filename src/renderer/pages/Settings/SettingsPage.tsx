@@ -119,7 +119,13 @@ export function SettingsPage() {
   const executeReset = useCallback(async () => {
     try {
       setSaving(true)
-      await getAPI().settings.reset()
+      const res = await getAPI().settings.reset()
+      // 防呆: 主进程失败返回 {success:false} 而非 reject,原不查信封
+      // 仍 toast"重置完成" → 假成功。
+      if (res && typeof res === 'object' && 'success' in res && !res.success) {
+        toast.error(t('settings.reset.failed'))
+        return
+      }
       await loadSettings()
       toast.success(t('settings.reset.done'))
     } catch (err) {
