@@ -12,7 +12,7 @@ import {
   paperMarkOverlays,
 } from '@shared/grading-helpers'
 import type { GradingPaper, GradingTask, TeacherReview } from '@shared/types'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { PaperScanPages } from '../../../components/print/PaperScanPages'
 import { SplitPane } from '../../../components/SplitPane'
 import { tr, useT } from '../../../i18n'
@@ -53,7 +53,10 @@ export function ReviewWorkbench({
   const [imageUrls, setImageUrls] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
 
-  // 切换试卷时重置编辑态(已存复核回填)并加载图片
+  // 切换试卷时重置编辑态(已存复核回填)。
+  // 防呆: 只依赖 paperId — 原依赖含 paper 对象身份,批改进度 done→onRefresh
+  // →setDetail 新对象→paper 引用变→未保存改分被静默清空(数据丢失)。
+  // 同 paperId 的 task 刷新不得重置编辑态;仅真正切试卷才回填。
   useEffect(() => {
     const review = paper?.review
     setScoreEdits(
@@ -74,17 +77,24 @@ export function ReviewWorkbench({
       ),
     )
     setOverall(review?.overallComment ?? '')
+    // biome-ignore lint/correctness/useExhaustiveDependencies: 仅切试卷(paperId)重置编辑态,task 刷新(同 paperId 新对象)不得清空未保存改分
+  }, [paperId])
+
+  // 图片加载单独 effect: 依赖 paper 对象(刷新可重拉扫描件),与编辑态解耦
+  const imageReqRef = useRef(0)
+  useEffect(() => {
     setImageUrls([])
     if (!paper) return
+    const reqId = ++imageReqRef.current
     let cancelled = false
     void (async () => {
       const urls = await loadPaperImageUrls(task.id, paper)
-      if (!cancelled) setImageUrls(urls)
+      if (!cancelled && reqId === imageReqRef.current) setImageUrls(urls)
     })()
     return () => {
       cancelled = true
     }
-  }, [paper?.id, paper, task.id])
+  }, [paper, task.id])
 
   const draftReview = useMemo<TeacherReview>(() => {
     const questions: TeacherReview['questions'] = {}
