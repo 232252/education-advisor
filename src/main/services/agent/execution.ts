@@ -468,6 +468,14 @@ async function executeAgentRunInner(
   // 且压缩本身是一次额外出域调用。长上下文压缩交给 dsh 运行时的 compaction。
   // 本轮新 prompt 的脱敏在下方 agent.prompt 处进行。
 
+    // batch54: 安装期(挂载→建运行时→接线)同样可能跨越 abortAgent —
+    // 代数在安装前只查一次,此窗口内的停止会被忽略照常启动运行。
+    // 执行前复查:失配即跳过(finally 清理挂载/订阅/登记)。
+    if (generation !== undefined && !deps.isCurrentGeneration(id, generation)) {
+      console.log(`[AgentService] runAgent(${id}) aborted during setup, skip`)
+      return undefined
+    }
+
     // M-4 修复: recordExecutionStart 在 try 块内,DB 抛错时走 catch 清理流程
     dbExecId = dbService.recordExecutionStart(id, prompt)
     // MEDIUM 修复: running 状态设置移入 try 块,避免 setup 阶段抛错导致状态永久卡死
