@@ -60,6 +60,13 @@ export class MattermostChannelAdapter implements ChannelAdapter {
       throw new Error(msg)
     }
     this.botUserId = String((me.json as { id?: string } | null)?.id ?? '')
+    // batch56: 无法确定机器人 id 时自回声守卫(user_id===botUserId)永假,
+    // 机器人自己的回复会被当入站再回复 → 无限循环刷爆 LLM。fail-closed 拒绝连接。
+    if (!this.botUserId) {
+      const msg = 'Mattermost 无法获取机器人用户 id(users/me 未返回 id),拒绝连接以防自回声循环'
+      this.fail(ctx, msg)
+      throw new Error(msg)
+    }
 
     const wsUrl = `${this.baseUrl.replace(/^http/, 'ws')}/api/v4/websocket`
     await new Promise<void>((resolve, reject) => {

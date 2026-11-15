@@ -76,9 +76,20 @@ export class MqttChannelAdapter implements ChannelAdapter {
         connectTimeout: 10_000,
       })
       this.client = client
-      const timer = setTimeout(() => {
+      // batch56: 失败路径统一清理 — 原 error/超时只 clearTimeout,不 end
+      // 客户端、不清 this.client → 重试累积活套接字,disconnect 后仍转发幽灵消息。
+      const failConnect = (err: Error): void => {
         cleanup()
-        reject(new Error('MQTT 连接超时'))
+        if (this.client === client) this.client = null
+        try {
+          client.end(true, {})
+        } catch {
+          /* ignore */
+        }
+        reject(err)
+      }
+      const timer = setTimeout(() => {
+        failConnect(new Error('MQTT 连接超时'))
       }, 12_000)
       const cleanup = () => clearTimeout(timer)
       client.on('connect', () => {
@@ -86,7 +97,7 @@ export class MqttChannelAdapter implements ChannelAdapter {
         try {
           client.subscribe(subscribeTopic)
         } catch (err) {
-          reject(err)
+          failConnect(err instanceof Error ? err : new Error(String(err)))
           return
         }
         this.status = 'connected'
@@ -96,14 +107,15 @@ export class MqttChannelAdapter implements ChannelAdapter {
         resolve()
       })
       client.on('error', (err: unknown) => {
-        cleanup()
         const msg = err instanceof Error ? err.message : String(err)
         this.status = 'error'
         this.detail = msg
         ctx.bridge.onStatus({ status: 'error', detail: msg, lastErrorAt: Date.now() })
-        reject(new Error(msg))
+        failConnect(new Error(msg))
       })
       client.on('message', (topic: unknown, payload: unknown) => {
+        // batch56: disconnect/失败后 this.client 已清,迟到消息不再转发(防幽灵入站)
+        if (this.client !== client) return
         this.lastMessageAt = Date.now()
         const text =
           typeof payload === 'string'
