@@ -42,7 +42,14 @@ export function useExamGradeSheet(
         let gradesByStudent: Record<string, GradeRecord[]> = {}
         if (names.length > 0) {
           const res = await getAPI().academic.getClassGrades(names, exam.id)
-          if (res.success && res.data) gradesByStudent = res.data
+          if (res.success && res.data) {
+            gradesByStudent = res.data
+          } else {
+            // 防呆: 失败信封(不 reject)原静默按空成绩处理,弹出全空成绩单
+            // 无提示误导打印件。失败 → 可见告警。
+            console.error('[Print] load grade sheet failed:', res)
+            toast.error(t('print.loadFailed', '打印数据加载失败'))
+          }
         }
         const rows = buildGradeSheetRows(students, gradesByStudent, exam.subjects)
         const subjectStats = computeSubjectStats(rows, exam.subjects)

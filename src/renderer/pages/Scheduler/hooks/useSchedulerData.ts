@@ -67,7 +67,13 @@ export function useSchedulerData() {
 
   const handleToggle = async (id: string, enabled: boolean) => {
     try {
-      await getAPI().cron.toggle(id, enabled)
+      const res = await getAPI().cron.toggle(id, enabled)
+      // 防呆: cron.toggle 契约 {success:boolean} 不抛异常,失败仅 catch
+      // 永不触发 → 无提示。查信封失败 → 可见告警。
+      if (res && !res.success) {
+        toast.error(t('toast.scheduler.toggleFailed'))
+        return
+      }
       reload()
     } catch (err) {
       console.error('[Scheduler] Toggle failed:', err)
@@ -77,7 +83,13 @@ export function useSchedulerData() {
 
   const handleRunNow = async (id: string) => {
     try {
-      await getAPI().cron.runNow(id)
+      const res = await getAPI().cron.runNow(id)
+      // 防呆: cron.runNow 失败返回 {success:false} 不抛异常,原照排 2s
+      // 刷新且无提示。查信封失败 → 可见告警,不再排刷新。
+      if (res && !res.success) {
+        toast.error(t('toast.scheduler.runNowFailed'))
+        return
+      }
       if (refreshTimerRef.current !== null) {
         clearTimeout(refreshTimerRef.current)
       }

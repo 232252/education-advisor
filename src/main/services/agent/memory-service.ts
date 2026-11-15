@@ -25,6 +25,9 @@ interface MemoryEntry {
   content: string
   category: string
   createdAt: number
+  /** 去重键: 截断前完整内容去空白(独立存储,不随 content 截断)。
+   *  缺省时回退 content(兼容旧文件短内容)。 */
+  dedupeKey?: string
 }
 
 interface MemoryFile {
@@ -53,9 +56,29 @@ function resolveMemoryDir(): string {
 
 export class MemoryService {
   private readonly memoryDir: string
+  /** per-agent 读改写串行锁: addEntry/deleteEntry 读文件后 await 写,
+   *  无锁时 await 间隙另一调用读旧快照,后写者整体覆盖丢条目。 */
+  private writeLocks: Map<string, Promise<unknown>> = new Map()
 
   constructor(memoryDir?: string) {
     this.memoryDir = memoryDir ?? resolveMemoryDir()
+  }
+
+  /** 把读改写操作挂到该 agent 的串行链上,保证同一 agent 的写互斥。 */
+  private withWriteLock<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.writeLocks.get(agentId) ?? Promise.resolve()
+    const next = prev.catch(() => {}).then(fn)
+    this.writeLocks.set(agentId, next)
+    // 链尾清理: 仅当仍是当前链尾时删除,避免误清后续追加的锁
+    void next.then(
+      () => {
+        if (this.writeLocks.get(agentId) === next) this.writeLocks.delete(agentId)
+      },
+      () => {
+        if (this.writeLocks.get(agentId) === next) this.writeLocks.delete(agentId)
+      },
+    )
+    return next
   }
 
   /** 供测试/诊断 */
@@ -139,47 +162,60 @@ export class MemoryService {
     if (!fullTrimmed) throw new Error('记忆内容不能为空')
     const trimmed = fullTrimmed.slice(0, MAX_CONTENT_CHARS_STORED)
     const safeCategory = category.trim().slice(0, 32) || 'general'
-    const file = this.readMemoryFile(agentId)
-    // 防呆: 去重按完整内容(截断前)判定 — 原按截断后 500 字算键,
-    // 前 500 字相同尾部不同的两条长记忆被误判重复,第二条静默丢失。
     const dedupeKey = fullTrimmed.replace(/\s+/g, '')
-    const existing = file.entries.find((e) => e.content.replace(/\s+/g, '') === dedupeKey)
-    if (existing) {
-      existing.createdAt = Date.now()
-      // 保持数组尾部 = 最新,与注入"最近 N 条"的选取方向一致
-      file.entries.splice(file.entries.indexOf(existing), 1)
-      file.entries.push(existing)
+    // 读改写整体串行化: 防 await 写盘间隙另一调用读旧快照后写覆盖丢条目
+    return this.withWriteLock(agentId, async () => {
+      const file = this.readMemoryFile(agentId)
+      // 防呆: 去重按完整内容(截断前)判定 — 原按截断后 500 字算键,
+      // 前 500 字相同尾部不同的两条长记忆被误判重复,第二条静默丢失。
+      // 键独立存储(dedupeKey 字段,不随 content 截断): 否则 >500 字记忆
+      // 落盘 content 只剩 500 字,再保存时 e.content(500)===全文键 永假,
+      // 去重对长内容永久失效(batch 29 修复引入的回归)。
+      const existing = file.entries.find(
+        (e) => (e.dedupeKey ?? e.content.replace(/\s+/g, '')) === dedupeKey,
+      )
+      if (existing) {
+        existing.createdAt = Date.now()
+        // 保持数组尾部 = 最新,与注入"最近 N 条"的选取方向一致
+        file.entries.splice(file.entries.indexOf(existing), 1)
+        file.entries.push(existing)
+        await this.writeMemoryFile(agentId, file)
+        return { ...existing, deduped: true }
+      }
+      const entry: MemoryEntry = {
+        id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        content: trimmed,
+        category: safeCategory,
+        createdAt: Date.now(),
+        dedupeKey,
+      }
+      file.entries.push(entry)
+      if (file.entries.length > MAX_ENTRIES_STORED) {
+        file.entries.splice(0, file.entries.length - MAX_ENTRIES_STORED)
+      }
       await this.writeMemoryFile(agentId, file)
-      return { ...existing, deduped: true }
-    }
-    const entry: MemoryEntry = {
-      id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      content: trimmed,
-      category: safeCategory,
-      createdAt: Date.now(),
-    }
-    file.entries.push(entry)
-    if (file.entries.length > MAX_ENTRIES_STORED) {
-      file.entries.splice(0, file.entries.length - MAX_ENTRIES_STORED)
-    }
-    await this.writeMemoryFile(agentId, file)
-    console.log(`[MemoryService] Saved memory for ${agentId} (${file.entries.length} entries)`)
-    return entry
+      console.log(`[MemoryService] Saved memory for ${agentId} (${file.entries.length} entries)`)
+      return entry
+    })
   }
 
   /** 删除指定条目(未找到返回 false) */
   async deleteEntry(agentId: string, entryId: string): Promise<boolean> {
-    const file = this.readMemoryFile(agentId)
-    const idx = file.entries.findIndex((e) => e.id === entryId)
-    if (idx === -1) return false
-    file.entries.splice(idx, 1)
-    await this.writeMemoryFile(agentId, file)
-    return true
+    return this.withWriteLock(agentId, async () => {
+      const file = this.readMemoryFile(agentId)
+      const idx = file.entries.findIndex((e) => e.id === entryId)
+      if (idx === -1) return false
+      file.entries.splice(idx, 1)
+      await this.writeMemoryFile(agentId, file)
+      return true
+    })
   }
 
   /** 清空某 agent 的全部记忆 */
   async clear(agentId: string): Promise<void> {
-    await this.writeMemoryFile(agentId, { version: 1, entries: [] })
+    await this.withWriteLock(agentId, () =>
+      this.writeMemoryFile(agentId, { version: 1, entries: [] }),
+    )
   }
 
   /**

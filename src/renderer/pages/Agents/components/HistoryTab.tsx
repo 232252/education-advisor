@@ -73,7 +73,9 @@ const HistoryRow = memo(function HistoryRow({ exec }: { exec: AgentExecution }) 
               ? t('common.success', '成功')
               : exec.status === 'error'
                 ? t('common.error', '错误')
-                : t('status.timeout', '超时')}
+                : exec.status === 'aborted'
+                  ? t('status.aborted', '已中止')
+                  : t('status.timeout', '超时')}
           </span>
         </td>
         <td className={cn(TABLE_TD, 'text-gray-600 dark:text-gray-300 truncate max-w-[200px]')}>
