@@ -116,6 +116,14 @@ export async function createBackup(destPath: string): Promise<CreateBackupResult
     console.warn('[Backup] settings flush before backup failed:', err)
   })
 
+  // batch53: 热备 WAL 撕裂防护 — 收集前把 WAL 合并回主库(TRUNCATE),
+  // db 文件自身成为一致快照;失败不阻断(尽力而为,伴随文件仍入包)。
+  try {
+    dbService.checkpointWal()
+  } catch (err) {
+    console.warn('[Backup] WAL checkpoint before backup failed:', err)
+  }
+
   const logical = await collectBackupFiles()
   const entries: Array<{ name: string; data: Buffer }> = []
   const manifestFiles: BackupManifest['files'] = []

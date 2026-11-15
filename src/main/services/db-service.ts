@@ -141,6 +141,23 @@ class DBService {
     return this.dbPath
   }
 
+  /**
+   * batch53: WAL 检查点(TRUNCATE) — 把 WAL 合并回主库并截断。
+   * 热备份前调用,保证 db 文件自身是一致快照(否则逐个拷贝
+   * db/-wal/-shm 可能拿到撕裂状态,恢复即损坏)。
+   * 未就绪/失败返回 false,调用方尽力而为不阻断。
+   */
+  checkpointWal(): boolean {
+    if (!this._ready || !this.db) return false
+    try {
+      this.db.pragma('wal_checkpoint(TRUNCATE)')
+      return true
+    } catch (err) {
+      console.warn('[DB] wal_checkpoint failed:', errText(err))
+      return false
+    }
+  }
+
   // -------------------- Agent Executions --------------------
 
   /**
