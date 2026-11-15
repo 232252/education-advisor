@@ -60,15 +60,17 @@ export function prepareAllStatements(db: Database | null): DbStatements {
         (agent_id, started_at, status, prompt)
       VALUES (@agent_id, @started_at, @status, @prompt)
     `)
+  // 防呆: 参数为 NULL(字段 undefined)时保留旧值 —
+  // 二次部分更新(如中止收尾只改状态)不得清空已有 output/tokens。
   stmts.updateExecution = db.prepare(`
       UPDATE agent_executions SET
         finished_at = @finished_at,
         status = @status,
-        output = @output,
-        error = @error,
-        tokens_input = @tokens_input,
-        tokens_output = @tokens_output,
-        cost_total = @cost_total
+        output = COALESCE(@output, output),
+        error = COALESCE(@error, error),
+        tokens_input = COALESCE(@tokens_input, tokens_input),
+        tokens_output = COALESCE(@tokens_output, tokens_output),
+        cost_total = COALESCE(@cost_total, cost_total)
       WHERE id = @id
     `)
   stmts.selectExecutionById = db.prepare(`SELECT * FROM agent_executions WHERE id = ?`)

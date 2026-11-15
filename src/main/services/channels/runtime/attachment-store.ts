@@ -5,6 +5,7 @@
 // 留在各 Adapter;这里只管"拿到字节后怎么安全落盘"。
 // =============================================================
 
+import { randomUUID } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { log } from '../../../utils/logger'
@@ -27,7 +28,9 @@ export function sanitizeFileName(name: string): string {
     .trim()
     .replace(/[. ]+$/g, '')
   if (!cleaned || cleaned === '.' || cleaned === '..') return 'file'
-  return cleaned.length > 80 ? cleaned.slice(0, 80) : cleaned
+  // 防呆: 截断可能重新引入尾点/空格(Windows 非法),截断后再清洗一次
+  const truncated = cleaned.length > 80 ? cleaned.slice(0, 80).replace(/[. ]+$/g, '') : cleaned
+  return truncated || 'file'
 }
 
 /**
@@ -67,7 +70,9 @@ export async function writeAttachmentBytes(opts: {
     await fsp.mkdir(opts.dir, { recursive: true })
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
     const safeName = sanitizeFileName(opts.fileName ?? `${opts.kind}-${stamp}.bin`)
-    const full = joinWithinDir(opts.dir, `${stamp}_${safeName}`)
+    // 防呆: 秒级时间戳不足以区分同秒同名附件(批量收图),加随机段保证唯一
+    const unique = randomUUID().slice(0, 8)
+    const full = joinWithinDir(opts.dir, `${stamp}_${unique}_${safeName}`)
     if (!full) {
       return { ok: false, error: `《${displayName}》文件名不合法` }
     }

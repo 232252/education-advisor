@@ -58,7 +58,9 @@ class KeystoreService {
       const parsed = JSON.parse(decrypted) as Record<string, string>
       if (parsed && typeof parsed === 'object') {
         for (const [key, value] of Object.entries(parsed)) {
-          if (typeof key === 'string' && typeof value === 'string') {
+          // 防呆: load 完成前用户可能已 setApiKey — 磁盘旧值不得覆盖
+          // 缓存中已有的新值,只补磁盘有而缓存没有的键。
+          if (typeof key === 'string' && typeof value === 'string' && !this.cache.has(key)) {
             this.cache.set(key, value)
           }
         }
@@ -66,11 +68,11 @@ class KeystoreService {
       }
     } catch (err) {
       // 解密失败（可能换了机器 / 重装系统 / DPAPI key 已失效）
-      // 清空缓存，提示用户重新输入（P1-22）
+      // 提示用户重新输入（P1-22）。防呆: 不清缓存 — load 完成前
+      // 用户刚写入的新 key 不能被抹掉(旧文件本就解不开,无有效旧值可保)。
       const msg = errText(err)
       this._lastError = `Keystore decryption failed (${msg}). Please re-enter your API keys.`
-      console.warn('[Keystore] Failed to decrypt keystore, clearing cache:', msg)
-      this.cache.clear()
+      console.warn('[Keystore] Failed to decrypt keystore (cache kept for pending writes):', msg)
     }
   }
 

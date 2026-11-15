@@ -248,8 +248,8 @@ class SkillService {
       return 'No description'
     }
 
-    // 尝试 YAML frontmatter
-    const fmMatch = content.match(/^---\n([\s\S]*?)\n---/)
+    // 尝试 YAML frontmatter(兼容 CRLF — Windows 编辑器保存的 SKILL.md)
+    const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
     if (fmMatch) {
       const descMatch = fmMatch[1].match(/description:\s*(.+)/)
       // 限长: 技能描述原样注入 system prompt,不限长时一行恶意/超长描述就是注入点
@@ -272,7 +272,7 @@ class SkillService {
    *  支持两种写法: tools: [eaa_add_event, eaa_revert_event] 或
    *  tools:\n  - eaa_add_event\n  - eaa_revert_event */
   private extractTools(content: string): string[] | undefined {
-    const fmMatch = content.match(/^---\n([\s\S]*?)\n---/)
+    const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
     if (!fmMatch) return undefined
 
     const fm = fmMatch[1] ?? ''

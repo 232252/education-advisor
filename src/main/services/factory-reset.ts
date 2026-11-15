@@ -40,6 +40,14 @@ export async function factoryResetAll(): Promise<void> {
   await unlinkIfExists(paths.dbPath)
   await unlinkIfExists(`${paths.dbPath}-wal`)
   await unlinkIfExists(`${paths.dbPath}-shm`)
+  // 防呆: 旧位置迁移是复制不删源 — 只删新路径的话,重启时
+  // legacy 存在且新库缺失 → 整库复制回来,班级/聊天复活。一并清除。
+  const legacyDb = path.join(app.getPath('userData'), 'workstation.db')
+  if (legacyDb !== paths.dbPath) {
+    await unlinkIfExists(legacyDb)
+    await unlinkIfExists(`${legacyDb}-wal`)
+    await unlinkIfExists(`${legacyDb}-shm`)
+  }
 
   await emptyDir(paths.eaaDataDir)
   const schemaDir = path.join(path.dirname(paths.eaaDataDir), 'schema')
