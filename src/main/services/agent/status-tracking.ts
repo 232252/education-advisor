@@ -14,6 +14,9 @@ import { sendToRenderer } from '../../ipc/broadcast'
 import { agentEvents } from './agent-events'
 
 const activeRunSources = new Map<string, AgentRunSource>()
+// 运行归属登记: 每次执行分配唯一 runId,sendAgentStatus 盖进负载。
+// 渠道流式订阅据此过滤排队期前序运行的增量(隐私隔离,见 agent-runner)。
+const activeRunIds = new Map<string, string>()
 
 /** 标记某 agent 当前运行的来源(executeAgentRun 开始时调用) */
 export function setActiveRunSource(agentId: string, source: AgentRunSource): void {
@@ -28,6 +31,21 @@ export function clearActiveRunSource(agentId: string): void {
 /** 读取当前来源;无登记(无在途运行/历史事件)时按 'ui' 兜底(向后兼容) */
 export function getActiveRunSource(agentId: string): AgentRunSource {
   return activeRunSources.get(agentId) ?? 'ui'
+}
+
+/** 登记某 agent 当前运行的 runId(executeAgentRun 开始时调用) */
+export function setActiveRunId(agentId: string, runId: string): void {
+  activeRunIds.set(agentId, runId)
+}
+
+/** 清除 runId 登记(executeAgentRun finally 中调用) */
+export function clearActiveRunId(agentId: string): void {
+  activeRunIds.delete(agentId)
+}
+
+/** 读取当前 runId;无登记(无在途运行)时返回 undefined */
+export function getActiveRunId(agentId: string): string | undefined {
+  return activeRunIds.get(agentId)
 }
 
 /** 统一发送 agent 状态更新到渲染进程
@@ -45,6 +63,7 @@ export function sendAgentStatus(
     agentId,
     status,
     source: getActiveRunSource(agentId),
+    runId: getActiveRunId(agentId),
     ...extras,
   } as AgentStatusPayload
   try {

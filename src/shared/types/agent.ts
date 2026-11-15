@@ -31,6 +31,8 @@ export interface AgentStatusPayload {
   status: AgentStatus
   /** 本次运行的触发来源(见 AgentRunSource);缺省视为 'ui'(向后兼容) */
   source?: AgentRunSource
+  /** 本次运行的唯一标识(运行隔离用,渠道流式订阅据此过滤排队期前序增量);无在途运行时缺省 */
+  runId?: string
   output?: string
   toolCall?: { name: string; args: unknown }
   toolResult?: { name: string; isError: boolean; preview?: string }

@@ -15,6 +15,7 @@ import type { BrowserWindow } from 'electron'
 import { errText } from '../../../utils/err-text'
 import { log } from '../../../utils/logger'
 import { agentEvents } from '../../agent/agent-events'
+import { getActiveRunId } from '../../agent/status-tracking'
 import { agentService } from '../../agent-service'
 
 /** 默认绑定 Agent(main);各渠道可在设置里覆盖(M4: channels.<id>.agentId) */
@@ -112,8 +113,22 @@ export async function runAgentStreaming(
   let acc = ''
   let lastTextAt = 0
   let toolStep = 0
+  // 运行隔离(隐私): 订阅时若有前序同 agent 运行在途,记录其 runId 为
+  // 「前序」,排队期前序增量须丢弃;本次运行出队后首个非前序事件认领为
+  // myRunId,此后只收集本次增量。无前序时直接认领首个事件。
+  const priorRunId = getActiveRunId(target.id)
+  let myRunId: string | undefined
   const listener = (payload: AgentStatusEvent): void => {
     if (payload.agentId !== target.id || payload.status !== 'running') return
+    const eventRunId = (payload as { runId?: string }).runId
+    if (myRunId === undefined) {
+      // 尚未认领本次运行: 前序运行的增量丢弃(隐私隔离)
+      if (priorRunId !== undefined && eventRunId === priorRunId) return
+      // 首个非前序事件 → 认领为本次运行(无 runId 的旧事件也认领,向后兼容)
+      myRunId = eventRunId
+    } else if (eventRunId !== myRunId) {
+      return
+    }
     if (typeof payload.output === 'string' && payload.output) {
       acc += payload.output
       lastTextAt = Date.now()

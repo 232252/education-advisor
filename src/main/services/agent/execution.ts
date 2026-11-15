@@ -48,7 +48,7 @@ import { runContinuationLoop } from './continuation'
 import { createEventCollector } from './event-collector'
 import { memoryService } from './memory-service'
 import { assertPrivacyReadyForRun, isAutoAnonymizeEnabled, PrivacyGuard } from './privacy-guard'
-import { clearActiveRunSource, sendAgentStatus, setActiveRunSource } from './status-tracking'
+import { clearActiveRunId, clearActiveRunSource, sendAgentStatus, setActiveRunId, setActiveRunSource } from './status-tracking'
 import { buildSystemPrompt } from './system-prompt'
 import { withTimeout } from './timeout'
 import { selectSkillsForRun } from './tools'
@@ -193,6 +193,10 @@ async function executeAgentRunInner(
   // M0: 登记本次运行来源 — 本函数内所有 sendAgentStatus(含事件收集器)
   // 经 status-tracking 登记表自动盖上 source;finally 清除。
   setActiveRunSource(id, source)
+  // 运行隔离: 分配唯一 runId 并登记 — 渠道流式订阅据此过滤排队期前序
+  // 运行的增量(隐私隔离);finally 清除。
+  const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  setActiveRunId(id, runId)
 
   // ── 隐私自动脱敏(fail-closed) ──
   // 开启 privacy.enabled + autoAnonymize 但隐私引擎未解锁 → 直接失败,
@@ -619,5 +623,6 @@ async function executeAgentRunInner(
     if (toolMount) await toolMount.release()
     // M0: 清除来源登记(放在 deleteRunning 旁,与 setRunning 对称)
     clearActiveRunSource(id)
+    clearActiveRunId(id)
   }
 }
