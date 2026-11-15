@@ -70,6 +70,17 @@ export function extractData<T = unknown>(data: T | null, fallback = '(无数据)
   return data ?? fallback
 }
 
+/**
+ * 钳制工具 limit 参数(与 IPC buildRangeArgs 同口径):
+ * 非有限数(NaN/Infinity/非 number)回退默认值;有限数 floor 后钳到 [1,1000]。
+ * 防呆: String(params.limit ?? default) 会让 NaN 穿过 ?? → '--limit NaN',
+ * 负数 → '--limit -3' 被 clap 当选项报错,小数 → '--limit 2.5'。
+ */
+export function clampToolLimit(limit: unknown, fallback: number): string {
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) return String(fallback)
+  return String(Math.min(1000, Math.max(1, Math.floor(limit))))
+}
+
 // =============================================================
 // 公共参数 schema(多个工具文件共用)
 // =============================================================

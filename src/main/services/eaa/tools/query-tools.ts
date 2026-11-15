@@ -8,6 +8,7 @@ import { Type } from 'typebox'
 import { safeExecute, tokenizeQuery } from './sanitize'
 import {
   assertEaaSuccess,
+  clampToolLimit,
   extractData,
   jsonResult,
   nameParam,
@@ -112,7 +113,8 @@ export const searchEventsTool: AgentTool<typeof searchParams> = {
     const flags: string[] = []
     // L2 修复: 显式传默认值 — 此前不传 limit 时由 CLI 决定,与参数描述"默认 50"不符,
     // 模型按错误心智做分页决策会失准
-    flags.push('--limit', String(params.limit ?? 50))
+    // 钳制与 IPC buildRangeArgs 同口径: NaN/负数/小数/超上限统一归一
+    flags.push('--limit', clampToolLimit(params.limit, 50))
     const result = await safeExecute('search', values, flags, signal)
     assertEaaSuccess(result, '搜索失败')
     // 截断检测与自纠提示统一收口 shared.withTruncationNotice

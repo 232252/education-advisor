@@ -10,6 +10,7 @@ import { profileService } from '../../profile-service'
 import { executeWithSignal, safeExecute } from './sanitize'
 import {
   assertEaaSuccess,
+  clampToolLimit,
   emptyParams,
   extractData,
   jsonResult,
@@ -240,7 +241,8 @@ export const rangeTool: AgentTool<typeof rangeParams> = {
     const values: string[] = [params.start, params.end]
     const flags: string[] = []
     // L2 修复: 显式传默认值 — 与参数描述"默认 100"对齐(此前不传时由 CLI 自行决定)
-    flags.push('--limit', String(params.limit ?? 100))
+    // 钳制与 IPC buildRangeArgs 同口径: NaN/负数/小数/超上限统一归一
+    flags.push('--limit', clampToolLimit(params.limit, 100))
     const result = await safeExecute('range', values, flags, signal)
     assertEaaSuccess(result, '范围查询失败')
     const data = extractData(result.data) as {

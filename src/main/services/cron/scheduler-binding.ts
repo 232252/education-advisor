@@ -28,6 +28,16 @@ export function scheduleCronJob(
   onFire: () => void,
 ): void {
   if (!task.enabled || !cron.validate(task.expression)) return
+  // 防呆: 同 id 重复注册(toggleTask 对已启用任务直接 schedule,未先 unschedule)
+  // 须先销毁旧 job — 否则旧 node-cron 任务永久存活、重复触发(UI 重复点击启用即泄漏)。
+  const prev = state.scheduledJobs.get(id)
+  if (prev) {
+    try {
+      void prev.destroy()
+    } catch (err) {
+      log('warn', 'cron', `Task ${id} destroy() failed during reschedule: ${String(err)}`)
+    }
+  }
   // H-4 修复: 时区从 settings.general.timezone 读取,不再硬编码 'Asia/Shanghai'
   // 读取失败时回退到 'Asia/Shanghai'(保持向后兼容)
   let timezone = 'Asia/Shanghai'

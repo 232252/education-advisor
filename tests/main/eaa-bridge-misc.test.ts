@@ -156,7 +156,7 @@ describe('EAA Bridge — JSON 解析', () => {
     expect(result.data?.score).toBe(10)
   })
 
-  it('非法 JSON → data 为 null(不抛错)', async () => {
+  it('非法 JSON → success:false + data:null(batch 37: 不再假成功)', async () => {
     vi.resetModules()
     const mod = await import('../../src/main/services/eaa-bridge')
     const bridge = new mod.EAABridge()
@@ -171,8 +171,10 @@ describe('EAA Bridge — JSON 解析', () => {
     })
 
     const result = await bridge.execute({ command: 'score', args: ['score', 'x'] })
-    expect(result.success).toBe(true) // 进程退出码 0
-    expect(result.data).toBeNull() // 但 JSON 解析失败
+    // 退出码 0 但非空 stdout JSON 解析失败 → 标记失败(可诊断),
+    // 旧契约 success:true 会让上层误判"成功但无数据"
+    expect(result.success).toBe(false)
+    expect(result.data).toBeNull()
   })
 })
 

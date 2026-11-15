@@ -265,7 +265,7 @@ describe('EAA Bridge', () => {
       expect(result.stderr).toContain('some error')
     })
 
-    it('JSON 解析失败时 data 应为 null', async () => {
+    it('JSON 解析失败时 success:false + data:null(batch 37: 不再假成功)', async () => {
       mocks.spawnImpl.mockImplementationOnce(() => {
         const proc = new MockChildProcess()
         setImmediate(() => {
@@ -276,7 +276,8 @@ describe('EAA Bridge', () => {
       })
 
       const result = await bridge.execute({ command: 'doctor', args: [] })
-      expect(result.success).toBe(true)
+      // 退出码 0 但非空 stdout JSON 解析失败 → 标记失败(可诊断)
+      expect(result.success).toBe(false)
       expect(result.data).toBeNull()
     })
 

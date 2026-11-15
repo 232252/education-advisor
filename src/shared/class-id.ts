@@ -23,12 +23,18 @@ export function gradeToNumber(grade: string): string | null {
   }
   // 「3班」是班号不是年级；纯数字或「7年级」/「Grade 8」才当年级
   if (/^\d+\s*班/.test(grade.trim())) return null
+  // 防呆: 「2024级3班」的 2024 是入学年份不是年级,含「级」的年份标签
+  // 不得取首个 \d+ 当年级(否则产出 G2024-2024)。无法可靠推断 → null 交人工。
+  if (/\d+\s*级/.test(grade)) return null
   const m = grade.match(/\d+/)
   return m ? m[0] : null
 }
 
 /** 从班级名称里提取班号（如 "3班" / "高一4班" → "4"），无数字返回 null */
 export function classNoFromName(name: string): string | null {
+  // 防呆: 优先取「班」前的数字 — 「2024级3班」应取 3 而非入学年份 2024。
+  const beforeBan = name.match(/(\d+)\s*班/)
+  if (beforeBan) return beforeBan[1]
   const m = name.match(/\d+/)
   return m ? m[0] : null
 }

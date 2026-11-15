@@ -127,13 +127,14 @@ describe('EAAResult 结构 — 失败路径', () => {
     expect(r.exitCode).toBe(2)
   })
 
-  it('JSON 解析失败 → data=null, success=true(进程成功但 JSON 无效)', async () => {
+  it('JSON 解析失败 → data=null, success:false(batch 37: 不再假成功)', async () => {
     vi.resetModules()
     const mod = await import('../../src/main/services/eaa-bridge')
     const bridge = new mod.EAABridge()
     mockSpawn('not valid json {{{')
     const r = await bridge.execute({ command: 'info', args: ['info'] })
-    expect(r.success).toBe(true)
+    // 退出码 0 但非空 stdout JSON 解析失败 → 标记失败(可诊断)
+    expect(r.success).toBe(false)
     expect(r.data).toBeNull()
   })
 })

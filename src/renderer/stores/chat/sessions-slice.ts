@@ -145,6 +145,7 @@ export function createSessionsSlice(
 
     deleteSession: (id: string) => {
       const state = get()
+      const removed = state.sessions.find((ses) => ses.id === id)
       // 从列表中移除
       set((s) => ({
         sessions: s.sessions.filter((ses) => ses.id !== id),
@@ -161,9 +162,28 @@ export function createSessionsSlice(
       // 异步清理持久化数据
       getAPI()
         .chat.deleteSession(id)
+        .then((res) => {
+          // 防呆: 主进程 DB 未就绪/异常时 resolve {success:false}(handleIpc 包装,
+          // 不 reject),仅 .catch 永不触发 → 静默假成功,loadSessions 合并把 DB
+          // 残留会话合并回来("删了又复活")。查信封:失败则告警并回滚列表移除。
+          if (res && typeof res === 'object' && 'success' in res && !res.success) {
+            console.warn('[chatStore] deleteSession failed', res)
+            toast.error(t('toast.chat.sessionDeleteFailed', '删除会话失败,请查看日志'))
+            if (removed) {
+              set((s) =>
+                s.sessions.some((x) => x.id === id) ? s : { sessions: [...s.sessions, removed] },
+              )
+            }
+          }
+        })
         .catch((err) => {
           console.warn('[chatStore] deleteSession failed', err)
           toast.error(t('toast.chat.sessionDeleteFailed', '删除会话失败,请查看日志'))
+          if (removed) {
+            set((s) =>
+              s.sessions.some((x) => x.id === id) ? s : { sessions: [...s.sessions, removed] },
+            )
+          }
         })
     },
 
