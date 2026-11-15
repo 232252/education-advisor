@@ -26,6 +26,17 @@ export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
     const step = Number(stepMatch[1])
     return Number.isFinite(step) && step < minMinutes
   }
+  // batch48: 裸全范围 `0-59` 语义等价 `*`(每分钟),同样拦截
+  if (minuteField === '0-59') return true
+  // batch48: 纯数字列表按最小相邻间隔判定 — `0,1,2,…` 密集列表同样每分钟级
+  // 触发,原护栏放行致成本失控;稀疏列表(如 0,15,30,45)不误伤。
+  const parts = minuteField.split(',')
+  if (parts.length >= 2 && parts.every((p) => /^\d+$/.test(p))) {
+    const minutes = parts.map(Number).sort((a, b) => a - b)
+    for (let i = 1; i < minutes.length; i++) {
+      if (minutes[i]! - minutes[i - 1]! < minMinutes) return true
+    }
+  }
   return false
 }
 

@@ -39,11 +39,14 @@ export function parseAesKey(keyInput: string): Buffer {
   } catch {
     decoded = Buffer.from(raw, 'utf8')
   }
-  if (decoded.length === 16 || decoded.length === 24 || decoded.length === 32) {
-    return decoded
-  }
+  // batch48: base64(hex) 形态必须先于原始长度分支判定 — 32 个 hex 字符解码为
+  // 32 字节,原先命中 length===32 直接当 AES-256 原始密钥返回,hex 再解码分支
+  // 永不可达 → AES-128 密钥被当 256 位用,媒体解密失败。
   if (decoded.length === 32 && /^[0-9a-fA-F]+$/.test(decoded.toString('ascii'))) {
     return Buffer.from(decoded.toString('ascii'), 'hex')
+  }
+  if (decoded.length === 16 || decoded.length === 24 || decoded.length === 32) {
+    return decoded
   }
   throw new Error(`Unsupported AES key format (len=${decoded.length})`)
 }

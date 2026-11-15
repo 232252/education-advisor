@@ -70,4 +70,20 @@ describe('isTooAggressiveCron (B6-2 成本护栏)', () => {
     expect(isTooAggressiveCron('0-59/10 * * * *')).toBe(false)
     expect(isTooAggressiveCron('0-30/15 * * * *')).toBe(false)
   })
+
+  // batch48: 裸全范围与密集列表同样每分钟跑,原护栏只认 * 与 */N → 绕过
+  it('裸全范围 0-59 等价每分钟应拦截', () => {
+    expect(isTooAggressiveCron('0-59 * * * *')).toBe(true)
+  })
+
+  it('连续密集分钟列表(最小间隔<阈值)应拦截', () => {
+    expect(isTooAggressiveCron('0,1,2,3,4,5 * * * *')).toBe(true)
+    expect(isTooAggressiveCron('10,11 * * * *')).toBe(true)
+  })
+
+  it('稀疏列表与稀疏范围不误伤', () => {
+    expect(isTooAggressiveCron('0,15,30,45 * * * *')).toBe(false)
+    expect(isTooAggressiveCron('0-30 * * * *')).toBe(false)
+    expect(isTooAggressiveCron('5-59 * * * *')).toBe(false)
+  })
 })

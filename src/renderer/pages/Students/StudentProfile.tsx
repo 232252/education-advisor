@@ -242,6 +242,7 @@ export function StudentProfile({ student, onClose, onRefresh, initialTab }: Stud
           )}
           {activeTab === 'profile' && (
             <ProfileTab
+              key={student.name}
               student={student}
               profileData={profileData}
               onUpdate={() => reloadProfileData()}

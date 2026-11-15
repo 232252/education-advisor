@@ -15,7 +15,7 @@ import {
   Trophy,
   User,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../../components/Button'
 import { useAutoDismiss } from '../../../hooks/useAutoDismiss'
 import { useT } from '../../../i18n'
@@ -38,12 +38,26 @@ export function ProfileTab({
   const [msg, setMsg] = useState('')
   const setMsgAuto = useAutoDismiss<string>(setMsg, '')
 
+  // batch48: editing guard — background profileData refresh must not wipe
+  // unsaved input; switching students always resets the form.
+  const prevStudentNameRef = useRef(student.name)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: editing read inside, not a trigger
   useEffect(() => {
-    setForm(profileData)
-  }, [profileData])
+    const switched = prevStudentNameRef.current !== student.name
+    prevStudentNameRef.current = student.name
+    if (switched) {
+      setForm(profileData)
+      setEditing(false)
+      return
+    }
+    if (!editing) setForm(profileData)
+  }, [profileData, student.name])
 
   const handleSave = async () => {
     setSaving(true)
+    // batch48: only leave editing mode on full success; failure keeps the form
+    // editable so unsaved input is not lost (early returns below skip the tail).
+    let ok = false
     try {
       const result = await getAPI().profile.set(student.name, form)
       if (!result.success) {
@@ -53,18 +67,25 @@ export function ProfileTab({
         return
       }
       // 同步 EAA class_id: 有值则设置, 空值则清空 (修复: 之前清空时不触发 --clear-class-id)
-      if (form.classId) {
-        await getAPI().eaa.setStudentMeta({ name: student.name, classId: form.classId as string })
-      } else {
-        await getAPI().eaa.setStudentMeta({ name: student.name, clearClassId: true })
+      const meta = form.classId
+        ? await getAPI().eaa.setStudentMeta({ name: student.name, classId: form.classId as string })
+        : await getAPI().eaa.setStudentMeta({ name: student.name, clearClassId: true })
+      // batch48: check the envelope — a failed meta sync must not report success
+      if (meta && !meta.success) {
+        setMsgAuto(
+          `${t('toast.common.saveFailed', '保存失败')}: ${meta.stderr || t('error.unknown', '未知错误')}`,
+        )
+        return
       }
+      ok = true
       setMsgAuto(t('page.students.profile.saved', '档案已保存'))
       onUpdate()
     } catch (err) {
       setMsgAuto(`${t('toast.common.saveFailed', '保存失败')}: ${errText(err)}`)
+    } finally {
+      setSaving(false)
+      if (ok) setEditing(false)
     }
-    setSaving(false)
-    setEditing(false)
   }
 
   const updateForm = (key: string, value: string) => {

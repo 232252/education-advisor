@@ -66,18 +66,15 @@ export function sanitizeMcpArgs(
       const nestedSchema = properties?.[key] as JsonSchema | undefined
       sanitizeMcpArgs(`${toolName}.${key}`, value as Record<string, unknown>, nestedSchema)
     }
-    // 数组:对每个字符串元素做 sanitizeArg
+    // 数组:逐元素递归同一校验器 — 路径类参数的字符串元素同样走
+    // validateFilePath(batch48: 原仅 sanitizeArg 不拒 "..",数组路径绕过守卫);
+    // 对象元素递归、数组元素继续下探,键名沿用父参数名保留路径语义。
     else if (Array.isArray(value)) {
+      const itemSchema = (properties?.[key] as JsonSchema | undefined)?.items as
+        | JsonSchema
+        | undefined
       for (let i = 0; i < value.length; i++) {
-        if (typeof value[i] === 'string') {
-          try {
-            sanitizeArg(value[i] as string)
-          } catch (err) {
-            throw new Error(
-              `MCP 工具 ${toolName} 参数 ${key}[${i}] 校验失败: ${(err as Error).message}`,
-            )
-          }
-        }
+        sanitizeMcpArgs(toolName, { [key]: value[i] }, itemSchema ? { properties: { [key]: itemSchema } } : undefined)
       }
     }
   }

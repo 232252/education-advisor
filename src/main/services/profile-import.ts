@@ -39,6 +39,8 @@ export async function applyStudentRosterProfile(
     motherPhone: patch.motherPhone,
     enrollmentDate: patch.enrollmentDate,
     dormNumber: patch.dormNumber,
+    // batch48: 考号此前未转发 → 名册考号列永不落盘,成绩按考号匹配静默失败
+    examNumber: patch.examNumber,
   })
   if (!profilePatchHasFields(normalized)) return { written: false }
   const result = await profileService.update(name, toStudentProfileData(normalized))

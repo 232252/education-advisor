@@ -91,7 +91,7 @@ const ALLOWLIST_LINE: Record<string, Record<number, string>> = {
     124: '对自身 toast 消息文本做成功/失败分流(数据流 hack)',
   },
   'pages/Students/tabs/ProfileTab.tsx': {
-    98: '对自身 toast 消息文本做成功/失败分流(数据流 hack)',
+    119: '对自身 toast 消息文本做成功/失败分流(数据流 hack)',
   },
   'pages/Students/tabs/EventsTab.tsx': {
     165: '撤销事件写入 EAA 的审计备注(业务数据非 UI 文案)',

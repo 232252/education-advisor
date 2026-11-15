@@ -111,7 +111,12 @@ export function useClassGradesAnalytics({
           const parts = await Promise.all(
             exams.map(async (exam) => {
               const res = await getAPI().academic.getClassGrades(studentNames, exam.id)
-              return res.success && res.data ? res.data : {}
+              // batch48: envelope failure must surface (useMultiLoader records errors);
+              // silently treating it as {} rendered aggregates from partial data.
+              if (!res.success) {
+                throw new Error(res.error || `getClassGrades failed: ${exam.id}`)
+              }
+              return res.data ?? {}
             }),
           )
           return mergeClassGrades(parts)

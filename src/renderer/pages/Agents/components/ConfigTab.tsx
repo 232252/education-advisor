@@ -26,18 +26,25 @@ export function ConfigTab({ detail, onUpdate }: ConfigTabProps) {
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
 
-  // 切换 agent 时（detail 引用变化）重置表单
-  // 使用 ref 模式以避免 useExhaustiveDependencies: 仅当 detail 引用实际变化时才同步
+  // Reset on agent switch; keep unsaved edits on background refresh of the same agent.
+  // ref pattern avoids useExhaustiveDependencies: only sync when the detail identity changes.
   const prevDetailRef = useRef<AgentDetail>(detail)
   useEffect(() => {
-    if (prevDetailRef.current !== detail) {
+    const prev = prevDetailRef.current
+    if (prev !== detail) {
       prevDetailRef.current = detail
-      setName(detail.name)
-      setDescription(detail.description)
-      setModelTier(detail.modelTier)
-      setMcpServers(detail.mcpServers ?? [])
-      setDirty(false)
+      // batch48: same-agent refresh (new object, server-side old values) must not
+      // wipe in-progress edits; only reset when dirty-free or switching agents.
+      if (prev.id !== detail.id || !dirty) {
+        setName(detail.name)
+        setDescription(detail.description)
+        setModelTier(detail.modelTier)
+        setMcpServers(detail.mcpServers ?? [])
+        setDirty(false)
+      }
     }
+    // dirty read at effect time; intentionally not a dep (would re-run on every keystroke)
+    // biome-ignore lint/correctness/useExhaustiveDependencies: dirty is read inside, not a trigger
   }, [detail])
 
   // R6-2: 拉取可用 MCP server 列表(进入 config tab 时)。

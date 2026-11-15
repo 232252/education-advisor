@@ -55,8 +55,10 @@ export function createListSlice(
       try {
         const result = await getAPI().agent.update(id, patch)
         if (!result.success) {
-          toast.error(result.error || '更新 Agent 失败')
-          return
+          toast.error(result.error || t('toast.agent.updateFailed'))
+          // batch48: surface failure to callers (ConfigTab keeps dirty state);
+          // returning silently made the form show "saved" on failure.
+          throw new Error(result.error || 'agent update failed')
         }
         // PERF: IPC_AGENT_UPDATE 已返回 agents + detail,无需再发 2 次 IPC
         const { agents, detail } = result as {

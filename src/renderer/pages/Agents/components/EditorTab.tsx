@@ -2,7 +2,7 @@
 // 编辑器 Tab — SOUL.md / AGENTS.md 内容编辑与保存
 // =============================================================
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useT } from '../../../i18n'
 import { btnStyle } from '../../../lib/ui-utils'
 
@@ -18,17 +18,29 @@ export function EditorTab({ content, placeholder, onSave }: EditorTabProps) {
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
 
-  // 当切换 agent 时重置
+  // batch48: snapshot of the last saved content. A prop change equal to the
+  // snapshot is a post-save refresh — keep any in-flight edits made while the
+  // save was pending; a different value means agent switch → reset.
+  const savedContentRef = useRef(content)
+  // latest text for post-await comparisons (handleSave closure would be stale);
+  // updated synchronously in onChange, not via effect (ordering-independent)
+  const textRef = useRef(text)
   useEffect(() => {
-    setText(content)
-    setDirty(false)
+    if (content !== savedContentRef.current) {
+      savedContentRef.current = content
+      setText(content)
+      setDirty(false)
+    }
   }, [content])
 
   const handleSave = async () => {
     setSaving(true)
+    const submitted = text
     try {
-      await onSave(text)
-      setDirty(false)
+      await onSave(submitted)
+      savedContentRef.current = submitted
+      // edits made while the save was pending stay dirty and in the textarea
+      setDirty(textRef.current !== submitted)
     } catch (err) {
       // H-4 修复: 保存失败时不能让 saving 永久卡住
       console.warn('[AgentsPage] EditorTab save failed:', err)
@@ -57,6 +69,7 @@ export function EditorTab({ content, placeholder, onSave }: EditorTabProps) {
       <textarea
         value={text}
         onChange={(e) => {
+          textRef.current = e.target.value
           setText(e.target.value)
           setDirty(true)
         }}

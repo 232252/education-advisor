@@ -68,7 +68,13 @@ function isUsablePair(key: string, cert: string): boolean {
   try {
     createPrivateKey(key)
     const x509 = new X509Certificate(cert)
-    return Boolean(x509.fingerprint256)
+    if (!x509.fingerprint256) return false
+    // batch48: 有效期守卫 — 自签证书默认 365 天,过期后必须重新生成,
+    // 否则 HTTPS 网关永远出示过期证书,浏览器拒绝、局域网 WebUI 不可达。
+    const now = Date.now()
+    const notBefore = new Date(x509.validFrom).getTime()
+    const notAfter = new Date(x509.validTo).getTime()
+    return Number.isFinite(notBefore) && Number.isFinite(notAfter) && now >= notBefore && now <= notAfter
   } catch {
     return false
   }
