@@ -68,4 +68,31 @@ describe('runIpcMutation 扩展选项', () => {
     expect(ok).toBe(true)
     expect(onOk).toHaveBeenCalledWith({ success: true, data: 'x.wav' })
   })
+
+  // 防呆: 操作已成功,onOk(刷新列表等)抛错不得落 catch 报"失败"并返 false —
+  // 否则用户以为没保存而重复提交。onOk 异常只记日志,成功语义不变。
+  it('onOk 抛错: 仍返回 true 且不 toast 失败(只记日志)', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const toastSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const ok = await runIpcMutation(() => Promise.resolve(envelope(true)), {
+      onOk: () => {
+        throw new Error('refresh blew up')
+      },
+    })
+    expect(ok).toBe(true)
+    expect(toastSpy).not.toHaveBeenCalled()
+    expect(errSpy).toHaveBeenCalled()
+  })
+
+  it('onOk 异步拒绝同样不改成功语义', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const toastSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const ok = await runIpcMutation(() => Promise.resolve(envelope(true)), {
+      onOk: async () => {
+        throw new Error('async refresh blew up')
+      },
+    })
+    expect(ok).toBe(true)
+    expect(toastSpy).not.toHaveBeenCalled()
+  })
 })

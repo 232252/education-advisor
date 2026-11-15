@@ -28,6 +28,7 @@ import { extractRubricFromSamples } from '../services/grading/rubric-extract'
 import { refineRubricStandards } from '../services/grading/rubric-refine'
 import { buildSummaryCsv } from '../services/grading/summary-export'
 import { calibrateOverlayTemplate } from '../services/grading/template-calibrate'
+import { validatePathSafety } from '../utils/sanitize'
 import { invalidateOnExamsWrite, invalidateOnGradesWrite } from './academic/cache'
 import { handleIpc } from './handle'
 
@@ -219,13 +220,17 @@ export function registerGradingHandlers(win: BrowserWindow): void {
       throw new Error('questions 必须是非空数组')
     }
     for (const q of questions) {
+      // 防呆: fullMark 必须正数 — 0/负数/null 经 Number() 都是"有限数",
+      // 放行会让 rubric-refine 产 0 分题或正"扣分点",白耗模型调用。
+      const fullMark = Number(q.fullMark)
       if (
         !isRecord(q) ||
         typeof q.id !== 'string' ||
         typeof q.title !== 'string' ||
-        !Number.isFinite(Number(q.fullMark))
+        !Number.isFinite(fullMark) ||
+        fullMark <= 0
       ) {
-        throw new Error('questions 每项需含 id/title/fullMark')
+        throw new Error('questions 每项需含 id/title/fullMark(正数)')
       }
     }
     return {
@@ -356,6 +361,10 @@ export function registerGradingHandlers(win: BrowserWindow): void {
     if (typeof filePath !== 'string' || filePath.length === 0) {
       throw new Error('filePath 必须是非空字符串')
     }
+    // 防呆: WebUI 网关全通道复用此 handler,路径必须过安全校验
+    // (穿越/NUL/扩展名白名单),否则可任意写盘。
+    const csvPathErr = validatePathSafety(filePath, { field: 'filePath', allowedExts: ['.csv'] })
+    if (csvPathErr) throw new Error(csvPathErr)
     const task = await gradingService.getTask(taskId)
     const csv = buildSummaryCsv(task)
     await fsp.writeFile(filePath, csv, 'utf-8')
@@ -373,6 +382,8 @@ export function registerGradingHandlers(win: BrowserWindow): void {
     if (typeof o.filePath !== 'string' || o.filePath.length === 0) {
       throw new Error('filePath 必须是非空字符串')
     }
+    const pdfPathErr = validatePathSafety(o.filePath, { field: 'filePath', allowedExts: ['.pdf'] })
+    if (pdfPathErr) throw new Error(pdfPathErr)
     if (o.duplexMode !== undefined && !isPrintDuplexMode(o.duplexMode)) {
       throw new Error('非法 duplexMode(合法值 simplex|shortEdge|longEdge)')
     }

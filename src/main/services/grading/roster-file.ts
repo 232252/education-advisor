@@ -11,7 +11,7 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { StudentCandidate } from '@shared/grading-helpers'
-import { findRosterHeaderRow } from '@shared/roster-profile'
+import { findRosterHeaderRow, isNonStudentRosterName } from '@shared/roster-profile'
 import { cellText } from '@shared/sheet-utils'
 import { decodeTextBuffer } from './sample-ingest'
 
@@ -30,6 +30,8 @@ export function isRosterExt(ext: string): boolean {
 function toCandidate(name: string, studentId: string, examNumber: string): StudentCandidate | null {
   const n = name.trim()
   if (n.length === 0) return null
+  // 防呆: 合计/小计/表头残片行不当学生(与 excel-import 同口径)
+  if (isNonStudentRosterName(n)) return null
   const aliases = [studentId, examNumber]
     .map((s) => s.trim())
     .filter((s) => s.length > 0 && s !== n)

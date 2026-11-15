@@ -223,6 +223,10 @@ describe('grading-handlers IPC 边界', () => {
   it('exportSummaryCsv: filePath 校验拒绝;合法时写盘并返回字节数', async () => {
     await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', '')
     await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', 3)
+    // 防呆: 路径穿越/NUL/非法扩展名必须拒绝(WebUI 网关全通道复用此 handler)
+    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', 'C:/out/../evil.csv')
+    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', 'C:/out/a\0b.csv')
+    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', 'C:/out/evil.exe')
     const r = await callOk<{ success: boolean; data: { bytes: number } }>(
       IPC.IPC_GRADING_EXPORT_SUMMARY_CSV,
       't1',
@@ -231,5 +235,35 @@ describe('grading-handlers IPC 边界', () => {
     expect(r.success).toBe(true)
     expect(r.data.bytes).toBeGreaterThan(0)
     expect(mocks.writeFile).toHaveBeenCalledWith('C:/out/summary.csv', expect.any(String), 'utf-8')
+  })
+
+  // 防呆: fullMark=0/负数/null 经 Number() 都是"有限数"被放行,
+  // rubric-refine 产 0 分题或正"扣分点",白耗模型调用。必须拒绝非正数。
+  it('refineRubric: fullMark 非正数/非数拒绝,正数放行', async () => {
+    const q = (fullMark: unknown) => ({ id: 'q-1', title: '计算题', fullMark })
+    await expectRejected(IPC.IPC_GRADING_REFINE_RUBRIC, [q(0)])
+    await expectRejected(IPC.IPC_GRADING_REFINE_RUBRIC, [q(-5)])
+    await expectRejected(IPC.IPC_GRADING_REFINE_RUBRIC, [q(null)])
+    await expectRejected(IPC.IPC_GRADING_REFINE_RUBRIC, [q('abc')])
+    await expectRejected(IPC.IPC_GRADING_REFINE_RUBRIC, [q(Number.NaN)])
+    const r = await callOk<{ success: boolean }>(IPC.IPC_GRADING_REFINE_RUBRIC, [q(20)])
+    expect(r.success).toBe(true)
+    expect(mocks.refineRubricStandards).toHaveBeenCalled()
+  })
+
+  it('exportAnnotatedPdf: filePath 穿越/NUL/非法扩展名拒绝', async () => {
+    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
+      filePath: 'C:/out/../evil.pdf',
+    })
+    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
+      filePath: 'C:/out/a\0b.pdf',
+    })
+    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
+      filePath: 'C:/out/evil.exe',
+    })
+    const r = await callOk<{ success: boolean }>(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
+      filePath: 'C:/out/annotated.pdf',
+    })
+    expect(r.success).toBe(true)
   })
 })

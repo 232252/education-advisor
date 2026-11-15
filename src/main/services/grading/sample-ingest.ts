@@ -169,6 +169,14 @@ function hasGbkDoubleByteFeature(buf: Buffer): boolean {
  * 任意二进制误转成乱码;都失败按 utf8 替换字符兜底(不抛错)。
  */
 export function decodeTextBuffer(buf: Buffer): string {
+  // 防呆: 记事本"Unicode"保存的 csv 带 UTF-16 BOM,utf8 严格解码必失败,
+  // GBK 兜底也解不出 → 名册乱码。BOM 优先识别(LE: FF FE / BE: FE FF)。
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(buf.subarray(2))
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(buf.subarray(2))
+  }
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf)
   } catch {

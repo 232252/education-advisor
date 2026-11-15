@@ -252,6 +252,26 @@ describe('decodeTextBuffer — utf8 严格 + GBK 兜底', () => {
   })
 })
 
+describe('decodeTextBuffer — UTF-16 BOM(记事本 Unicode 名册)', () => {
+  it('UTF-16LE BOM(FF FE)正确解码中文', () => {
+    const text = '姓名,学号\n张三,2026001'
+    const buf = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')])
+    expect(decodeTextBuffer(buf)).toBe(text)
+  })
+
+  it('UTF-16BE BOM(FE FF)正确解码中文', () => {
+    const text = '姓名,学号\n李四,2026002'
+    const le = Buffer.from(text, 'utf16le')
+    const be = Buffer.alloc(le.length)
+    for (let i = 0; i < le.length; i += 2) {
+      be[i] = le[i + 1]
+      be[i + 1] = le[i]
+    }
+    const buf = Buffer.concat([Buffer.from([0xfe, 0xff]), be])
+    expect(decodeTextBuffer(buf)).toBe(text)
+  })
+})
+
 describe('splitCsvRows / csvToMarkdownTable — 表格序列化', () => {
   it('CSV 行解析: 引号包裹/内嵌逗号/内嵌换行/转义引号', () => {
     expect(splitCsvRows('a,b\nc,d')).toEqual([

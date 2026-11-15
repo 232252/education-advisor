@@ -251,6 +251,17 @@ describe('unzipEntries', () => {
     const zip = buildZip(evilName, Buffer.from('x'))
     expect(() => unzipEntries(zip)).toThrow('非法路径')
   })
+
+  // 防呆: 中央目录 uncompSize 可谎报小值绕过 25MB 预检,
+  // inflateRawSync 无 maxOutputLength 时高压缩比条目解出 GB 级 → 主进程 OOM。
+  it('谎报小尺寸的 deflate 炸弹被解压上限拦截', () => {
+    const bomb = buildZip('bomb.bin', Buffer.alloc(64 * 1024 * 1024), true) // 64MB 全零,压缩后极小
+    // 把中央目录与本地头的 uncompSize 都谎报为 1KB
+    const cdPos = bomb.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+    bomb.writeUInt32LE(1024, cdPos + 24)
+    bomb.writeUInt32LE(1024, 22) // local header usize
+    expect(() => unzipEntries(bomb)).toThrow()
+  })
 })
 
 describe('pdfToPageJpegs', () => {

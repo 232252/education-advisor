@@ -94,6 +94,32 @@ describe('rosterFromMatrix — 表头启发', () => {
   it('没有姓名列返回空数组', () => {
     expect(rosterFromMatrix([['学号', '分数'], ['001', '90']])).toEqual([])
   })
+
+  // 防呆: "…学生姓名"合并标题行被 endsWith('姓名') 误判为表头,
+  // 真表头与合计行变学生进批改名单。多候选行应取别名命中最强的一行。
+  it('含"学生姓名"字样的标题行不得抢走真表头', () => {
+    const roster = rosterFromMatrix([
+      ['七年级学生姓名登记表'],
+      ['姓名', '学号', '考号'],
+      ['张三', '2026001', '01'],
+      ['李四', '2026002', '02'],
+    ])
+    expect(roster).toEqual([
+      { name: '张三', aliases: ['2026001', '01'] },
+      { name: '李四', aliases: ['2026002', '02'] },
+    ])
+  })
+
+  it('合计/小计/表头残片行不当学生', () => {
+    const roster = rosterFromMatrix([
+      ['姓名', '学号'],
+      ['张三', '2026001'],
+      ['合计', ''],
+      ['姓名', '学号'],
+      ['小计', '2'],
+    ])
+    expect(roster).toEqual([{ name: '张三', aliases: ['2026001'] }])
+  })
 })
 
 describe('rosterFromText — md 表格与按行', () => {

@@ -241,9 +241,11 @@ function inflateEntry(e: ZipEntry): Buffer {
   if (e.method === 0) return Buffer.from(e.compressed)
   if (e.method === 8) {
     try {
-      return inflateRawSync(e.compressed)
+      // 防呆: 中央目录 uncompSize 可谎报小值绕过预检,
+      // maxOutputLength 是硬上限 — 实际输出超限立即中止,不分配 GB 级内存。
+      return inflateRawSync(e.compressed, { maxOutputLength: MAX_ENTRY_BYTES })
     } catch {
-      throw new Error(`解压失败: ${e.name}`)
+      throw new Error(`解压失败或超出大小上限: ${e.name}`)
     }
   }
   throw new Error(`不支持的 zip 压缩方法 ${e.method}(${e.name})`)

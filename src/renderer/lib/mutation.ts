@@ -50,7 +50,13 @@ export async function runIpcMutation<T extends IpcResult>(
   try {
     const result = await action()
     if (result.success) {
-      await onOk?.(result)
+      // 防呆: 操作已成功,onOk(刷新列表等)抛错不得落 catch 报"失败"返 false —
+      // 否则用户以为没保存而重复提交。回调异常只记日志,成功语义不变。
+      try {
+        await onOk?.(result)
+      } catch (okErr) {
+        console.error('[mutation] onOk callback failed (operation itself succeeded):', okErr)
+      }
       return true
     }
     if (failLog) console.error(failLog, result.error)
