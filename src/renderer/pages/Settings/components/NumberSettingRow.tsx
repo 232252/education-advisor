@@ -52,7 +52,14 @@ export function NumberSettingRow({
         value={value}
         onChange={(e) => {
           if (invalidToast === undefined) {
-            onSave(path, Number(e.target.value))
+            // 防呆: 无 invalidToast 模式也须守 min/max — 清空输入 Number('')=0、
+            // 负数/超界值原样写入会破坏 token 预算(主进程 validation 只拒 NaN/Infinity)。
+            const v = Number(e.target.value)
+            const inRange =
+              Number.isFinite(v) &&
+              (min === undefined || v >= min) &&
+              (max === undefined || v <= max)
+            if (inRange) onSave(path, v)
             return
           }
           const v = Number.parseInt(e.target.value, 10)

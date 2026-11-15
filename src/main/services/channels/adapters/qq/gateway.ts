@@ -76,6 +76,9 @@ export class QqGatewayClient extends EventEmitter {
       this.opts.apiBase || QQ_DEFAULT_API_BASE,
       fetchImpl,
     )
+    // 防呆: 两次 await fetch 期间 stop() 可能已置 stopped=true 并清 ws,
+    // fetch 完成后复查 — 已停止则不再建 WS(否则僵尸客户端 + HELLO 后心跳永久泄漏)。
+    if (this.stopped) return
     const factory = this.opts.wsFactory ?? ((u: string) => new WebSocket(u) as unknown as WsLike)
     const ws = factory(url)
     this.ws = ws

@@ -52,13 +52,19 @@ export interface TaskExecutionCtx {
 // =============================================================
 let activeAgentRuns = 0
 const runSlotWaiters: Array<() => void> = []
+// 防呆: 已预留给 waiter 但尚未被其恢复占用的槽位数。release 唤醒 waiter
+// 时先预留(不立即把槽位让给自由竞争),waiter 恢复后消费预留;新任务
+// acquire 须把预留计入占用,否则微任务间隙抢槽致并发超限。
+let reservedSlots = 0
 
 async function acquireAgentRunSlot(): Promise<void> {
   const configured = settingsService.getSettings().general?.maxConcurrentCronTasks
-  const max = Math.max(1, Number.isFinite(configured) ? (configured as number) : 5)
-  if (activeAgentRuns >= max) {
+  const max = Math.max(1, Number.isFinite(configured) ? Math.floor(configured as number) : 5)
+  if (activeAgentRuns + reservedSlots >= max) {
     log('info', 'cron', `agent run queued (${activeAgentRuns}/${max} concurrent slots busy)`)
     await new Promise<void>((resolve) => runSlotWaiters.push(resolve))
+    // 被 release 唤醒: 消费一个预留槽位(该槽位已为本次保留)
+    reservedSlots = Math.max(0, reservedSlots - 1)
   }
   activeAgentRuns++
 }
@@ -66,7 +72,12 @@ async function acquireAgentRunSlot(): Promise<void> {
 function releaseAgentRunSlot(): void {
   activeAgentRuns = Math.max(0, activeAgentRuns - 1)
   const next = runSlotWaiters.shift()
-  if (next) next()
+  if (next) {
+    // 防呆: 释放的槽位预留给被唤醒的 waiter,而非立即开放自由竞争 —
+    // 否则 waiter 恢复前新任务同步 acquire 抢槽,waiter 醒来无条件 ++ 致超限。
+    reservedSlots++
+    next()
+  }
 }
 
 /**

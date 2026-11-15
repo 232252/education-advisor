@@ -47,12 +47,15 @@ export class AgentRunQueue {
         // 前序运行失败不阻塞后续队列
       })
       .then(async () => {
-        this.depths.set(id, Math.max(0, (this.depths.get(id) ?? 1) - 1))
-        // 排队期间被 abort → 放弃执行
+        // 排队期间被 abort → 放弃执行。
+        // 防呆: 旧代死任务出队不得自减深度 — abortQueued 已清深度,
+        // 此处自减会偷减 abort 后新 enqueue 的新代计数,致 maxDepth 闸门失效。
+        // 仅当前代任务出队才自减(新代计数只由新代任务自己维护)。
         if (!this.isCurrentGeneration(id, generation)) {
           console.log(`[AgentService] runAgent(${id}) dequeued by abort, skip`)
           return undefined
         }
+        this.depths.set(id, Math.max(0, (this.depths.get(id) ?? 1) - 1))
         return task(generation)
       })
     this.tails.set(id, run)

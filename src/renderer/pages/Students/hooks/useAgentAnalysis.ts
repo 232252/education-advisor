@@ -118,6 +118,10 @@ export function useAgentAnalysis(
       if (result.success) {
         setAiSaved(true)
         toast.success(t('toast.profile.analysisSaved'))
+      } else {
+        // 防呆: profile.set 返回 {success:false}(DB 未就绪,不 reject)时
+        // 原无 else 静默无反馈,用户点"保存结果"无任何提示。失败 → 可见告警。
+        toast.error(t('toast.common.saveFailed'))
       }
     } catch (_err) {
       toast.error(t('toast.common.saveFailed'))
