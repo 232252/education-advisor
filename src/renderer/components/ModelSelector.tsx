@@ -122,6 +122,8 @@ export function ModelSelector({ selectedProvider, selectedModel, onSelect }: Mod
         if (target) {
           const ms = await loadModelsFor(target.id)
           if (cancelled) return
+          // 防呆: await 期间用户可能已手动选择,复查 refs 不覆盖手选
+          if (selectedProviderRef.current && selectedModelRef.current) return
           const targetModel =
             defaultModel && ms.find((m) => m.id === defaultModel) ? defaultModel : ms[0]?.id
           if (targetModel) onSelectRef.current(target.id, targetModel)

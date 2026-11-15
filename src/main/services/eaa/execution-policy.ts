@@ -77,8 +77,12 @@ export async function applyTransientRetries<T>(
   result: EAAResult<T>,
   label: string,
   cleanLock?: () => void,
+  isWrite = false,
 ): Promise<EAAResult<T>> {
   for (const rule of TRANSIENT_RETRY_RULES) {
+    // 防呆: 写命令空 stdout(退出码 0 但无输出)首次可能已落盘,重试致
+    // 重复加分/重复导入。写路径跳过 EAA_EMPTY_STDOUT 重试(os error 5 仍重试)。
+    if (isWrite && rule.match === '[EAA_EMPTY_STDOUT]') continue
     if (!result.success && result.stderr && result.stderr.includes(rule.match)) {
       if (rule.preClean) cleanLock?.()
       result = await retryOnTransientFailure(

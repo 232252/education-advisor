@@ -5,7 +5,7 @@
 
 import type { EAAEventRecord, EAAHistoryEvent, EAAReasonCode } from '@shared/types'
 import { ClipboardList } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '../../../components/ConfirmDialog'
 import { EmptyState } from '../../../components/EmptyState'
 import { useConfirmDialog } from '../../../hooks/useConfirmDialog'
@@ -71,6 +71,8 @@ export function EventsTab({
   // 搜索/范围结果（替换 history 事件）
   const [searchEvents, setSearchEvents] = useState<EAAHistoryEvent[] | null>(null)
   const [searchLoading, setSearchLoading] = useState(false)
+  // 搜索代际令牌:旧查询响应晚到不得覆盖新结果
+  const searchReqRef = useRef(0)
   // 撤销确认对话框（接入 Phase 1 useConfirmDialog，payload = eventId）
   const revertDialog = useConfirmDialog<string>()
 
@@ -83,11 +85,14 @@ export function EventsTab({
   }, [displayEvents])
 
   const performSearch = async (query: string, start: string, end: string) => {
+    // 代际守卫:连续改关键词时旧查询响应晚到不得覆盖新结果
+    const reqId = ++searchReqRef.current
     setSearchLoading(true)
     try {
       // 优先级：日期范围 > 关键词搜索
       if (start && end) {
         const result = await getAPI().eaa.range(start, end, 100)
+        if (reqId !== searchReqRef.current) return
         if (result.success && result.data?.events) {
           // range 是全校口径,档案页只展示当前学生的事件
           setSearchEvents(
@@ -98,6 +103,7 @@ export function EventsTab({
         }
       } else if (query.trim()) {
         const result = await getAPI().eaa.search(query, 100)
+        if (reqId !== searchReqRef.current) return
         if (result.success && result.data?.events) {
           // search 同样是全校口径,按当前学生过滤
           setSearchEvents(
@@ -110,11 +116,12 @@ export function EventsTab({
         setSearchEvents(null)
       }
     } catch (err) {
+      if (reqId !== searchReqRef.current) return
       console.warn('[EventsTab] search/range error:', err)
       toast.error(t('toast.profile.queryEventFailed'))
       setSearchEvents([])
     }
-    setSearchLoading(false)
+    if (reqId === searchReqRef.current) setSearchLoading(false)
   }
 
   // 搜索防抖（接入 Phase 1 useDebouncedCallback，替代手写 searchTimerRef + cleanup）

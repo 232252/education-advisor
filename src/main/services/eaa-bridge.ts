@@ -318,7 +318,8 @@ export class EAABridge {
     try {
       let result = await run()
       // R152/R135 + P1-9: 瞬态失败重试(写命令同样适用,规则表与读路径共用)
-      result = await applyTransientRetries(run, result, `write "${cmd.command}"`)
+      // isWrite=true: 写命令空 stdout 不重试(防重复落盘)
+      result = await applyTransientRetries(run, result, `write "${cmd.command}"`, undefined, true)
       // F1: 写命令成功后通知监听方(如 ipc 层缓存失效)。
       // try/catch 保证监听方异常不影响命令结果返回。
       if (result.success) {

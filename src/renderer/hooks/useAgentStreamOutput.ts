@@ -66,6 +66,12 @@ export function useAgentStreamOutput() {
             if (!filter(data.agentId)) return
             if (data.status === 'idle' || data.status === 'error') finish()
           })
+          // 防呆: agent 极快完成时终态事件先于订阅到达,查当前状态快照,
+          // 已终态则立即放行,不挂满 120s 封顶。
+          const current = useAgentStore.getState().agents.find((a) => filter(a.id))
+          if (current && (current.status === 'idle' || current.status === 'error')) {
+            finish()
+          }
         }),
       finish: unsub,
     }

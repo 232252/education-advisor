@@ -125,7 +125,14 @@ async function executeEditAction(action: string, target: HTMLElement | null) {
           const end = el.selectionEnd ?? 0
           const before = (el as HTMLInputElement).value.substring(0, start)
           const after = (el as HTMLInputElement).value.substring(end)
-          ;(el as HTMLInputElement).value = before + text + after
+          // 防呆: 用 native setter 绕过 React value tracker — 直写 el.value
+          // 会被 tracker 缓存判"无变化",input 事件不触发 onChange,state 回滚。
+          const proto = el instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype
+          const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+          if (setter) setter.call(el, before + text + after)
+          else (el as HTMLInputElement).value = before + text + after
           const newPos = start + text.length
           el.setSelectionRange(newPos, newPos)
           el.dispatchEvent(new Event('input', { bubbles: true }))
