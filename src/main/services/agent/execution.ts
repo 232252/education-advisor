@@ -311,6 +311,45 @@ async function executeAgentRunInner(
   let toolMount: EaaToolMount | null = null
   let skillDir: string | null = null
   let dshRuntime: DshRuntime | null = null
+  // batch50: 安装期(挂载→建运行时→接线)同样可能抛错 — try 提前包住整段,
+  // agent/collector/订阅声明为可空,finally 空值守卫,资源不跨运行残留。
+  let agent: AgentRuntimeLike | null = null
+  let collector: ReturnType<typeof createEventCollector> | null = null
+  let unsubscribe: (() => void) | null = null
+  let dbExecId = -1
+  // batch50: catch 路径(含安装期失败)也要构造执行记录 — 声明提升,
+  // stats 在收集器建立前为零值占位,建立后指向真实聚合对象。
+  const startedAt = Date.now()
+  let stats: ReturnType<typeof createEventCollector>['stats'] = {
+    inputTokens: 0,
+    outputTokens: 0,
+    totalCost: 0,
+    outputText: '',
+    turnCount: 0,
+    toolCallCount: 0,
+    lastErrorMessage: '',
+    lastStopReason: '',
+  }
+
+  // 同步写入 DB(成功/失败两路径共用;dbExecId<0 = recordExecutionStart 未执行/失败)
+  const persistToDb = (
+    status: 'success' | 'failure' | 'aborted',
+    output: string,
+    error: string | undefined,
+  ): void => {
+    if (dbExecId >= 0) {
+      dbService.updateExecution(dbExecId, {
+        status,
+        output,
+        error,
+        tokensInput: stats.inputTokens,
+        tokensOutput: stats.outputTokens,
+        costTotal: stats.totalCost,
+      })
+    }
+  }
+
+  try {
   await ensureEaaToolsOnSdkProfile()
   await ensureActiveEaaToolBridge({ patchDir: getDshRuntimeCwd() })
   toolMount = await mountEaaAgentTools({ label: id, tools })
@@ -370,7 +409,7 @@ async function executeAgentRunInner(
   }
 
   // 创建 dsh agent 替身（满足 AgentRuntimeLike 契约）
-  const agent: AgentRuntimeLike = createDshAgent({
+  agent = createDshAgent({
     runtime: dshRuntime,
     model,
     systemPrompt,
@@ -385,44 +424,27 @@ async function executeAgentRunInner(
 
   // 设置工具
   agent.state.tools = tools
-  const startedAt = Date.now()
+  const agentInst = agent
 
   // M15: waitForIdle 的超时包装(null = 不限,直接等待,避免 setTimeout(Infinity) 立即触发)
   const waitIdle = (label: string): Promise<void> =>
     idleTimeoutMs === null
-      ? agent.waitForIdle()
-      : withTimeout(agent.waitForIdle(), idleTimeoutMs, label)
+      ? agentInst.waitForIdle()
+      : withTimeout(agentInst.waitForIdle(), idleTimeoutMs, label)
 
   // 记录运行时实例(M0: 含 source,abortAgent 据此做来源隔离)
   deps.setRunning(id, { agent, abortController, agentId: id, startedAt, source })
 
   // M16: 事件收集器(输出/token/turn 聚合 + 渲染进程状态转发,实现拆到 event-collector.ts)
-  const collector = createEventCollector(win, id, conversationLogging)
-  const { stats } = collector
-
-  // 同步写入 DB(成功/失败两路径共用;dbExecId<0 = recordExecutionStart 未执行/失败)
-  const persistToDb = (
-    status: 'success' | 'failure' | 'aborted',
-    output: string,
-    error: string | undefined,
-  ): void => {
-    if (dbExecId >= 0) {
-      dbService.updateExecution(dbExecId, {
-        status,
-        output,
-        error,
-        tokensInput: stats.inputTokens,
-        tokensOutput: stats.outputTokens,
-        costTotal: stats.totalCost,
-      })
-    }
-  }
+  const collectorInst = createEventCollector(win, id, conversationLogging)
+  collector = collectorInst
+  stats = collectorInst.stats
 
   // 脱敏开启时,流式增量先经 carry 过滤器安全还原(尾部疑似化名前缀的字符
   // 扣到下一段再判定,避免 "S_001" 被切成两半漏替换),再进入收集器 —
   // stats.outputText 与推送给渲染进程的内容因此都已是真名。
   const streamDeanon = privacyGuard?.createStreamDeanonymizer()
-  const collectorHandler = (event: Parameters<typeof collector.handler>[0]) => {
+  const collectorHandler = (event: Parameters<typeof collectorInst.handler>[0]) => {
     if (
       streamDeanon &&
       event.type === 'message_update' &&
@@ -430,28 +452,23 @@ async function executeAgentRunInner(
       event.assistantMessageEvent.type === 'text_delta'
     ) {
       const restored = streamDeanon.push(event.assistantMessageEvent.delta)
-      collector.handler({
+      collectorInst.handler({
         ...event,
         assistantMessageEvent: { ...event.assistantMessageEvent, delta: restored },
       })
       return
     }
-    collector.handler(event)
+    collectorInst.handler(event)
   }
 
-  // M-4 修复: 声明 dbExecId 在 try 外(供 catch 使用),赋值移入 try 内
-  // 之前 recordExecutionStart 在 try-catch 外,若 DB 抛错会导致 agent 状态卡死、unsubscribe 泄漏
-  let dbExecId = -1
-
-  const unsubscribe = agent.subscribe(collectorHandler)
+  unsubscribe = agent.subscribe(collectorHandler)
 
   // 原生多轮：历史由 dsh 持久化持有并经 resumeSession 恢复（sessionKey=id），
   // 不再把 app 侧历史脱敏/压缩后拼成文本前缀注入 —— 那会与 dsh 上下文重复，
   // 且压缩本身是一次额外出域调用。长上下文压缩交给 dsh 运行时的 compaction。
   // 本轮新 prompt 的脱敏在下方 agent.prompt 处进行。
 
-  try {
-    // M-4 修复: recordExecutionStart 移入 try 块,DB 抛错时走 catch 清理流程
+    // M-4 修复: recordExecutionStart 在 try 块内,DB 抛错时走 catch 清理流程
     dbExecId = dbService.recordExecutionStart(id, prompt)
     // MEDIUM 修复: running 状态设置移入 try 块,避免 setup 阶段抛错导致状态永久卡死
     notifyStatus(deps, win, id, 'running')
@@ -490,7 +507,7 @@ async function executeAgentRunInner(
         if (conversationLogging) {
           logChat('in', { source: 'agent', agentId: id, continuation: true, prompt: text })
         }
-        await agent.prompt(text)
+        await agentInst.prompt(text)
       },
       waitIdle,
       getOutputLength: () => stats.outputText.length,
@@ -572,6 +589,23 @@ async function executeAgentRunInner(
     }
     return execution
   } catch (err: unknown) {
+    // batch50: 安装期失败(挂载后/收集器建立前) — 无流式输出可刷,
+    // 记失败执行并推送 error 状态后 rethrow,清理交给 finally。
+    if (!collector || !agent) {
+      const setupMsg = errText(err)
+      log('warn', 'agent', `runAgent(${id}) SETUP FAILED: ${setupMsg}`)
+      const execution: AgentExecution = {
+        ...buildExecutionBase(id, prompt, setupMsg, startedAt, {
+          inputTokens: 0,
+          outputTokens: 0,
+          totalCost: 0,
+        }),
+        status: 'error',
+      }
+      deps.appendExecution(id, execution)
+      notifyStatus(deps, win, id, 'error', { error: setupMsg })
+      throw err
+    }
     // 异常路径同样先刷出缓冲,保证渲染端已收到的流式输出完整
     collector.flushPendingOutput()
     const errorMsg = errText(err)
@@ -614,10 +648,10 @@ async function executeAgentRunInner(
     // 修复: finally 块中 abort,确保 agent 异常退出(如 waitForIdle 超时)后
     // 不再继续消耗 API token。abort() 是幂等的,已被 abortAgent 调用过时再调是 no-op。
     // 必须在 catch 块处理完之后再 abort(catch 中检查 isAborted 区分 abort 和真实 error)。
-    if (!abortController.signal.aborted) {
+    if (agent && !abortController.signal.aborted) {
       await abortAgentInstance(agent, abortController, id)
     }
-    unsubscribe()
+    if (unsubscribe) unsubscribe()
     deps.deleteRunning(id)
     // dsh 路径: 撤掉本次运行的 MCP 端点与 patch 文件(子进程已在上面 abort 时关掉)
     if (toolMount) await toolMount.release()
