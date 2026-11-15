@@ -190,7 +190,12 @@ class GradingService {
       if (!file.endsWith('.json')) continue
       try {
         const content = await fsp.readFile(path.join(this.tasksDir, file), 'utf-8')
-        tasks.push(JSON.parse(content) as GradingTask)
+        const parsed: unknown = JSON.parse(content)
+        // batch51: 合法 JSON 但非对象(null/123/[])会在 try 外的 sort 读
+        // updatedAt 时崩溃,一个坏文件拖垮整个列表 — 入列前校验形状。
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          tasks.push(parsed as GradingTask)
+        }
       } catch {
         // 跳过无法解析的文件(容错口径同 academic-service)
       }
@@ -400,7 +405,16 @@ class GradingService {
               )
             }
             const original = f.name?.trim() || path.basename(f.path)
-            const storedName = `${paper.id}-${safeStoredName(original)}`
+            let storedName = `${paper.id}-${safeStoredName(original)}`
+            // batch51: 净化折叠空白/截断尾部可致同批同名 — 第二次 copyFile
+            // 会静默覆盖第一页(两条记录指向同一物理文件)。碰撞加序号后缀。
+            if (paper.files.some((pf) => pf.storedName === storedName)) {
+              const nameExt = path.extname(storedName)
+              const stem = storedName.slice(0, storedName.length - nameExt.length)
+              let n = 2
+              while (paper.files.some((pf) => pf.storedName === `${stem}-${n}${nameExt}`)) n++
+              storedName = `${stem}-${n}${nameExt}`
+            }
             await fsp.copyFile(f.path, path.join(destDir, storedName))
             const record: PaperFile = {
               name: original,

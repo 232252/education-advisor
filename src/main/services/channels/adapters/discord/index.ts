@@ -68,6 +68,24 @@ export class DiscordChannelAdapter implements ChannelAdapter {
       const ws = new WebSocket(url)
       this.ws = ws
       let identified = false
+      // batch51: 失败路径统一清理 — 原 op:9/error/超时 reject 不关 ws、
+      // 不清心跳,"失败"的连接留着活套接字与永久心跳,重试累积泄漏。
+      let timeoutTimer: ReturnType<typeof setTimeout> | null = null
+      const failConnect = (err: Error): void => {
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer)
+          timeoutTimer = null
+        }
+        this.clearHeartbeat()
+        // 先 reject 再 close: close 会同步触发 close 处理器,其兜底 reject
+        // 若先执行会掩盖真实错误原因(Promise 以首个 settle 为准)。
+        reject(err)
+        try {
+          ws.close()
+        } catch {
+          /* ignore */
+        }
+      }
       ws.on('open', () => log('info', 'discord', 'gateway open'))
       ws.on('message', (data) => {
         try {
@@ -97,6 +115,10 @@ export class DiscordChannelAdapter implements ChannelAdapter {
             )
           } else if (pkt.op === 0 && pkt.t === 'READY') {
             identified = true
+            if (timeoutTimer) {
+              clearTimeout(timeoutTimer)
+              timeoutTimer = null
+            }
             this.status = 'connected'
             this.connectedAt = Date.now()
             const hint = proxyHint(String(ctx.config.proxyUrl ?? ''))
@@ -110,14 +132,14 @@ export class DiscordChannelAdapter implements ChannelAdapter {
           } else if (pkt.op === 0 && pkt.t === 'MESSAGE_CREATE') {
             this.onMessageCreate(ctx, pkt.d as Record<string, unknown>)
           } else if (pkt.op === 9) {
-            reject(new Error('Discord IDENTIFY 被拒绝(invalid session)'))
+            failConnect(new Error('Discord IDENTIFY 被拒绝(invalid session)'))
           }
         } catch (err) {
           log('warn', 'discord', `gateway parse: ${err instanceof Error ? err.message : err}`)
         }
       })
       ws.on('error', (err: unknown) => {
-        if (!identified) reject(err instanceof Error ? err : new Error(String(err)))
+        if (!identified) failConnect(err instanceof Error ? err : new Error(String(err)))
         else {
           const msg = err instanceof Error ? err.message : String(err)
           this.status = 'error'
@@ -134,8 +156,8 @@ export class DiscordChannelAdapter implements ChannelAdapter {
         }
         if (!identified) reject(new Error('Discord Gateway 在 READY 前关闭'))
       })
-      setTimeout(() => {
-        if (!identified) reject(new Error('Discord Gateway 连接超时'))
+      timeoutTimer = setTimeout(() => {
+        if (!identified) failConnect(new Error('Discord Gateway 连接超时'))
       }, 20_000)
     })
   }

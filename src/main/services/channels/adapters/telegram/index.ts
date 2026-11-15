@@ -164,7 +164,7 @@ export class TelegramChannelAdapter implements ChannelAdapter {
     let closed = false
     const edit = async (text: string) => {
       if (closed || !messageId) return
-      await jsonFetch(this.api('editMessageText'), {
+      const res = await jsonFetch(this.api('editMessageText'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -173,6 +173,12 @@ export class TelegramChannelAdapter implements ChannelAdapter {
           text: text.slice(0, 4096),
         }),
       })
+      // batch51: 查信封(与 push 同口径) — 编辑失败(限流/网络/消息已删)
+      // 原先静默吞掉,finalize 假成功,用户永远看到占位消息。
+      const body = res.json as { ok?: boolean; description?: string } | null
+      if (!res.ok || !body?.ok) {
+        throw new Error(body?.description || res.text.slice(0, 200) || `HTTP ${res.status}`)
+      }
     }
     return {
       update: async (fullText) => edit(fullText),
