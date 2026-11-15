@@ -13,6 +13,7 @@ import type {
 import { log } from '../../../../utils/logger'
 import type { ChannelAdapter, ChannelRuntimeContext } from '../../types'
 import { EMAIL_MANIFEST_ID, emailManifest } from './manifest'
+import { extractMimeText } from './mime-text'
 
 type ImapFlowLike = {
   connect(): Promise<void>
@@ -340,16 +341,9 @@ export class EmailChannelAdapter implements ChannelAdapter {
 }
 
 function extractPlainBody(raw: string): string {
-  if (!raw) return ''
-  // 极简:剥离常见 header 后取正文;multipart 只取第一段可见文本
-  const split = raw.split(/\r?\n\r?\n/)
-  if (split.length < 2) return raw.slice(0, 8000)
-  let body = split.slice(1).join('\n\n')
-  // 去掉 HTML 标签粗略降级
-  if (/<html|<body|<div/i.test(body)) {
-    body = body.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ')
-  }
-  return body.replace(/\s+/g, ' ').trim().slice(0, 8000)
+  // batch52: 委托 MIME 解码模块 — 原实现不解析 multipart/base64/QP,
+  // 中文邮件(几乎必编码)正文全是乱码,助手对编码原文推理。
+  return extractMimeText(raw)
 }
 
 function extractSubjectFromInbound(text: string): string {
