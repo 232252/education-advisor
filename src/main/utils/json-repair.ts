@@ -31,8 +31,9 @@ function parseJsonWithRepair<T = unknown>(json: string): T {
     }
   }
 
-  // 修复尾逗号（对象/数组末尾的逗号）
-  text = text.replace(/,\s*([}\]])/g, '$1')
+  // 修复尾逗号（对象/数组末尾的逗号）— 字符串感知:仅去结构尾逗号,
+  // 字符串值内的 ," / ,] 序列原样保留(原全局正则会静默删改字符串内容)。
+  text = stripStructuralTrailingCommas(text)
 
   // 尝试修复
   try {
@@ -66,6 +67,42 @@ function parseJsonWithRepair<T = unknown>(json: string): T {
 }
 
 export { parseJsonWithRepair }
+
+/**
+ * 字符串感知的结构尾逗号剥离:逐字符扫描跟踪字符串边界,仅当逗号
+ * (跳过空白后)紧跟 } 或 ] 且不在字符串内时删除该逗号。字符串值内的
+ * ," / ,] 序列原样保留(全局正则 /,\s*([}\]])/g 会误删字符串内容)。
+ */
+function stripStructuralTrailingCommas(text: string): string {
+  let out = ''
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      out += ch
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      out += ch
+      continue
+    }
+    if (ch === ',') {
+      let j = i + 1
+      while (j < text.length && /\s/.test(text[j])) j++
+      if (text[j] === '}' || text[j] === ']') {
+        // 结构尾逗号:跳过逗号(保留其后空白与闭合符)
+        continue
+      }
+    }
+    out += ch
+  }
+  return out
+}
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)

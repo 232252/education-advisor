@@ -18,11 +18,15 @@ export function useExamPairSelection(sortedExams: ExamDef[]) {
     sortedExams.length >= 2 ? sortedExams[sortedExams.length - 1].id : '',
   )
 
-  // 考试列表晚到(异步加载)时补默认值;已手动选择的不覆盖
+  // 考试列表晚到(异步加载)时补默认值;已手动选择且仍有效的不覆盖;
+  // 选中考试被删除(id 不在列表)时重置为默认,避免残留失效 id 致操行对比静默消失。
   useEffect(() => {
     if (sortedExams.length < 2) return
-    setExamAId((prev) => prev || sortedExams[sortedExams.length - 2].id)
-    setExamBId((prev) => prev || sortedExams[sortedExams.length - 1].id)
+    const ids = new Set(sortedExams.map((e) => e.id))
+    const defA = sortedExams[sortedExams.length - 2].id
+    const defB = sortedExams[sortedExams.length - 1].id
+    setExamAId((prev) => (prev && ids.has(prev) ? prev : defA))
+    setExamBId((prev) => (prev && ids.has(prev) ? prev : defB))
   }, [sortedExams])
 
   return { examAId, setExamAId, examBId, setExamBId }

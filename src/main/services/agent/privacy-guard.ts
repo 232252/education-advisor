@@ -120,7 +120,10 @@ export class PrivacyGuard {
   deanonymize(text: string): string {
     if (this.aliasToPlain.size === 0) return text
     let out = text
-    for (const [alias, plain] of this.aliasToPlain) {
+    // 防呆: 长名优先(与 anonymize 同口径) — 按插入序 S_100 先于 S_1000
+    // 命中会把 S_1000 还原成 王小明0。按化名长度降序替换。
+    const ordered = [...this.aliasToPlain.entries()].sort((a, b) => b[0].length - a[0].length)
+    for (const [alias, plain] of ordered) {
       if (out.includes(alias)) {
         out = out.split(alias).join(plain)
       }
@@ -171,9 +174,12 @@ export class PrivacyGuard {
     // biome-ignore lint/suspicious/noExplicitAny: TSchema constraint requires any
     T extends { execute: (id: string, params: any, signal?: AbortSignal) => Promise<unknown> },
   >(tool: T): T {
+    // 防呆: 克隆对象再包 — 原地改写共享单例 execute 会残留旧 guard 闭包
+    // (关闭脱敏仍替换/映射过期串档),且每次运行再叠一层包装(链式增长)。
+    const clone = { ...tool }
     const original = tool.execute.bind(tool)
     // biome-ignore lint/suspicious/noExplicitAny: TSchema constraint requires any
-    tool.execute = async (toolCallId: string, params: any, signal?: AbortSignal) => {
+    clone.execute = async (toolCallId: string, params: any, signal?: AbortSignal) => {
       const deanonParams =
         params && typeof params === 'object' && !Array.isArray(params)
           ? Object.fromEntries(
@@ -202,6 +208,6 @@ export class PrivacyGuard {
       }
       return result
     }
-    return tool
+    return clone
   }
 }

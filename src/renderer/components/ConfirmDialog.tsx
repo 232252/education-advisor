@@ -48,6 +48,13 @@ export function ConfirmDialog({
         onCancel()
       } else if (e.key === 'Enter') {
         e.preventDefault()
+        // 防呆: 焦点在取消按钮时 Enter 应取消(原生语义),不全局劫持成
+        // onConfirm(危险删除误确认);其余情况(含自动聚焦确认按钮)仍确认。
+        const active = document.activeElement
+        if (active instanceof HTMLButtonElement && active !== confirmRef.current) {
+          onCancel()
+          return
+        }
         onConfirm()
       }
     }
