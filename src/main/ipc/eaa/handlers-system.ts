@@ -183,9 +183,12 @@ export function registerSystemHandlers({
       // IPC 契约是 undefined/0 = 全量, 因此显式传一个覆盖任何现实规模的大 N。
       // 此前传 [] 导致 Dashboard 班级过滤只能看到全校 top10 内的学生(班级对比无数据)。
       const RANKING_ALL_N = '100000'
+      // 防呆: 正小数(如 0.5)floor 后为 0,CLI ranking 0 返回空榜;
+      // 钳 ≥1 保证至少返回一条(0/undefined 仍走全量分支)。
+      const topN = n !== undefined && n > 0 ? Math.max(1, Math.floor(n)) : 0
       const result = await eaaBridge.execute({
         command: 'ranking',
-        args: n !== undefined && n > 0 ? [String(Math.min(1000, Math.floor(n)))] : [RANKING_ALL_N],
+        args: topN > 0 ? [String(Math.min(1000, topN))] : [RANKING_ALL_N],
       })
       // class_id 已由 EAA CLI 返回,无需额外填充
       // 性能优化: 用 ranking 数据预填充 scoreCache(见 eaa/cache.ts)

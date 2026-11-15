@@ -38,7 +38,18 @@ export function useBitableList({
     }
     setBitableListInfo(t('page.settings.feishu.listingNow', '正在拉取...'))
     dispatchBitList({ type: 'LIST' })
-    const result = await getAPI().feishu.listBitable(appId, bitableAppToken)
+    // 防呆: 传输层 reject(网络/IPC 异常)原无 try/catch → dispatch 永停
+    // 'listing',按钮永久禁用 + unhandled rejection。捕获后置 ERROR。
+    let result: { success: boolean; tables?: Array<{ name: string }>; error?: string }
+    try {
+      result = await getAPI().feishu.listBitable(appId, bitableAppToken)
+    } catch (err) {
+      dispatchBitList({ type: 'ERROR' })
+      setBitableListInfo(
+        `${t('page.settings.feishu.listFailed', '拉取失败')} · ${err instanceof Error ? err.message : String(err)}`,
+      )
+      return
+    }
     if (result.success && result.tables) {
       dispatchBitList({ type: 'SUCCESS' })
       setBitableListInfo(

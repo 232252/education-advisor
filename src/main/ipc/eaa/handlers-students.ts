@@ -35,12 +35,16 @@ export function registerStudentHandlers({
     IPC.IPC_EAA_SCORE,
     async (_e, name: string) => {
       const safeName = sanitizeName(name, 'name')
+      // 防呆: score 键加 score: 前缀与 history 的 hist: 键隔离 —
+      // sanitizeName 放行冒号,学生名 "hist:张三" 的 score 键原与
+      // "张三" 的 history 键碰撞,3s 内 history 命中返回 score 对象。
+      const cacheKey = `score:${safeName}`
       // TtlLruCache.get 内部已处理 TTL 过期(过期则主动删除并返回 null)
-      const cached = scoreCache.get(safeName)
+      const cached = scoreCache.get(cacheKey)
       if (cached) return cached
       const result = await eaaBridge.execute({ command: 'score', args: [safeName] })
       if (result?.success) {
-        scoreCache.set(safeName, result) // TtlLruCache.set 内部处理超容量 LRU 驱逐
+        scoreCache.set(cacheKey, result) // TtlLruCache.set 内部处理超容量 LRU 驱逐
       }
       return result
     },
