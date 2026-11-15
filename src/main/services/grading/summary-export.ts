@@ -20,9 +20,15 @@ import {
 } from '@shared/grading-helpers'
 import type { GradingTask } from '@shared/types'
 
-/** CSV 字段转义: 含逗号/引号/换行的字段用双引号包裹(RFC 4180) */
+/**
+ * CSV 字段转义: 含逗号/引号/换行的字段用双引号包裹(RFC 4180)。
+ * 防呆: 文本以 = + - @ 开头时前置单引号中和 — 否则 Excel 打开
+ * 把单元格当公式执行(CSV 注入,如 =HYPERLINK 钓鱼)。数值列不中和
+ * (负数分数是合法数值,不是公式)。
+ */
 function csvCell(v: string | number | null | undefined): string {
-  const s = v === null || v === undefined ? '' : String(v)
+  let s = v === null || v === undefined ? '' : String(v)
+  if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`
   return s
 }

@@ -27,8 +27,12 @@ export async function sendReply(
     log('warn', 'feishu-bot', 'sdkClient missing, cannot reply')
     return
   }
+  // 防呆: 按码点截断而非 UTF-16 单元 — slice 恰劈开 emoji 代理对时
+  // 产生 lone surrogate,JSON 转义后飞书拒收/乱码。
   const truncated =
-    text.length > REPLY_CHAR_LIMIT ? `${text.slice(0, REPLY_CHAR_LIMIT)}\n…(已截断)` : text
+    text.length > REPLY_CHAR_LIMIT
+      ? `${[...text].slice(0, REPLY_CHAR_LIMIT).join('')}\n…(已截断)`
+      : text
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {

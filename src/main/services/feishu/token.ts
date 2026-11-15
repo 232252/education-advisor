@@ -93,7 +93,11 @@ export async function getTenantToken(
     }
     return { token: data.tenant_access_token, expireSec: data.expire ?? 7200 }
   })().finally(() => {
-    tokenFetchInFlight = null
+    // 防呆: 只清理属于自己的槽 — 异 appId 并发时先完成者
+    // 无条件置 null 会误清后者的 in-flight,引发重复 fetch。
+    if (tokenFetchInFlight?.promise === promise) {
+      tokenFetchInFlight = null
+    }
   })
   tokenFetchInFlight = { appId, domain, promise }
   return promise

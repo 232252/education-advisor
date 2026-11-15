@@ -227,7 +227,9 @@ export class EmailChannelAdapter implements ChannelAdapter {
   }
 
   private async fetchNew(ctx: ChannelRuntimeContext, client: ImapFlowLike): Promise<void> {
-    if (!client.usable && this.imap !== client) return
+    // 防呆: 不可用 或 已被替换,任一成立即跳过 —
+    // 原 && 逻辑让死客户端(仍是当前 imap)继续 fetch 抛错风暴。
+    if (!client.usable || this.imap !== client) return
     for await (const msg of client.fetch('1:*', {
       uid: true,
       envelope: true,

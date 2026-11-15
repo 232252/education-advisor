@@ -118,6 +118,44 @@ describe('buildSummaryCsv — 结构与口径', () => {
     const lines = buildSummaryCsv(withComma).split('\r\n')
     expect(lines[1]).toBe('1,张三,28.33,15,43.33,0,"认真,但""粗心"""')
   })
+
+  // 防呆: 姓名/批语以 = + - @ 开头时,Excel 打开会把单元格当公式执行
+  // (CSV 注入,如 =HYPERLINK 钓鱼 / =cmd 执行)。必须前置单引号中和。
+  it.each([
+    ['=1+1', "'=1+1"],
+    ['+1+1', "'+1+1"],
+    ['-1+1', "'-1+1"],
+    ['@SUM(A1)', "'@SUM(A1)"],
+  ])('公式前缀姓名 %j 被中和为 %j', (name, safe) => {
+    const csv = buildSummaryCsv(taskOf([paperOf('p-1', name, [28, 15])]))
+    const line = csv.split('\r\n')[1] ?? ''
+    expect(line.startsWith(`1,${safe},`)).toBe(true)
+  })
+
+  it('公式前缀批语同样被中和;正常姓名不受影响', () => {
+    const csv = buildSummaryCsv(
+      taskOf([
+        paperOf('p-1', '张三', [28, 15], {
+          review: { questions: {}, overallComment: '=HYPERLINK("http://evil")', reviewedAt: '' },
+        }),
+      ]),
+    )
+    const line = csv.split('\r\n')[1] ?? ''
+    expect(line).toContain("'=HYPERLINK")
+    expect(line.startsWith('1,张三,')).toBe(true)
+  })
+
+  it('负数分数不受公式中和误伤(数值列保持原样)', () => {
+    const csv = buildSummaryCsv(
+      taskOf([
+        paperOf('p-1', '张三', [28, 15], {
+          review: { questions: { 'q-1': { score: -2 } }, reviewedAt: '' },
+        }),
+      ]),
+    )
+    const line = csv.split('\r\n')[1] ?? ''
+    expect(line).toBe('1,张三,-2,15,13,0,')
+  })
 })
 
 describe('medianOf', () => {
