@@ -36,8 +36,15 @@ export const getCurrentTimeTool: AgentTool<typeof currentTimeParams> = {
   parameters: currentTimeParams,
   execute: async (_toolCallId, params) => {
     const now = new Date()
-    const tz =
-      params.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
+    // batch55: 模型常幻觉 timezone:"UTC+8"/"GMT+8",Intl.DateTimeFormat
+    // 抛 RangeError 未捕获 → 工具中途失败。先校验,非法回退系统/上海。
+    const fallbackTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
+    let tz = params.timezone || fallbackTz
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: tz })
+    } catch {
+      tz = fallbackTz
+    }
 
     // 修复: 使用指定时区计算星期几,而非 now.getDay()(系统时区)
     // 否则当 tz 与系统时区不同时,星期几和是否周末可能不正确

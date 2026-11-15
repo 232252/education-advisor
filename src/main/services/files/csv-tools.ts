@@ -49,15 +49,20 @@ export const writeCsvTool: AgentTool<typeof writeCsvParams> = {
 
     // CSV 转义：包含逗号、引号、换行的字段用双引号包裹
     const escapeField = (field: string): string => {
+      // batch55: CSV 注入中和 — 文本以 = + - @ 开头前置单引号,
+      // 否则 Excel 打开把单元格当公式执行(=HYPERLINK 钓鱼)。
+      // 与 summary-export csvCell 同口径;本工具字段均为文本。
+      let s = field
+      if (/^[=+\-@]/.test(s)) s = `'${s}`
       if (
-        field.includes(',') ||
-        field.includes('"') ||
-        field.includes('\n') ||
-        field.includes('\r')
+        s.includes(',') ||
+        s.includes('"') ||
+        s.includes('\n') ||
+        s.includes('\r')
       ) {
-        return `"${field.replace(/"/g, '""')}"`
+        return `"${s.replace(/"/g, '""')}"`
       }
-      return field
+      return s
     }
 
     const lines: string[] = []

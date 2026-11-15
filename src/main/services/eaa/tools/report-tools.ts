@@ -238,6 +238,14 @@ export const rangeTool: AgentTool<typeof rangeParams> = {
   description: '查询指定日期范围内的所有操行事件',
   parameters: rangeParams,
   execute: async (_toolCallId, params, signal) => {
+    // batch55: 与 summaryTool/IPC 同口径 — 日期必须 YYYY-MM-DD,
+    // 否则 '--limit' 等会被 CLI 当选项解析(参数注入)。
+    if (!isValidIsoDate(params.start)) {
+      throw new Error(`start 必须是 YYYY-MM-DD 格式的日期: ${params.start}`)
+    }
+    if (!isValidIsoDate(params.end)) {
+      throw new Error(`end 必须是 YYYY-MM-DD 格式的日期: ${params.end}`)
+    }
     const values: string[] = [params.start, params.end]
     const flags: string[] = []
     // L2 修复: 显式传默认值 — 与参数描述"默认 100"对齐(此前不传时由 CLI 自行决定)
