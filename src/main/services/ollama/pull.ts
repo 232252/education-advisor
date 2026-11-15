@@ -25,9 +25,15 @@ export async function pullModel(
   modelName: string,
   onProgress: (p: OllamaPullProgress) => void,
 ): Promise<{ success: boolean; error?: string }> {
+  // 防呆: 已有 pull 在途 → 拒绝第二次,不覆盖 abortController 槽
+  // (原直接覆盖致前者失控;先完成者 finally 置 null 误清后者槽)。
+  if (state.abortController) {
+    return { success: false, error: '已有下载任务在进行中' }
+  }
   // M-1 修复: 创建 AbortController,fetch + reader.read() 都受其控制
-  state.abortController = new AbortController()
-  const { signal } = state.abortController
+  const controller = new AbortController()
+  state.abortController = controller
+  const { signal } = controller
   try {
     const res = await fetch(`${OLLAMA_BASE_URL}/api/pull`, {
       method: 'POST',
@@ -69,6 +75,7 @@ export async function pullModel(
     const msg = errText(err)
     return { success: false, error: msg }
   } finally {
-    state.abortController = null
+    // 防呆: 仅清自己的控制器,不误清其他在途 pull 的槽
+    if (state.abortController === controller) state.abortController = null
   }
 }

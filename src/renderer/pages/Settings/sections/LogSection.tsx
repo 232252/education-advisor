@@ -6,7 +6,7 @@
 // 搜索防抖已接入 useDebouncedCallback,替代原先手写 timerRef + cleanup。
 // =============================================================
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ConfirmDialog } from '../../../components/ConfirmDialog'
 import { useConfirmDialog } from '../../../hooks/useConfirmDialog'
 import { useDebouncedCallback } from '../../../hooks/useDebouncedCallback'
@@ -25,6 +25,8 @@ export function LogSection() {
   const [selectedLog, setSelectedLog] = useState<string>('')
   const [logLevelFilter, setLogLevelFilter] = useState<string>('all')
   const [logSearchQuery, setLogSearchQuery] = useState<string>('')
+  // 文件加载代际令牌: 慢速旧文件读取晚到不得覆盖新选中文件内容
+  const fileReqRef = useRef(0)
   // 清空日志确认(随状态一并下沉,原先挂在 SettingsPage 的 ConfirmDialog)
   const clearLogsConfirm = useConfirmDialog<void>()
 
@@ -166,6 +168,7 @@ export function LogSection() {
                 key={f.name}
                 onClick={async () => {
                   // H-6 修复: 加 try/catch,避免读取日志失败时无反馈
+                  const reqId = ++fileReqRef.current
                   setSelectedLog(f.name)
                   try {
                     const content = logSearchQuery.trim()
@@ -173,8 +176,11 @@ export function LogSection() {
                       : logLevelFilter === 'all'
                         ? await getAPI().log.read(f.name, 200)
                         : await getAPI().log.filter(f.name, [logLevelFilter], 200)
+                    // 防呆: 慢速旧文件读取晚到不得覆盖新选中文件内容
+                    if (reqId !== fileReqRef.current) return
                     setLogContent(content)
                   } catch (err) {
+                    if (reqId !== fileReqRef.current) return
                     console.error('[Settings] log read failed:', err)
                     setLogContent(t('page.settings.logs.readFailed', '读取日志失败,请查看控制台'))
                   }

@@ -16,12 +16,25 @@ export interface ServeState {
   process: ReturnType<typeof spawn> | null
 }
 
+/** in-flight 启动锁: 检查-启动间无锁时并发调用各自 spawn,首个进程成孤儿。
+ *  并发 startServe 共享同一次启动。 */
+let startingPromise: Promise<boolean> | null = null
+
 /**
  * 启动 ollama serve(后台子进程)。
  * 如果 serve 已在运行,直接返回。
  * @returns 是否成功启动
  */
 export async function startServe(state: ServeState): Promise<boolean> {
+  // 防呆: 已有启动在途 → 共享同一次启动,不重复 spawn
+  if (startingPromise) return startingPromise
+  startingPromise = doStartServe(state).finally(() => {
+    startingPromise = null
+  })
+  return startingPromise
+}
+
+async function doStartServe(state: ServeState): Promise<boolean> {
   // 已在运行
   if (await isServeRunning()) {
     log('info', 'ollama', 'serve already running')

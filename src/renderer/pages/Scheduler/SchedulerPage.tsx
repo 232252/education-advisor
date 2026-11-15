@@ -60,7 +60,13 @@ export function SchedulerPage() {
 
   const applyMaster = async (enabled: boolean) => {
     try {
-      await getAPI().settings.set('general.schedulerEnabled', enabled)
+      const res = await getAPI().settings.set('general.schedulerEnabled', enabled)
+      // 防呆: settings.set 返回 {success,error} 不抛异常,失败仍翻转 UI +
+      // toast.success 致 UI 与真实设置背离。查信封失败 → 告警不翻转。
+      if (res && typeof res === 'object' && 'success' in res && !res.success) {
+        toast.error(t('toast.scheduler.toggleFailed'))
+        return
+      }
       setSchedulerEnabled(enabled)
       toast.success(
         enabled

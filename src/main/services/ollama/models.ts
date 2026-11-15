@@ -53,6 +53,9 @@ export async function deleteModel(
       body: JSON.stringify({ name: modelName }),
       signal: AbortSignal.timeout(30000), // 30s 超时,删除大模型可能耗时
     })
+    // 防呆: 删除成功清模块级缓存 — 否则 agent execution 走非 fresh 路径,
+    // 删后 10s 正缓存内仍认为已删模型存在。
+    if (res.ok) cache = null
     return { success: res.ok }
   } catch (err) {
     const msg = errText(err)
