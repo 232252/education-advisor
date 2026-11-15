@@ -41,6 +41,7 @@ import {
   buildSingleSaveRecords,
   buildSingleScores,
   getActiveStudentNames,
+  mergeKeepingDirty,
   parseAIGradesText,
   type ScoreEntry,
 } from '../lib/grade-entry'
@@ -120,6 +121,10 @@ export function useGradeEntry({
   /** 当切换科目/模式/学生时清除成绩; 当切换考试/成绩数据时加载已有成绩 */
   // 注意: 未选考试时不清除成绩,允许用户直接录入(考试在保存时自动创建)
   const prevEntryDepsRef = useRef('')
+  // 服务端基线: 上次回填/加载写入的值。当前值与基线不同 = 教师在途编辑,
+  // 后续回填(保存后刷新/页面重拉)不得覆盖 — 否则未保存的改分被静默冲掉。
+  const singleBaselineRef = useRef<Record<string, ScoreEntry>>({})
+  const allBaselineRef = useRef<Record<string, ScoreEntry>>({})
   useEffect(() => {
     const depsKey = `${selectedSubjectId}|${mode}|${entryStudentName}`
     const depsChanged = prevEntryDepsRef.current !== depsKey
@@ -128,6 +133,8 @@ export function useGradeEntry({
     if (depsChanged) {
       setSingleScores({})
       setAllScores({})
+      singleBaselineRef.current = {}
+      allBaselineRef.current = {}
     }
 
     if (!selectedExamId) {
@@ -139,13 +146,20 @@ export function useGradeEntry({
       // 单科模式: 合并而非整体替换 — 保存后 onSaved 只重拉选中学生,
       // currentGrades 可能仅含单人;整体重建会清空其他学生单元格。
       // 切换考试/科目时 depsChanged 已先清空,合并不会残留旧考试数据。
-      setSingleScores((prev) => ({
-        ...prev,
-        ...buildSingleScores(currentGrades, selectedExamId, selectedSubjectId),
-      }))
+      const incoming = buildSingleScores(currentGrades, selectedExamId, selectedSubjectId)
+      setSingleScores((prev) => {
+        const merged = mergeKeepingDirty(prev, incoming, singleBaselineRef.current)
+        singleBaselineRef.current = { ...singleBaselineRef.current, ...incoming }
+        return merged
+      })
     } else {
-      // 全科模式: 加载当前学生在该考试所有科目的成绩
-      setAllScores(buildAllScores(currentGrades, selectedExamId, entryStudentName))
+      // 全科模式: 加载当前学生在该考试所有科目的成绩(脏单元格同样保护)
+      const incoming = buildAllScores(currentGrades, selectedExamId, entryStudentName)
+      setAllScores((prev) => {
+        const merged = mergeKeepingDirty(prev, incoming, allBaselineRef.current)
+        allBaselineRef.current = { ...allBaselineRef.current, ...incoming }
+        return merged
+      })
     }
   }, [selectedExamId, selectedSubjectId, mode, entryStudentName, currentGrades])
 
@@ -161,7 +175,15 @@ export function useGradeEntry({
         const res = await getAPI().academic.getClassGrades(studentNames, examId, subjectId)
         if (classGradesGenRef.current !== gen) return
         if (res.success && res.data) {
-          setSingleScores(buildScoresFromClassGrades(res.data))
+          // 重拉(页面刷新/students 引用变化)不得覆盖教师在途编辑。
+          // 基线更新必须在 updater 内与合并同步 — 在外更新会被
+          // StrictMode 双调用抢先写入新值,脏判定把未编辑格误判为脏。
+          const incoming = buildScoresFromClassGrades(res.data)
+          setSingleScores((prev) => {
+            const merged = mergeKeepingDirty(prev, incoming, singleBaselineRef.current)
+            singleBaselineRef.current = { ...singleBaselineRef.current, ...incoming }
+            return merged
+          })
         }
       } catch (err) {
         if (classGradesGenRef.current !== gen) return

@@ -97,7 +97,7 @@ const ALLOWLIST_LINE: Record<string, Record<number, string>> = {
     165: '撤销事件写入 EAA 的审计备注(业务数据非 UI 文案)',
   },
   'pages/Academics/lib/grade-entry.ts': {
-    95: '成绩录入 AI system prompt 的匹配规则(发给模型的上下文文本,非 UI 文案,同 chat-message.ts 先例)',
+    127: '成绩录入 AI system prompt 的匹配规则(发给模型的上下文文本,非 UI 文案,同 chat-message.ts 先例)',
   },
 }
 

@@ -60,6 +60,38 @@ export function buildAllScores(
   return scores
 }
 
+/**
+ * 服务端数据合并进录入表,保护教师在途编辑(脏单元格):
+ * - 当前与基线不同的字段 = 教师改过,保留当前值;
+ * - 无基线的单元格 = 教师本地新输入(服务端从未有过),整体保留;
+ * - 与基线相同的字段 = 未动过,接受服务端新值。
+ * 基线 = 上次回填/加载写入的值,由调用方维护。
+ */
+export function mergeKeepingDirty(
+  prev: Record<string, ScoreEntry>,
+  incoming: Record<string, ScoreEntry>,
+  baseline: Record<string, ScoreEntry>,
+): Record<string, ScoreEntry> {
+  const out: Record<string, ScoreEntry> = { ...prev }
+  for (const [key, next] of Object.entries(incoming)) {
+    const cur = prev[key]
+    if (!cur) {
+      out[key] = next
+      continue
+    }
+    const base = baseline[key]
+    if (!base) {
+      // 本地新输入(尚无服务端基线): 不得被回填覆盖
+      continue
+    }
+    out[key] = {
+      score: cur.score !== base.score ? cur.score : next.score,
+      rank: cur.rank !== base.rank ? cur.rank : next.rank,
+    }
+  }
+  return out
+}
+
 /** 从 getClassGrades 返回值构建 学生名 → 单元格 映射 (取每个学生首条记录) */
 export function buildScoresFromClassGrades(
   classGrades: Record<string, GradeRecord[]>,
