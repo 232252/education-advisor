@@ -28,7 +28,8 @@ export function useCtxMenuAction(
       const target = ce.detail?.target
       if (!action || !target) return
       const value = target.getAttribute(attr)
-      if (!value) return
+      // 防呆: 空串是合法属性值(如 data-ctx-name=""),仅 null(属性不存在)才跳过
+      if (value === null) return
       onActionRef.current(action, value, target)
     }
     document.addEventListener('ctx-menu-action', handler)

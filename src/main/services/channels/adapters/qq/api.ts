@@ -17,16 +17,14 @@ import {
 import type { QqDeliveryInfo } from './parsing'
 import { type FetchLike, fetchQqAccessToken, type QqTokenCache } from './token'
 
-const msgSeqMap = new Map<string, number>()
+// 防呆: 序号必须全局单调 — 原按键计数 + 键数>1000 淘汰 500 键,
+// 被逐键序号归 1,同 msgId 回复窗口内再发 seq 撞旧值被 QQ 判重静默丢弃。
+// 全局计数器与键无关,淘汰不再影响单调性(Number 安全整数足够长生命周期)。
+let msgSeqCounter = 0
 
-function nextMsgSeq(key: string): number {
-  const n = (msgSeqMap.get(key) ?? 0) + 1
-  msgSeqMap.set(key, n)
-  if (msgSeqMap.size > 1000) {
-    const keys = [...msgSeqMap.keys()].slice(0, 500)
-    for (const k of keys) msgSeqMap.delete(k)
-  }
-  return n
+export function nextMsgSeq(_key: string): number {
+  msgSeqCounter += 1
+  return msgSeqCounter
 }
 
 /** 识别官方配额/窗口类错误,转为用户可读文案 */

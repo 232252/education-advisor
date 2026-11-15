@@ -98,7 +98,7 @@ async function loadRosterWithFiles(
 }
 
 /** eaa 学生名单(可按班级名过滤) */
-async function loadRoster(className?: string): Promise<StudentCandidate[]> {
+export async function loadRoster(className?: string): Promise<StudentCandidate[]> {
   const result = await eaaBridge.execute<{
     students?: Array<{
       name?: string
@@ -117,8 +117,10 @@ async function loadRoster(className?: string): Promise<StudentCandidate[]> {
   for (const s of list) {
     if (typeof s?.name !== 'string' || s.name.trim().length === 0) continue
     if (wanted) {
-      const cls = (s.class_id ?? s.class ?? '').toString()
-      if (cls.length > 0 && cls !== wanted && !cls.includes(wanted)) continue
+      const cls = (s.class_id ?? s.class ?? '').toString().trim()
+      // 防呆: 精确匹配 — 子串匹配会让"二一班"混入"一班";
+      // 空班级学生不得混入指定班级的名单。
+      if (cls !== wanted) continue
     }
     // 卷面只会出现姓名/学号/考号: entity_id(十六进制)/群组/角色对身份匹配
     // 没有意义,混进别名反而污染编号匹配(09-13 实测 ent_xxx01 误中考号 01)。

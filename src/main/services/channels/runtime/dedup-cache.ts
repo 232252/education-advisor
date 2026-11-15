@@ -23,6 +23,9 @@ export class MessageDedupCache {
 
   /** 记录已处理的消息 id(FIFO 淘汰,上限 capacity) */
   remember(id: string): void {
+    // 防呆: 重复 remember 同 id 不得重复入队 — 否则 order 存双份,
+    // FIFO 逐出旧份时误删 Set 中仍有效的 id(cap=1 连记两次即失忆)。
+    if (this.seenMessageIds.has(id)) return
     this.seenMessageIds.add(id)
     this.seenMessageOrder.push(id)
     if (this.seenMessageOrder.length > this.capacity) {
