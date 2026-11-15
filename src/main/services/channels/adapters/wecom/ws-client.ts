@@ -58,6 +58,9 @@ export class WecomWsClient extends EventEmitter {
   private authFailures = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnecting = false
+  /** batch49: 连接代数 — connect/stop/teardown/接管递增;openOnce 各 await
+   *  之后复查,代数失配说明期间已 stop/重连,旧协程不得再写 this.ws/起心跳 */
+  private connGeneration = 0
   private readonly opts: WecomWsOptions
 
   constructor(opts: WecomWsOptions) {
@@ -68,6 +71,7 @@ export class WecomWsClient extends EventEmitter {
 
   async connect(): Promise<void> {
     if (this.ws) return
+    this.connGeneration++
     this.stopped = false
     this.gaveUp = false
     this.emit('status', 'connecting' as WecomClientStatus)
@@ -83,6 +87,7 @@ export class WecomWsClient extends EventEmitter {
   }
 
   stop(): void {
+    this.connGeneration++
     this.stopped = true
     this.clearTimers()
     if (this.ws) {
@@ -113,6 +118,7 @@ export class WecomWsClient extends EventEmitter {
 
   private async openOnce(): Promise<void> {
     if (this.ws || this.stopped) return
+    const gen = this.connGeneration
     const ws = this.createSocket(this.opts.wsUrl ?? WECOM_WS_URL)
     await new Promise<void>((resolve, reject) => {
       const onOpen = (): void => {
@@ -137,6 +143,18 @@ export class WecomWsClient extends EventEmitter {
       ws.on('error', onError)
     })
 
+    // batch49: 握手等待期间可能已 stop/重连 — 代数失配则关闭本次套接字退出,
+    // 不得把旧连接写回 this.ws(否则复活僵尸连接)。
+    if (gen !== this.connGeneration) {
+      try {
+        ws.removeAllListeners()
+        ws.close(1000, 'stale-generation')
+      } catch {
+        /* ignore */
+      }
+      return
+    }
+
     this.ws = ws
     ws.on('message', (buf: Buffer) => this.handleFrame(buf))
     ws.on('close', () => this.handleClose('ws close'))
@@ -147,8 +165,20 @@ export class WecomWsClient extends EventEmitter {
     // 订阅认证: 等待 errcode 响应(超时视为网络故障)
     const authReqId = this.reqId(WECOM_CMD.SUBSCRIBE)
     const authResult = await this.waitAuthResult(authReqId)
-    this.ws = null
+    // batch49: 认证等待期间 stop/新连接可能已介入(认证响应已处理但本续体
+    // 尚未执行的微任务间隙同样命中) — 代数失配只清理本次套接字,
+    // 不写 this.ws/不起心跳/不发状态,避免僵尸复活与心跳泄漏。
+    if (gen !== this.connGeneration) {
+      try {
+        ws.removeAllListeners()
+        ws.close(1000, 'stale-generation')
+      } catch {
+        /* ignore */
+      }
+      return
+    }
     if (!authResult.ok) {
+      this.ws = null
       try {
         ws.removeAllListeners()
         ws.close(1000, 'auth-failed')
@@ -157,7 +187,6 @@ export class WecomWsClient extends EventEmitter {
       }
       throw new Error(authResult.message)
     }
-    this.ws = ws
     this.guardAttempts = 0
     // 防呆: 认证成功清零失败计数 — 原只增不清,"连续失败"实为累计,
     // 历史失败+成功后再失败 1 次即达上限永久停连。
@@ -218,6 +247,7 @@ export class WecomWsClient extends EventEmitter {
       const eventType = (frame.body?.event as { eventtype?: string } | undefined)?.eventtype
       if (eventType === 'disconnected_event') {
         log('warn', 'wecom', 'disconnected_event: 被新连接接管,本连接停止(不重连)')
+        this.connGeneration++
         this.stopped = true
         this.clearTimers()
         try {
@@ -288,6 +318,7 @@ export class WecomWsClient extends EventEmitter {
   }
 
   private teardown(): void {
+    this.connGeneration++
     this.stopHeartbeat()
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
