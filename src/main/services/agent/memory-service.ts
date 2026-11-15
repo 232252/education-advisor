@@ -135,11 +135,14 @@ export class MemoryService {
     content: string,
     category = 'general',
   ): Promise<MemoryEntry & { deduped?: boolean }> {
-    const trimmed = content.trim().slice(0, MAX_CONTENT_CHARS_STORED)
-    if (!trimmed) throw new Error('记忆内容不能为空')
+    const fullTrimmed = content.trim()
+    if (!fullTrimmed) throw new Error('记忆内容不能为空')
+    const trimmed = fullTrimmed.slice(0, MAX_CONTENT_CHARS_STORED)
     const safeCategory = category.trim().slice(0, 32) || 'general'
     const file = this.readMemoryFile(agentId)
-    const dedupeKey = trimmed.replace(/\s+/g, '')
+    // 防呆: 去重按完整内容(截断前)判定 — 原按截断后 500 字算键,
+    // 前 500 字相同尾部不同的两条长记忆被误判重复,第二条静默丢失。
+    const dedupeKey = fullTrimmed.replace(/\s+/g, '')
     const existing = file.entries.find((e) => e.content.replace(/\s+/g, '') === dedupeKey)
     if (existing) {
       existing.createdAt = Date.now()

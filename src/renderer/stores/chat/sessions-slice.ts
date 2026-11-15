@@ -21,6 +21,44 @@ export function createSessionsSlice(
     // === Session Management ===
 
     createSession: (title?: string) => {
+      // 防呆: 新建会话与切换会话同口径清理旧会话残留 — 否则 A 流式中
+      // 排队消息→新建 B→A 的 idle 置 isStreaming=false→队列 effect 把
+      // A 的排队消息发进 B 并落库(串台)。flush 缓冲 + 部分输出落旧会话 +
+      // abort 在途流 + 清 queuedInputs。
+      flushStreamDeltas()
+      const prev = get()
+      if (prev.isStreaming && prev.selectedAgentId) {
+        const msgs = prev.messages
+        const last = msgs[msgs.length - 1]
+        if (last?.role === 'assistant' && last.content.trim().length > 0) {
+          getAPI()
+            .chat.saveMessage({
+              sessionId: prev.sessionId,
+              role: 'assistant',
+              content: last.content,
+              thinking: last.thinking,
+              toolCalls: last.toolCalls,
+              timestamp: last.timestamp,
+              provider: `agent:${prev.selectedAgentId}`,
+              model: prev.selectedAgentId,
+            })
+            .catch(() => {
+              /* 保存失败不阻断新建 */
+            })
+        }
+        try {
+          getAPI().agent.abort(prev.selectedAgentId)
+        } catch {
+          /* abort 失败不阻断;晚到流事件由 streamSessionId 守卫丢弃 */
+        }
+        set({
+          isStreaming: false,
+          isThinking: false,
+          streamingAgentId: null,
+          streamSessionId: prev.sessionId,
+        })
+      }
+      set({ queuedInputs: [] })
       // RISK 修复: 加入随机后缀,避免 deleteSession 后立即 createSession
       // 生成相同 id(同毫秒 Date.now() 相同),导致旧 session id 复用,
       // 表现为 "deleteSession 后 session 仍在列表里"

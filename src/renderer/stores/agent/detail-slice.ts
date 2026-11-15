@@ -51,6 +51,7 @@ export function createDetailSlice(
           liveToolCalls: [],
           lastExecution: null,
           lastError: null,
+          isRunning: false,
         })
         return
       }
@@ -63,6 +64,9 @@ export function createDetailSlice(
         liveToolCalls: [],
         lastExecution: null,
         lastError: null,
+        // 防呆: 运行 A 时切到 B,isRunning 残留 true 且 A 的 idle 因只处理
+        // 选中 agent 被忽略 → B 面板卡死"运行中"。切换即复位。
+        isRunning: false,
       })
       try {
         const detail = await getAPI().agent.get(id)

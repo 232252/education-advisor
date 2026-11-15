@@ -24,10 +24,15 @@ export function createRunSlice(
         lastError: null,
       })
       try {
-        await getAPI().agent.runManual(id, prompt)
+        const res = await getAPI().agent.runManual(id, prompt)
+        // 防呆: 前置校验失败(agent 被删/停用)返回 {success:false} 而非
+        // reject,也无事件到达 → isRunning 永久 true 锁死 RunTab。显式抛错。
+        if (res && typeof res === 'object' && 'success' in res && !res.success) {
+          throw new Error(res.message || t('toast.agent.runFailed', 'Agent 启动失败'))
+        }
       } catch (err) {
         console.error('[AgentStore] Failed to run agent:', err)
-        toast.error('执行 Agent 失败')
+        toast.error(t('toast.agent.runFailed', '执行 Agent 失败'))
         set({ isRunning: false })
       }
     },

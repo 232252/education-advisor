@@ -9,6 +9,9 @@ import { createDecipheriv } from 'node:crypto'
 
 /** 解密企微消息附件(image/file/video 的 url 内容) */
 export function decryptWecomFile(encrypted: Buffer, aesKeyBase64: string): Buffer {
+  // 防呆: 空密文(附件 URL 返回 200 空 body)解密后 padLen=undefined,
+  // 三个比较均 false 通过校验 → 返回空 Buffer 落盘 0 字节却 ok:true。
+  if (encrypted.length === 0) throw new Error('附件密文为空,无法解密')
   const key = Buffer.from(aesKeyBase64, 'base64')
   if (key.length !== 32) {
     throw new Error(`aeskey 长度非法(期望 32 字节,实际 ${key.length})`)
