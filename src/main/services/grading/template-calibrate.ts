@@ -61,12 +61,13 @@ export async function calibrateOverlayTemplate(
   const apiKey = apiKeyFor(ids.providerId)
   if (!apiKey) throw new Error(`Provider ${ids.providerId} 未配置 API Key`)
 
-  // 1) 留档: 图片直读;PDF 栅格化为一页一图(展开后页数并入上限),拷贝进 files/<taskId>/template/
+  // 1) 留档: 图片直读;PDF 栅格化为一页一图(展开后页数并入上限)。
+  // 防呆: 先把全部输入校验+读入内存,全部通过后才删旧档写新档 —
+  // 原实现先 rm 再校验,传非法文件抛错时旧标定已删、库仍引用 → 坐标丢失。
   const destDir = gradingService.templateDirPath(taskId)
-  await fsp.rm(destDir, { recursive: true, force: true })
-  await fsp.mkdir(destDir, { recursive: true })
   const files: PaperFile[] = []
   const buffers: Buffer[] = []
+  const pending: Array<{ storedName: string; buf: Buffer }> = []
   let seq = 0
   for (const p of imagePaths) {
     const ext = path.extname(p).toLowerCase()
@@ -107,10 +108,16 @@ export async function calibrateOverlayTemplate(
       const storedName = `tpl-${seq}-${safeName}`
       const target = path.resolve(destDir, storedName)
       if (!target.startsWith(destDir + path.sep)) throw new Error('非法样卷文件名')
-      await fsp.writeFile(target, pg.buf)
+      pending.push({ storedName, buf: pg.buf })
       files.push({ name: pg.name, storedName, mime: pg.mime, bytes: pg.buf.length })
       buffers.push(pg.buf)
     }
+  }
+  // 全部校验通过,此时才删旧档写新档
+  await fsp.rm(destDir, { recursive: true, force: true })
+  await fsp.mkdir(destDir, { recursive: true })
+  for (const item of pending) {
+    await fsp.writeFile(path.resolve(destDir, item.storedName), item.buf)
   }
 
   // 2) 每页四点(CV→AI 自动链;失败页存 null 不阻断)

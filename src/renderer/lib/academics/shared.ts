@@ -37,5 +37,7 @@ export function sortByDateDesc<T extends { date?: string }>(arr: T[]): T[] {
 
 /** IPC 结果解包: 成功且有 data 用 data,否则用 fallback */
 export function unwrapApiData<T>(res: { success: boolean; data?: T }, fallback: T): T {
-  return res.success && res.data ? res.data : fallback
+  // 防呆: 用真值判断会把合法 0/''/false 当缺失落兜底;
+  // 仅 undefined/null 视为缺失。
+  return res.success && res.data !== undefined && res.data !== null ? res.data : fallback
 }

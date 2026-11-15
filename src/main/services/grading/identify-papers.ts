@@ -438,6 +438,17 @@ export async function identifyUnassignedPapers(
       // 本地镜像同步: 移除已并卷、登记页主,后续页才能链式接上
       const idx = current.papers.indexOf(paper)
       if (idx >= 0) current.papers.splice(idx, 1)
+      // 防呆: getTask 返回新对象(真实服务语义),镜像 anchor 不会自动
+      // 带上已并页 — 必须手动把并入页追加到镜像 anchor.files,否则
+      // 下一页查 anchor 末页仍是旧值,3 页以上全部漏并。
+      // 按 storedName 去重: 活对象语义下 appendPaperPages 已改到镜像,不重复追加。
+      const mirrorAnchor = current.papers.find((p) => p.id === anchor.id)
+      if (mirrorAnchor) {
+        const existing = new Set(mirrorAnchor.files.map((f) => f.storedName))
+        for (const f of paper.files) {
+          if (!existing.has(f.storedName)) mirrorAnchor.files.push(f)
+        }
+      }
       pageOwners.set(`${key.base}::${key.page}`, prevOwner)
       continuationMerged++
       merged++

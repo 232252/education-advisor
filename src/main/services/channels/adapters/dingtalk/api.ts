@@ -159,6 +159,16 @@ export class DingtalkApiClient {
       body: JSON.stringify(body),
     })
     if (!resp.ok) throw await apiError(resp)
+    // 防呆: sessionWebhook 过期/敏感词等回 HTTP 200 + errcode≠0,
+    // 仅查 resp.ok 会把失败当成功,回复静默丢失。
+    const json = (await resp.json().catch(() => null)) as { errcode?: number; errmsg?: string } | null
+    if (json && typeof json.errcode === 'number' && json.errcode !== 0) {
+      throw new DingtalkApiError(
+        `钉钉回复失败(errcode=${json.errcode}): ${json.errmsg ?? ''}`,
+        resp.status,
+        String(json.errcode),
+      )
+    }
   }
 
   /** 机器人主动群消息(cron 通知/告警) */

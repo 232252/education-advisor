@@ -31,9 +31,11 @@ export interface ReplySessionDeps {
 }
 
 /** 终稿摘要(会话列表预览,官方建议 ≤50 字) */
-function summarize(text: string): string {
+export function summarize(text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length > 50 ? `${flat.slice(0, 50)}…` : flat
+  // 防呆: 按码点截断而非 UTF-16 单元,避免劈开 emoji 代理对产生孤立代理项
+  const chars = [...flat]
+  return chars.length > 50 ? `${chars.slice(0, 50).join('')}…` : flat
 }
 
 /**
