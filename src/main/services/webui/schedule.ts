@@ -75,6 +75,14 @@ export function shouldWebUiListen(input: WebUiScheduleInput, now = new Date()): 
     : []
   if (days.length === 0) return false
   const clock = zonedClock(now, input.timezone || 'UTC')
+  const s = parseHhMm(input.start)
+  const e = parseHhMm(input.end)
+  // 防呆: 跨午夜窗口(如周五 22:00–02:00)的凌晨段属于"前一天的窗口" —
+  // 只查当天 days 会把周六 01:00 拦掉。凌晨段改查前一天是否在 days。
+  if (s && e && s.minutes > e.minutes && clock.minutes < e.minutes) {
+    const prevDay = (clock.day + 6) % 7
+    return days.includes(prevDay)
+  }
   if (!days.includes(clock.day)) return false
   return isTimeInWindow(clock.minutes, input.start, input.end)
 }

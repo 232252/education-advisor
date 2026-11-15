@@ -117,4 +117,24 @@ describe('saveUploadedBuffer / receiveUpload', () => {
     expect(result).toMatchObject({ ok: false, status: 400 })
     await fsp.rm(dir, { recursive: true, force: true })
   })
+
+  // 防呆: 客户端中止(只发 close/aborted,无 end/error)时 Promise 永不落定,
+  // 请求挂起泄漏。必须在 close 时拒绝回 400。
+  it('客户端中止(close 无 end) → 400 且不挂起', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-up-'))
+    const r = new Readable({ read() {} }) as unknown as IncomingMessage
+    r.headers = { 'content-length': '100', 'x-filename': 'partial.bin' }
+    const pending = receiveUpload(r, dir)
+    // 推一半数据后中止:只触发 close,不发 end/error
+    ;(r as unknown as Readable).push(Buffer.from('half'))
+    process.nextTick(() => {
+      ;(r as unknown as Readable).emit('close')
+    })
+    const result = await Promise.race([
+      pending,
+      new Promise((_, rej) => setTimeout(() => rej(new Error('upload promise hung')), 2000)),
+    ])
+    expect(result).toMatchObject({ ok: false, status: 400 })
+    await fsp.rm(dir, { recursive: true, force: true })
+  })
 })

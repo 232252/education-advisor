@@ -46,14 +46,24 @@ export function dispatchSendHandler(
 ): boolean {
   const fn = sendHandlers.get(channel)
   if (!fn) return false
-  fn(event, ...args)
+  // 防呆: send 型处理器同步抛错不得冒泡 — WebUI 网关经 void 调用,
+  // 未捕获会变成 unhandledRejection 崩溃主进程(ipcMain.on 同理)。
+  try {
+    fn(event, ...args)
+  } catch (err) {
+    console.error(`[IPC] ${channel} (send) failed:`, errText(err))
+  }
   return true
 }
 
 export function registerSendHandler(channel: string, fn: SendHandler): void {
   sendHandlers.set(channel, fn)
   ipcMain.on(channel, (event, ...args: unknown[]) => {
-    fn(event as IpcMainInvokeEvent, ...args)
+    try {
+      fn(event as IpcMainInvokeEvent, ...args)
+    } catch (err) {
+      console.error(`[IPC] ${channel} (send) failed:`, errText(err))
+    }
   })
 }
 

@@ -22,6 +22,14 @@ export function useLocalStorage<T>(
 
   const [stored, setStored] = useState<T>(readValue)
 
+  // 防呆: key 变化必须按新键重读 — 否则内存仍是旧键值,
+  // setValue 会把旧值写进新键(串值)。
+  const [prevKey, setPrevKey] = useState(key)
+  if (prevKey !== key) {
+    setPrevKey(key)
+    setStored(readValue())
+  }
+
   const setValue = useCallback(
     (value: T | ((prev: T) => T)) => {
       setStored((prev) => {

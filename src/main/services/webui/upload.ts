@@ -73,6 +73,16 @@ function readBodyLimited(req: IncomingMessage, max: number): Promise<Buffer> {
     req.on('data', onData)
     req.on('end', () => resolve(Buffer.concat(chunks)))
     req.on('error', reject)
+    // 防呆: 客户端中止可能只发 close/aborted(无 end/error),
+    // 不监听则 Promise 永不落定,请求挂起泄漏。
+    const onAbort = () => {
+      req.off('data', onData)
+      reject(Object.assign(new Error('upload aborted'), { status: 400 }))
+    }
+    req.on('aborted', onAbort)
+    req.on('close', () => {
+      if (!req.readableEnded) onAbort()
+    })
   })
 }
 

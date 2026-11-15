@@ -37,4 +37,35 @@ describe('webui schedule', () => {
     expect(clock.minutes).toBeGreaterThanOrEqual(0)
     expect(clock.minutes).toBeLessThan(24 * 60)
   })
+
+  // 防呆: 跨午夜窗口(周五 22:00–02:00, days=[5])在周六 01:00 仍应监听 —
+  // 原实现先查当天 days,周六不在列表即停,窗口被拦腰截断。
+  it('跨午夜窗口延续到次日凌晨(起始日在 days 即可)', () => {
+    const input = {
+      mode: 'scheduled' as const,
+      timezone: 'UTC',
+      start: '22:00',
+      end: '02:00',
+      days: [5], // 仅周五
+    }
+    // 2026-09-11 是周五;2026-09-12 是周六
+    expect(shouldWebUiListen(input, new Date('2026-09-11T23:00:00Z'))).toBe(true)
+    expect(shouldWebUiListen(input, new Date('2026-09-12T01:00:00Z'))).toBe(true)
+    // 周六白天(窗口外)不监听
+    expect(shouldWebUiListen(input, new Date('2026-09-12T12:00:00Z'))).toBe(false)
+    // 周五白天(窗口外)不监听
+    expect(shouldWebUiListen(input, new Date('2026-09-11T12:00:00Z'))).toBe(false)
+  })
+
+  it('同日窗口不受跨午夜逻辑影响', () => {
+    const input = {
+      mode: 'scheduled' as const,
+      timezone: 'UTC',
+      start: '08:00',
+      end: '22:00',
+      days: [5],
+    }
+    expect(shouldWebUiListen(input, new Date('2026-09-11T10:00:00Z'))).toBe(true)
+    expect(shouldWebUiListen(input, new Date('2026-09-12T10:00:00Z'))).toBe(false)
+  })
 })
