@@ -4,7 +4,7 @@
 // =============================================================
 
 import type { OllamaModelInfo, OllamaPullProgressInfo, OllamaStatusInfo } from '@shared/types'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { tr, useT } from '../../../i18n'
 import { errText, getAPI } from '../../../lib/ipc-client'
 import { runIpcMutation } from '../../../lib/mutation'
@@ -16,13 +16,18 @@ export function useLocalModels() {
   const [installed, setInstalled] = useState<OllamaModelInfo[]>([])
   const [pulling, setPulling] = useState<string | null>(null)
   const [progress, setProgress] = useState<OllamaPullProgressInfo | null>(null)
+  // 代际令牌: 慢速旧 listModels 晚到不得覆盖新一轮 refresh 的结果
+  const refreshReqRef = useRef(0)
 
   const refresh = useCallback(async () => {
+    const reqId = ++refreshReqRef.current
     try {
       const st = await getAPI().ollama.detect()
+      if (reqId !== refreshReqRef.current) return
       setStatus(st)
       if (st.serveRunning) {
         const models = await getAPI().ollama.listModels()
+        if (reqId !== refreshReqRef.current) return
         setInstalled(models)
       } else {
         setInstalled([])

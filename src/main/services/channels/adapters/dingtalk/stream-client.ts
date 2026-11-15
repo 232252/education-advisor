@@ -152,6 +152,17 @@ export class DingtalkStreamClient extends EventEmitter {
       ws.on('error', onError)
     })
 
+    // 防呆: 握手 await 期间 stop() 可能已置 stopped=true(此时 this.ws 尚为
+    // null 无法关闭),open 后复查 — 已停止则关闭 ws 不激活/不启动 keepalive
+    // (否则僵尸连接 + keepalive interval 永不清理)。
+    if (this.stopped) {
+      try {
+        ws.close(1000, 'client-stop')
+      } catch {
+        /* ignore */
+      }
+      return
+    }
     this.ws = ws
     this.guardAttempts = 0
     this.emit('status', 'connected' as StreamClientStatus)

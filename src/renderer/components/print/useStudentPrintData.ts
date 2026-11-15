@@ -43,6 +43,15 @@ export function useStudentPrintData(student: EAAStudent) {
       const config =
         configRes.status === 'fulfilled' && configRes.value.success ? configRes.value.data : null
       const subjects = config?.subjects?.length ? config.subjects : DEFAULT_SUBJECTS
+      // 防呆: Promise.allSettled 永不 reject,catch/toast 原是死代码 —
+      // getGrades 失败(信封 false 或 reject)静默降级 grades=[],打印出
+      // "无成绩"报告且无提示。关键数据失败 → 可见告警(仍展示已得数据)。
+      const gradesFailed =
+        gradeRes.status === 'rejected' || !gradeRes.value.success
+      if (gradesFailed) {
+        console.error('[Print] load grades failed:', gradeRes)
+        toast.error(t('print.loadFailed', '打印数据加载失败'))
+      }
       setData({ grades, exams, subjects })
     } catch (err) {
       console.error('[Print] load student report data failed:', err)

@@ -75,6 +75,9 @@ export function ChannelQrLogin({ channelId, onConfirmed, className }: ChannelQrL
           try {
             const r = await getAPI().channels.pollLogin(loginId)
             if (!mounted.current) return
+            // 防呆: 取消/重新扫码后 loginIdRef 已指向新会话,旧会话在途
+            // poll 响应不得 stopPoll 杀新定时器/污染新 phase。
+            if (loginIdRef.current !== loginId) return
             if (r.status === 'pending') {
               setPhase('pending')
               setDetail(r.detail || '')
@@ -98,6 +101,7 @@ export function ChannelQrLogin({ channelId, onConfirmed, className }: ChannelQrL
             }
           } catch (err) {
             if (!mounted.current) return
+            if (loginIdRef.current !== loginId) return
             stopPoll()
             setPhase('error')
             setDetail(String(err))
