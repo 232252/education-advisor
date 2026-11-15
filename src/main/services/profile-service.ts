@@ -4,7 +4,7 @@
 // H-11 修复: get/set/update 改为异步,避免同步 fs 阻塞主进程事件循环
 // =============================================================
 
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { parseChineseIdCard } from '@shared/id-card'
 import { validateProfileFieldTypes } from '@shared/profile-validate'
@@ -80,6 +80,16 @@ class ProfileService {
     name: string,
     patch: Partial<StudentProfileData>,
   ): Promise<{ success: boolean; error?: string }> {
+    // 防呆: 档案文件存在但 JSON 损坏时,get 经 readJsonOr 返回 {},
+    // 合并 patch 全量覆写会静默丢失除补丁外全部字段。先验完整性的拒绝。
+    const filePath = this.profilePath(name)
+    if (existsSync(filePath)) {
+      try {
+        JSON.parse(readFileSync(filePath, 'utf-8'))
+      } catch {
+        return { success: false, error: '学生档案文件已损坏,为避免丢失数据已拒绝更新,请检查文件' }
+      }
+    }
     const existing = await this.get(name)
     const merged = { ...existing, ...patch }
     return this.set(name, merged)

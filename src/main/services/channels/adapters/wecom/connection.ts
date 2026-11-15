@@ -125,7 +125,7 @@ class WecomBotService extends EventEmitter {
       router: this.router,
       commandContext: createCommandContext(win),
       sendText: async (messageId, text) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
         // 命令回执/繁忙提示: 以非流式 respond 单发文本
         this.client?.sendCommand('aibot_respond_msg', delivery.reqId, {
@@ -134,7 +134,7 @@ class WecomBotService extends EventEmitter {
         })
       },
       createSession: (messageId, placeholderText) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
         return Promise.resolve(
           createWecomReplySession(
@@ -153,7 +153,7 @@ class WecomBotService extends EventEmitter {
           this.pendingAttachments.delete(`${messageId}:${att.fileKey}`)
           return { ok: true, saved: prefetched }
         }
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         const ctx = delivery?.attachments.find((a) => a.url === att.fileKey)
         if (!ctx) return { ok: false, error: `消息 ${messageId} 的附件上下文已失效` }
         return await this.downloadAttachment(ctx)
@@ -265,8 +265,21 @@ class WecomBotService extends EventEmitter {
     { name: string; path: string; bytes: number }
   >()
 
+  /** 读投递信息并刷新 LRU 热度(get 即重插到尾部);未命中返回 undefined */
+  private getDelivery(msgId: string): WecomDeliveryInfo | undefined {
+    const d = this.deliveries.get(msgId)
+    if (d) {
+      // 防呆: 原 FIFO 逐出(注释称 LRU 但 get 不重插),>256 条长任务
+      // 早插入但仍待回复的投递被逐出 → "投递信息已失效"。get 刷新热度。
+      this.deliveries.delete(msgId)
+      this.deliveries.set(msgId, d)
+    }
+    return d
+  }
+
   private rememberDelivery(msgId: string, delivery: WecomDeliveryInfo): void {
-    if (this.deliveries.size >= DELIVERY_CACHE_MAX) {
+    if (this.deliveries.has(msgId)) this.deliveries.delete(msgId)
+    else if (this.deliveries.size >= DELIVERY_CACHE_MAX) {
       const oldest = this.deliveries.keys().next().value
       if (oldest !== undefined) this.deliveries.delete(oldest)
     }
@@ -320,6 +333,9 @@ class WecomBotService extends EventEmitter {
     }
     this.client?.stop()
     this.client = null
+    // 防呆: 预取附件缓存随连接清理,否则队列满丢弃/stop 时在途预取
+    // 写入的孤儿条目跨会话无界累积。
+    this.pendingAttachments.clear()
     this.connectedAt = undefined
     if (this.currentStatus !== 'idle') {
       this.setStatus('idle')

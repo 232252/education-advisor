@@ -75,7 +75,12 @@ describe('串台守卫与会话切换', () => {
   })
 
   it('流属于旧会话: idle 仅清理流状态', () => {
-    useChatStore.setState({ streamSessionId: 'old', sessionId: 's1', isStreaming: true })
+    useChatStore.setState({
+      streamSessionId: 'old',
+      sessionId: 's1',
+      isStreaming: true,
+      streamingAgentId: 'ag1',
+    })
     store().handleAgentEvent(ev({ status: 'idle' }))
     expect(store().isStreaming).toBe(false)
     expect(store().streamSessionId).toBeNull()

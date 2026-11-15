@@ -24,6 +24,9 @@ type Waiter = {
 
 const waiters = new Map<string, Waiter>()
 
+/** 超时兜底: 窗口销毁/教师不回传时不永久挂起(删考试/极致 AI 工具卡死) */
+const CONFIRM_TIMEOUT_MS = 5 * 60 * 1000
+
 export type TeacherConfirmSender = (req: TeacherConfirmRequest) => void
 
 let sender: TeacherConfirmSender | null = null
@@ -75,9 +78,11 @@ export async function requestTeacherConfirm(
   }
   return new Promise((resolve, reject) => {
     let settled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
     const finish = (fn: () => void) => {
       if (settled) return
       settled = true
+      if (timer) clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
       fn()
     }
@@ -90,6 +95,12 @@ export async function requestTeacherConfirm(
       reject: (err) => finish(() => reject(err)),
     })
     signal?.addEventListener('abort', onAbort, { once: true })
+    // 防呆: 渲染端窗口销毁/不回传时 waiter 永久挂起且 Map 泄漏。
+    // 超时自动按取消处理,调用方不得继续写入。
+    timer = setTimeout(() => {
+      waiters.delete(req.id)
+      finish(() => reject(new Error('教师确认超时未响应，操作已取消')))
+    }, CONFIRM_TIMEOUT_MS)
     try {
       sender?.(req)
     } catch (err) {

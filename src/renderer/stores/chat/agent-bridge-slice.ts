@@ -64,7 +64,13 @@ export function createAgentBridgeSlice(
       // 串台修复: 流启动后用户切换了会话 → 该流的任何事件不再写入当前(新)会话。
       // idle/error 仅做流状态清理;部分输出已由 switchSession 落到旧会话。
       if (state.streamSessionId && state.streamSessionId !== state.sessionId) {
-        if (data.status === 'idle' || data.status === 'error') {
+        // 防呆: 仅当 idle/error 来自流主(streamingAgentId)才清守卫 —
+        // 否则切会话后其他 agent 的 idle 先到即清 streamSessionId,
+        // 原流晚到 running 通过守卫写入新会话并落库(串台)。
+        if (
+          (data.status === 'idle' || data.status === 'error') &&
+          data.agentId === state.streamingAgentId
+        ) {
           set({
             isStreaming: false,
             isThinking: false,
