@@ -373,15 +373,18 @@ export function useGradeEntry({
       // 延迟取消订阅,确保所有流事件都已接收
       // R95 修复: 用 ref 跟踪定时器,组件卸载时清理,避免在已卸载组件上调用 setState
       // R112: 同时清理 unsub ref, 避免重复调用
-      aiStreamTimerRef.current = setTimeout(() => {
-        aiStreamTimerRef.current = null
+      const timer = setTimeout(() => {
+        // 防呆: 只清自己的引用 — error 后立即重试时,旧定时器不得
+        // 抹掉新一次解析的 timer/unsub 跟踪(否则卸载泄漏新订阅)
+        if (aiStreamTimerRef.current === timer) aiStreamTimerRef.current = null
         if (!streamDone) {
           setAiParsing(false)
           setAiProgress(t('page.academics.ai.timeout', '超时: AI 响应超时'))
         }
         unsub()
-        aiStreamUnsubRef.current = null
+        if (aiStreamUnsubRef.current === unsub) aiStreamUnsubRef.current = null
       }, 30000)
+      aiStreamTimerRef.current = timer
     }
   }, [aiInputText, currentProvider, currentModel, students, t])
 

@@ -101,9 +101,15 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
 
   const phoneUrl = webUiPhoneUrl(status)
 
-  const copyUrl = (url: string) => {
-    void navigator.clipboard.writeText(url)
-    toast.success(t('page.settings.webui.copied', '已复制访问地址'))
+  const copyUrl = async (url: string) => {
+    // 防呆: 剪贴板写入可能被拒(权限/焦点),失败不得弹成功提示
+    try {
+      await navigator.clipboard.writeText(url)
+      toast.success(t('page.settings.webui.copied', '已复制访问地址'))
+    } catch (err) {
+      console.error('[Settings] clipboard write failed:', err)
+      toast.error(t('page.settings.webui.copyFailed', '复制失败，请手动选择地址复制'))
+    }
   }
 
   return (
@@ -217,7 +223,7 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
                   className={cn(btnStyle('secondary'), 'text-xs')}
                   onClick={() => {
                     const url = status.urls.find((u) => u.includes('127.0.0.1')) || status.urls[0]
-                    copyUrl(url)
+                    void copyUrl(url)
                   }}
                 >
                   {t('page.settings.webui.copy', '复制地址')}
@@ -353,10 +359,15 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
             <button
               type="button"
               className={cn(btnStyle('secondary'), 'text-xs')}
-              onClick={() => {
+              onClick={async () => {
                 if (!status?.accessToken) return
-                void navigator.clipboard.writeText(status.accessToken)
-                toast.success(t('page.settings.webui.tokenCopied', '已复制令牌'))
+                try {
+                  await navigator.clipboard.writeText(status.accessToken)
+                  toast.success(t('page.settings.webui.tokenCopied', '已复制令牌'))
+                } catch (err) {
+                  console.error('[Settings] clipboard write failed:', err)
+                  toast.error(t('page.settings.webui.copyFailed', '复制失败，请手动选择地址复制'))
+                }
               }}
             >
               {t('page.settings.webui.copyToken', '复制令牌')}

@@ -53,8 +53,13 @@ export function PluginsTab() {
   }, [])
   useEffect(() => {
     void (async () => {
-      const r = await getAPI().grading.listTasks()
-      if (r.success && r.data) setGradingCount(r.data.length)
+      // 防呆: IPC 失败静默降级(计数保持 null 显示 —),不得成未处理拒绝
+      try {
+        const r = await getAPI().grading.listTasks()
+        if (r.success && r.data) setGradingCount(r.data.length)
+      } catch (err) {
+        console.warn('[PluginsTab] grading.listTasks failed:', err)
+      }
     })()
     loadPluginInstall(setInstall)
     loadOfficeKit()

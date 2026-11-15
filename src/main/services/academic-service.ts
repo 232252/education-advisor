@@ -263,6 +263,14 @@ class AcademicService {
       ) {
         throw new Error(`batchSetGrades: records[${i}].fullMark 必须是有限正数`)
       }
+      // classRank 非 undefined 时必须是正整数 — 单学生组保留手工排名,
+      // NaN/负数/字符串会经 IPC(含 WebUI 网关)直达落盘污染排名统计
+      if (
+        r.classRank !== undefined &&
+        (typeof r.classRank !== 'number' || !Number.isInteger(r.classRank) || r.classRank < 1)
+      ) {
+        throw new Error(`batchSetGrades: records[${i}].classRank 必须是正整数`)
+      }
       // 同 setGrade: fullMark 缺失时从科目配置推导, 越界分数(如 9999)必须被拒
       if (r.score !== null) {
         const fullMark = r.fullMark ?? fullMarkBySubject.get(r.subjectId) ?? 0

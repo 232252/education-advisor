@@ -74,11 +74,17 @@ export function useCompareData({ students, subjects, exams }: UseCompareDataPara
         getAPI().academic.getClassGrades(targetStudentNames, examBId),
       ])
       if (loadGenRef.current !== gen) return
-      if (resA.status === 'fulfilled' && resA.value.success && resA.value.data) {
-        setClassGradesA(resA.value.data)
-      }
-      if (resB.status === 'fulfilled' && resB.value.success && resB.value.data) {
-        setClassGradesB(resB.value.data)
+      // 防呆: 任一侧失败必须清空该侧旧数据并告警 —
+      // 否则切换考试对后残留上一对的成绩,UI 按新考试对展示旧数据(串台)
+      const dataA = resA.status === 'fulfilled' && resA.value.success ? resA.value.data : undefined
+      const dataB = resB.status === 'fulfilled' && resB.value.success ? resB.value.data : undefined
+      setClassGradesA(dataA ?? null)
+      setClassGradesB(dataB ?? null)
+      if (!dataA || !dataB) {
+        const failed = !dataA ? resA : resB
+        const envelope =
+          failed.status === 'fulfilled' ? failed.value : ({ success: false } as never)
+        toast.error(getErrorMessage(envelope, t('page.academics.toast.compareLoadFailed')))
       }
       // 操行分事件由 useConductEvents 独立拉取(与成绩加载并行)
     } catch (err) {

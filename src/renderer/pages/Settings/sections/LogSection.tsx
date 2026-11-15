@@ -99,12 +99,21 @@ export function LogSection() {
                 const v = e.target.value
                 setLogLevelFilter(v)
                 if (selectedLog) {
-                  const levels = v === 'all' ? [] : [v]
-                  const content =
-                    levels.length === 0
-                      ? await getAPI().log.read(selectedLog, 200)
-                      : await getAPI().log.filter(selectedLog, levels, 200)
-                  setLogContent(content)
+                  // 防呆: IPC 失败给提示而非未处理拒绝;代际守卫防旧级别响应覆盖
+                  const reqId = ++fileReqRef.current
+                  try {
+                    const levels = v === 'all' ? [] : [v]
+                    const content =
+                      levels.length === 0
+                        ? await getAPI().log.read(selectedLog, 200)
+                        : await getAPI().log.filter(selectedLog, levels, 200)
+                    if (reqId !== fileReqRef.current) return
+                    setLogContent(content)
+                  } catch (err) {
+                    if (reqId !== fileReqRef.current) return
+                    console.error('[Settings] log level filter failed:', err)
+                    toast.error(t('toast.settings.refreshLogsFailed'))
+                  }
                 }
               }}
               className="bg-gray-50 dark:bg-surface-elevated border border-gray-300 dark:border-white/[0.08] rounded-lg px-1.5 py-1 text-[10px] text-gray-700 dark:text-gray-200 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all"

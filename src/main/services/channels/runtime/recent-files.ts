@@ -19,19 +19,32 @@ export interface RecentFilesOptions {
   perChat?: number
   /** 文件引用有效期(ms) */
   ttlMs?: number
+  /** 同时记忆的会话数上限(防长期运行内存无界增长) */
+  maxChats?: number
 }
 
 const DEFAULT_PER_CHAT = 5
 const DEFAULT_TTL_MS = 30 * 60 * 1000
+const DEFAULT_MAX_CHATS = 512
 
 export class RecentFilesStore {
   private byChat = new Map<string, RecentFile[]>()
   private readonly perChat: number
   private readonly ttlMs: number
+  private readonly maxChats: number
 
   constructor(options: RecentFilesOptions = {}) {
     this.perChat = options.perChat ?? DEFAULT_PER_CHAT
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
+    this.maxChats =
+      Number.isFinite(options.maxChats) && (options.maxChats as number) >= 1
+        ? Math.floor(options.maxChats as number)
+        : DEFAULT_MAX_CHATS
+  }
+
+  /** 当前记忆的会话数(观测/测试用) */
+  chatCount(): number {
+    return this.byChat.size
   }
 
   /** 记录一个文件(去重按 path,最新在前,截断到上限) */
@@ -40,11 +53,28 @@ export class RecentFilesStore {
     const filtered = list.filter((f) => f.path !== file.path)
     filtered.unshift({ name: file.name, path: file.path, at })
     this.byChat.set(chatId, filtered.slice(0, this.perChat))
+    this.prune(at)
   }
 
   /** 该会话在有效期内的最近文件(最新在前) */
   fresh(chatId: string, now = Date.now()): RecentFile[] {
     const list = this.byChat.get(chatId) ?? []
     return list.filter((f) => now - f.at <= this.ttlMs)
+  }
+
+  /**
+   * 增长防护(仅 note 时机会式执行,不引入定时器):
+   * ①清理全员过期的会话条目;②仍超上限时按最旧记录逐出
+   * (Map 迭代序 = 插入序,重插会刷新,近似 LRU)。
+   */
+  private prune(now: number): void {
+    for (const [id, list] of this.byChat) {
+      if (list.every((f) => now - f.at > this.ttlMs)) this.byChat.delete(id)
+    }
+    while (this.byChat.size > this.maxChats) {
+      const oldest = this.byChat.keys().next().value
+      if (oldest === undefined) break
+      this.byChat.delete(oldest)
+    }
   }
 }
