@@ -568,6 +568,74 @@ describe('批改模式归一 + 双评合并', () => {
     expect(merged.questions[1]?.score).toBe(18)
     expect(disputes).toEqual(['q-1']) // 24 vs 30 分差 6 > 5
   })
+
+  // 防呆: 量规外题 id(AI 多输出的题)fullMark 落 0 →
+  // dualEffectiveScore 钳到 [0,0],双评一致分被清成 0 计入总分。
+  // 量规外题无满分口径,应照抄主模型分,不做钳制。
+  it('量规外题: 双评一致不得被钳成 0 分', () => {
+    const extra: AiGradeResult = {
+      ...primary,
+      questions: [...primary.questions, { questionId: 'q-extra', score: 12 }],
+      totalScore: 54,
+    }
+    const extraSecond: AiGradeResult = {
+      ...secondary,
+      questions: [...secondary.questions, { questionId: 'q-extra', score: 12 }],
+      totalScore: 45,
+    }
+    const { merged } = mergeDualResults(extra, extraSecond, rubric)
+    expect(merged.questions.find((q) => q.questionId === 'q-extra')?.score).toBe(12)
+    expect(merged.totalScore).toBe(54)
+  })
+
+  it('量规外题: 双评不一致取均值也不得清零', () => {
+    const extra: AiGradeResult = {
+      ...primary,
+      questions: [...primary.questions, { questionId: 'q-extra', score: 12 }],
+    }
+    const extraSecond: AiGradeResult = {
+      ...secondary,
+      questions: [...secondary.questions, { questionId: 'q-extra', score: 13 }],
+    }
+    const { merged, disputes } = mergeDualResults(extra, extraSecond, rubric)
+    const s = merged.questions.find((q) => q.questionId === 'q-extra')?.score
+    // 无满分口径: 容差至少 1 分,12 vs 13 差 1 → 均值 13(12.5 四舍五入),不钳 0
+    expect(s).toBe(13)
+    expect(disputes).not.toContain('q-extra')
+  })
+})
+
+describe('effectiveQuestionScore — 非有限分防呆', () => {
+  const base = {
+    ai: {
+      questions: [{ questionId: 'q-1', score: 20 }],
+      totalScore: 20,
+      model: { provider: 'p', model: 'm' },
+      finishedAt: '2026-01-01T00:00:00Z',
+    },
+  }
+
+  it.each([[Number.NaN], [Number.POSITIVE_INFINITY], [Number.NEGATIVE_INFINITY]])(
+    '教师覆盖分 %j 视为无效,回退 AI 分',
+    (bad) => {
+      const paper = { ...base, review: { questions: { 'q-1': { score: bad } } } }
+      expect(effectiveQuestionScore(paper, 'q-1')).toBe(20)
+    },
+  )
+
+  it.each([[Number.NaN], [Number.POSITIVE_INFINITY]])('AI 分 %j 视为无分(null)', (bad) => {
+    const paper = {
+      ai: { ...base.ai, questions: [{ questionId: 'q-1', score: bad }] },
+    }
+    expect(effectiveQuestionScore(paper, 'q-1')).toBeNull()
+  })
+
+  it('NaN 覆盖不得让整卷总分变 NaN 通过发布门槛', () => {
+    const paper = { ...base, review: { questions: { 'q-1': { score: Number.NaN } } } }
+    const total = effectiveTotalScore(paper)
+    expect(total).toBe(20)
+    expect(Number.isNaN(total as number)).toBe(false)
+  })
 })
 
 describe('SAMPLE_PICK_EXTENSIONS — 样卷选择器清单', () => {

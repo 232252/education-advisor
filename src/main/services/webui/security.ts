@@ -172,7 +172,14 @@ export function tokenFromRequest(req: IncomingMessage): string {
   if (typeof header === 'string' && header) return header
   const cookie = req.headers.cookie || ''
   const m = /(?:^|;\s*)ea_k=([^;]+)/.exec(cookie)
-  return m ? decodeURIComponent(m[1]) : ''
+  if (!m) return ''
+  // 防呆: 畸形百分号编码(如 ea_k=%)使 decodeURIComponent 抛 URIError,
+  // 网关 admit 无 try-catch → 未鉴权请求即可崩溃主进程。回退空串走正常鉴权失败。
+  try {
+    return decodeURIComponent(m[1])
+  } catch {
+    return ''
+  }
 }
 
 export function sessionCookie(token: string, secure: boolean): string {

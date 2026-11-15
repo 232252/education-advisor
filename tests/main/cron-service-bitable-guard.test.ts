@@ -56,4 +56,18 @@ describe('isTooAggressiveCron (B6-2 成本护栏)', () => {
     expect(isTooAggressiveCron('*/5 * * * *', 10)).toBe(true)
     expect(isTooAggressiveCron('*/5 * * * *', 5)).toBe(false)
   })
+
+  // 防呆: 范围步进 `0-59/1` 与 `*/1` 语义等价(每分钟),
+  // 原护栏只识别裸星号 → 绕过成本护栏,bitable 同步每分钟跑。
+  it('范围步进等价每分钟也被拦截', () => {
+    expect(isTooAggressiveCron('0-59/1 * * * *')).toBe(true)
+    expect(isTooAggressiveCron('0-59/2 * * * *')).toBe(true)
+    expect(isTooAggressiveCron('0-59/4 * * * *')).toBe(true)
+  })
+
+  it('范围步进足够稀疏不误伤', () => {
+    expect(isTooAggressiveCron('0-59/5 * * * *')).toBe(false)
+    expect(isTooAggressiveCron('0-59/10 * * * *')).toBe(false)
+    expect(isTooAggressiveCron('0-30/15 * * * *')).toBe(false)
+  })
 })

@@ -42,9 +42,12 @@ export function effectiveQuestionScore(
   questionId: string,
 ): number | null {
   const override = paper.review?.questions[questionId]
-  if (override && typeof override.score === 'number') return override.score
+  // 防呆: NaN/Infinity 也是 number,放行会让整卷总分变 NaN 通过发布门槛
+  if (override && typeof override.score === 'number' && Number.isFinite(override.score)) {
+    return override.score
+  }
   const ai = paper.ai?.questions.find((q) => q.questionId === questionId)
-  return typeof ai?.score === 'number' ? ai.score : null
+  return typeof ai?.score === 'number' && Number.isFinite(ai.score) ? ai.score : null
 }
 
 /**
@@ -108,14 +111,6 @@ export function dualTolerance(fullMark: number): number {
   return Math.max(1, Math.round(full / 6))
 }
 
-/** 双评取分: 阈值内取两次均值(四舍五入),越界保留主模型分(分歧由教师仲裁) */
-function dualEffectiveScore(a: number, b: number, fullMark: number): number {
-  const tol = dualTolerance(fullMark)
-  if (Math.abs(a - b) > tol) return a
-  const avg = Math.floor((a + b) / 2 + 0.5) // 四舍五入到整数分
-  return Math.min(Math.max(avg, 0), fullMark)
-}
-
 /**
  * 双评合并: 以主模型结果为基底,逐题与第二模型比对 —
  * 阈值内改写为均值分,超阈值保留主模型分并记入分歧清单。
@@ -130,14 +125,19 @@ export function mergeDualResults(
   const secondById = new Map(secondary.questions.map((q) => [q.questionId, q]))
   const disputes: string[] = []
   const questions: AiQuestionResult[] = primary.questions.map((p) => {
-    const full = fullById.get(p.questionId) ?? 0
+    const full = fullById.get(p.questionId)
     const s = secondById.get(p.questionId)
     if (!s || !Number.isFinite(s.score)) return p
-    if (Math.abs(p.score - s.score) > dualTolerance(full)) {
+    // 防呆: 量规外题(AI 多输出的题 id)无满分口径,fullMark 落 0 会把
+    // 双评一致分钳成 0 计入总分。无满分时只做均值/分歧,不钳制。
+    const hasFull = typeof full === 'number' && Number.isFinite(full) && full > 0
+    const tol = dualTolerance(hasFull ? full : 0)
+    if (Math.abs(p.score - s.score) > tol) {
       disputes.push(p.questionId)
       return p
     }
-    const score = dualEffectiveScore(p.score, s.score, full)
+    const avg = Math.floor((p.score + s.score) / 2 + 0.5)
+    const score = hasFull ? Math.min(Math.max(avg, 0), full) : Math.max(avg, 0)
     if (score === p.score) return p
     return { ...p, score }
   })

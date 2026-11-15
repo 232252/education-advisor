@@ -19,8 +19,9 @@ export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
   const minuteField = fields[0]
   // `*` = 每分钟
   if (minuteField === '*') return true
-  // `*/N` = 每 N 分钟
-  const stepMatch = minuteField.match(/^\*\/(\d+)$/)
+  // `*/N` = 每 N 分钟;`0-59/N`(全范围步进)语义等价,同样拦截 —
+  // 否则 `0-59/1` 绕过护栏每分钟跑,bitable 同步+LLM 成本失控。
+  const stepMatch = minuteField.match(/^(?:\*|0-59)\/(\d+)$/)
   if (stepMatch) {
     const step = Number(stepMatch[1])
     return Number.isFinite(step) && step < minMinutes

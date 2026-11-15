@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 import type * as lark from '@larksuiteoapi/node-sdk'
 import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
-import { MAX_DOWNLOAD_BYTES, STREAM_CARD_TEXT_LIMIT } from './constants'
+import { MAX_DOWNLOAD_BYTES } from './constants'
 import { getFeishuBase } from './http-instance'
 
 /** 流式文本元素固定的 element_id(创建卡片时指定,更新时引用) */
@@ -118,10 +118,27 @@ export async function sendCardReply(
   }
 }
 
-/** 截断到卡片 30KB 限制内(按序列化后实际体积预留余量) */
+/**
+ * 截断到卡片 30KB 限制内 — 按 UTF-8 字节而非 UTF-16 字符数:
+ * 中文≈3字节/字,按 28000 字符截断的中文文本≈84KB 仍超限,
+ * 长中文流式帧全被官方拒绝、卡片停在占位。
+ */
+const CARD_TEXT_BYTE_LIMIT = 28 * 1024 // 预留 2KB 给 JSON 结构/转义
+const CARD_TRUNCATE_NOTICE = '\n\n…(内容过长,已截断)'
+
 function clampCardText(text: string): string {
-  if (text.length <= STREAM_CARD_TEXT_LIMIT) return text
-  return `${text.slice(0, STREAM_CARD_TEXT_LIMIT)}\n\n…(内容过长,已截断)`
+  if (Buffer.byteLength(text, 'utf-8') <= CARD_TEXT_BYTE_LIMIT) return text
+  const budget = CARD_TEXT_BYTE_LIMIT - Buffer.byteLength(CARD_TRUNCATE_NOTICE, 'utf-8')
+  // 逐码点累计字节,保证不切出半个多字节字符(含代理对)
+  let bytes = 0
+  let end = 0
+  for (const ch of text) {
+    const chBytes = Buffer.byteLength(ch, 'utf-8')
+    if (bytes + chBytes > budget) break
+    bytes += chBytes
+    end += ch.length
+  }
+  return `${text.slice(0, end)}${CARD_TRUNCATE_NOTICE}`
 }
 
 /**
