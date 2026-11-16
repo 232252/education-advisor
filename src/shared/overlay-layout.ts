@@ -16,7 +16,7 @@
 import { type PageQuad, type PaperSpec, quadToPaperMapper, rescaleQuad } from './grading-geometry'
 import {
   aiResultByQuestion,
-  effectiveTotalScore,
+  effectiveTotalScoreForRubric,
   paperMarkScoreRows,
   questionKind,
   rubricFullMark,
@@ -400,8 +400,10 @@ export function layoutOverlayPaper(input: OverlayLayoutInput): OverlayPaperLayou
   }
 
   // --- 总分: 首页右上安全区 ---
+  // batch74: 量规口径(与发布/汇总一致) — AI 自身求和会漏教师覆盖补齐题、
+  // 多算量规外题,致卷面红笔总分 ≠ 学业系统总分。
   let total: OverlayTotalElement | null = null
-  const totalScore = effectiveTotalScore(paper)
+  const totalScore = effectiveTotalScoreForRubric(paper, rubric)
   if (totalScore !== null) {
     const fullMark = rubricFullMark(rubric)
     const mainText = String(totalScore)

@@ -21,11 +21,13 @@ const DEFAULT_TARGET_CHARS = 8000
 interface FenceMarker {
   char: string
   len: number
+  /** 围栏标记之后的行内剩余文本(info string);闭合行须为空白 */
+  rest: string
 }
 
 function fenceMarkerOf(line: string): FenceMarker | null {
-  const m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
-  return m ? { char: m[1][0], len: m[1].length } : null
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+  return m ? { char: m[1][0], len: m[1].length, rest: m[2] } : null
 }
 
 function isHeadingLine(line: string): boolean {
@@ -58,7 +60,11 @@ export function splitMarkdownForLazyRender(
     inFence[i] = fence !== null
     const m = fenceMarkerOf(lines[i])
     if (fence) {
-      if (m && m.char === fence.char && m.len >= fence.len) fence = null
+      // CommonMark: 闭合围栏不得带 info string(行内其余须为空白) —
+      // 代码块内的 ```js 等行不是闭合,误判会把块从代码块中间切开。
+      if (m && m.char === fence.char && m.len >= fence.len && /^\s*$/.test(m.rest)) {
+        fence = null
+      }
     } else if (m) {
       fence = m
     }

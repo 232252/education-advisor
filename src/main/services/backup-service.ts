@@ -272,8 +272,25 @@ interface RestoreResult {
   safetyBackupPath: string
 }
 
+/**
+ * batch74: 恢复进行中标志 — 恢复逐文件替换期间自动备份若触发,会读到
+ * 新旧混合文件产出撕裂备份,且 settingsService.update 用旧内存覆盖恢复值。
+ * 恢复期间 runAutoBackupOnce 跳过(与 autoRunning 自重叠防护互补)。
+ */
+let restoring = false
+
 /** 从 zip 恢复:校验 → 安全备份 → 关闭 db/EAA → 替换文件。成功后必须重启。 */
 export async function restoreFromZip(zipPath: string): Promise<RestoreResult> {
+  if (restoring) throw new Error('已有恢复正在进行,请等待完成后再试')
+  restoring = true
+  try {
+    return await restoreFromZipInner(zipPath)
+  } finally {
+    restoring = false
+  }
+}
+
+async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
   const entries = await readZipFile(zipPath)
   const manifestEntry = entries.find((e) => e.name === 'manifest.json')
   if (!manifestEntry) throw new Error('manifest.json not found in backup')
@@ -329,6 +346,8 @@ let autoRunning = false
 /** 执行一次自动备份(供调度器与测试调用) */
 export async function runAutoBackupOnce(): Promise<AutoBackupInfo | null> {
   if (autoRunning) return null
+  // batch74: 恢复在途跳过 — 防读到新旧混合文件产出撕裂备份/旧内存覆盖恢复设置
+  if (restoring) return null
   autoRunning = true
   try {
     await fsp.mkdir(backupsDir(), { recursive: true })

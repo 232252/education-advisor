@@ -994,6 +994,18 @@ class GradingService {
         task.updatedAt = new Date().toISOString()
         await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
       }
+      // batch74: 重发布对账 — upsert 只覆盖不删除,改派/删卷后旧生成绩会
+      // 永久残留(幽灵成绩污染学业页/排名/周报)。清理"本任务溯源(note)且
+      // 不在本次载荷学生集"的旧记录;按 note 精确匹配,不误删同考试手动录入。
+      const currentStudents = new Set(payload.records.map((r) => r.studentName))
+      const taskNote = `AI批改·${task.name}`
+      const existing = await academicService.getExamGrades(examId)
+      for (const [studentName, grades] of Object.entries(existing)) {
+        if (currentStudents.has(studentName)) continue
+        if (grades.some((g) => g.note === taskNote)) {
+          await academicService.removeGrades(studentName, examId)
+        }
+      }
       await academicService.batchSetGrades(payload.records.map((r) => ({ ...r, examId })))
       task.status = 'published'
       task.publishedExamId = examId
