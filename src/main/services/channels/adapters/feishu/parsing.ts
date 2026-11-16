@@ -105,22 +105,26 @@ function extractPostText(content: string): string {
  * 解析一条收到的飞书消息,不满足处理条件时返回 null。
  * 安全过滤:只响应 P2P 私聊,或群里 @了机器人的消息(对全部消息类型生效)。
  * @param opts.allowGroups false 时忽略全部群聊消息(channels.feishu.allowGroups)
+ * @param opts.botOpenId 机器人自身 open_id(连接层经 /bot/v3/info 获取)。
+ *   群聊必须 mentions 里含该 id 才处理;未知时保守忽略群聊(fail-closed,
+ *   防"只查 mentions 非空"把@他人也当@机器人误响应)。
  */
 export function parseIncomingMessage(
   data: FeishuMessageEvent,
-  opts: { allowGroups?: boolean } = {},
+  opts: { allowGroups?: boolean; botOpenId?: string } = {},
 ): ParsedIncomingMessage | null {
   const msg = data.message
   if (!msg) return null
 
   if (!SUPPORTED_MESSAGE_TYPES.has(msg.message_type)) return null
 
-  // 安全过滤:群聊必须 @机器人;p2p 直接处理;allowGroups=false 时忽略全部群聊
+  // 安全过滤:群聊必须 @机器人本人;p2p 直接处理;allowGroups=false 时忽略全部群聊
   const chatType = msg.chat_type
   if (chatType !== 'p2p') {
     if (opts.allowGroups === false) return null
+    if (!opts.botOpenId) return null // 身份未就绪,无法确认@的是谁 → 保守忽略
     const mentions = msg.mentions ?? []
-    if (mentions.length === 0) return null // 群里没 @机器人,忽略
+    if (!mentions.some((m) => m.id?.open_id === opts.botOpenId)) return null
   }
 
   let text = ''

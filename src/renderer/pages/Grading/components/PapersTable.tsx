@@ -110,8 +110,21 @@ export function PapersTable({
     setImporting(false)
   }
 
+  /** 目标学生名下已有可并卷(无 AI 结果)时返回锚卷;否则 null */
+  const findMergeOwner = (paperId: string, studentName: string) =>
+    onMerge
+      ? task.papers.find((p) => p.studentName === studentName && p.id !== paperId && !p.ai)
+      : undefined
+
   const applyAllSuggestions = async () => {
     for (const [paperId, name] of suggestions) {
+      // 与单份指派同口径: 同生已有可并卷时先出三选,不直接指派(防同生双卷)。
+      // 批量在此停下交教师确认;剩余建议可再次点击继续(冲突卷仍会再次停下)。
+      const owner = findMergeOwner(paperId, name)
+      if (owner) {
+        setMergeChoice({ paperId, student: name, anchorId: owner.id })
+        return
+      }
       // 顺序执行: 服务端按任务串行,前端也不并发轰炸
       const ok = await onAssign(task.id, paperId, name)
       if (!ok) break
@@ -124,15 +137,11 @@ export function PapersTable({
       await onAssign(task.id, paperId, null)
       return
     }
-    if (onMerge) {
-      const owner = task.papers.find(
-        (p) => p.studentName === studentName && p.id !== paperId && !p.ai,
-      )
-      if (owner) {
-        // 只置确认态不改归属: select 受控于 paper.studentName,自动弹回未选
-        setMergeChoice({ paperId, student: studentName, anchorId: owner.id })
-        return
-      }
+    const owner = findMergeOwner(paperId, studentName)
+    if (owner) {
+      // 只置确认态不改归属: select 受控于 paper.studentName,自动弹回未选
+      setMergeChoice({ paperId, student: studentName, anchorId: owner.id })
+      return
     }
     await onAssign(task.id, paperId, studentName)
   }
@@ -336,7 +345,7 @@ export function PapersTable({
                       suggested ? (
                         <button
                           type="button"
-                          onClick={() => void onAssign(task.id, paper.id, suggested)}
+                          onClick={() => void handleSelectStudent(paper.id, suggested)}
                           disabled={busy}
                           className="text-blue-500 hover:underline"
                         >

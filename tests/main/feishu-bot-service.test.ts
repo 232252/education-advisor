@@ -64,6 +64,7 @@ vi.mock('../../src/main/services/channels/runtime/command/router', () => ({
 }))
 
 import { feishuBotService } from '../../src/main/services/channels/adapters/feishu/connection'
+import { parseIncomingMessage } from '../../src/main/services/channels/adapters/feishu/parsing'
 
 describe('FeishuBotService — 初始状态', () => {
   it('初始 status 为 idle', () => {
@@ -315,15 +316,29 @@ describe('FeishuBotService — extractText 逻辑验证', () => {
 })
 
 describe('FeishuBotService — 消息安全过滤逻辑验证', () => {
-  // 安全过滤逻辑:群聊必须 @机器人,p2p 直接处理
+  // batch72: 原本地重实现只查 mentions 非空,固化了"@他人也响应"的错误规则。
+  // 改为直测真实 parseIncomingMessage: 群聊必须@机器人本人(open_id 比对),
+  // 身份未知时保守忽略(fail-closed);p2p 直接处理。
+  const BOT_ID = 'ou_bot_self'
   function shouldProcessMessage(
     chatType: string,
-    mentions: Array<unknown>,
+    mentions: Array<{ key: string; name?: string; id?: Record<string, string> }>,
   ): boolean {
-    if (chatType !== 'p2p') {
-      if (mentions.length === 0) return false
-    }
-    return true
+    const parsed = parseIncomingMessage(
+      {
+        message: {
+          message_id: 'om_filter',
+          chat_id: 'oc_filter',
+          chat_type: chatType,
+          message_type: 'text',
+          content: JSON.stringify({ text: '你好' }),
+          mentions: mentions.map((m) => ({ name: '', ...m })),
+        },
+        sender: { sender_id: { open_id: 'ou_user' }, sender_type: 'user' },
+      },
+      { botOpenId: BOT_ID },
+    )
+    return parsed !== null
   }
 
   it('p2p 私聊无 @ → 处理', () => {
@@ -334,8 +349,12 @@ describe('FeishuBotService — 消息安全过滤逻辑验证', () => {
     expect(shouldProcessMessage('p2p', [{ key: '@_user_1' }])).toBe(true)
   })
 
-  it('群聊有 @ → 处理', () => {
-    expect(shouldProcessMessage('group', [{ key: '@_user_1' }])).toBe(true)
+  it('群聊@机器人本人 → 处理', () => {
+    expect(shouldProcessMessage('group', [{ key: '@_user_1', id: { open_id: BOT_ID } }])).toBe(true)
+  })
+
+  it('群聊@他人(非机器人) → 忽略', () => {
+    expect(shouldProcessMessage('group', [{ key: '@_user_1', id: { open_id: 'ou_other' } }])).toBe(false)
   })
 
   it('群聊无 @ → 忽略', () => {
@@ -346,7 +365,7 @@ describe('FeishuBotService — 消息安全过滤逻辑验证', () => {
     expect(shouldProcessMessage('', [])).toBe(false)
   })
 
-  it('未知 chat_type 有 @ → 处理', () => {
-    expect(shouldProcessMessage('unknown', [{ key: '@_user_1' }])).toBe(true)
+  it('未知 chat_type @机器人本人 → 按群聊口径处理', () => {
+    expect(shouldProcessMessage('unknown', [{ key: '@_user_1', id: { open_id: BOT_ID } }])).toBe(true)
   })
 })

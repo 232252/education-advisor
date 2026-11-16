@@ -25,6 +25,8 @@ interface EventHandlerDeps {
   getSdkClient: () => lark.Client | null
   /** M4: 群聊响应开关(channels.feishu.allowGroups;缺省 true) */
   allowGroups?: boolean
+  /** 动态获取机器人自身 open_id(群聊@判定用;未就绪返回 undefined → 群聊保守忽略) */
+  getBotOpenId?: () => string | undefined
 }
 
 /**
@@ -46,7 +48,10 @@ export function createMessageReceiveHandler(
     if (messageId) deps.dedup.remember(messageId)
 
     // 解析(同步):text/post/file/image;群聊未 @机器人/空消息返回 null
-    const parsed = parseIncomingMessage(data, { allowGroups: deps.allowGroups !== false })
+    const parsed = parseIncomingMessage(data, {
+      allowGroups: deps.allowGroups !== false,
+      botOpenId: deps.getBotOpenId?.(),
+    })
     if (!parsed) {
       const msgType = data.message?.message_type ?? 'unknown'
       if (!SUPPORTED_MESSAGE_TYPES.has(msgType)) {

@@ -23,6 +23,7 @@ import type { ReplySession } from '@shared/types'
 import { app, type BrowserWindow, powerMonitor } from 'electron'
 import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
+import { feishuApiRequest } from '../../../feishu/request'
 import { getTenantToken } from '../../../feishu/token'
 import type { FeishuDomain } from '../../../feishu-service'
 import { settingsService } from '../../../settings-service'
@@ -76,6 +77,14 @@ class FeishuBotService extends EventEmitter {
   private restarting = false
   private statusTimer: ReturnType<typeof setInterval> | null = null
   private connectStartTime = 0
+  /**
+   * 连接代数(参照 wecom ws-client connGeneration): start/stop 递增。
+   * restartClient 的 await start 期间用户 stop → 代数失配,旧协程不得
+   * 复活连接/重臂轮询(僵尸连接+定时器泄漏)。
+   */
+  private connGeneration = 0
+  /** 机器人自身 open_id(/bot/v3/info,启动时获取;群聊@判定用) */
+  private botOpenId: string | undefined
 
   constructor() {
     super()
@@ -153,6 +162,9 @@ class FeishuBotService extends EventEmitter {
     // 用户手动启动(或保存新凭证触发的自动重连),清除停止标志。
     // M3 修复: 必须在内部 stop 之后清除 — stop() 默认会置位 userStopped
     this.userStopped = false
+    // 新连接代数: 在途 restartClient/旧回调据此判定失配
+    const gen = ++this.connGeneration
+    this.botOpenId = undefined
 
     if (!appId || !appSecret) {
       this.setStatus('idle', { error: 'appId 或 appSecret 为空' })
@@ -171,6 +183,8 @@ class FeishuBotService extends EventEmitter {
 
     // H1 修复: 显式鉴权预检(tenant_access_token),错误凭证立即报错而非无限"连接中"
     const credError = await validateCredentials(appId, appSecret)
+    // 鉴权 await 期间用户 stop/新 start → 本协程作废,不再建连接
+    if (gen !== this.connGeneration) return
     if (credError) {
       this.setStatus('error', { error: credError })
       log('error', 'feishu-bot', `credential validation failed: ${credError}`)
@@ -178,6 +192,27 @@ class FeishuBotService extends EventEmitter {
     }
     this.guardAttempts = 0
     this.nextGuardRetryAt = 0
+
+    // 机器人自身 open_id(群聊@判定用): 异步获取不阻断连接建立;
+    // 失败/未就绪时群聊保守忽略(fail-closed),p2p 不受影响
+    void feishuApiRequest<{ bot?: { open_id?: string } }>({
+      appId,
+      appSecret,
+      domain,
+      path: '/bot/v3/info',
+    })
+      .then((data) => {
+        if (gen !== this.connGeneration) return
+        const id = data.bot?.open_id
+        if (typeof id === 'string' && id) {
+          this.botOpenId = id
+        } else {
+          log('warn', 'feishu-bot', 'bot info missing open_id, group messages will be ignored')
+        }
+      })
+      .catch((err: unknown) => {
+        log('warn', 'feishu-bot', `fetch bot info failed: ${errText(err)}`)
+      })
 
     // 凭证留存(仅内存):流式卡片/文件下载直连 API 需要 tenant_access_token
     this.creds = { appId, appSecret, domain }
@@ -227,6 +262,7 @@ class FeishuBotService extends EventEmitter {
         messageQueue: this.pipeline.queue,
         getSdkClient: () => this.sdkClient,
         allowGroups,
+        getBotOpenId: () => this.botOpenId,
       }),
     })
     // M1: 留存 dispatcher,守护重启时复用
@@ -258,7 +294,8 @@ class FeishuBotService extends EventEmitter {
       // 握手 15s 超时,防止 stuck DNS/代理/NAT 导致握手无限挂起
       handshakeTimeoutMs: 15_000,
       onReady: () => {
-        // 首次 WebSocket 握手成功
+        // 首次 WebSocket 握手成功;用户已停止则忽略(SDK autoReconnect 可能迟到回调)
+        if (this.userStopped) return
         this.handleConnected(`connected, appId=${appId}`, true)
       },
       onError: (err: Error) => {
@@ -272,6 +309,7 @@ class FeishuBotService extends EventEmitter {
         log('info', 'feishu-bot', 'reconnecting...')
       },
       onReconnected: () => {
+        if (this.userStopped) return
         this.handleConnected('reconnected')
       },
     })
@@ -279,14 +317,27 @@ class FeishuBotService extends EventEmitter {
     // M2 修复: 监听系统休眠唤醒,立即重建连接(不等 pingTimeout 120s 兜底)
     this.attachResumeListener()
 
+    const clientInst = this.client
     try {
       // start() 在首次握手后 resolve,但实际连接状态由回调驱动。
       // 若 start 本身抛错(如网络不可达),标记 error。
-      await this.client.start({ eventDispatcher })
+      await clientInst.start({ eventDispatcher })
+      // 握手 await 期间用户 stop/新 start → 关闭本次连接静默退出,
+      // 不得重臂 stop 已清掉的轮询定时器(僵尸连接+泄漏)
+      if (gen !== this.connGeneration) {
+        try {
+          clientInst.close({ force: true })
+        } catch {
+          /* 已断开 */
+        }
+        return
+      }
       // resolve 后若状态仍是 connecting(后台未配置事件订阅时会持续重连),
       // 启动一个轮询,在真正连上、failed 守护重启或长时间失败后更新可见状态。
       this.startStatusPolling()
     } catch (err) {
+      // 代数失配: 本次启动已被 stop/新 start 取代,错误归属旧协程,不上报不清理新态
+      if (gen !== this.connGeneration) return
       const msg = errText(err)
       this.setStatus('error', { error: msg })
       log('error', 'feishu-bot', `start failed: ${msg}`)
@@ -347,10 +398,23 @@ class FeishuBotService extends EventEmitter {
   private async restartClient(reason: string): Promise<void> {
     if (this.restarting || !this.client || !this.eventDispatcher) return
     this.restarting = true
+    const gen = this.connGeneration
+    const clientInst = this.client
+    const dispatcher = this.eventDispatcher
     try {
       log('info', 'feishu-bot', `restarting ws client (${reason})`)
       this.closeClientForce()
-      await this.client.start({ eventDispatcher: this.eventDispatcher })
+      await clientInst.start({ eventDispatcher: dispatcher })
+      // await 期间用户 stop/新 start → 本次重启作废: 关闭刚建立的底层连接
+      // 静默退出(SDK autoReconnect 会复活实例,不关就是僵尸连接)
+      if (gen !== this.connGeneration || this.client !== clientInst) {
+        try {
+          clientInst.close({ force: true })
+        } catch {
+          /* 已断开 */
+        }
+        return
+      }
     } catch (err) {
       log('warn', 'feishu-bot', `restart failed (${reason}): ${errText(err)}`)
     } finally {
@@ -368,7 +432,7 @@ class FeishuBotService extends EventEmitter {
     this.stopStatusPolling()
     this.connectStartTime = Date.now()
     this.statusTimer = setInterval(() => {
-      if (!this.client) {
+      if (!this.client || this.userStopped) {
         this.stopStatusPolling()
         return
       }
@@ -431,6 +495,9 @@ class FeishuBotService extends EventEmitter {
     if (opts?.userInitiated !== false) {
       this.userStopped = true
     }
+    // 代数递增: 在途 start/restartClient 的 await 续体据此判定失配退出
+    this.connGeneration++
+    this.botOpenId = undefined
     this.stopStatusPolling()
     this.detachResumeListener()
     // 阶段 0: 先让消息队列排空收尾 — 排队中的消息回"未处理"提示,

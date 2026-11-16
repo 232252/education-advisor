@@ -206,6 +206,50 @@ describe('webUiService 编排层', () => {
     expect(mocks.startWebUiGateway).toHaveBeenCalledTimes(2)
   })
 
+  it('batch62: 在途启动期间换令牌 — 网关最终必须认新令牌(不静默失配)', async () => {
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'always' }))
+    // 第一次启动挂起(模拟 TLS/绑定 await 窗口),后续立即完成
+    let releaseFirst: (() => void) | null = null
+    const tokens: string[] = []
+    mocks.startWebUiGateway.mockImplementation(async (o: { port: number; token: string }) => {
+      tokens.push(o.token)
+      if (tokens.length === 1) {
+        await new Promise<void>((r) => {
+          releaseFirst = r
+        })
+      }
+      return gatewayHandle(o.port)
+    })
+    const firstSync = webUiService.syncFromSettings()
+    // 等第一次启动真正进入 await(宏任务轮询)
+    const t0 = Date.now()
+    while (releaseFirst === null && Date.now() - t0 < 5000) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    expect(releaseFirst).not.toBeNull()
+    const oldToken = webUiService.getStatus().accessToken
+
+    // 精确微任务时序: 释放旧启动(续体排队,将记 lastStartKey=旧key),
+    // 同一同步段内立即换令牌 — regen 的 sync 见 handle 仍 null(续体未跑)
+    // 且 starting=true → start 早退,其续体排在旧启动续体**之后**,
+    // 把 lastStartKey 覆写成新 key。结果: 网关认旧令牌,键却记新值,
+    // 后续所有 tick "key 相同"永不重启 → 复制的新链接 401。
+    releaseFirst?.()
+    const regen = webUiService.regenerateToken()
+    await firstSync
+    await regen
+    const newToken = webUiService.getStatus().accessToken
+    expect(newToken).not.toBe(oldToken)
+
+    // 再给若干轮 tick 机会 — 失配必须触发重启,不得静默沿用旧令牌网关
+    await webUiService.syncFromSettings()
+    await new Promise((r) => setTimeout(r, 20))
+
+    const lastGatewayToken = tokens[tokens.length - 1]
+    expect(lastGatewayToken).toBe(newToken)
+    expect(webUiService.getStatus().listening).toBe(true)
+  })
+
   it('openInBrowser: 未监听返回结构化失败;监听时打开 127.0.0.1 地址', async () => {
     const r0 = await webUiService.openInBrowser()
     expect(r0.success).toBe(false)
