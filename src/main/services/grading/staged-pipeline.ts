@@ -286,6 +286,27 @@ export function perSubQuestionMark(q: RubricQuestion, subCount: number): number 
   return q.fullMark / subCount
 }
 
+/**
+ * batch75: 按小题号解析预设分值表(不均匀分值场景)。
+ * 教师写"第1小题2分、第2小题3分"时,逐小题取对应分值;原 perSubQuestionMark
+ * 取首条作为全体共用 per → 仅第2小题错也扣 2 分(应 3 分),系统性错分。
+ * 返回 小题号→分值绝对值;无「第N小题」条目时返回空 Map(回落均分)。
+ */
+export function subQuestionMarkMap(q: RubricQuestion): Map<number, number> {
+  const map = new Map<number, number>()
+  for (const m of q.presetMarks ?? []) {
+    if (typeof m?.note !== 'string') continue
+    const noMatch = m.note.match(/第\s*(\d+)\s*(小题|题|空)/)
+    if (!noMatch?.[1]) continue
+    const no = Number(noMatch[1])
+    const abs = Math.abs(Number(m.points))
+    if (Number.isInteger(no) && no > 0 && Number.isFinite(abs) && abs > 0) {
+      map.set(no, abs)
+    }
+  }
+  return map
+}
+
 export interface RuleScoreOutcome {
   result: AiQuestionResult
   /** 模型自报读不准的小题号(触发复读复验) */
@@ -301,10 +322,13 @@ export function ruleScoreQuestion(
   // batch63: 题名可推导期望小题数时优先用之 — ref 部分解析(条目不全)
   // 时按 ref.size 算 per 会虚增每题扣分(30/5=6 而真实每小题 3 分)。
   const per = perSubQuestionMark(q, expectedSubCountOf(q) ?? ref.size)
+  // batch75: 不均匀分值按小题号取对应分值,无对应条目回落均分 per
+  const markMap = subQuestionMarkMap(q)
   const byNo = new Map(items.map((i) => [i.no, i]))
   const deductions: NonNullable<AiQuestionResult['deductions']> = []
   const uncertainNos: number[] = []
   let errors = 0
+  let totalDeduction = 0
   const refNos = [...ref.keys()].sort((a, b) => a - b)
   for (const no of refNos) {
     const expect = ref.get(no) ?? ''
@@ -313,13 +337,15 @@ export function ruleScoreQuestion(
     if (got === expect) continue
     errors++
     if (item?.uncertain) uncertainNos.push(no)
+    const mark = markMap.get(no) ?? per
+    totalDeduction += mark
     deductions.push({
-      points: Math.round(per * 100) / 100, // 展示文本舍入到 2 位;score 才是权威值
+      points: Math.round(mark * 100) / 100, // 展示文本舍入到 2 位;score 才是权威值
       reason: got.length > 0 ? `第${no}小题选${got},应为${expect}` : `第${no}小题未作答`,
     })
   }
   const score = Math.min(
-    Math.max(Math.round((q.fullMark - errors * per) * 100) / 100, 0),
+    Math.max(Math.round((q.fullMark - totalDeduction) * 100) / 100, 0),
     q.fullMark,
   )
   return {

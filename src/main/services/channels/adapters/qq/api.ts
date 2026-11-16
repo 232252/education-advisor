@@ -51,6 +51,12 @@ export interface QqMediaSource {
 
 export class QqApiClient {
   private tokenCache: QqTokenCache | null = null
+  /**
+   * batch75: 正在进行中的 token 获取 Promise。冷启动/过期瞬间多个会话
+   * 并发回复时复用同一 in-flight fetch,避免各自 POST token 接口触发官方
+   * 限流(同 feishu/token M-6 口径)。finally 按引用清槽,失败后可重试。
+   */
+  private tokenFetchInFlight: Promise<QqTokenCache> | null = null
 
   constructor(
     private readonly appId: string,
@@ -60,13 +66,34 @@ export class QqApiClient {
   ) {}
 
   async getToken(): Promise<string> {
-    this.tokenCache = await fetchQqAccessToken(
+    // 命中有效缓存直接返回(fetchQqAccessToken 内部亦判,此处省去重复调用)
+    if (this.tokenCache && this.tokenCache.expiresAt > Date.now() + 60_000) {
+      return this.tokenCache.accessToken
+    }
+    // 已有 in-flight 获取 → 复用,不重复 fetch
+    if (this.tokenFetchInFlight) {
+      const cache = await this.tokenFetchInFlight
+      return cache.accessToken
+    }
+    const promise = fetchQqAccessToken(
       this.appId,
       this.clientSecret,
       this.fetchImpl,
       this.tokenCache,
-    )
-    return this.tokenCache.accessToken
+    ).then((cache) => {
+      this.tokenCache = cache
+      return cache
+    })
+    this.tokenFetchInFlight = promise
+    try {
+      const cache = await promise
+      return cache.accessToken
+    } finally {
+      // 只清理属于自己的槽(防异实例/重试误清);失败后槽已清可重试
+      if (this.tokenFetchInFlight === promise) {
+        this.tokenFetchInFlight = null
+      }
+    }
   }
 
   async validateCredentials(): Promise<string | null> {

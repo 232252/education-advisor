@@ -29,6 +29,13 @@ class KeystoreService {
   private _needsResave = false
   /** clearAll 递增,使在途 save 的旧快照放弃落盘 */
   private _writeEpoch = 0
+  /**
+   * batch75: load 完成前被删除的键(tombstone)。deleteApiKey/deleteSecret
+   * 在 load 未完成时缓存尚空,删除为空操作;若不记录,load 会按
+   * !cache.has(key) 把磁盘旧键补回 → 已删除的泄露密钥复活。
+   * load 补键时跳过 tombstone;写入同键(set)时清除对应 tombstone。
+   */
+  private _deletedBeforeLoad = new Set<string>()
 
   constructor() {
     this.keyStorePath = path.join(app.getPath('userData'), 'keystore.enc')
@@ -60,7 +67,13 @@ class KeystoreService {
         for (const [key, value] of Object.entries(parsed)) {
           // 防呆: load 完成前用户可能已 setApiKey — 磁盘旧值不得覆盖
           // 缓存中已有的新值,只补磁盘有而缓存没有的键。
-          if (typeof key === 'string' && typeof value === 'string' && !this.cache.has(key)) {
+          // batch75: 加载期已删除的键(tombstone)不得补回(防泄露密钥复活)。
+          if (
+            typeof key === 'string' &&
+            typeof value === 'string' &&
+            !this.cache.has(key) &&
+            !this._deletedBeforeLoad.has(key)
+          ) {
             this.cache.set(key, value)
           }
         }
@@ -154,6 +167,8 @@ class KeystoreService {
       throw new Error('apiKey must be a string')
     }
     this.cache.set(provider, apiKey)
+    // batch75: 重新写入同键清除墓碑(删除后再写的新值应生效)
+    this._deletedBeforeLoad.delete(provider)
     this._lastError = null
     // 立即标记有待写入,让 flush() 能等到完成
     this._pendingWrites++
@@ -166,6 +181,8 @@ class KeystoreService {
 
   deleteApiKey(provider: string): void {
     this.cache.delete(provider)
+    // batch75: load 未完成时记 tombstone,防 load 把磁盘旧键补回复活
+    this._deletedBeforeLoad.add(provider)
     this._pendingWrites++
     void this._ready.then(() => {
       this.save().finally(() => {
@@ -189,7 +206,10 @@ class KeystoreService {
     if (typeof key !== 'string' || key.length === 0) {
       throw new Error('key must be a non-empty string')
     }
-    this.cache.set(`__secret__:${key}`, value)
+    const fullKey = `__secret__:${key}`
+    this.cache.set(fullKey, value)
+    // batch75: 重新写入同键清除墓碑
+    this._deletedBeforeLoad.delete(fullKey)
     this._lastError = null
     this._pendingWrites++
     void this._ready.then(() => {
@@ -201,7 +221,10 @@ class KeystoreService {
 
   /** 删除通用密钥 */
   deleteSecret(key: string): void {
-    this.cache.delete(`__secret__:${key}`)
+    const fullKey = `__secret__:${key}`
+    this.cache.delete(fullKey)
+    // batch75: load 未完成时记 tombstone,防 load 把磁盘旧键补回复活
+    this._deletedBeforeLoad.add(fullKey)
     this._pendingWrites++
     void this._ready.then(() => {
       this.save().finally(() => {

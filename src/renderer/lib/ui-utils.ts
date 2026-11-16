@@ -9,7 +9,10 @@ import type { EAARiskLevel } from '@shared/types'
 
 /** YYYY-MM-DD(接受 Date 或 epoch ms) */
 export function formatDate(v: Date | number): string {
+  // 防呆: NaN/Infinity/超界 epoch/Invalid Date 旧实现输出 "NaN-NaN-NaN"
+  // 脏文本,与同文件 formatDateTime/formatBytes 口径一致,非法输入返回占位符。
   const d = typeof v === 'number' ? new Date(v) : v
+  if (Number.isNaN(d.getTime())) return '—'
   const pad = (x: number) => String(x).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
