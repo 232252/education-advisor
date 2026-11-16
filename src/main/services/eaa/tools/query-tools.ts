@@ -81,7 +81,10 @@ export const historyTool: AgentTool<typeof historyParams> = {
       events_count?: number
       [key: string]: unknown
     }
-    const limit = typeof params.limit === 'number' && params.limit > 0 ? params.limit : 50
+    // batch69: 与 eaa_search 同口径走 clampToolLimit — 原 limit>0 即直用,
+    // 0.5 不截断全量返回、Infinity 绕过 H4 截断守卫、5000 超上限。
+    // floor 钳 [1,1000],NaN/非数回退 50。
+    const limit = Number(clampToolLimit(params.limit, 50))
     if (Array.isArray(data.events) && data.events.length > limit) {
       return jsonResult(
         {

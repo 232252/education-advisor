@@ -225,7 +225,13 @@ export function parseGradeSheetMatrix(
 }
 
 function compactId(raw: string): string {
-  return raw.replace(/\s+/g, '').toLowerCase()
+  const t = raw.replace(/\s+/g, '').toLowerCase()
+  // batch69: 纯数字编号去前导零(01≡1) — 与 grading-helpers
+  // normalizeNumberForMatch 同口径(2026-09-13 实测事故确立)。
+  // Excel 数字单元格考号 1 对档案学号 '01' 原先 unmatched。
+  // 非纯数字别名(如 entity_id)不去零,防 ent_xxx01 误命中。
+  if (/^\d+$/.test(t)) return t.replace(/^0+(?=\d)/, '')
+  return t
 }
 
 /**
