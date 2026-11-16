@@ -29,6 +29,9 @@ export class MatrixChannelAdapter implements ChannelAdapter {
   private since = ''
   private stopRequested = false
   private loopPromise: Promise<void> | null = null
+  /** batch57: 连接代数 — 每次 connect 递增;旧同步循环据此退出,
+   *  防 disconnect→reconnect 重置 stopRequested 后旧循环存活重复入站 */
+  private connGeneration = 0
 
   async validateConfig(
     ctx: Pick<ChannelRuntimeContext, 'config' | 'getSecret'>,
@@ -73,12 +76,16 @@ export class MatrixChannelAdapter implements ChannelAdapter {
       connectedAt: this.connectedAt,
       detail: this.detail,
     })
-    this.loopPromise = this.syncLoop(ctx)
+    const gen = ++this.connGeneration
+    this.loopPromise = this.syncLoop(ctx, gen)
     log('info', 'matrix', `sync started as ${this.userId}`)
   }
 
-  private async syncLoop(ctx: ChannelRuntimeContext): Promise<void> {
-    while (!this.stopRequested) {
+  private async syncLoop(ctx: ChannelRuntimeContext, gen: number): Promise<void> {
+    // batch57: 代数失配(已重连)即退出 — 共享 stopRequested 会被新 connect
+    // 重置,旧循环靠它永不退出,两循环共享 since 重复投递。
+    const stale = (): boolean => this.stopRequested || gen !== this.connGeneration
+    while (!stale()) {
       try {
         const q = new URLSearchParams({
           timeout: '30000',
@@ -108,6 +115,8 @@ export class MatrixChannelAdapter implements ChannelAdapter {
           }
         } | null
         if (body?.next_batch) this.since = body.next_batch
+        // batch57: 在途 sync 返回时可能已重连 — 失配则不投递(防旧循环重复入站)
+        if (stale()) return
         const joins = body?.rooms?.join ?? {}
         for (const [roomId, room] of Object.entries(joins)) {
           for (const ev of room.timeline?.events ?? []) {
@@ -137,7 +146,7 @@ export class MatrixChannelAdapter implements ChannelAdapter {
           }
         }
       } catch (err) {
-        if (this.stopRequested) return
+        if (stale()) return
         const msg = err instanceof Error ? err.message : String(err)
         log('warn', 'matrix', `sync error: ${msg}`)
         this.detail = `sync 异常,将重试: ${msg}`
@@ -157,8 +166,11 @@ export class MatrixChannelAdapter implements ChannelAdapter {
     this.stopRequested = true
     this.ctx = null
     this.status = 'disabled'
-    await this.loopPromise?.catch(() => undefined)
-    this.loopPromise = null
+    // batch57: 按句柄身份收尾 — 等待期间可能已 reconnect(新循环句柄),
+    // 旧 disconnect 迟到收尾不得抹掉新句柄,否则下次 disconnect 不等待新循环。
+    const pending = this.loopPromise
+    await pending?.catch(() => undefined)
+    if (this.loopPromise === pending) this.loopPromise = null
   }
 
   getStatus() {
