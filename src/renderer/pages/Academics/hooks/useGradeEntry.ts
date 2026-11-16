@@ -126,7 +126,9 @@ export function useGradeEntry({
   const singleBaselineRef = useRef<Record<string, ScoreEntry>>({})
   const allBaselineRef = useRef<Record<string, ScoreEntry>>({})
   useEffect(() => {
-    const depsKey = `${selectedSubjectId}|${mode}|${entryStudentName}`
+    // batch78: depsKey 纳入 selectedExamId — 原不含考试,切考试不触发清空,
+    // mergeKeepingDirty 只合并不清除,旧考试分数(含全班他人分数)被保存进新考试。
+    const depsKey = `${selectedExamId}|${selectedSubjectId}|${mode}|${entryStudentName}`
     const depsChanged = prevEntryDepsRef.current !== depsKey
     prevEntryDepsRef.current = depsKey
 

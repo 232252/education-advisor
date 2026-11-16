@@ -74,6 +74,17 @@ export async function cleanupOldData(
       // 让出事件循环 — 主进程继续处理 IPC/EAA 子进程泵/状态推送
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
+    // batch78: 删消息后回写会话计数 — 计数只在插入时 +1,清理不回写致
+    // chat_sessions.message_count 永久虚高(会话列表显示幽灵条数)。
+    // 一次聚合重算所有会话(含消息全删归零),非逐条;仅在确有删除时执行。
+    if (messages > 0) {
+      db.exec(`
+        UPDATE chat_sessions
+        SET message_count = (
+          SELECT COUNT(*) FROM chat_messages WHERE chat_messages.session_id = chat_sessions.id
+        )
+      `)
+    }
     if (messages + executions > 0) {
       console.log(
         `[DB] Cleanup(chunked): removed ${messages} messages / ${executions} executions (cutoff=${new Date(cutoff).toISOString()})`,

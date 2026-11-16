@@ -30,17 +30,67 @@ export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
   if (minuteField === '0-59') return true
   // batch48: 纯数字列表按最小相邻间隔判定 — `0,1,2,…` 密集列表同样每分钟级
   // 触发,原护栏放行致成本失控;稀疏列表(如 0,15,30,45)不误伤。
+  // batch78: 逐逗号项展开(范围/步进)统一判定 — 原要求每项纯数字,
+  // `*/1,30`(含步进)与 `0,1-59`(含范围)混合列表绕过护栏每分钟跑。
+  // 注意: 单项纯范围(0-30/5-59)放行为既定口径,不在此推翻(仅多项列表展开)。
   const parts = minuteField.split(',')
-  if (parts.length >= 2 && parts.every((p) => /^\d+$/.test(p))) {
-    const minutes = parts.map(Number).sort((a, b) => a - b)
-    for (let i = 1; i < minutes.length; i++) {
-      const cur = minutes[i]
-      const prev = minutes[i - 1]
-      if (cur === undefined || prev === undefined) continue
-      if (cur - prev < minMinutes) return true
+  if (parts.length >= 2) {
+    const minutes = expandMinuteParts(parts)
+    if (minutes !== null) {
+      const sorted = [...minutes].sort((a, b) => a - b)
+      for (let i = 1; i < sorted.length; i++) {
+        const cur = sorted[i]
+        const prev = sorted[i - 1]
+        if (cur === undefined || prev === undefined) continue
+        if (cur - prev < minMinutes) return true
+      }
     }
   }
   return false
+}
+
+/**
+ * 把分钟字段的逗号项展开为触发分钟集合(用于最小相邻间隔判定)。
+ * 支持: 纯数字、范围 a-b、步进 *\/N 与 a-b/N。任一项无法解析返回 null
+ * (交回 node-cron 校验,护栏不误判)。集合上限 60(分钟值域),防膨胀。
+ */
+function expandMinuteParts(parts: string[]): Set<number> | null {
+  const out = new Set<number>()
+  for (const raw of parts) {
+    const p = raw.trim()
+    // 步进: */N 或 a-b/N
+    const stepMatch = p.match(/^(\*|(\d+)-(\d+))\/(\d+)$/)
+    if (stepMatch) {
+      const step = Number(stepMatch[4])
+      if (!Number.isFinite(step) || step <= 0) return null
+      const lo = stepMatch[1] === '*' ? 0 : Number(stepMatch[2])
+      const hi = stepMatch[1] === '*' ? 59 : Number(stepMatch[3])
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return null
+      for (let m = lo; m <= hi; m += step) out.add(m)
+      continue
+    }
+    // 范围: a-b
+    const rangeMatch = p.match(/^(\d+)-(\d+)$/)
+    if (rangeMatch) {
+      const lo = Number(rangeMatch[1])
+      const hi = Number(rangeMatch[2])
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return null
+      for (let m = lo; m <= hi; m++) out.add(m)
+      continue
+    }
+    // 纯数字
+    if (/^\d+$/.test(p)) {
+      out.add(Number(p))
+      continue
+    }
+    // 裸星号在多项列表里(如 "*,30")语义即每分钟
+    if (p === '*') {
+      for (let m = 0; m <= 59; m++) out.add(m)
+      continue
+    }
+    return null
+  }
+  return out
 }
 
 /**

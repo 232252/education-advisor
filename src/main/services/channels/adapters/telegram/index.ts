@@ -25,6 +25,23 @@ type TgUpdate = {
   }
 }
 
+/** Telegram 单条消息文本上限(按 UTF-16 单元计) */
+const TELEGRAM_TEXT_LIMIT = 4096
+
+/**
+ * batch78: 按 UTF-16 单元预算截断到码点边界 — 原 slice(0,4096) 在第 4096
+ * 单元恰为 emoji 高代理时劈开代理对产生 lone surrogate,Telegram 拒收/乱码
+ * (feishu/dingtalk 已码点截断,telegram 漏网)。超限时回退一个单元保住完整码点。
+ */
+export function truncateTelegramText(text: string, limit = TELEGRAM_TEXT_LIMIT): string {
+  if (text.length <= limit) return text
+  let end = limit
+  // 截断点落在高代理上(其后是低代理) → 回退一格,不劈开代理对
+  const code = text.charCodeAt(end - 1)
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1
+  return text.slice(0, end)
+}
+
 export class TelegramChannelAdapter implements ChannelAdapter {
   readonly id = TELEGRAM_MANIFEST_ID
   readonly manifest = telegramManifest
@@ -170,7 +187,7 @@ export class TelegramChannelAdapter implements ChannelAdapter {
         body: JSON.stringify({
           chat_id: chatId,
           message_id: Number(messageId),
-          text: text.slice(0, 4096),
+          text: truncateTelegramText(text),
         }),
       })
       // batch51: 查信封(与 push 同口径) — 编辑失败(限流/网络/消息已删)
@@ -202,7 +219,7 @@ export class TelegramChannelAdapter implements ChannelAdapter {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: outboundText(content).slice(0, 4096),
+        text: truncateTelegramText(outboundText(content)),
       }),
     })
     const body = res.json as {

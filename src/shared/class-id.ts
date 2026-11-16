@@ -48,14 +48,36 @@ function normalizeClassNoChars(s: string): string {
     十: '10',
   }
   const cnToNum = (c: string) => cnDigits[c] ?? c
-  // 括号内汉字数字:高一（二）班 → 高一（2）班
+  // batch78: 复合汉字数字按位值解析 — 原逐字映射(十→'10',二→'2')使
+  // "十二班"→"102班"、"二十班"→"210",大校 11–20 班错标且撞唯一键。
+  // 规则: 十X=10+X、X十=X*10、X十Y=X*10+Y、单字=X;非汉字数字原样保留。
+  const cnCompoundToNum = (inner: string): string => {
+    const chars = [...inner]
+    if (!chars.every((c) => cnDigits[c] !== undefined)) {
+      return chars.map(cnToNum).join('')
+    }
+    const shiIdx = chars.indexOf('十')
+    if (shiIdx === -1) {
+      // 无「十」: 单字直接取值;多字无十(如「二三」)非合法数,逐字保留原行为
+      if (chars.length === 1) return cnDigits[chars[0]] ?? chars[0]
+      return chars.map(cnToNum).join('')
+    }
+    const before = chars.slice(0, shiIdx)
+    const after = chars.slice(shiIdx + 1)
+    const tens = before.length === 0 ? 1 : Number(cnDigits[before[0]] ?? 0)
+    const ones = after.length === 0 ? 0 : Number(cnDigits[after[0]] ?? 0)
+    if (!Number.isFinite(tens) || !Number.isFinite(ones)) {
+      return chars.map(cnToNum).join('')
+    }
+    return String(tens * 10 + ones)
+  }
+  // 括号内汉字数字:高一（二）班 → 高一（2）班、高一（十二）班 → 高一（12）班
   let out = fullwidth.replace(/[（(]([一二三四五六七八九十]+)[)）]/g, (_m, inner: string) => {
-    const converted = [...inner].map(cnToNum).join('')
-    return `(${converted})`
+    return `(${cnCompoundToNum(inner)})`
   })
-  // 紧邻「班」的汉字数字:高二班 → 高2班(年级「高一」不紧邻班,不受影响)
+  // 紧邻「班」的汉字数字:高二班 → 高2班、十二班 → 12班(年级「高一」不紧邻班,不受影响)
   out = out.replace(/([一二三四五六七八九十]+)\s*班/g, (_m, inner: string) => {
-    return `${[...inner].map(cnToNum).join('')}班`
+    return `${cnCompoundToNum(inner)}班`
   })
   return out
 }
