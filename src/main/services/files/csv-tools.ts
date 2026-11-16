@@ -22,7 +22,9 @@ const writeCsvParams = Type.Object({
     description: '数据行数组，每行是字符串数组',
   }),
   encoding: Type.Optional(
-    Type.String({ description: '编码，默认 utf-8-sig（兼容 Excel 打开中文），可选 gbk' }),
+    Type.String({
+      description: '编码，默认 utf-8-sig（兼容 Excel 打开中文）；仅支持 utf-8 / utf-8-sig',
+    }),
   ),
 })
 
@@ -68,10 +70,17 @@ export const writeCsvTool: AgentTool<typeof writeCsvParams> = {
 
     // UTF-8-BOM 前缀（Excel 兼容性）
     const encoding = params.encoding || 'utf-8-sig'
-    const bom =
-      encoding.toLowerCase().includes('sig') || encoding.toLowerCase().includes('bom')
-        ? '\uFEFF'
-        : ''
+    // batch65: 不支持的编码明确报错 — 原 schema 宣称可选 gbk 但恒写
+    // utf-8 且回执显示 gbk 假成功,教师供旧系统导入得到乱码。
+    const enc = encoding.toLowerCase().replace(/[\s_-]/g, '')
+    // bom/sig 单独出现是既有契约支持的别名(均写 utf-8+BOM)
+    const supported = ['utf8', 'utf8sig', 'utf8bom', 'bom', 'sig'].includes(enc)
+    if (!supported) {
+      throw new Error(
+        `不支持的编码 "${params.encoding}"。本工具仅支持 utf-8 / utf-8-sig(带 BOM,Excel 兼容);GBK 等旧编码请先用 utf-8-sig 导出后自行转换。`,
+      )
+    }
+    const bom = enc.includes('sig') || enc.includes('bom') ? '\uFEFF' : ''
     const content = bom + lines.join('\r\n')
 
     try {

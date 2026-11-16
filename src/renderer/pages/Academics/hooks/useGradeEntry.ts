@@ -307,6 +307,12 @@ export function useGradeEntry({
       toast.error(t('page.academics.toast.pasteRequired'))
       return
     }
+    // batch65: 全科模式守卫 — 解析结果按学生名写入 singleScores,
+    // 全科表读 allScores(键=科目 id),原先静默无效却假报"匹配 N 名"成功。
+    if (mode !== 'single-subject') {
+      toast.error(t('page.academics.toast.aiSingleSubjectOnly'))
+      return
+    }
     if (!currentProvider || !currentModel) {
       toast.error(t('page.academics.toast.aiModelRequired'))
       return
@@ -408,7 +414,7 @@ export function useGradeEntry({
       }, 30000)
       aiStreamTimerRef.current = timer
     }
-  }, [aiInputText, currentProvider, currentModel, students, t])
+  }, [aiInputText, currentProvider, currentModel, students, t, mode])
 
   /** 分数表更新通用实现(单科按学生名 / 全科按科目 id — 仅 setter 与 key 不同) */
   const updateScoreIn = useCallback(

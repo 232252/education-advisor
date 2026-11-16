@@ -180,14 +180,26 @@ export class PrivacyGuard {
     const original = tool.execute.bind(tool)
     // biome-ignore lint/suspicious/noExplicitAny: TSchema constraint requires any
     clone.execute = async (toolCallId: string, params: any, signal?: AbortSignal) => {
+      // batch65: 深度递归还原 — 原仅顶层字符串,names:['S_001'] /
+      // students:[{name:'S_001'}] 整体透传,班里真实建出化名学生。
+      // 数组/嵌套对象内的字符串同样还原;非字符串原样;深度上限防畸形环。
+      const deanonDeep = (v: unknown, depth: number): unknown => {
+        if (typeof v === 'string') return this.deanonymize(v)
+        if (depth >= 8) return v
+        if (Array.isArray(v)) return v.map((x) => deanonDeep(x, depth + 1))
+        if (v && typeof v === 'object') {
+          return Object.fromEntries(
+            Object.entries(v as Record<string, unknown>).map(([k, x]) => [
+              k,
+              deanonDeep(x, depth + 1),
+            ]),
+          )
+        }
+        return v
+      }
       const deanonParams =
         params && typeof params === 'object' && !Array.isArray(params)
-          ? Object.fromEntries(
-              Object.entries(params).map(([k, v]) => [
-                k,
-                typeof v === 'string' ? this.deanonymize(v) : v,
-              ]),
-            )
+          ? deanonDeep(params, 0)
           : params
       const result = await original(toolCallId, deanonParams, signal)
       if (typeof result === 'string') {

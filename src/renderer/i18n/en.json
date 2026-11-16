@@ -663,6 +663,7 @@
   "page.academics.toast.compareLoadFailed": "Failed to load comparison data",
   "page.academics.toast.pasteRequired": "Please paste grades text",
   "page.academics.toast.aiModelRequired": "Please configure AI model in Models page first",
+  "page.academics.toast.aiSingleSubjectOnly": "AI entry currently supports single-subject mode only. Switch to single-subject entry and retry",
   "page.academics.toast.aiFormatError": "AI response format error, please check text",
   "page.academics.toast.aiParseFailed": "Failed to parse AI response",
   "page.academics.toast.aiFilled": "AI filled {count} students",

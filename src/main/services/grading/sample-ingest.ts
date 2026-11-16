@@ -231,8 +231,17 @@ export function splitCsvRows(csv: string): string[][] {
 export function csvToMarkdownTable(csv: string): string {
   const rows = splitCsvRows(csv).filter((r) => r.some((c) => c.trim().length > 0))
   if (rows.length === 0) return ''
+  // batch65: 孤立 \r 也归一 — 引号内粘贴来的裸 CR 原只替换 \r?\n,
+  // 送 LLM 的表格行内嵌裸 CR 行结构破坏。
   const line = (cells: string[]) =>
-    `| ${cells.map((c) => c.trim().replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')).join(' | ')} |`
+    `| ${cells
+      .map((c) =>
+        c
+          .trim()
+          .replace(/\|/g, '\\|')
+          .replace(/\r\n|\r|\n/g, ' '),
+      )
+      .join(' | ')} |`
   const header = rows[0]
   const sep = `| ${header.map(() => '---').join(' | ')} |`
   return [line(header), sep, ...rows.slice(1).map(line)].join('\n')

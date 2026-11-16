@@ -662,6 +662,7 @@
   "page.academics.toast.compareLoadFailed": "加载对比数据失败",
   "page.academics.toast.pasteRequired": "请粘贴成绩文本",
   "page.academics.toast.aiModelRequired": "请先在「模型」页面配置 AI 模型",
+  "page.academics.toast.aiSingleSubjectOnly": "AI 智能录入目前仅支持单科模式,请切换到单科录入后再试",
   "page.academics.toast.aiFormatError": "AI 返回格式异常,请检查文本",
   "page.academics.toast.aiParseFailed": "解析 AI 响应失败",
   "page.academics.toast.aiFilled": "AI 已填充 {count} 名学生成绩",
