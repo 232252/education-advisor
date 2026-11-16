@@ -72,7 +72,14 @@ export function SchemaForm({ basePath, fields, values, onSave }: SchemaFormProps
           <input
             type="number"
             value={num}
-            onChange={(e) => onSave(path, Number(e.target.value))}
+            onChange={(e) => {
+              // batch66: 空串/非数字不写 — Number('')=0 落盘端口 0,
+              // validation 不拒且 manager 判"已配置",连接必败。
+              // 与 NumberSettingRow(batch39)同口径。
+              if (e.target.value.trim() === '') return
+              const v = Number(e.target.value)
+              if (Number.isFinite(v)) onSave(path, v)
+            }}
             className={cn(INPUT_SM, 'w-32')}
           />
         )

@@ -39,6 +39,11 @@ export { resolveIconPath }
 
 function showWindow(): void {
   if (!mainWindowRef) return
+  // batch66: Windows 上最小化窗口 isVisible() 仍 true — 只 focus 不
+  // restore 时托盘双击/菜单"显示窗口"无效(窗口仍最小化)。
+  if (mainWindowRef.isMinimized()) {
+    mainWindowRef.restore()
+  }
   if (mainWindowRef.isVisible()) {
     mainWindowRef.focus()
   } else {

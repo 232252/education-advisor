@@ -213,10 +213,14 @@ class AcademicService {
    * 不同学生不互斥(各自独立队列),同一学生串行(避免读-改-写竞态)。
    */
   private async withGradeLock<T>(studentName: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.gradeWriteQueues.get(studentName) ?? Promise.resolve()
+    // batch66: 锁键用清洗名(与 gradePath 的文件名同口径) — 原用原始名,
+    // "张/三"与"张\三"同落 张_三.json 却进两条独立队列,并发读改写互相覆盖。
+    // deleteExam 级联已用文件名(清洗后)作键,此处统一后两侧真正互斥。
+    const key = this.safeName(studentName)
+    const prev = this.gradeWriteQueues.get(key) ?? Promise.resolve()
     const run = prev.then(fn, fn)
     this.gradeWriteQueues.set(
-      studentName,
+      key,
       run.then(
         () => undefined,
         () => undefined,
@@ -386,6 +390,9 @@ class AcademicService {
     const result: Record<string, GradeRecord[]> = {}
     for (const name of studentNames) {
       let grades = await this.getGrades(name)
+      // batch66: 按学生名过滤 — 清洗撞名(阿依·古丽/阿依 古丽)同落一文件,
+      // 不过滤会把他人分数串显给查询者。
+      grades = grades.filter((g) => g.studentName === name)
       if (examId) {
         grades = grades.filter((g) => g.examId === examId)
       }
@@ -418,8 +425,13 @@ class AcademicService {
         const matched = grades
           .filter((g) => g.examId === examId)
           .filter((g) => !subjectId || g.subjectId === subjectId)
-        if (matched.length > 0 && matched[0]?.studentName) {
-          result[matched[0].studentName] = matched
+        // batch66: 按学生名分组 — 清洗撞名同落一文件时,原把整文件记到
+        // 首条学生名下,他人分数串显。逐条按各自 studentName 归组。
+        for (const g of matched) {
+          if (!g.studentName) continue
+          const arr = result[g.studentName]
+          if (arr) arr.push(g)
+          else result[g.studentName] = [g]
         }
       } catch {
         // 跳过无法解析的文件(与 deleteExam 的容错口径一致)
