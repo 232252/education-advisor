@@ -28,7 +28,9 @@ import type { GradingTask } from '@shared/types'
  */
 function csvCell(v: string | number | null | undefined): string {
   let s = v === null || v === undefined ? '' : String(v)
-  if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`
+  // batch82: 跳过前导 \t\r 再判公式前缀 — Excel 会忽略前导 Tab/CR 仍执行公式
+  // (OWASP 0x09/0x0D 绕过),原 /^[=+\-@]/ 只判首字符漏掉 "\t=HYPERLINK(...)"。
+  if (typeof v === 'string' && /^[\t\r]*[=+\-@]/.test(s)) s = `'${s}`
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`
   return s
 }

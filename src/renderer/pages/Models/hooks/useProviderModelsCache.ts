@@ -85,9 +85,15 @@ export function useProviderModelsCache() {
 
     // 标记所有正在加载的 provider，防止其他 effect 重复请求
     const loadingState: Record<string, boolean> = {}
+    // batch82: 每 provider 领取刷新序号 — 原 loadAll 不查 reqSeqRef,挂载在途时
+    // invalidateAndRefresh 新列表先写、loadAll 旧响应后到直接覆盖致新模型消失。
+    const seqByProvider: Record<string, number> = {}
     for (const p of configured) {
       loadingState[p.id] = true
       inflightRef.current.add(p.id)
+      const seq = (reqSeqRef.current[p.id] ?? 0) + 1
+      reqSeqRef.current[p.id] = seq
+      seqByProvider[p.id] = seq
     }
     setModelsLoading((prev) => ({ ...prev, ...loadingState }))
 
@@ -101,7 +107,13 @@ export function useProviderModelsCache() {
     setModelsMap((prev) => {
       const next = { ...prev }
       for (const r of results) {
-        if (r.status === 'fulfilled') next[r.value.id] = r.value.models
+        // batch82: 序号失配(期间已有更新的 invalidate/refresh)→ 丢弃旧响应
+        if (
+          r.status === 'fulfilled' &&
+          reqSeqRef.current[r.value.id] === seqByProvider[r.value.id]
+        ) {
+          next[r.value.id] = r.value.models
+        }
       }
       return next
     })

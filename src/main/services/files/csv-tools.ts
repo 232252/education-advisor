@@ -55,7 +55,8 @@ export const writeCsvTool: AgentTool<typeof writeCsvParams> = {
       // 否则 Excel 打开把单元格当公式执行(=HYPERLINK 钓鱼)。
       // 与 summary-export csvCell 同口径;本工具字段均为文本。
       let s = field
-      if (/^[=+\-@]/.test(s)) s = `'${s}`
+      // batch82: 跳过前导 \t\r 再判公式前缀(OWASP 0x09/0x0D 绕过,与 csvCell 同口径)
+      if (/^[\t\r]*[=+\-@]/.test(s)) s = `'${s}`
       if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
         return `"${s.replace(/"/g, '""')}"`
       }

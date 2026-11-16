@@ -60,6 +60,14 @@ export function validateUpdate(dotPath: string, value: unknown): void {
     if (depth > 10) {
       throw new Error(`Object depth too deep for ${dotPath}: ${depth} (max 10)`)
     }
+    // batch82: JSON 可序列化守卫 — getObjectDepth 共享 seen 把循环引用算深度 1
+    // 通过校验,写入内存后 persistence JSON.stringify 抛 TypeError 仅记 lastError,
+    // 此后所有设置落盘全败、重启全丢。嵌套 BigInt 同理(顶层 bigint 已在上方拒)。
+    try {
+      JSON.stringify(value)
+    } catch {
+      throw new Error(`Value not JSON-serializable for ${dotPath} (circular reference or BigInt)`)
+    }
   }
 
   // 校验路径在默认设置中存在

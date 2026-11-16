@@ -19,6 +19,22 @@ import { DISCORD_MANIFEST_ID, discordManifest } from './manifest'
 const API = 'https://discord.com/api/v10'
 const INTENTS = (1 << 9) | (1 << 12) | (1 << 15) // GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
 
+/** Discord 单条消息文本上限(按 UTF-16 单元计) */
+const DISCORD_TEXT_LIMIT = 2000
+
+/**
+ * batch82: 按 UTF-16 单元预算截断到码点边界 — 原 slice(0,2000) 在第 2000
+ * 单元恰为 emoji 高代理时劈开代理对产生 lone surrogate,Discord API 400
+ * 整条发送失败(telegram batch78 同类已修,discord 漏网)。超限回退一个单元。
+ */
+function truncateDiscordText(text: string, limit = DISCORD_TEXT_LIMIT): string {
+  if (text.length <= limit) return text
+  let end = limit
+  const code = text.charCodeAt(end - 1)
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1
+  return text.slice(0, end)
+}
+
 export class DiscordChannelAdapter implements ChannelAdapter {
   readonly id = DISCORD_MANIFEST_ID
   readonly manifest = discordManifest
@@ -246,7 +262,7 @@ export class DiscordChannelAdapter implements ChannelAdapter {
         Authorization: `Bot ${this.token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ content: outboundText(content).slice(0, 2000) }),
+      body: JSON.stringify({ content: truncateDiscordText(outboundText(content)) }),
     })
     if (!res.ok) throw new Error(`Discord 发送失败 HTTP ${res.status}: ${res.text.slice(0, 200)}`)
     const id = (res.json as { id?: string } | null)?.id
