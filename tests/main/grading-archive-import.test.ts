@@ -317,6 +317,7 @@ describe('materializePaperBatches — PDF 路径(每页一批)', () => {
       expect(batches).toHaveLength(3)
       for (const [i, batch] of batches.entries()) {
         expect(batch.files).toHaveLength(1)
+        // 直调无 batchTag → 逻辑名保持原样(前缀仅 expandImportBatches 传入)
         expect(batch.files[0].name).toBe(`fixture-p${i + 1}.jpg`)
         const buf = await fsp.readFile(batch.files[0].path)
         expect(isJpeg(buf)).toBe(true)

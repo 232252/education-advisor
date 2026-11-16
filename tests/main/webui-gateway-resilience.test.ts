@@ -7,6 +7,7 @@
 //        void 吞掉 → unhandledRejection。invoke 有 try/catch,send 没有。
 // =============================================================
 
+import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
@@ -73,6 +74,44 @@ describe('gateway — 静态文件异常', () => {
     await fsp.mkdir(path.join(tmpDir, 'subdir'), { recursive: true })
     const r = await get('/subdir')
     expect([200, 404]).toContain(r.status)
+  })
+
+  it('batch62: existsSync 通过后读流 error 不崩溃主进程,服务保持可用', async () => {
+    // 注入: 检查通过后 createReadStream 返回发 error 的流
+    // (真实场景: 文件被删/占用 EACCES/EBUSY,existsSync 与 open 之间竞态)
+    const { PassThrough } = await import('node:stream')
+    const realCreate = fs.createReadStream
+    const spy = vi.spyOn(fs, 'createReadStream').mockImplementation(((p: unknown) => {
+      const s = new PassThrough()
+      queueMicrotask(() => s.emit('error', new Error('EBUSY: resource busy')))
+      return s
+    }) as typeof fs.createReadStream)
+    const uncaught: unknown[] = []
+    const onUncaught = (err: unknown) => uncaught.push(err)
+    process.on('uncaughtException', onUncaught)
+    try {
+      // 请求存在的确切文件(不走 index 回退),触发读流。
+      // 缺陷形态: 流 error 后响应永挂 → 3s 超时中断(生产=连接泄漏+进程崩溃)
+      await fsp.writeFile(path.join(tmpDir, 'asset.js'), 'console.log(1)')
+      const r = await Promise.race([
+        get('/asset.js').catch((err) => ({ status: -1, body: String(err) })),
+        new Promise<{ status: number; body: string }>((resolve) =>
+          setTimeout(() => resolve({ status: -2, body: 'timeout' }), 3000),
+        ),
+      ])
+      // 修复后应正常完成(200 或流错误被处理后的中断),不得挂起
+      expect(r.status).not.toBe(-2)
+      await new Promise((r2) => setTimeout(r2, 100))
+      expect(uncaught).toHaveLength(0)
+      // 服务仍活着
+      spy.mockRestore()
+      const again = await get('/')
+      expect(again.status).toBe(200)
+    } finally {
+      spy.mockRestore()
+      process.off('uncaughtException', onUncaught)
+      void realCreate
+    }
   })
 })
 

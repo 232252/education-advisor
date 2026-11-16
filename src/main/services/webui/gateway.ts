@@ -178,7 +178,14 @@ function serveStatic(res: http.ServerResponse, rendererRoot: string, urlPath: st
   const ext = path.extname(resolved).toLowerCase()
   const type = MIME[ext] || 'application/octet-stream'
   res.writeHead(200, { 'Content-Type': type, ...securityHeaders() })
-  fs.createReadStream(resolved).pipe(res)
+  // batch62: existsSync 与 open 之间文件可能被删/占用(EACCES/EBUSY) —
+  // 读流 error 无监听会成 uncaughtException 崩主进程;响应头已发出,
+  // 只能销毁连接(客户端见中断),不得让异常外溢。
+  const stream = fs.createReadStream(resolved)
+  stream.on('error', () => {
+    res.destroy()
+  })
+  stream.pipe(res)
 }
 
 async function handleWsMessage(ws: WsClient, raw: string): Promise<void> {

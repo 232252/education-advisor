@@ -271,6 +271,7 @@ export interface MaterializedBatch {
 export async function materializePaperBatches(
   sources: Array<{ path: string; name?: string }>,
   tmpDir: string,
+  batchTag = '',
 ): Promise<MaterializedBatch[]> {
   await fsp.mkdir(tmpDir, { recursive: true })
   const batches: MaterializedBatch[] = []
@@ -313,9 +314,13 @@ export async function materializePaperBatches(
       const pdfBuf = await fsp.readFile(src.path)
       const pages = await pdfToPageJpegs(pdfBuf, path.basename(src.path))
       const base = src.name?.trim() || path.basename(src.path)
+      // batch62: 逻辑名加批次前缀(有 batchTag 时) — 两批同名 PDF 的
+      // 拆页 name 原先相同,identify 续页兜底按 base::page 建页主表,
+      // 后批覆盖前批 → A 生空白续页并入 B 生卷。同批内页号仍连续可链。
+      const logicalBase = batchTag ? `${batchTag}-${stripExt(base)}` : stripExt(base)
       for (const [i, jpeg] of pages.entries()) {
         const dest = await writeBuf(jpeg, '.jpg', `${stripExt(base)}-p${i + 1}`)
-        batches.push({ files: [{ path: dest, name: `${stripExt(base)}-p${i + 1}.jpg` }] })
+        batches.push({ files: [{ path: dest, name: `${logicalBase}-p${i + 1}.jpg` }] })
       }
     } else if (IMAGE_EXTS.has(ext)) {
       looseImages.push(src)
@@ -360,7 +365,9 @@ export async function expandImportBatches(
     if (archives.length > 0) {
       batchSeq++
       const batchDir = path.join(tmpDir, `b${batchSeq}`)
-      out.push(...(await materializePaperBatches(archives, batchDir)))
+      // batch62: 批次标识传入 — 顶层 PDF 拆页逻辑名加 bN- 前缀,
+      // 防两批同名 PDF 的 base::page 键碰撞致续页归组串卷。
+      out.push(...(await materializePaperBatches(archives, batchDir, `b${batchSeq}`)))
     }
     if (images.length > 0) out.push({ files: images })
   }

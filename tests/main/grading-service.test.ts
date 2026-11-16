@@ -571,10 +571,11 @@ describe('gradingService — 多页 PDF 拆份导入与 appendPaperPages 合并'
       true,
     )
     // 每份文件名带页号且按 PDF 页序(identify 归组依赖导入顺序 = 页序)
+    // batch62: 经 expandImportBatches 展开带 b1- 批次前缀(防跨批同名串卷)
     expect(imported.papers.map((p) => p.files[0]?.name)).toEqual([
-      'bundle-p1.jpg',
-      'bundle-p2.jpg',
-      'bundle-p3.jpg',
+      'b1-bundle-p1.jpg',
+      'b1-bundle-p2.jpg',
+      'b1-bundle-p3.jpg',
     ])
     await gradingService.deleteTask(task.id)
   })
