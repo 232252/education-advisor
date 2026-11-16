@@ -10,13 +10,15 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   profileSet: vi.fn(),
+  profileGet: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
 }))
 
 vi.mock('../../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({
-    profile: { set: mocks.profileSet },
+    // batch67: saveAiResult 保存前重拉最新档案合并(防过期/空档案覆盖)
+    profile: { set: mocks.profileSet, get: mocks.profileGet },
     agent: { runManual: vi.fn(), abort: vi.fn(), listAgents: vi.fn().mockResolvedValue([]) },
   }),
   errText: (e: unknown) => String(e),
@@ -37,6 +39,7 @@ const profileData = {} as never
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.profileGet.mockResolvedValue({ success: true, data: {} })
 })
 
 describe('useAgentAnalysis.saveAiResult — 失败信封', () => {

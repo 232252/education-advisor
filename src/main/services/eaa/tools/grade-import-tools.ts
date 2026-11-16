@@ -176,6 +176,26 @@ export const importGradesTool: AgentTool<typeof importGradesParams> = {
 
     const config = await academicService.getConfig()
     const fullMarkBySubject = new Map(config.subjects.map((s) => [s.id, s.fullMark] as const))
+    // batch67: 建考试前预校验分数范围 — 原 createExam 立即落盘后
+    // batchSetGrades 才校验抛错,越界分(负/超满分)留下孤儿考试,
+    // 重试一次多一个空考试。此处先拒,不建考试。
+    const outOfRange: string[] = []
+    for (const row of matched) {
+      for (const [subjectId, score] of Object.entries(row.scores)) {
+        if (score === null) continue // 缺考合法
+        const fullMark = fullMarkBySubject.get(subjectId) ?? 100
+        if (!Number.isFinite(score) || score < 0 || (fullMark > 0 && score > fullMark)) {
+          outOfRange.push(
+            `${row.matchedName ?? row.name} 的 ${subjectId}=${score}(满分 ${fullMark})`,
+          )
+        }
+      }
+    }
+    if (outOfRange.length > 0) {
+      throw new Error(
+        `有 ${outOfRange.length} 条分数越界(负分/超满分),未创建考试也未写入: ${outOfRange.slice(0, 5).join('；')}${outOfRange.length > 5 ? '…' : ''}。请核对成绩表后重试。`,
+      )
+    }
     const exam = await academicService.createExam({
       name: params.exam_name.trim(),
       type: parseExamType(params.exam_type),

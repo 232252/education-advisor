@@ -1000,6 +1000,7 @@
   "toast.privacy.entityAdded": "实体添加成功,可继续添加",
   "toast.privacy.addEntityFailed": "添加实体失败",
   "toast.profile.analysisSaved": "分析结果已保存",
+  "toast.profile.analysisSaveReloadFailed": "无法读取最新档案,为避免覆盖已有信息已取消保存,请重试",
   "toast.profile.queryEventFailed": "查询事件失败",
   "toast.profile.eventReverted": "事件已撤销",
   "toast.profile.revertFailed": "撤销事件失败",

@@ -1001,6 +1001,7 @@
   "toast.privacy.entityAdded": "Entity added, you can add more",
   "toast.privacy.addEntityFailed": "Failed to add entity",
   "toast.profile.analysisSaved": "Analysis result saved",
+  "toast.profile.analysisSaveReloadFailed": "Cannot read latest profile. Save cancelled to avoid overwriting existing data. Please retry",
   "toast.profile.queryEventFailed": "Failed to query events",
   "toast.profile.eventReverted": "Event reverted",
   "toast.profile.revertFailed": "Failed to revert event",

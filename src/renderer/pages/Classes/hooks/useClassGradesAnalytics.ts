@@ -122,7 +122,12 @@ export function useClassGradesAnalytics({
           return mergeClassGrades(parts)
         }
         const res = await getAPI().academic.getClassGrades(studentNames, examId)
-        return res.success && res.data ? res.data : {}
+        // batch67: 与「全部考试」分支同口径 — 失败信封 throw 记错,
+        // 原静默 {} 让整页显示"无成绩"像数据丢了且 errors 恒空。
+        if (!res.success) {
+          throw new Error(res.error || `getClassGrades failed: ${examId}`)
+        }
+        return res.data ?? {}
       },
     },
     { enabled: gradesEnabled, deps: [examId, namesKey, examsKey], fallbacks: GRADES_FALLBACKS },
@@ -140,11 +145,18 @@ export function useClassGradesAnalytics({
     {
       gradesA: async (): Promise<Record<string, GradeRecord[]>> => {
         const res = await getAPI().academic.getClassGrades(studentNames, examAId)
-        return res.success && res.data ? res.data : {}
+        // batch67: 失败信封 throw 记错(与全部考试分支同口径)
+        if (!res.success) {
+          throw new Error(res.error || `getClassGrades failed: ${examAId}`)
+        }
+        return res.data ?? {}
       },
       gradesB: async (): Promise<Record<string, GradeRecord[]>> => {
         const res = await getAPI().academic.getClassGrades(studentNames, examBId)
-        return res.success && res.data ? res.data : {}
+        if (!res.success) {
+          throw new Error(res.error || `getClassGrades failed: ${examBId}`)
+        }
+        return res.data ?? {}
       },
     },
     {
@@ -164,7 +176,11 @@ export function useClassGradesAnalytics({
         const entries = await Promise.all(
           trendExams.map(async (exam) => {
             const res = await getAPI().academic.getClassGrades(studentNames, exam.id)
-            return [exam.id, res.success && res.data ? res.data : {}] as const
+            // batch67: 失败信封 throw 记错(与全部考试分支同口径)
+            if (!res.success) {
+              throw new Error(res.error || `getClassGrades failed: ${exam.id}`)
+            }
+            return [exam.id, res.data ?? {}] as const
           }),
         )
         return Object.fromEntries(entries)
