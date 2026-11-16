@@ -57,3 +57,18 @@ export const WS_KEEPALIVE_INTERVAL_MS = 25_000
 
 /** 接收文件保存目录名(userData 下) */
 export const RECEIVED_FILES_DIR_NAME = 'dingtalk-files'
+
+/**
+ * batch64: 出站文本长度上限(与 manifest.maxTextLength 及飞书同档)。
+ * 此前清单声明 4000 但出站无任何消费点 — 长回复被平台拒收静默丢失。
+ */
+export const REPLY_CHAR_LIMIT = 4000
+
+/**
+ * 按码点截断(不劈 emoji 代理对 — UTF-16 slice 恰劈开时产生 lone
+ * surrogate,JSON 转义后平台拒收/乱码)。超限追加截断提示。
+ */
+export function clampOutboundText(text: string): string {
+  if ([...text].length <= REPLY_CHAR_LIMIT) return text
+  return `${[...text].slice(0, REPLY_CHAR_LIMIT).join('')}\n…(已截断)`
+}

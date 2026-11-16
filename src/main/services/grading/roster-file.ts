@@ -79,9 +79,9 @@ function pipeRowCells(line: string): string[] {
     .map((c) => c.trim())
 }
 
-/** 表格分隔行(| --- | --- |) */
+/** 表格分隔行(| --- | --- |);batch64: GFM 允许单横杠 | - | - | */
 function isSeparatorRow(cells: string[]): boolean {
-  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c))
+  return cells.length > 0 && cells.every((c) => /^:?-+:?$/.test(c))
 }
 
 /** 文本名册(md/txt) → 候选名单: Markdown 表格优先,否则按行(首列姓名) */

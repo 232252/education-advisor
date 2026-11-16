@@ -17,6 +17,7 @@ import { type SavedAttachment, writeAttachmentBytes } from '../../runtime/attach
 import {
   type AI_CARD_STATUS,
   CARD_API_MAX_QPS,
+  clampOutboundText,
   DEFAULT_AI_CARD_TEMPLATE_ID,
   DINGTALK_API_BASE,
   QPS_BACKOFF_MS,
@@ -151,7 +152,11 @@ export class DingtalkApiClient {
 
   /** sessionWebhook 文本回复(命令回执/降级链;atUserIds 群聊 @发送者) */
   async replyText(webhook: string, text: string, atUserIds: string[] = []): Promise<void> {
-    const body: Record<string, unknown> = { msgtype: 'text', text: { content: text } }
+    // batch64: 兑现 manifest.maxTextLength 契约 — 超长被平台拒收静默丢回复
+    const body: Record<string, unknown> = {
+      msgtype: 'text',
+      text: { content: clampOutboundText(text) },
+    }
     if (atUserIds.length > 0) body.at = { atUserIds, isAtAll: false }
     const resp = await this.fetchImpl(webhook, {
       method: 'POST',
@@ -178,7 +183,7 @@ export class DingtalkApiClient {
   async pushGroupMessage(openConversationId: string, text: string): Promise<void> {
     await this.authedJson('POST', '/v1.0/robot/groupMessages/send', {
       msgKey: 'sampleText',
-      msgParam: JSON.stringify({ content: text }),
+      msgParam: JSON.stringify({ content: clampOutboundText(text) }),
       openConversationId,
       robotCode: this.robotCode,
     })
@@ -188,7 +193,7 @@ export class DingtalkApiClient {
   async pushOtoMessage(userId: string, text: string): Promise<void> {
     await this.authedJson('POST', '/v1.0/robot/oToMessages/batchSend', {
       msgKey: 'sampleText',
-      msgParam: JSON.stringify({ content: text }),
+      msgParam: JSON.stringify({ content: clampOutboundText(text) }),
       robotCode: this.robotCode,
       userIds: [userId],
     })
@@ -315,7 +320,8 @@ export class DingtalkApiClient {
         outTrackId: opts.outTrackId,
         guid: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         key: 'msgContent',
-        content: opts.content,
+        // batch64: 长帧被拒会停在占位 — 与文本回复同档截断
+        content: clampOutboundText(opts.content),
         isFull: true,
         isFinalize: opts.isFinalize,
         isError: opts.isError === true,

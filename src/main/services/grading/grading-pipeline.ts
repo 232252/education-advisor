@@ -854,8 +854,30 @@ export async function regradePapers(
     })
   }
   // 重置在状态迁移前逐份完成(无扫描件等校验失败直接抛,不进作业)
-  for (const paperId of ids) {
-    await gradingService.resetPaperForRegrade(taskId, paperId)
+  // batch64: 中途失败回滚已重置卷 — resetPaperForRegrade 清空 ai/review
+  // 并落盘,第二份抛错时第一份旧分与教师复核已永久清空;快照已建,
+  // 此路径须用之(逐份恢复,回滚失败仅记日志不掩盖原始错误)。
+  const resetDone: string[] = []
+  try {
+    for (const paperId of ids) {
+      await gradingService.resetPaperForRegrade(taskId, paperId)
+      resetDone.push(paperId)
+    }
+  } catch (err) {
+    for (const paperId of resetDone) {
+      const snap = snapshots.get(paperId)
+      if (!snap) continue
+      try {
+        await gradingService.applyPaperSnapshot(taskId, paperId, snap)
+      } catch (rollbackErr) {
+        log(
+          'error',
+          'grading',
+          `regrade reset rollback failed: ${taskId}/${paperId}: ${errText(rollbackErr)}`,
+        )
+      }
+    }
+    throw err
   }
   await gradingService.setStatus(taskId, 'grading')
   const controller = new AbortController()

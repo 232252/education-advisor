@@ -534,8 +534,14 @@ function stripExt(name: string): string {
  */
 export function paperGroupKey(fileName: string): string {
   const base = stripExt(fileName)
+  // batch64: pN 页码标记加词边界 — 前导分隔符原可空,"group1/cup1"
+  // 的尾 p+数字被当页码剥掉误合成一份。拉丁字母紧接的 p 须有分隔符
+  // (或位于词首)才算页码;中文尾接 p 无歧义仍允许紧贴。
   const explicit = base
-    .replace(/(?:[\s_\-·.]*(?:第\s*\d{1,3}\s*页|_?p(?:age|g)?\s*\d{1,3}))$/i, '')
+    .replace(
+      /(?:第\s*\d{1,3}\s*页|(?<![A-Za-z])p(?:age|g)?\s*\d{1,3}|[\s_\-·.]+p(?:age|g)?\s*\d{1,3})$/i,
+      '',
+    )
     .replace(/[\s_\-·.]+$/g, '')
   if (explicit !== base && explicit.length > 0) return explicit.toLowerCase()
   const indexMatch = base.match(/(?:[\s_\-·.]+)(\d{1,2})$/)
