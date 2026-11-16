@@ -283,7 +283,14 @@ export function matchGradeRowsToRoster(
     }
     if (!hit && row.examNumber) {
       const examKey = compactId(row.examNumber)
-      hit = unique(byExamNo.get(examKey)) ?? unique(byStudentNo.get(examKey))
+      // batch76: 考号列非空即终止 — 歧义(≥2候选)时 unique 返回 null,
+      // 不得再 ?? 回退学号列把分数静默记给第三人;仅考号列空才跨列回退。
+      const examCandidates = byExamNo.get(examKey)
+      if (examCandidates && examCandidates.length > 0) {
+        hit = unique(examCandidates)
+      } else {
+        hit = unique(byStudentNo.get(examKey))
+      }
       if (hit) matchedBy = 'exam_number'
     }
 

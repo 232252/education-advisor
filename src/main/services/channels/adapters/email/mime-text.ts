@@ -139,7 +139,11 @@ function extractFromPart(part: MimePart, depth: number): string {
   if (encoding === 'base64') buf = decodeBase64(part.body)
   else if (encoding === 'quoted-printable') buf = decodeQuotedPrintable(part.body)
   const charset = contentTypeParam(ct, 'charset')
-  let text = buf ? decodeCharset(buf, charset) : part.body
+  // batch76: 无 CTE 的 8-bit 正文 — 入站按 latin1 保字节,此处还原原始字节
+  // 再按 charset 转码(GBK 等);原直接用 part.body 字符串,latin1 高位字节
+  // 会被当 Unicode 码点而非原字节,中文乱码。
+  if (!buf) buf = Buffer.from(part.body, 'latin1')
+  let text = decodeCharset(buf, charset)
   if (/^text\/html/i.test(ct) || /<html|<body|<div/i.test(text)) {
     text = stripHtml(text)
   }

@@ -89,7 +89,13 @@ export function registerCronHandlers(win: BrowserWindow) {
       }
       // 排除 id 字段,防止 id 被篡改
       const { id: _ignored, ...safePatch } = patch as Record<string, unknown>
-      if (typeof safePatch.expression === 'string' && safePatch.expression.length > 0) {
+      // batch76: expression 存在即校验 — 原 length>0 守卫跳过空串,
+      // scheduleCronJob 对 '' validate 失败静默 return 不注册 job 但报成功,
+      // 任务 enabled=true 却永不触发(静默停摆)。空串明确拒绝。
+      if (typeof safePatch.expression === 'string') {
+        if (safePatch.expression.trim().length === 0) {
+          return { success: false, error: 'expression 不能为空(清空表达式会让任务停摆)' }
+        }
         // R151 修复: 校验字段数(同 add)
         const fc = safePatch.expression.trim().split(/\s+/).length
         if (fc < 5 || fc > 6) {
@@ -153,6 +159,12 @@ export function registerCronHandlers(win: BrowserWindow) {
         return { success: false, message: `Task not found: ${id}` }
       }
       await cronService.runNow(id)
+      // batch76: 按执行结果映射信封 — executeCronTask 把失败吞为 lastStatus='error'
+      // 不抛错,原无条件 success:true 致前端信封检查永真,教师手动跑失败任务无提示。
+      const after = cronService.listTasks().find((t) => t.id === id)
+      if (after?.lastStatus === 'error') {
+        return { success: false, message: 'Task execution failed' }
+      }
       return { success: true, message: 'Task execution completed' }
     },
     {

@@ -9,6 +9,7 @@
 // 纯函数 + 落临时文件,供 grading-service.importPapers 与对话批改工具复用。
 // =============================================================
 
+import { createHash } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -67,7 +68,10 @@ function dedupeByPrefix(bufs: Buffer[]): Buffer[] {
   const seen = new Set<string>()
   const out: Buffer[] = []
   for (const b of bufs) {
-    const key = `${b.length}:${b.subarray(0, 24).toString('hex')}`
+    // batch76: 全量内容哈希 — 原键=length+前24字节,同扫描仪 JPEG 的
+    // JFIF 头相同且两页等长(空白页/同模板卷)即误删,兜底路径无 numPages
+    // 护栏致整页静默消失。sha1 区分载荷不同的页,完全相同的重复仍去重。
+    const key = createHash('sha1').update(b).digest('hex')
     if (seen.has(key)) continue
     seen.add(key)
     out.push(b)
@@ -299,9 +303,15 @@ export async function materializePaperBatches(
         } else if (mExt === '.pdf') {
           // 每页一批: 多学生合并 PDF 拆成 N 份单页卷,归组交给 identify 管线
           const pages = await pdfToPageJpegs(m.data, m.name)
+          // batch76: 逻辑名与顶层 PDF 同口径 — batchTag 前缀防跨批同名 zip 内
+          // PDF 的 base::page 键碰撞串卷;stripExt 去 .pdf 防多页时物理序号混入
+          // base 致续页链断裂(batch62 只修了顶层 PDF 分支,此处遗漏)。
+          const logicalBase = batchTag
+            ? `${batchTag}-${stripExt(zipDisplayName(m.name))}`
+            : stripExt(zipDisplayName(m.name))
           for (const [i, jpeg] of pages.entries()) {
             const dest = await writeBuf(jpeg, '.jpg', `${zipDisplayName(m.name)}-p${i + 1}`)
-            batches.push({ files: [{ path: dest, name: path.basename(dest) }] })
+            batches.push({ files: [{ path: dest, name: `${logicalBase}-p${i + 1}.jpg` }] })
           }
         }
       }

@@ -338,9 +338,10 @@ describe('materializePaperBatches — PDF 路径(每页一批)', () => {
       expect(batches).toHaveLength(2)
       expect(batches[0].files).toHaveLength(1)
       expect(batches[1].files).toHaveLength(1)
-      // zip 分支命名: 临时序号前缀 + 条目路径扁平化 + 页号
-      expect(batches[0].files[0].name).toBe('p1-张四-paper.pdf-p1.jpg')
-      expect(batches[1].files[0].name).toBe('p2-张四-paper.pdf-p2.jpg')
+      // batch76: zip 分支逻辑名与顶层 PDF 同口径 — 条目路径扁平化去扩展名 + 页号
+      // (直调无 batchTag;物理序号 pN- 不入逻辑名,防多页 base 混入序号断链)
+      expect(batches[0].files[0].name).toBe('张四-paper-p1.jpg')
+      expect(batches[1].files[0].name).toBe('张四-paper-p2.jpg')
     })
   })
 
@@ -354,8 +355,8 @@ describe('materializePaperBatches — PDF 路径(每页一批)', () => {
       const batches = await materializePaperBatches([{ path: src }], tmp)
       expect(batches).toHaveLength(1)
       expect(batches[0].files).toHaveLength(1)
-      // zip 分支命名: 临时序号前缀 + 条目路径扁平化 + 页号
-      expect(batches[0].files[0].name).toBe('p1-张四-paper.pdf-p1.jpg')
+      // batch76: zip 分支逻辑名与顶层 PDF 同口径(条目路径扁平化去扩展名 + 页号)
+      expect(batches[0].files[0].name).toBe('张四-paper-p1.jpg')
       const buf = await fsp.readFile(batches[0].files[0].path)
       expect(buf.equals(jpeg)).toBe(true)
     })

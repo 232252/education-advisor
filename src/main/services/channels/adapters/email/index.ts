@@ -245,7 +245,10 @@ export class EmailChannelAdapter implements ChannelAdapter {
       const from = msg.envelope?.from?.[0]
       const fromAddr = from?.address || 'unknown@mail'
       const subject = msg.envelope?.subject || '(无主题)'
-      const raw = msg.source ? msg.source.toString('utf8') : ''
+      // batch76: latin1 保字节 — 原 toString('utf8') 把 GBK 等 8-bit 正文的
+      // 非法序列不可逆变 U+FFFD,mime-text 无 CTE 分支拿不到原字节无法转码。
+      // latin1 逐字节映射保留原始字节,由 mime-text 按 charset 正确转码。
+      const raw = msg.source ? msg.source.toString('latin1') : ''
       const body = extractPlainBody(raw)
       const text = `主题: ${subject}\n\n${body}`.trim()
       const inbound: InboundMessage = {
