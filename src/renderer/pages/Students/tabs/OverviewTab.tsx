@@ -3,6 +3,7 @@
 // 展示当前分数 / 分数变动 / 加扣分事件数 + 基本信息 + 最近事件
 // =============================================================
 
+import { isTotalSubjectId } from '@shared/academic-totals'
 import type { EAAHistoryData, EAAStudent, EAAStudentScore, GradeRecord } from '@shared/types'
 import { ClipboardList } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -45,7 +46,7 @@ export function OverviewTab({
   }, [student.name])
 
   const latestTotals = useMemo(() => {
-    const totals = recentGrades.filter((g) => g.subjectId === '总分' || g.subjectId === 'total')
+    const totals = recentGrades.filter((g) => isTotalSubjectId(g.subjectId))
     return totals.slice(-3).reverse()
   }, [recentGrades])
   const recentEvents = history?.events?.slice(0, 5) ?? []

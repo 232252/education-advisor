@@ -4,6 +4,7 @@
 // 成绩单行(总分/排名)与科目统计(平均/最高/最低)。
 // =============================================================
 
+import { isTotalSubjectId } from '@shared/academic-totals'
 import type { EAAStudent, GradeRecord } from '@shared/types'
 
 export interface GradeSheetRow {
@@ -45,8 +46,12 @@ export function buildGradeSheetRows(
       const g = records.find((r) => r.subjectId === sid)
       if (g && g.score != null) {
         scores[sid] = g.score
-        total += g.score
-        hasScore = true
+        // batch83: 总分科目(AI 发布考试带总分记录)不计入求和 —
+        // 否则逐科和再加总分记录 = 2×真实总分。仍保留 scores 供列展示。
+        if (!isTotalSubjectId(sid)) {
+          total += g.score
+          hasScore = true
+        }
       } else {
         scores[sid] = null
       }

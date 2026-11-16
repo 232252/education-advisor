@@ -56,6 +56,14 @@ class ClassService {
     try {
       const classId = sanitizeClassId(params.class_id)
       const name = validateName(params.name)
+      // batch83: grade/note/teacher 须为 string 或 null(与 update 同口径) —
+      // 原直接 .trim() 传数字抛裸 TypeError 不可诊断。
+      for (const key of ['grade', 'note', 'teacher'] as const) {
+        const v = params[key]
+        if (v !== undefined && v !== null && typeof v !== 'string') {
+          return { success: false, error: `params.${key} must be a string or null` }
+        }
+      }
       if (dbService.getClassByClassId(classId)) {
         return { success: false, error: `班级编号 "${classId}" 已存在` }
       }

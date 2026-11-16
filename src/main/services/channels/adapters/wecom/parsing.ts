@@ -161,7 +161,9 @@ export function parseWecomMessage(
           }
         }
       }
-      const text = texts.join('') || (attachments.length > 0 ? '[图文消息]' : '')
+      // batch83: 多段文本以换行分隔 — 原 join('') 把 "90"+"100" 粘成 "90100"
+      // 喂给 Agent,成绩/指令语义损坏。
+      const text = texts.join('\n') || (attachments.length > 0 ? '[图文消息]' : '')
       if (!text && attachments.length === 0) return null
       return {
         parsed: {

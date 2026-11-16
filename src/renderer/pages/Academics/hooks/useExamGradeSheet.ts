@@ -5,7 +5,7 @@
 // =============================================================
 
 import type { EAAStudent, ExamDef, GradeRecord, SubjectDef } from '@shared/types'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import {
   buildGradeSheetRows,
   computeSubjectStats,
@@ -33,15 +33,20 @@ export function useExamGradeSheet(
   const { t } = useT()
   const [sheet, setSheet] = useState<ExamGradeSheetData | null>(null)
   const [loading, setLoading] = useState(false)
+  // batch83: 请求代际 — 连点两场打印慢旧响应不得覆盖新 sheet;
+  // closeSheet 递增使晚到响应不得复活已关闭预览(同 useStudentPrintData)。
+  const reqGenRef = useRef(0)
 
   const printSheet = useCallback(
     async (exam: ExamDef) => {
+      const gen = ++reqGenRef.current
       setLoading(true)
       try {
         const names = students.map((s) => s.name)
         let gradesByStudent: Record<string, GradeRecord[]> = {}
         if (names.length > 0) {
           const res = await getAPI().academic.getClassGrades(names, exam.id)
+          if (gen !== reqGenRef.current) return
           if (res.success && res.data) {
             gradesByStudent = res.data
           } else {
@@ -51,6 +56,7 @@ export function useExamGradeSheet(
             toast.error(t('print.loadFailed', '打印数据加载失败'))
           }
         }
+        if (gen !== reqGenRef.current) return
         const rows = buildGradeSheetRows(students, gradesByStudent, exam.subjects)
         const subjectStats = computeSubjectStats(rows, exam.subjects)
         // AI 导入的考试常带目录外科目(如「通用技术」),不补齐则预览表科目列整列消失
@@ -59,18 +65,24 @@ export function useExamGradeSheet(
           [exam],
           Object.values(gradesByStudent).flat(),
         )
+        if (gen !== reqGenRef.current) return
         setSheet({ exam, subjects: sheetSubjects, rows, subjectStats })
       } catch (err) {
+        if (gen !== reqGenRef.current) return
         console.error('[Print] load grade sheet failed:', err)
         toast.error(t('print.loadFailed', '打印数据加载失败'))
       } finally {
-        setLoading(false)
+        if (gen === reqGenRef.current) setLoading(false)
       }
     },
     [students, catalogSubjects, t],
   )
 
-  const closeSheet = useCallback(() => setSheet(null), [])
+  const closeSheet = useCallback(() => {
+    // batch83: 递增代际 — 在途请求晚到不得复活已关闭预览
+    reqGenRef.current++
+    setSheet(null)
+  }, [])
 
   return { sheet, loading, printSheet, closeSheet }
 }

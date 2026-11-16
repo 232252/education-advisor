@@ -9,11 +9,12 @@
 // (examId, subjectId) upsert,重复发布=覆盖。
 // =============================================================
 
+import { TOTAL_SUBJECT_ID } from '@shared/academic-totals'
 import { effectiveQuestionScore, effectiveTotalScoreForRubric } from '@shared/grading-helpers'
 import type { ExamDef, GradeRecord, GradingTask } from '@shared/types'
 
-/** 总分科目 id(展示层直接回退显示该字符串) */
-export const TOTAL_SUBJECT_ID = '总分'
+// batch83: 常量单一来源收口到 @shared/academic-totals(渲染端求和/筛选同口径)
+export { TOTAL_SUBJECT_ID }
 
 export interface PublishPayload {
   examInput: Omit<ExamDef, 'id' | 'createdAt'>

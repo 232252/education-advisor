@@ -121,6 +121,10 @@ export function useGradeEntry({
   /** 当切换科目/模式/学生时清除成绩; 当切换考试/成绩数据时加载已有成绩 */
   // 注意: 未选考试时不清除成绩,允许用户直接录入(考试在保存时自动创建)
   const prevEntryDepsRef = useRef('')
+  // batch83: 当前录入上下文快照 — AI 解析在途切考试/科目/模式时,
+  // 晚到 done 回调据此丢弃旧结果,防旧考试分数写入新考试录入表。
+  const entryCtxRef = useRef({ examId: '', subjectId: '', mode: '' })
+  entryCtxRef.current = { examId: selectedExamId, subjectId: selectedSubjectId, mode }
   // 服务端基线: 上次回填/加载写入的值。当前值与基线不同 = 教师在途编辑,
   // 后续回填(保存后刷新/页面重拉)不得覆盖 — 否则未保存的改分被静默冲掉。
   const singleBaselineRef = useRef<Record<string, ScoreEntry>>({})
@@ -321,6 +325,8 @@ export function useGradeEntry({
     }
     setAiParsing(true)
     setAiProgress(t('page.academics.ai.parsing', 'AI 解析中...'))
+    // batch83: 快照发起时上下文 — done 回调比对,切考试/科目/模式后丢弃旧结果
+    const startCtx = { examId: selectedExamId, subjectId: selectedSubjectId, mode }
 
     const studentNames = getActiveStudentNames(students)
     const systemPrompt = buildAIGradeSystemPrompt(studentNames)
@@ -342,6 +348,17 @@ export function useGradeEntry({
           )
         } else if (event.type === 'done') {
           streamDone = true
+          // batch83: 上下文已变(切考试/科目/模式)→ 丢弃旧解析结果,
+          // 防旧考试分数写入新考试录入表(batch78 清表后晚到流仍污染)。
+          const cur = entryCtxRef.current
+          if (
+            cur.examId !== startCtx.examId ||
+            cur.subjectId !== startCtx.subjectId ||
+            cur.mode !== startCtx.mode
+          ) {
+            setAiParsing(false)
+            return
+          }
           const result = parseAIGradesText(fullText, studentNames)
           if (result.ok) {
             const newScores = result.scores
@@ -416,7 +433,16 @@ export function useGradeEntry({
       }, 30000)
       aiStreamTimerRef.current = timer
     }
-  }, [aiInputText, currentProvider, currentModel, students, t, mode])
+  }, [
+    aiInputText,
+    currentProvider,
+    currentModel,
+    students,
+    t,
+    mode,
+    selectedExamId,
+    selectedSubjectId,
+  ])
 
   /** 分数表更新通用实现(单科按学生名 / 全科按科目 id — 仅 setter 与 key 不同) */
   const updateScoreIn = useCallback(

@@ -16,6 +16,7 @@
 //   - 这与分数 delta(正=进步)符号相反,UI 渲染时需用 rankDeltaColor
 // =============================================================
 
+import { isTotalSubjectId } from '@shared/academic-totals'
 import type { EAAEventRecord, GradeRecord } from '@shared/types'
 
 // ---------------------------------------------------------------
@@ -231,12 +232,19 @@ export function compareStudentGrades(
   })
 
   // 总分:任一科目缺考(分数 null)则总分为 null
-  const hasNullA = subjects.some((s) => s.scoreA === null)
-  const hasNullB = subjects.some((s) => s.scoreB === null)
+  // batch83: 排除总分科目(AI 发布考试带总分记录) — 否则逐科和
+  // 再加总分记录 = 2×真实总分;缺考判定也只看真实科目。
+  const realSubjects = subjects.filter((s) => !isTotalSubjectId(s.subjectId))
+  const hasNullA = realSubjects.some((s) => s.scoreA === null)
+  const hasNullB = realSubjects.some((s) => s.scoreB === null)
   const totalScoreA =
-    subjects.length === 0 || hasNullA ? null : subjects.reduce((sum, s) => sum + (s.scoreA ?? 0), 0)
+    realSubjects.length === 0 || hasNullA
+      ? null
+      : realSubjects.reduce((sum, s) => sum + (s.scoreA ?? 0), 0)
   const totalScoreB =
-    subjects.length === 0 || hasNullB ? null : subjects.reduce((sum, s) => sum + (s.scoreB ?? 0), 0)
+    realSubjects.length === 0 || hasNullB
+      ? null
+      : realSubjects.reduce((sum, s) => sum + (s.scoreB ?? 0), 0)
 
   const { improved, declined, unchanged } = summarizeSubjects(subjects)
 
