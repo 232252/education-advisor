@@ -57,6 +57,9 @@ export class WecomWsClient extends EventEmitter {
   private guardAttempts = 0
   private authFailures = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  // batch80: 退避 waiter 唤醒句柄 — stop/teardown 清掉退避 timer 时须 resolve
+  // 挂起的 Promise,否则 scheduleReconnect 永挂、reconnecting 永真,守护永久失效。
+  private reconnectWake: (() => void) | null = null
   private reconnecting = false
   /** batch49: 连接代数 — connect/stop/teardown/接管递增;openOnce 各 await
    *  之后复查,代数失配说明期间已 stop/重连,旧协程不得再写 this.ws/起心跳 */
@@ -324,6 +327,9 @@ export class WecomWsClient extends EventEmitter {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
+    // batch80: 唤醒挂起的退避 waiter,让 scheduleReconnect 续体跑 finally 释放 reconnecting
+    this.reconnectWake?.()
+    this.reconnectWake = null
     if (this.ws) {
       try {
         this.ws.removeAllListeners('open')
@@ -363,8 +369,10 @@ export class WecomWsClient extends EventEmitter {
       this.guardAttempts++
       this.emit('status', 'connecting' as WecomClientStatus)
       await new Promise<void>((resolve) => {
+        this.reconnectWake = resolve
         this.reconnectTimer = setTimeout(resolve, delay)
       })
+      this.reconnectWake = null
       if (this.stopped) return
       await this.openOnce()
     } catch (err) {
@@ -383,6 +391,10 @@ export class WecomWsClient extends EventEmitter {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
+    // batch80: stop 清掉退避 timer 会令 resolve 永不触发 — 须主动唤醒挂起 waiter,
+    // 否则 reconnecting 永真,再 connect 后 scheduleReconnect 被守卫直接 return。
+    this.reconnectWake?.()
+    this.reconnectWake = null
   }
 
   private reqId(prefix: string): string {

@@ -74,6 +74,9 @@ export function useMultiLoader<T extends Record<string, unknown>>(
   const load = useCallback(
     (opts?: { reset?: boolean }) => {
       if (!enabled) {
+        // batch80: 禁用须作废在途请求 — 原只 setLoading(false) 不递增 token,
+        // 迟到的 fetcher resolve 仍通过 stale 检查写 data(串台到已禁用上下文)。
+        tokenRef.current++
         setLoading(false)
         return
       }
@@ -114,11 +117,11 @@ export function useMultiLoader<T extends Record<string, unknown>>(
     [enabled, ...deps],
   )
 
-  // load 的 useCallback 依赖已包含所有重载驱动因子（enabled + deps）,
-  //   enabled 作为额外守卫;显式列出 enabled 会与 load 双重触发
-  // biome-ignore lint/correctness/useExhaustiveDependencies: load 已编码 enabled+deps,无需重复
+  // load 的 useCallback 依赖已包含所有重载驱动因子（enabled + deps）。
   useEffect(() => {
-    if (enabled) load({ reset: true })
+    // batch80: 禁用态也调 load — 原 `if (enabled)` 使 true→false 时不执行,
+    // loading 永真(闩死)。load 内部 !enabled 分支递增 token+setLoading(false)。
+    load({ reset: true })
   }, [load])
 
   // fallbacks 模式: 未加载/失败的 key 落到兜底值,data 变为覆盖全部 key 的完整对象。

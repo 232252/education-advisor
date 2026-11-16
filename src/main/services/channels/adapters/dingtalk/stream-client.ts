@@ -77,6 +77,9 @@ export class DingtalkStreamClient extends EventEmitter {
   private gaveUp = false
   private guardAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  // batch80: 退避 waiter 唤醒句柄 — stop/teardown 清掉退避 timer 时须 resolve
+  // 挂起的 Promise,否则 scheduleReconnect 永挂、reconnecting 永真,守护永久失效。
+  private reconnectWake: (() => void) | null = null
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null
   private reconnecting = false
 
@@ -291,8 +294,10 @@ export class DingtalkStreamClient extends EventEmitter {
       this.guardAttempts++
       this.emit('status', 'connecting' as StreamClientStatus)
       await new Promise<void>((resolve) => {
+        this.reconnectWake = resolve
         this.reconnectTimer = setTimeout(resolve, delay)
       })
+      this.reconnectWake = null
       if (this.stopped) return
       await this.openOnce()
       log('info', 'dingtalk', `stream reconnected (attempt #${this.guardAttempts})`)
@@ -332,6 +337,9 @@ export class DingtalkStreamClient extends EventEmitter {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
+    // batch80: 唤醒挂起的退避 waiter,让 scheduleReconnect 续体跑 finally 释放 reconnecting
+    this.reconnectWake?.()
+    this.reconnectWake = null
     if (this.ws) {
       try {
         // 按事件名逐个清理: 无参 removeAllListeners() 在子类覆写签名
@@ -355,6 +363,10 @@ export class DingtalkStreamClient extends EventEmitter {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
+    // batch80: stop 清掉退避 timer 会令 resolve 永不触发 — 须主动唤醒挂起 waiter,
+    // 否则 reconnecting 永真,再 connect 后 scheduleReconnect 被守卫直接 return。
+    this.reconnectWake?.()
+    this.reconnectWake = null
   }
 
   private sendJson(payload: Record<string, unknown>): void {

@@ -185,7 +185,9 @@ export function formatMissingRosterHeaderError(matrix: unknown[][], sheetLabel?:
 
 /** 身份证 / 电话 / 住址 / 邮箱等列 — read_excel 对模型隐藏单元格，导入走 excel_path */
 const PII_HEADER_RE =
-  /身份证|证件号|电话|手机|住址|地址|id[_\s-]?card|phone|mobile|address|e-?mail|邮箱/i
+  // batch80: 家长/父亲/母亲/监护人列含家长真名,须遮蔽 — 原正则漏这些列,
+  // read_excel「家长姓名」明文给模型。学生「姓名」列仍非敏感(另走登记口)。
+  /身份证|证件号|电话|手机|住址|地址|家长|父亲|母亲|监护人|id[_\s-]?card|phone|mobile|address|e-?mail|邮箱/i
 
 export function isPiiRosterHeader(header: unknown): boolean {
   const h = String(header ?? '').trim()
@@ -354,6 +356,10 @@ export function collectPrivacyTexts(
     text: string
   }> = []
   if (name.trim()) out.push({ entityType: 'person', text: name.trim() })
+  // batch80: 家长真名同属个人信息,须登记脱敏 — 原只登记家长电话漏姓名,
+  // 引擎 auto_scan 只补学生名,家长姓名明文发 LLM。
+  if (patch.fatherName?.trim()) out.push({ entityType: 'person', text: patch.fatherName.trim() })
+  if (patch.motherName?.trim()) out.push({ entityType: 'person', text: patch.motherName.trim() })
   if (patch.idCard) out.push({ entityType: 'id_card', text: patch.idCard })
   if (patch.studentNumber) out.push({ entityType: 'student_id', text: patch.studentNumber })
   if (patch.examNumber && patch.examNumber !== patch.studentNumber) {

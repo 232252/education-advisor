@@ -56,6 +56,9 @@ export class TelegramChannelAdapter implements ChannelAdapter {
   private offset = 0
   private stopRequested = false
   private loopPromise: Promise<void> | null = null
+  // batch80: 连接代数 — 防 disconnect→connect 重置 stopRequested 后旧循环存活,
+  // 两循环共享 offset 重复投递(同 matrix batch57)。
+  private connGeneration = 0
 
   async validateConfig(
     ctx: Pick<ChannelRuntimeContext, 'config' | 'getSecret'>,
@@ -95,16 +98,22 @@ export class TelegramChannelAdapter implements ChannelAdapter {
       connectedAt: this.connectedAt,
       detail: this.detail,
     })
-    this.loopPromise = this.pollLoop(ctx)
+    const gen = ++this.connGeneration
+    this.loopPromise = this.pollLoop(ctx, gen)
     log('info', 'telegram', 'long-poll started')
   }
 
-  private async pollLoop(ctx: ChannelRuntimeContext): Promise<void> {
-    while (!this.stopRequested) {
+  private async pollLoop(ctx: ChannelRuntimeContext, gen: number): Promise<void> {
+    // batch80: 代数失配(已重连)即退出 — 共享 stopRequested 会被新 connect 重置,
+    // 旧循环靠它永不退出,两循环共享 offset 重复投递。
+    const stale = (): boolean => this.stopRequested || gen !== this.connGeneration
+    while (!stale()) {
       try {
         const res = await jsonFetch(`${this.api('getUpdates')}?timeout=25&offset=${this.offset}`, {
           timeoutMs: 35_000,
         })
+        // 在途 getUpdates 返回时可能已 disconnect→reconnect,旧循环不得再投递
+        if (stale()) return
         const body = res.json as { ok?: boolean; result?: TgUpdate[] } | null
         if (!res.ok || !body?.ok) {
           throw new Error(res.text.slice(0, 200) || `HTTP ${res.status}`)
@@ -137,7 +146,7 @@ export class TelegramChannelAdapter implements ChannelAdapter {
           })
         }
       } catch (err) {
-        if (this.stopRequested) return
+        if (stale()) return
         const msg = err instanceof Error ? err.message : String(err)
         log('warn', 'telegram', `poll error: ${msg}`)
         this.detail = `长轮询异常,将重试: ${msg}`
@@ -157,8 +166,11 @@ export class TelegramChannelAdapter implements ChannelAdapter {
     this.stopRequested = true
     this.ctx = null
     this.status = 'disabled'
-    await this.loopPromise?.catch(() => undefined)
-    this.loopPromise = null
+    // batch80: 按句柄身份收尾 — 等待期间可能已 reconnect(新循环句柄),
+    // 旧 disconnect 迟到收尾不得抹掉新句柄,否则下次 disconnect 不等待新循环。
+    const pending = this.loopPromise
+    await pending?.catch(() => undefined)
+    if (this.loopPromise === pending) this.loopPromise = null
   }
 
   getStatus() {
