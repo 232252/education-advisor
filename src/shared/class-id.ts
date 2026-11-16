@@ -14,6 +14,8 @@ export function gradeToNumber(grade: string): string | null {
   if (grade.includes('高一') || /高\s*1/.test(grade)) return '10'
   // 初中别名同理先匹配：初一/初二/初三（含「初中二年级」「初 2」）不能掉进小学表，
   // 否则「初一」会被当成一年级，班级编号与小学撞车（G1-3）
+  // batch71: 五四学制初四=九年级(先于 cnMap,否则「四」→4 撞小学 G4)
+  if (/初\s*中?\s*[四4]/.test(grade)) return '9'
   if (/初\s*中?\s*[三3]/.test(grade)) return '9'
   if (/初\s*中?\s*[二2]/.test(grade)) return '8'
   if (/初\s*中?\s*[一1]/.test(grade)) return '7'
@@ -30,12 +32,43 @@ export function gradeToNumber(grade: string): string | null {
   return m ? m[0] : null
 }
 
+/** 全角数字→半角;汉字数字→阿拉伯仅限括号内或紧邻「班」(防误伤年级「高一」) */
+function normalizeClassNoChars(s: string): string {
+  const fullwidth = s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+  const cnDigits: Record<string, string> = {
+    一: '1',
+    二: '2',
+    三: '3',
+    四: '4',
+    五: '5',
+    六: '6',
+    七: '7',
+    八: '8',
+    九: '9',
+    十: '10',
+  }
+  const cnToNum = (c: string) => cnDigits[c] ?? c
+  // 括号内汉字数字:高一（二）班 → 高一（2）班
+  let out = fullwidth.replace(/[（(]([一二三四五六七八九十]+)[)）]/g, (_m, inner: string) => {
+    const converted = [...inner].map(cnToNum).join('')
+    return `(${converted})`
+  })
+  // 紧邻「班」的汉字数字:高二班 → 高2班(年级「高一」不紧邻班,不受影响)
+  out = out.replace(/([一二三四五六七八九十]+)\s*班/g, (_m, inner: string) => {
+    return `${[...inner].map(cnToNum).join('')}班`
+  })
+  return out
+}
+
 /** 从班级名称里提取班号（如 "3班" / "高一4班" → "4"），无数字返回 null */
 export function classNoFromName(name: string): string | null {
-  // 防呆: 优先取「班」前的数字 — 「2024级3班」应取 3 而非入学年份 2024。
-  const beforeBan = name.match(/(\d+)\s*班/)
+  // batch71: 括号/全角/汉字班号归一 — 高一(2)班/高一（２）班/高一（二）班
+  // 原 (\d+)\s*班 被 ) 阻断或全角不匹配 → fallback 取年级/年份数字。
+  const normalized = normalizeClassNoChars(name)
+  // 防呆: 优先取「班」前的数字(允许闭合括号) — 「2024级3班」取 3 而非 2024。
+  const beforeBan = normalized.match(/(\d+)\s*[)）]?\s*班/)
   if (beforeBan) return beforeBan[1]
-  const m = name.match(/\d+/)
+  const m = normalized.match(/\d+/)
   return m ? m[0] : null
 }
 

@@ -71,7 +71,11 @@ export function cleanRefinedMarks(raw: PresetMark[], fullMark: number): PresetMa
   const seen = new Set<string>()
   const out: PresetMark[] = []
   let total = 0
-  for (const m of raw.slice(0, MAX_MARKS_PER_QUESTION)) {
+  // batch71: 遍历全部原始点(不先 slice) — 原 slice(0,12) 在去重/过滤前,
+  // 12 条重复/非法点占满配额后有效点全被截断丢弃(客观大题按小题拆的
+  // 容量意图落空)。封顶改在有效点收集后(out.length 达上限即停)。
+  for (const m of raw) {
+    if (out.length >= MAX_MARKS_PER_QUESTION) break
     const abs = Math.abs(Number(m?.points))
     const note = typeof m?.note === 'string' ? m.note.trim() : ''
     if (!Number.isFinite(abs) || abs <= 0 || note.length === 0) continue
