@@ -205,8 +205,11 @@ export async function pruneBackups(keep: number): Promise<number> {
   const normalized = Number.isFinite(keep) ? Math.floor(keep) : 1
   const effectiveKeep = Math.max(1, normalized)
   const infos = await listAutoBackups()
+  // batch79: pre-restore 是恢复失败时唯一兜底,不参与按 mtime 逐出 —
+  // 否则默认 keep 份每日备份会在数天后把安全网自动删掉,用户恢复坏备份后再无回退。
+  const autos = infos.filter((b) => b.kind === 'auto')
   let removed = 0
-  for (const info of infos.slice(effectiveKeep)) {
+  for (const info of autos.slice(effectiveKeep)) {
     try {
       await deleteAutoBackup(info.fileName)
       removed++

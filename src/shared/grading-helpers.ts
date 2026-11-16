@@ -127,6 +127,13 @@ export function mergeDualResults(
   const questions: AiQuestionResult[] = primary.questions.map((p) => {
     const full = fullById.get(p.questionId)
     const s = secondById.get(p.questionId)
+    // batch79: 主评非有限分(NaN/Infinity)须记分歧交教师仲裁 —
+    // 否则 Math.abs(NaN-x)>tol 恒 false 不记分歧,均值/总分被污染成 NaN,
+    // 落任务 JSON 序列化为 null,复核台/统计读到 null。与副评守卫对称。
+    if (!Number.isFinite(p.score)) {
+      disputes.push(p.questionId)
+      return p
+    }
     if (!s || !Number.isFinite(s.score)) return p
     // 防呆: 量规外题(AI 多输出的题 id)无满分口径,fullMark 落 0 会把
     // 双评一致分钳成 0 计入总分。无满分时只做均值/分歧,不钳制。
@@ -142,7 +149,12 @@ export function mergeDualResults(
     return { ...p, score }
   })
   return {
-    merged: { ...primary, questions, totalScore: questions.reduce((sum, q) => sum + q.score, 0) },
+    merged: {
+      ...primary,
+      questions,
+      // batch79: 分歧题主评可能非有限,求和须过滤,保证合并总分有限不污染下游。
+      totalScore: questions.reduce((sum, q) => sum + (Number.isFinite(q.score) ? q.score : 0), 0),
+    },
     disputes,
   }
 }

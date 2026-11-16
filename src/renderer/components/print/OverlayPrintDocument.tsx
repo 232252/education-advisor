@@ -118,7 +118,9 @@ export function OverlayPrintDocument({
   }, [])
 
   const loadMaster = async () => {
-    if (masterUrls) return
+    // batch79: 空数组 [] 也是真值,原 `if (masterUrls) return` 让全失败后的
+    // 空结果永久闩死,教师再点不重试、母版区永远空白。空结果不算已加载。
+    if (masterUrls && masterUrls.length > 0) return
     const tpl = task.overlayTemplate
     if (!tpl || tpl.files.length === 0) return
     const urls: string[] = []

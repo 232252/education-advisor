@@ -49,6 +49,9 @@ export class EmailChannelAdapter implements ChannelAdapter {
   private imap: ImapFlowLike | null = null
   private idleAbort = false
   private seenUids = new Set<number>()
+  // batch79: 打开邮箱时的 uidNext 基线 — 初始 UID 标记失败时,
+  // 低于基线的历史邮件不得当新信投递(防全量回放+自动回信骚扰)。
+  private baselineUidNext: number | undefined
   private inboundMode: 'idle' | 'poll' | 'smtp-only' = 'smtp-only'
 
   async validateConfig(
@@ -159,7 +162,12 @@ export class EmailChannelAdapter implements ChannelAdapter {
       log('warn', 'email', `imap error: ${msg}`)
     })
     await client.connect()
-    await client.mailboxOpen(mailbox)
+    const opened = await client.mailboxOpen(mailbox)
+    // batch79: 记录 uidNext 基线 — 标记失败时 fetchNew 用它拦历史 UID。
+    this.baselineUidNext =
+      typeof opened.uidNext === 'number' && Number.isFinite(opened.uidNext)
+        ? opened.uidNext
+        : undefined
 
     // 初始:只标记已有 UID,不回放历史邮件,避免启动风暴
     await this.markExistingUids(client)
@@ -240,6 +248,9 @@ export class EmailChannelAdapter implements ChannelAdapter {
       source: true,
     })) {
       if (this.seenUids.has(msg.uid)) continue
+      // batch79: 初始标记失败时 seenUids 为空,低于 uidNext 基线的都是历史邮件,
+      // 不得当新信投递(否则全量回放+自动回信骚扰)。基线之上的是连接后新到信。
+      if (this.baselineUidNext !== undefined && msg.uid < this.baselineUidNext) continue
       // batch59: 投递成功才标记已见 — 原先标记后投递,onMessage 抛错
       // 即永久丢信(下轮被 skip)。失败保持未标记,下轮重投。
       const from = msg.envelope?.from?.[0]
@@ -253,7 +264,9 @@ export class EmailChannelAdapter implements ChannelAdapter {
       const text = `主题: ${subject}\n\n${body}`.trim()
       const inbound: InboundMessage = {
         channel: this.id,
-        providerMessageId: msg.envelope?.messageId || `email:uid:${msg.uid}:${Date.now()}`,
+        // batch79: 兜底 id 去掉 Date.now() — 掺时间戳使无 Message-ID 邮件
+        // 每次重投 id 不同,下游 dedup-cache 失效同信处理两次。会话内 UID 稳定。
+        providerMessageId: msg.envelope?.messageId || `email:uid:${msg.uid}`,
         chat: { id: fromAddr, type: 'p2p' },
         sender: { id: fromAddr, name: from?.name },
         text,
@@ -300,6 +313,8 @@ export class EmailChannelAdapter implements ChannelAdapter {
     // batch59: UID 仅在单个邮箱会话内有意义 — 不清空则换账号重连后
     // 同 UID 的新邮件被当"已见"跳过(静默丢信)。
     this.seenUids.clear()
+    // batch79: 基线同属单会话,换账号重连须重置,避免旧基线误拦新邮箱来信。
+    this.baselineUidNext = undefined
   }
 
   getStatus() {
