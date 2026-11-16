@@ -65,7 +65,20 @@ export function isRuleScoreable(q: RubricQuestion): boolean {
   if (questionKind(q) !== 'objective') return false
   if (/多选/.test(q.title)) return false
   if (!/单选|判断|选择/.test(q.title)) return false
-  return parseReferenceAnswers(q.referenceAnswer, expectedSubCountOf(q)) !== null
+  const expected = expectedSubCountOf(q)
+  const diag = { skippedSegments: 0 }
+  const ref = parseReferenceAnswers(q.referenceAnswer, expected, diag)
+  if (!ref) return false
+  // batch63: 无期望值时结构化缺口守卫 — 半坏区段/缺号会解析出部分条目,
+  // per=满分/ref.size 虚增(错 1 题扣双倍)且缺失小题白送分。
+  // 题号必须从 1 连续无洞,且不得有长度对不上被跳过的区段;
+  // 有缺口回落模型批改(完整解析/裸序列兜底不受影响)。
+  if (expected === undefined) {
+    if (diag.skippedSegments > 0) return false
+    const nos = [...ref.keys()].sort((a, b) => a - b)
+    if (nos[0] !== 1 || nos.some((n, i) => n !== i + 1)) return false
+  }
+  return true
 }
 
 /** 量规 → 批次序列(按题型排序;转写批需参考答案可解析) */
@@ -135,6 +148,7 @@ export function expectedSubCountOf(
 export function parseReferenceAnswers(
   ref: string | undefined,
   expectedSubCount?: number,
+  diag?: { skippedSegments: number },
 ): Map<number, string> | null {
   if (typeof ref !== 'string') return null
   const text = ref.replace(/\s+/g, ' ').trim()
@@ -159,12 +173,18 @@ export function parseReferenceAnswers(
   // 形态一: 区段 "1-5 BACDA"(每字符一题)
   const segmentRe = /(\d{1,3})\s*[-–—~至]\s*(\d{1,3})\s*[.、:：)）]?\s*([A-Ha-h√×对错TFtf]{2,})/g
   let structuredHits = 0
+  // batch63: 长度对不上被跳过的区段数 — 半坏区段(6-10 CCDB)跳过后
+  // 剩余 1-5 连续无洞,单靠题号连续性查不出;此计数供无期望值时拦截。
+  let skippedSegments = 0
   for (const m of text.matchAll(segmentRe)) {
     const start = Number(m[1])
     const end = Number(m[2])
     const seq = m[3] ?? ''
     if (!Number.isInteger(start) || !Number.isInteger(end) || end < start) continue
-    if (end - start + 1 !== seq.length) continue // 长度对不上 → 形态误匹配
+    if (end - start + 1 !== seq.length) {
+      skippedSegments++ // 长度对不上 → 形态误匹配/半坏区段
+      continue
+    }
     structuredHits++
     for (let i = 0; i < seq.length; i++) {
       if (!put(start + i, seq[i])) return null
@@ -193,6 +213,7 @@ export function parseReferenceAnswers(
   }
   if (out.size === 0) return null
   if (expect !== undefined && out.size !== expect) return null
+  if (diag) diag.skippedSegments = skippedSegments
   return out
 }
 
@@ -277,7 +298,9 @@ export function ruleScoreQuestion(
   ref: Map<number, string>,
   items: TranscribedItem[],
 ): RuleScoreOutcome {
-  const per = perSubQuestionMark(q, ref.size)
+  // batch63: 题名可推导期望小题数时优先用之 — ref 部分解析(条目不全)
+  // 时按 ref.size 算 per 会虚增每题扣分(30/5=6 而真实每小题 3 分)。
+  const per = perSubQuestionMark(q, expectedSubCountOf(q) ?? ref.size)
   const byNo = new Map(items.map((i) => [i.no, i]))
   const deductions: NonNullable<AiQuestionResult['deductions']> = []
   const uncertainNos: number[] = []

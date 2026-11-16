@@ -222,10 +222,15 @@ describe('parseReferenceAnswers + expectedSubCount 分层收紧', () => {
     )
   })
 
-  it('isRuleScoreable: 推导不出期望(undefined) → 行为与现状一致,裸序列照旧接受', () => {
+  it('isRuleScoreable: 推导不出期望(undefined) → 裸序列照旧接受;结构化缺口回落模型(batch63)', () => {
     expect(isRuleScoreable(q({ id: 'a', title: '判断题', referenceAnswer: '√×√√' }))).toBe(true)
+    // batch63: 半坏区段解析出部分条目(5/10),per 虚增+缺失小题白送分 —
+    // 原契约锁定的是缺陷行为,现改为回落模型批改(完整区段仍走规则判分)。
     expect(
       isRuleScoreable(q({ id: 'b', title: '一、单选题', referenceAnswer: '1-5 BACDA 6-10 CCDB' })),
+    ).toBe(false)
+    expect(
+      isRuleScoreable(q({ id: 'c', title: '一、单选题', referenceAnswer: '1-5 BACDA 6-10 CCDAB' })),
     ).toBe(true)
   })
 })
