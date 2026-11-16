@@ -236,13 +236,16 @@ class WeixinBotService extends EventEmitter {
         const data = await client.getUpdates(this.cursor)
         if (abort.signal.aborted) break
         const { msgs, cursor, ret } = extractUpdatesPayload(data)
-        if (cursor) {
-          this.cursor = cursor
-          saveWeixinCursor(this.stateDir, this.cursor)
-        }
         this.reconnectAttempt = 0
         for (const raw of msgs) {
           this.handleIncoming(raw)
+        }
+        // batch85: 整批处理(入队/明确丢弃)完成后才推进并持久化游标 —
+        // 原先落盘再处理,处理中抛错/进程崩溃 → 重启从新游标续拉,
+        // 未处理消息永久丢失(与邮件 batch59「投递成功才标记」同口径)。
+        if (cursor) {
+          this.cursor = cursor
+          saveWeixinCursor(this.stateDir, this.cursor)
         }
         // ret=-1: 长轮询空闲超时,属正常
         if (ret !== 0 && ret !== -1 && msgs.length === 0) {
@@ -305,6 +308,9 @@ class WeixinBotService extends EventEmitter {
       })
     ) {
       log('warn', 'weixin', `pending queue full (${queue.pendingCount}), drop message`)
+      // batch85: 丢弃须撤销去重标记 — 否则平台重投同 id 被「已见」
+      // 静默跳过,消息丢失且无补救(撤销后重投可再入队/再回繁忙)。
+      this.dedup.forget(inbound.providerMessageId)
       void clientSendBusy(this.client, delivery)
     }
   }

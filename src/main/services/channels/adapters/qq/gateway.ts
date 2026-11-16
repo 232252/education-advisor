@@ -12,6 +12,7 @@ import {
   QQ_INTENT_PUBLIC_GUILD_MESSAGES,
   QQ_OP_DISPATCH,
   QQ_OP_HEARTBEAT,
+  QQ_OP_HEARTBEAT_ACK,
   QQ_OP_HELLO,
   QQ_OP_IDENTIFY,
   QQ_OP_INVALID_SESSION,
@@ -56,6 +57,8 @@ export class QqGatewayClient extends EventEmitter {
   private reconnectAttempt = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private accessToken = ''
+  /** batch85: 连续未收到心跳 ACK 的拍数(半开连接看门狗) */
+  private missedAcks = 0
 
   constructor(private readonly opts: QqGatewayOptions) {
     super()
@@ -127,6 +130,11 @@ export class QqGatewayClient extends EventEmitter {
     }
     if (typeof payload.s === 'number') this.lastSeq = payload.s
     const op = payload.op
+    // batch85: 心跳 ACK — 连接 alive 证据,清零看门狗计数
+    if (op === QQ_OP_HEARTBEAT_ACK) {
+      this.missedAcks = 0
+      return
+    }
     if (op === QQ_OP_HELLO) {
       const d = (payload.d as { heartbeat_interval?: number }) || {}
       // 防呆: heartbeat_interval 脏值(0/负数/非数字)经 Number 变 0/NaN,
@@ -195,7 +203,21 @@ export class QqGatewayClient extends EventEmitter {
 
   private startHeartbeat(intervalMs: number): void {
     this.clearHeartbeat()
+    this.missedAcks = 0
     this.heartbeatTimer = setInterval(() => {
+      // batch85: ACK 看门狗 — TCP 半开时无 close 事件,只发心跳永不重连,
+      // 消息静默丢失。连续 2 拍未收 op11 ACK 判定半开,主动 close 走
+      // 既有退避重连(RESUME 保会话)。收到 ACK 即清零(见 onMessage)。
+      if (this.missedAcks >= 2) {
+        this.missedAcks = 0
+        try {
+          this.ws?.close()
+        } catch {
+          /* ignore */
+        }
+        return
+      }
+      this.missedAcks++
       this.send({ op: QQ_OP_HEARTBEAT, d: this.lastSeq })
     }, intervalMs)
   }

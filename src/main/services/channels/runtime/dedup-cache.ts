@@ -21,6 +21,16 @@ export class MessageDedupCache {
     return this.seenMessageIds.has(id)
   }
 
+  /**
+   * batch85: 撤销已记录的 id — 消息被丢弃(队列满)时回滚标记,
+   * 平台重投同 id 时可再处理,不因「已见」被静默跳过。
+   */
+  forget(id: string): void {
+    if (!this.seenMessageIds.delete(id)) return
+    const idx = this.seenMessageOrder.indexOf(id)
+    if (idx >= 0) this.seenMessageOrder.splice(idx, 1)
+  }
+
   /** 记录已处理的消息 id(FIFO 淘汰,上限 capacity) */
   remember(id: string): void {
     // 防呆: 重复 remember 同 id 不得重复入队 — 否则 order 存双份,
