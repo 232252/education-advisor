@@ -3,6 +3,22 @@
  * 处理常见模型输出问题：截断 JSON、尾逗号、多余文本等
  */
 
+/**
+ * batch81: 锚定剥整段首尾 markdown 围栏 — 原全局 replace(/```(?:json)?/gi,'')
+ * 会删改字符串值内的 ```(批改评语谈代码/markdown 极常见),合法 JSON 首候选
+ * 即被静默删改后按成功返回。仅当围栏包裹整段(剥后以 { 或 [ 开头)才剥,
+ * 字符串内部的 ``` 原样保留。
+ */
+function stripAnchoredFence(text: string): string {
+  const t = text.trim()
+  const m = /^```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/.exec(t)
+  if (m) {
+    const inner = m[1].trim()
+    if (inner.startsWith('{') || inner.startsWith('[')) return inner
+  }
+  return t
+}
+
 function parseJsonWithRepair<T = unknown>(json: string): T {
   // 先尝试直接解析
   try {
@@ -11,13 +27,8 @@ function parseJsonWithRepair<T = unknown>(json: string): T {
     // 继续修复尝试
   }
 
-  let text = json.trim()
-
-  // 去除 markdown 代码块标记
-  text = text
-    .replace(/```(?:json)?\s*/g, '')
-    .replace(/```$/g, '')
-    .trim()
+  // batch81: 锚定剥整段首尾围栏(不全局删字符串内的 ```)
+  let text = stripAnchoredFence(json)
 
   // 如果 JSON 被文本包裹，尝试提取 { 到 } 之间的内容
   const firstBrace = text.indexOf('{')
@@ -112,7 +123,8 @@ export function parseJsonObject(
   text: string,
   errorMessage = '输出不是 JSON 对象',
 ): Record<string, unknown> {
-  const stripped = text.replace(/```(?:json)?/gi, '').trim()
+  // batch81: 锚定剥整段首尾围栏(不全局删字符串内的 ```)
+  const stripped = stripAnchoredFence(text)
   const start = stripped.indexOf('{')
   const end = stripped.lastIndexOf('}')
   const candidates =

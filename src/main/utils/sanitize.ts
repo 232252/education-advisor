@@ -18,7 +18,11 @@ import path from 'node:path'
  * 变体间的字符集**差异**(控制字符/元字符/路径分隔符策略)仍留在各自函数中。
  */
 export function stripInvisibleUnicode(input: string): string {
-  return input.replace(/[\u200B-\u200F\u2028-\u202F\u2060-\u206F\uFEFF\uFFF9-\uFFFB]/g, '').trim()
+  // batch81: 补 U+00AD 软连字符 — 注释明言剥软连字符但原区间遗漏,
+  // 含软连字符姓名绕过清洗致隐私脱敏名单失配/成绩文件分裂。
+  return input
+    .replace(/[\u00AD\u200B-\u200F\u2028-\u202F\u2060-\u206F\uFEFF\uFFF9-\uFFFB]/g, '')
+    .trim()
 }
 
 /**

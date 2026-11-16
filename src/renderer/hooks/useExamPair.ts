@@ -21,8 +21,16 @@ export function useExamPairSelection(sortedExams: ExamDef[]) {
   // 考试列表晚到(异步加载)时补默认值;已手动选择且仍有效的不覆盖;
   // 选中考试被删除(id 不在列表)时重置为默认,避免残留失效 id 致操行对比静默消失。
   useEffect(() => {
-    if (sortedExams.length < 2) return
+    // batch81: 空列表是异步重载瞬态,不清手动选择(防抖动)。
+    if (sortedExams.length === 0) return
     const ids = new Set(sortedExams.map((e) => e.id))
+    // batch81: 缩到不足两场(删考试剩 1 场)原早退残留已删 id,选择器空白、
+    // 操行对比静默消失。无默认两场可选,失效 id 置 ''(仍有效的保留)。
+    if (sortedExams.length < 2) {
+      setExamAId((prev) => (prev && ids.has(prev) ? prev : ''))
+      setExamBId((prev) => (prev && ids.has(prev) ? prev : ''))
+      return
+    }
     const defA = sortedExams[sortedExams.length - 2].id
     const defB = sortedExams[sortedExams.length - 1].id
     setExamAId((prev) => (prev && ids.has(prev) ? prev : defA))

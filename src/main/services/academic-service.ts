@@ -328,8 +328,13 @@ class AcademicService {
           const existing = await this.getGrades(studentName)
           let n = 0
           for (const r of recs) {
+            // batch81: 匹配键含 studentName — safeName 把「阿依·古丽」「阿依 古丽」
+            // 同洗落一文件,仅按 examId+subjectId 会让同科写入覆盖他人分数。
             const idx = existing.findIndex(
-              (g) => g.examId === r.examId && g.subjectId === r.subjectId,
+              (g) =>
+                g.studentName === r.studentName &&
+                g.examId === r.examId &&
+                g.subjectId === r.subjectId,
             )
             const full: GradeRecord = { ...r, updatedAt: now }
             if (idx >= 0) {
@@ -363,7 +368,11 @@ class AcademicService {
     }
     return this.withGradeLock(studentName, async () => {
       const existing = await this.getGrades(studentName)
-      const filtered = existing.filter((g) => g.examId !== examId)
+      // batch81: 过滤含 studentName — 清洗撞名同落一文件,仅按 examId 删
+      // 会连带删掉撞名另一人的同考试记录。只删本人本次考试。
+      const filtered = existing.filter(
+        (g) => !(g.studentName === studentName && g.examId === examId),
+      )
       if (filtered.length === existing.length) return 0
       if (filtered.length === 0) {
         await fsp.rm(this.gradePath(studentName), { force: true })

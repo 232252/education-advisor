@@ -6,6 +6,7 @@
 
 import { errText } from '../../utils/err-text'
 import { OLLAMA_BASE_URL } from './constants'
+import { invalidateModelsCache } from './models'
 import type { OllamaPullProgress } from './types'
 
 /** 当前 pull 操作状态 */
@@ -74,7 +75,10 @@ export async function pullModel(
     // 即被丢,下载完成报失败诱发重复 pull。
     buffer += decoder.decode()
     if (buffer.trim()) handleLine(buffer)
-    return errorMsg ? { success: false, error: errorMsg } : { success }
+    if (errorMsg) return { success: false, error: errorMsg }
+    // batch81: 拉取成功清模型列表缓存 — 否则负缓存内非 fresh 列表仍 [] 报无可用模型
+    if (success) invalidateModelsCache()
+    return { success }
   } catch (err) {
     // M-1 修复: abort 触发的 AbortError 视为用户取消,返回特定消息
     if (signal.aborted) {

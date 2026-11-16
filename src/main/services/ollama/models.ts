@@ -42,6 +42,14 @@ export async function listModels(options?: { fresh?: boolean }): Promise<OllamaM
   return models
 }
 
+/**
+ * batch81: 清空模型列表缓存 — pull 成功后调用,否则首模型拉取后 30s 负缓存内
+ * agent execution 走非 fresh listModels 仍返回 [] 报"无可用模型"(对称删除侧)。
+ */
+export function invalidateModelsCache(): void {
+  cache = null
+}
+
 /** 删除一个已安装模型 */
 export async function deleteModel(
   modelName: string,
