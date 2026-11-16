@@ -5,7 +5,7 @@
 
 import type { AgentTool } from '@main/services/llm-contracts'
 import { DEFAULT_EXAM_TYPES } from '@shared/academic-defaults'
-import { currentSemester, todayIsoDate } from '@shared/academic-time'
+import { currentSemester, isRealIsoDate, todayIsoDate } from '@shared/academic-time'
 import {
   type GradeRosterStudent,
   matchGradeRowsToRoster,
@@ -196,10 +196,18 @@ export const importGradesTool: AgentTool<typeof importGradesParams> = {
         `有 ${outOfRange.length} 条分数越界(负分/超满分),未创建考试也未写入: ${outOfRange.slice(0, 5).join('；')}${outOfRange.length > 5 ? '…' : ''}。请核对成绩表后重试。`,
       )
     }
+    // batch84: exam_date 须为真实历法日期 — 模型幻觉 '2026-13-99'/'昨天'
+    // 落盘后学业页排序/筛选错乱;与越界分数同口径,建考试前拒绝。
+    const examDate = params.exam_date?.trim() || todayIsoDate()
+    if (!isRealIsoDate(examDate)) {
+      throw new Error(
+        `考试日期 "${params.exam_date}" 不是真实的 YYYY-MM-DD 日期,未创建考试也未写入。请核对后重试。`,
+      )
+    }
     const exam = await academicService.createExam({
       name: params.exam_name.trim(),
       type: parseExamType(params.exam_type),
-      date: params.exam_date?.trim() || todayIsoDate(),
+      date: examDate,
       semester: params.semester?.trim() || currentSemester(),
       scope: classId,
       // 班级落库:学业页按生过滤"非本班考试"

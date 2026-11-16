@@ -306,6 +306,23 @@ export function matchGradeRowsToRoster(
         )
       }
     }
+    // batch84: 学号冲突对称告警 — 粘贴错位常见「姓名=甲、学号=乙的学号」,
+    // 原零告警按姓名写入,分数可能记错人且教师无提示。学号指向他人或
+    // 与档案不一致时告警(仍按既有匹配结果,不改变对号行为)。
+    if (hit && row.studentNumber && matchedBy !== 'student_number') {
+      const snKey = compactId(row.studentNumber)
+      const rosterNos = [
+        compactId(hit.studentNumber ?? ''),
+        compactId(hit.examNumber ?? ''),
+      ].filter((x) => x.length > 0)
+      if (rosterNos.length > 0 && !rosterNos.includes(snKey)) {
+        const owner = unique(byStudentNo.get(snKey))
+        const ownerHint = owner && owner.name !== hit.name ? `（属于 ${owner.name}）` : ''
+        warnings.push(
+          `学号 ${row.studentNumber} 与档案不一致${ownerHint}（已按${matchedBy === 'name' ? '姓名' : '编号'}匹配，请核对是否记错学生）`,
+        )
+      }
+    }
 
     const result: GradeMatchResult = {
       row: row.row,

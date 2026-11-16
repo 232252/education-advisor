@@ -996,14 +996,16 @@ class GradingService {
       }
       // batch74: 重发布对账 — upsert 只覆盖不删除,改派/删卷后旧生成绩会
       // 永久残留(幽灵成绩污染学业页/排名/周报)。清理"本任务溯源(note)且
-      // 不在本次载荷学生集"的旧记录;按 note 精确匹配,不误删同考试手动录入。
+      // 不在本次载荷学生集"的旧记录。
+      // batch84: 删除按 note 过滤 — 原 some(note) 判定却整考试全删,
+      // 教师同考试手工录入(upsert 后无 note)被连带删除。
       const currentStudents = new Set(payload.records.map((r) => r.studentName))
       const taskNote = `AI批改·${task.name}`
       const existing = await academicService.getExamGrades(examId)
       for (const [studentName, grades] of Object.entries(existing)) {
         if (currentStudents.has(studentName)) continue
         if (grades.some((g) => g.note === taskNote)) {
-          await academicService.removeGrades(studentName, examId)
+          await academicService.removeGrades(studentName, examId, { note: taskNote })
         }
       }
       await academicService.batchSetGrades(payload.records.map((r) => ({ ...r, examId })))

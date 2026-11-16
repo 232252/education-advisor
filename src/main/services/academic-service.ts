@@ -355,23 +355,37 @@ class AcademicService {
   }
 
   /**
-   * 删除一个学生在某场考试的全部成绩记录(清"幽灵成绩"用):
+   * 删除一个学生在某场考试的成绩记录(清"幽灵成绩"用):
    * 幂等 — 无匹配记录返回 0 不报错;走与 batchSetGrades 相同的按生串行锁。
    * 记录清空后文件删除,与 deleteExam 级联口径一致。
+   * batch84: opts.note 提供时只删该溯源(note)的记录 — 重发布对账不得
+   * 连带删除教师同考试手工录入(手工 upsert 后 note 已被抹掉)。
    */
-  async removeGrades(studentName: string, examId: string): Promise<number> {
+  async removeGrades(
+    studentName: string,
+    examId: string,
+    opts?: { note?: string },
+  ): Promise<number> {
     if (!studentName || typeof studentName !== 'string') {
       throw new Error('removeGrades: studentName 必须是非空字符串')
     }
     if (!examId || typeof examId !== 'string') {
       throw new Error('removeGrades: examId 必须是非空字符串')
     }
+    if (opts?.note !== undefined && typeof opts.note !== 'string') {
+      throw new Error('removeGrades: opts.note 必须是字符串')
+    }
     return this.withGradeLock(studentName, async () => {
       const existing = await this.getGrades(studentName)
       // batch81: 过滤含 studentName — 清洗撞名同落一文件,仅按 examId 删
       // 会连带删掉撞名另一人的同考试记录。只删本人本次考试。
       const filtered = existing.filter(
-        (g) => !(g.studentName === studentName && g.examId === examId),
+        (g) =>
+          !(
+            g.studentName === studentName &&
+            g.examId === examId &&
+            (opts?.note === undefined || g.note === opts.note)
+          ),
       )
       if (filtered.length === existing.length) return 0
       if (filtered.length === 0) {

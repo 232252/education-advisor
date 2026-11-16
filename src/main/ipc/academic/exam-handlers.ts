@@ -2,6 +2,7 @@
 // Academic 考试 handler — 考试列表/新建/删除
 // =============================================================
 
+import { isRealIsoDate } from '@shared/academic-time'
 import * as IPC from '@shared/ipc-channels'
 import type { ExamDef } from '@shared/types'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -37,6 +38,11 @@ export function registerAcademicExamHandlers(): void {
       // sortByDateDesc 对 number 调 .localeCompare 抛 TypeError
       if (typeof exam.date !== 'string' || exam.date.trim().length === 0) {
         throw new Error('exam.date must be a non-empty string (YYYY-MM-DD)')
+      }
+      // batch84: 须为真实存在的历法日期 — '2026-13-99'/'昨天'/'2026-5-1'
+      // 落盘后学业页排序/学期筛选静默错乱,入口拒绝。
+      if (!isRealIsoDate(exam.date.trim())) {
+        throw new Error('exam.date must be a real calendar date (YYYY-MM-DD)')
       }
       if (!Array.isArray(exam.subjects)) {
         throw new Error('exam.subjects must be an array')
