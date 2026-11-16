@@ -128,6 +128,10 @@ export function sniffSampleKind(buf: Buffer): SampleKind | null {
   if (buf.length >= 5 && buf.toString('latin1', 0, 5) === '%PDF-') return 'pdf'
   const imageMime = sniffImageMime(buf)
   if (imageMime) return 'image'
+  // batch70: OLE2 复合文档(.xls) — isOle2Magic 已定义原未被调用,
+  // 无扩展名/误标 .bin 的真 .xls 报"不支持",误标 .txt 经 GBK 兜底
+  // 成乱码喂模型。与 .xls 正路 extToKind 同归类 xlsx。
+  if (isOle2Magic(buf)) return 'xlsx'
   if (isZipMagic(buf)) {
     try {
       const names = unzipEntries(buf).map((e) => e.name)

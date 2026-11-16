@@ -63,7 +63,9 @@ export function parseQqDispatchEvent(
   if (!data || typeof data !== 'object') return null
   const d = data as Record<string, unknown>
   const text = extractContent(d)
-    .replace(/^<@!\d+>\s*/, '')
+    // batch70: 官方 openid 为字母数字串(非纯数字) — \d+ 不匹配
+    // <@!ABC…> 致提及标记原文入模、纯@消息被当有效提问触发回复。
+    .replace(/^<@![A-Za-z0-9]+>\s*/, '')
     .trim()
   const attachments = extractQqAttachments(d)
   if (!text && attachments.length === 0) return null
