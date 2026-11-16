@@ -36,6 +36,22 @@ describe('RecentFilesStore — 增长上限', () => {
     expect(store.fresh('c4', t0 + 3)).toHaveLength(1)
   })
 
+  it('batch58: 活跃会话刷新后不被逐出(真 LRU,非伪重插)', () => {
+    const store = new RecentFilesStore({ ttlMs: 60_000, maxChats: 2 })
+    const t0 = 1_000_000
+    store.note('a', { name: 'a1', path: '/a1' }, t0)
+    store.note('b', { name: 'b1', path: '/b1' }, t0 + 1)
+    // a 再次活跃(最新使用晚于 b) — Map.set 对已有键不改插入序,
+    // 伪 LRU 会把 a 当最旧逐出;契约应按最近使用逐出 b。
+    store.note('a', { name: 'a2', path: '/a2' }, t0 + 2)
+    store.note('c', { name: 'c1', path: '/c1' }, t0 + 3)
+    expect(store.chatCount()).toBe(2)
+    // a 保留两条文件记录(a2 最新在前),会话本身不得被逐出
+    expect(store.fresh('a', t0 + 3).map((f) => f.name)).toEqual(['a2', 'a1'])
+    expect(store.fresh('c', t0 + 3)).toHaveLength(1)
+    expect(store.fresh('b', t0 + 3)).toEqual([])
+  })
+
   it('默认上限存在且逐出不影响最近会话的 fresh 结果', () => {
     const store = new RecentFilesStore()
     const t0 = 1_000_000

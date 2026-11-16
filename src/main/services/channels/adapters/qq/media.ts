@@ -94,9 +94,7 @@ export function classifyQqMediaError(status: number, body: string): string {
 export function readLocalFileForUpload(filePath: string): { bytes: Buffer; fileName: string } {
   // 防呆: file:///C:/x 仅剥前缀会让 win32 path.resolve('/C:/x') 得 C:\C:\x。
   // file URL 走 fileURLToPath 正确解码(含盘符/百分号编码);裸路径原样 resolve。
-  const resolved = /^file:\/\//i.test(filePath)
-    ? fileURLToPath(filePath)
-    : path.resolve(filePath)
+  const resolved = /^file:\/\//i.test(filePath) ? fileURLToPath(filePath) : path.resolve(filePath)
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
     throw new Error(`QQ 出站媒体文件不存在: ${filePath}`)
   }

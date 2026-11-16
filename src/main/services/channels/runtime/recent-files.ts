@@ -52,6 +52,9 @@ export class RecentFilesStore {
     const list = this.byChat.get(chatId) ?? []
     const filtered = list.filter((f) => f.path !== file.path)
     filtered.unshift({ name: file.name, path: file.path, at })
+    // batch58: Map.set 对已有键不改插入序 — 先删再插才真正刷新 LRU 位置,
+    // 否则活跃会话被 prune 当"最旧"逐出(注释承诺的"重插会刷新"未兑现)。
+    this.byChat.delete(chatId)
     this.byChat.set(chatId, filtered.slice(0, this.perChat))
     this.prune(at)
   }

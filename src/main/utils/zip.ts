@@ -226,9 +226,7 @@ export function readZipBuffer(buf: Buffer): ZipEntry[] {
     // 防多条目合计炸弹: 累计声明总量超上限同样在解压前拒绝。
     totalUncompressed += usize
     if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED) {
-      throw new Error(
-        `zip total uncompressed size too large (> ${MAX_TOTAL_UNCOMPRESSED} bytes)`,
-      )
+      throw new Error(`zip total uncompressed size too large (> ${MAX_TOTAL_UNCOMPRESSED} bytes)`)
     }
     let data: Buffer
     if (method === METHOD_STORE) {

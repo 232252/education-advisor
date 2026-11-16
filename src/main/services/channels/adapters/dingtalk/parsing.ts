@@ -112,8 +112,7 @@ export function parseDingtalkMessage(
   const msgId = str(d.msgId)
   // 防呆: 上游 conversationType 可能是数字 2(JSON 数值态),str() 只认字符串
   // 会把群聊判成私聊,绕过 allowGroups=false 过滤。两态都识别。
-  const conversationType =
-    str(d.conversationType) === '2' || d.conversationType === 2 ? '2' : '1'
+  const conversationType = str(d.conversationType) === '2' || d.conversationType === 2 ? '2' : '1'
   if (conversationType === '2' && opts.allowGroups === false) return null
 
   const senderStaffId = str(d.senderStaffId) || str(d.senderId)

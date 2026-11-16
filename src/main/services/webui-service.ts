@@ -245,7 +245,8 @@ class WebUiService {
       for (let offset = 0; offset < 12; offset++) {
         // 防呆: 溢出时回绕到低端口段(1024 起),而非回到已占用的首选端口 —
         // 原实现 preferred=65535 被占时 12 次重试全撞同口,服务永不启动。
-        const port = preferred + offset > 65535 ? 1024 + (preferred + offset - 65536) : preferred + offset
+        const port =
+          preferred + offset > 65535 ? 1024 + (preferred + offset - 65536) : preferred + offset
         try {
           this.handle = await startWebUiGateway({
             port,

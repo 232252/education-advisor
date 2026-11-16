@@ -64,7 +64,12 @@ function extractPostText(content: string): string {
       body = zh as Record<string, unknown>
     } else {
       for (const v of Object.values(parsed)) {
-        if (v && typeof v === 'object' && !Array.isArray(v) && Array.isArray((v as { content?: unknown }).content)) {
+        if (
+          v &&
+          typeof v === 'object' &&
+          !Array.isArray(v) &&
+          Array.isArray((v as { content?: unknown }).content)
+        ) {
           body = v as Record<string, unknown>
           break
         }

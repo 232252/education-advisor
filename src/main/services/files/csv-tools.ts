@@ -54,12 +54,7 @@ export const writeCsvTool: AgentTool<typeof writeCsvParams> = {
       // 与 summary-export csvCell 同口径;本工具字段均为文本。
       let s = field
       if (/^[=+\-@]/.test(s)) s = `'${s}`
-      if (
-        s.includes(',') ||
-        s.includes('"') ||
-        s.includes('\n') ||
-        s.includes('\r')
-      ) {
+      if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
         return `"${s.replace(/"/g, '""')}"`
       }
       return s

@@ -74,7 +74,11 @@ export function sanitizeMcpArgs(
         | JsonSchema
         | undefined
       for (let i = 0; i < value.length; i++) {
-        sanitizeMcpArgs(toolName, { [key]: value[i] }, itemSchema ? { properties: { [key]: itemSchema } } : undefined)
+        sanitizeMcpArgs(
+          toolName,
+          { [key]: value[i] },
+          itemSchema ? { properties: { [key]: itemSchema } } : undefined,
+        )
       }
     }
   }

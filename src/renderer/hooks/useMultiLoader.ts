@@ -71,45 +71,48 @@ export function useMultiLoader<T extends Record<string, unknown>>(
   // 注意：data 作为合并基线避免覆盖并发 reload 中间结果;fetchers 每次渲染都变,
   //   由 deps 显式控制重载时机（页面层应 memo fetchers 以避免无谓重载）
   // biome-ignore lint/correctness/useExhaustiveDependencies: data/fetchers 故意不进依赖,避免重渲染死循环
-  const load = useCallback((opts?: { reset?: boolean }) => {
-    if (!enabled) {
-      setLoading(false)
-      return
-    }
-    const token = ++tokenRef.current
-    setLoading(true)
-    setErrors({})
-    setReadyKeys(new Set())
-    // deps 变更 = 上下文切换(如换考试): 旧数据不得挂在新上下文下,
-    // 失败 key 若无重置会串台。手动 reload(同 deps)仍保留旧值基线。
-    if (opts?.reset) setData({})
-    const entries = Object.entries(fetchers) as Array<[keyof T & string, () => Promise<unknown>]>
-    // 逐 key settle 即写入(渐进渲染),全屏障只负责关闭 loading
-    let pendingCount = entries.length
-    if (pendingCount === 0) setLoading(false)
-    const settleOne = (key: keyof T & string, r: PromiseSettledResult<unknown>) => {
-      if (!mountedRef.current) return
-      if (token !== tokenRef.current) return // stale
-      setReadyKeys((prev) => new Set(prev).add(key))
-      if (r.status === 'fulfilled') {
-        setData((prev) => ({ ...prev, [key]: r.value as T[typeof key] }))
-      } else {
-        const reason = r.reason
-        setErrors((prev) => ({
-          ...prev,
-          [key]: reason instanceof Error ? reason : new Error(String(reason)),
-        }))
+  const load = useCallback(
+    (opts?: { reset?: boolean }) => {
+      if (!enabled) {
+        setLoading(false)
+        return
       }
-      pendingCount -= 1
+      const token = ++tokenRef.current
+      setLoading(true)
+      setErrors({})
+      setReadyKeys(new Set())
+      // deps 变更 = 上下文切换(如换考试): 旧数据不得挂在新上下文下,
+      // 失败 key 若无重置会串台。手动 reload(同 deps)仍保留旧值基线。
+      if (opts?.reset) setData({})
+      const entries = Object.entries(fetchers) as Array<[keyof T & string, () => Promise<unknown>]>
+      // 逐 key settle 即写入(渐进渲染),全屏障只负责关闭 loading
+      let pendingCount = entries.length
       if (pendingCount === 0) setLoading(false)
-    }
-    for (const [key, fn] of entries) {
-      fn().then(
-        (value) => settleOne(key, { status: 'fulfilled', value }),
-        (reason) => settleOne(key, { status: 'rejected', reason }),
-      )
-    }
-  }, [enabled, ...deps])
+      const settleOne = (key: keyof T & string, r: PromiseSettledResult<unknown>) => {
+        if (!mountedRef.current) return
+        if (token !== tokenRef.current) return // stale
+        setReadyKeys((prev) => new Set(prev).add(key))
+        if (r.status === 'fulfilled') {
+          setData((prev) => ({ ...prev, [key]: r.value as T[typeof key] }))
+        } else {
+          const reason = r.reason
+          setErrors((prev) => ({
+            ...prev,
+            [key]: reason instanceof Error ? reason : new Error(String(reason)),
+          }))
+        }
+        pendingCount -= 1
+        if (pendingCount === 0) setLoading(false)
+      }
+      for (const [key, fn] of entries) {
+        fn().then(
+          (value) => settleOne(key, { status: 'fulfilled', value }),
+          (reason) => settleOne(key, { status: 'rejected', reason }),
+        )
+      }
+    },
+    [enabled, ...deps],
+  )
 
   // load 的 useCallback 依赖已包含所有重载驱动因子（enabled + deps）,
   //   enabled 作为额外守卫;显式列出 enabled 会与 load 双重触发

@@ -29,6 +29,8 @@ export function ConfigTab({ detail, onUpdate }: ConfigTabProps) {
   // Reset on agent switch; keep unsaved edits on background refresh of the same agent.
   // ref pattern avoids useExhaustiveDependencies: only sync when the detail identity changes.
   const prevDetailRef = useRef<AgentDetail>(detail)
+  // dirty read at effect time; intentionally not a dep (would re-run on every keystroke)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: dirty is read inside, not a trigger
   useEffect(() => {
     const prev = prevDetailRef.current
     if (prev !== detail) {
@@ -43,8 +45,6 @@ export function ConfigTab({ detail, onUpdate }: ConfigTabProps) {
         setDirty(false)
       }
     }
-    // dirty read at effect time; intentionally not a dep (would re-run on every keystroke)
-    // biome-ignore lint/correctness/useExhaustiveDependencies: dirty is read inside, not a trigger
   }, [detail])
 
   // R6-2: 拉取可用 MCP server 列表(进入 config tab 时)。

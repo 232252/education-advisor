@@ -34,7 +34,10 @@ export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
   if (parts.length >= 2 && parts.every((p) => /^\d+$/.test(p))) {
     const minutes = parts.map(Number).sort((a, b) => a - b)
     for (let i = 1; i < minutes.length; i++) {
-      if (minutes[i]! - minutes[i - 1]! < minMinutes) return true
+      const cur = minutes[i]
+      const prev = minutes[i - 1]
+      if (cur === undefined || prev === undefined) continue
+      if (cur - prev < minMinutes) return true
     }
   }
   return false

@@ -113,7 +113,12 @@ export function useStudentActions({
           })
           // 防呆: 目标班被删/名字非法返回 {success:false} 不抛错,
           // 原忽略返回值 → 学生未分班却假报成功。
-          if (assignRes && typeof assignRes === 'object' && 'success' in assignRes && !assignRes.success) {
+          if (
+            assignRes &&
+            typeof assignRes === 'object' &&
+            'success' in assignRes &&
+            !assignRes.success
+          ) {
             assignFailed = true
           }
         } catch (assignErr) {

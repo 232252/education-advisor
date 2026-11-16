@@ -48,7 +48,13 @@ import { runContinuationLoop } from './continuation'
 import { createEventCollector } from './event-collector'
 import { memoryService } from './memory-service'
 import { assertPrivacyReadyForRun, isAutoAnonymizeEnabled, PrivacyGuard } from './privacy-guard'
-import { clearActiveRunId, clearActiveRunSource, sendAgentStatus, setActiveRunId, setActiveRunSource } from './status-tracking'
+import {
+  clearActiveRunId,
+  clearActiveRunSource,
+  sendAgentStatus,
+  setActiveRunId,
+  setActiveRunSource,
+} from './status-tracking'
 import { buildSystemPrompt } from './system-prompt'
 import { withTimeout } from './timeout'
 import { selectSkillsForRun } from './tools'
@@ -350,123 +356,123 @@ async function executeAgentRunInner(
   }
 
   try {
-  await ensureEaaToolsOnSdkProfile()
-  await ensureActiveEaaToolBridge({ patchDir: getDshRuntimeCwd() })
-  toolMount = await mountEaaAgentTools({ label: id, tools })
-  skillDir = dshVisibleSkillDir(getDshSdkHome() || join(getDshRuntimeCwd(), 'dsh-sdk-home'), id)
-  materializeDshSkills({
-    destDir: skillDir,
-    skills: selectSkillsForRun(config.capabilities),
-    toolNameMap: toolMount.toolNameMap,
-  })
-  const skillPatch = ensureEaaSkillPatch(skillDir, skillDir, getConfiguredDshBin())
-  const sdkHome = getDshSdkHome()
-  const agentsHome = sdkHome
-    ? writeRoleAgentsHome(sdkHome, id, rewriteToolNames(systemPrompt, toolMount.toolNameMap))
-    : undefined
-  const instructionPatch = agentsHome
-    ? ensureAgentsInstructionBudget(getDshRuntimeCwd(), getConfiguredDshBin())
-    : undefined
-  // 路由名按 settings.models.dshRoutes 映射（dsh 的 provider 路由是用户在自己
-  // dsh 配置里声明的 key，不等于 pi 的 provider id）
-  const route = dshRouteFor(String(model.provider), model.id)
-  // 推理档位在 dsh 路径走 initialize：
-  // 不带过去就等于用户在界面选的思考档位对 16 个 agent 全部失效。
-  // 只有该模型目录真支持的档位才发出去（发错值 dsh 会让整轮失败，不是降级）。
-  const reasoningEffort = dshReasoningEffort(
-    resolveModel(String(model.provider), model.id)?.thinkingLevelMap,
-    settingsService.getSettings().chat?.thinkingLevel ?? 'medium',
-  )
-  // 对话模式（standard/plan/ptc）：一份行开关 patch，排在加固层之后覆盖。
-  // standard 返回 null＝不带这层，与既往行为逐字一致。
-  const modePatch = ensureChatModePatch(getDshRuntimeCwd(), chatSettings?.mode ?? 'standard')
-  dshRuntime = createDshRuntime({
-    provider: route.providerId,
-    model: route.modelId,
-    reasoningEffort,
-    configFingerprint: dshRouteFingerprint(String(model.provider)),
-    mcp: { env: pluginProcessEnv(toolMount.pluginEndpoints) },
-    ...(agentsHome ? { agentsHome } : {}),
-    patches: [
-      ...(modePatch ? [modePatch] : []),
-      skillPatch,
-      ...(instructionPatch ? [instructionPatch] : []),
-    ],
-    // 智能体可向教师提问澄清（审批仍关闭，危险工具不放开）
-    enableQuestions: true,
-  })
-  log(
-    'info',
-    'agent',
-    `runAgent(${id}) dsh 工具挂载 plugins=${toolMount.pluginEndpoints.map((ep) => ep.serverName).join(',')} tools=${tools.length}`,
-  )
+    await ensureEaaToolsOnSdkProfile()
+    await ensureActiveEaaToolBridge({ patchDir: getDshRuntimeCwd() })
+    toolMount = await mountEaaAgentTools({ label: id, tools })
+    skillDir = dshVisibleSkillDir(getDshSdkHome() || join(getDshRuntimeCwd(), 'dsh-sdk-home'), id)
+    materializeDshSkills({
+      destDir: skillDir,
+      skills: selectSkillsForRun(config.capabilities),
+      toolNameMap: toolMount.toolNameMap,
+    })
+    const skillPatch = ensureEaaSkillPatch(skillDir, skillDir, getConfiguredDshBin())
+    const sdkHome = getDshSdkHome()
+    const agentsHome = sdkHome
+      ? writeRoleAgentsHome(sdkHome, id, rewriteToolNames(systemPrompt, toolMount.toolNameMap))
+      : undefined
+    const instructionPatch = agentsHome
+      ? ensureAgentsInstructionBudget(getDshRuntimeCwd(), getConfiguredDshBin())
+      : undefined
+    // 路由名按 settings.models.dshRoutes 映射（dsh 的 provider 路由是用户在自己
+    // dsh 配置里声明的 key，不等于 pi 的 provider id）
+    const route = dshRouteFor(String(model.provider), model.id)
+    // 推理档位在 dsh 路径走 initialize：
+    // 不带过去就等于用户在界面选的思考档位对 16 个 agent 全部失效。
+    // 只有该模型目录真支持的档位才发出去（发错值 dsh 会让整轮失败，不是降级）。
+    const reasoningEffort = dshReasoningEffort(
+      resolveModel(String(model.provider), model.id)?.thinkingLevelMap,
+      settingsService.getSettings().chat?.thinkingLevel ?? 'medium',
+    )
+    // 对话模式（standard/plan/ptc）：一份行开关 patch，排在加固层之后覆盖。
+    // standard 返回 null＝不带这层，与既往行为逐字一致。
+    const modePatch = ensureChatModePatch(getDshRuntimeCwd(), chatSettings?.mode ?? 'standard')
+    dshRuntime = createDshRuntime({
+      provider: route.providerId,
+      model: route.modelId,
+      reasoningEffort,
+      configFingerprint: dshRouteFingerprint(String(model.provider)),
+      mcp: { env: pluginProcessEnv(toolMount.pluginEndpoints) },
+      ...(agentsHome ? { agentsHome } : {}),
+      patches: [
+        ...(modePatch ? [modePatch] : []),
+        skillPatch,
+        ...(instructionPatch ? [instructionPatch] : []),
+      ],
+      // 智能体可向教师提问澄清（审批仍关闭，危险工具不放开）
+      enableQuestions: true,
+    })
+    log(
+      'info',
+      'agent',
+      `runAgent(${id}) dsh 工具挂载 plugins=${toolMount.pluginEndpoints.map((ep) => ep.serverName).join(',')} tools=${tools.length}`,
+    )
 
-  // 会话工作目录：给了聊天会话 id 就把本次运行的产出归拢到该会话目录，
-  // 并经 SDK setWorkingDirectory 绑给 dsh（完整工作目录，决策 P4）。
-  let sessionWorkspace: string | null = null
-  if (options?.chatSessionId) {
-    sessionWorkspace = await ensureSessionWorkspace(resolveAppDataDir(), options.chatSessionId)
-  }
-
-  // 创建 dsh agent 替身（满足 AgentRuntimeLike 契约）
-  agent = createDshAgent({
-    runtime: dshRuntime,
-    model,
-    systemPrompt,
-    // 有 sdk home 时说明在 AGENTS.md。投影仍保留原文，用户消息里不再重复。
-    ...(agentsHome ? { instructionsViaAgentsHome: true } : {}),
-    // dsh 侧工具被强制改写成 mcp__<serverName>__<name>，提示词里的裸名必须同步
-    toolNameMap: toolMount.toolNameMap,
-    // 原生多轮：按 agent id 派生稳定会话，历史由 dsh 持久化/恢复，不再拼文本前缀
-    sessionKey: id,
-    ...(sessionWorkspace ? { workingDirectory: sessionWorkspace } : {}),
-  })
-
-  // 设置工具
-  agent.state.tools = tools
-  const agentInst = agent
-
-  // M15: waitForIdle 的超时包装(null = 不限,直接等待,避免 setTimeout(Infinity) 立即触发)
-  const waitIdle = (label: string): Promise<void> =>
-    idleTimeoutMs === null
-      ? agentInst.waitForIdle()
-      : withTimeout(agentInst.waitForIdle(), idleTimeoutMs, label)
-
-  // 记录运行时实例(M0: 含 source,abortAgent 据此做来源隔离)
-  deps.setRunning(id, { agent, abortController, agentId: id, startedAt, source })
-
-  // M16: 事件收集器(输出/token/turn 聚合 + 渲染进程状态转发,实现拆到 event-collector.ts)
-  const collectorInst = createEventCollector(win, id, conversationLogging)
-  collector = collectorInst
-  stats = collectorInst.stats
-
-  // 脱敏开启时,流式增量先经 carry 过滤器安全还原(尾部疑似化名前缀的字符
-  // 扣到下一段再判定,避免 "S_001" 被切成两半漏替换),再进入收集器 —
-  // stats.outputText 与推送给渲染进程的内容因此都已是真名。
-  const streamDeanon = privacyGuard?.createStreamDeanonymizer()
-  const collectorHandler = (event: Parameters<typeof collectorInst.handler>[0]) => {
-    if (
-      streamDeanon &&
-      event.type === 'message_update' &&
-      event.assistantMessageEvent &&
-      event.assistantMessageEvent.type === 'text_delta'
-    ) {
-      const restored = streamDeanon.push(event.assistantMessageEvent.delta)
-      collectorInst.handler({
-        ...event,
-        assistantMessageEvent: { ...event.assistantMessageEvent, delta: restored },
-      })
-      return
+    // 会话工作目录：给了聊天会话 id 就把本次运行的产出归拢到该会话目录，
+    // 并经 SDK setWorkingDirectory 绑给 dsh（完整工作目录，决策 P4）。
+    let sessionWorkspace: string | null = null
+    if (options?.chatSessionId) {
+      sessionWorkspace = await ensureSessionWorkspace(resolveAppDataDir(), options.chatSessionId)
     }
-    collectorInst.handler(event)
-  }
 
-  unsubscribe = agent.subscribe(collectorHandler)
+    // 创建 dsh agent 替身（满足 AgentRuntimeLike 契约）
+    agent = createDshAgent({
+      runtime: dshRuntime,
+      model,
+      systemPrompt,
+      // 有 sdk home 时说明在 AGENTS.md。投影仍保留原文，用户消息里不再重复。
+      ...(agentsHome ? { instructionsViaAgentsHome: true } : {}),
+      // dsh 侧工具被强制改写成 mcp__<serverName>__<name>，提示词里的裸名必须同步
+      toolNameMap: toolMount.toolNameMap,
+      // 原生多轮：按 agent id 派生稳定会话，历史由 dsh 持久化/恢复，不再拼文本前缀
+      sessionKey: id,
+      ...(sessionWorkspace ? { workingDirectory: sessionWorkspace } : {}),
+    })
 
-  // 原生多轮：历史由 dsh 持久化持有并经 resumeSession 恢复（sessionKey=id），
-  // 不再把 app 侧历史脱敏/压缩后拼成文本前缀注入 —— 那会与 dsh 上下文重复，
-  // 且压缩本身是一次额外出域调用。长上下文压缩交给 dsh 运行时的 compaction。
-  // 本轮新 prompt 的脱敏在下方 agent.prompt 处进行。
+    // 设置工具
+    agent.state.tools = tools
+    const agentInst = agent
+
+    // M15: waitForIdle 的超时包装(null = 不限,直接等待,避免 setTimeout(Infinity) 立即触发)
+    const waitIdle = (label: string): Promise<void> =>
+      idleTimeoutMs === null
+        ? agentInst.waitForIdle()
+        : withTimeout(agentInst.waitForIdle(), idleTimeoutMs, label)
+
+    // 记录运行时实例(M0: 含 source,abortAgent 据此做来源隔离)
+    deps.setRunning(id, { agent, abortController, agentId: id, startedAt, source })
+
+    // M16: 事件收集器(输出/token/turn 聚合 + 渲染进程状态转发,实现拆到 event-collector.ts)
+    const collectorInst = createEventCollector(win, id, conversationLogging)
+    collector = collectorInst
+    stats = collectorInst.stats
+
+    // 脱敏开启时,流式增量先经 carry 过滤器安全还原(尾部疑似化名前缀的字符
+    // 扣到下一段再判定,避免 "S_001" 被切成两半漏替换),再进入收集器 —
+    // stats.outputText 与推送给渲染进程的内容因此都已是真名。
+    const streamDeanon = privacyGuard?.createStreamDeanonymizer()
+    const collectorHandler = (event: Parameters<typeof collectorInst.handler>[0]) => {
+      if (
+        streamDeanon &&
+        event.type === 'message_update' &&
+        event.assistantMessageEvent &&
+        event.assistantMessageEvent.type === 'text_delta'
+      ) {
+        const restored = streamDeanon.push(event.assistantMessageEvent.delta)
+        collectorInst.handler({
+          ...event,
+          assistantMessageEvent: { ...event.assistantMessageEvent, delta: restored },
+        })
+        return
+      }
+      collectorInst.handler(event)
+    }
+
+    unsubscribe = agent.subscribe(collectorHandler)
+
+    // 原生多轮：历史由 dsh 持久化持有并经 resumeSession 恢复（sessionKey=id），
+    // 不再把 app 侧历史脱敏/压缩后拼成文本前缀注入 —— 那会与 dsh 上下文重复，
+    // 且压缩本身是一次额外出域调用。长上下文压缩交给 dsh 运行时的 compaction。
+    // 本轮新 prompt 的脱敏在下方 agent.prompt 处进行。
 
     // batch54: 安装期(挂载→建运行时→接线)同样可能跨越 abortAgent —
     // 代数在安装前只查一次,此窗口内的停止会被忽略照常启动运行。

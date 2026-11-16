@@ -57,6 +57,7 @@ export function ReviewWorkbench({
   // 防呆: 只依赖 paperId — 原依赖含 paper 对象身份,批改进度 done→onRefresh
   // →setDetail 新对象→paper 引用变→未保存改分被静默清空(数据丢失)。
   // 同 paperId 的 task 刷新不得重置编辑态;仅真正切试卷才回填。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 仅切试卷(paperId)重置编辑态,task 刷新(同 paperId 新对象)不得清空未保存改分
   useEffect(() => {
     const review = paper?.review
     setScoreEdits(
@@ -77,7 +78,6 @@ export function ReviewWorkbench({
       ),
     )
     setOverall(review?.overallComment ?? '')
-    // biome-ignore lint/correctness/useExhaustiveDependencies: 仅切试卷(paperId)重置编辑态,task 刷新(同 paperId 新对象)不得清空未保存改分
   }, [paperId])
 
   // 图片加载单独 effect: 依赖 paper 对象(刷新可重拉扫描件),与编辑态解耦

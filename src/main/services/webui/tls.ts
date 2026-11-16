@@ -74,7 +74,9 @@ function isUsablePair(key: string, cert: string): boolean {
     const now = Date.now()
     const notBefore = new Date(x509.validFrom).getTime()
     const notAfter = new Date(x509.validTo).getTime()
-    return Number.isFinite(notBefore) && Number.isFinite(notAfter) && now >= notBefore && now <= notAfter
+    return (
+      Number.isFinite(notBefore) && Number.isFinite(notAfter) && now >= notBefore && now <= notAfter
+    )
   } catch {
     return false
   }
