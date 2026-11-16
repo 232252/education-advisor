@@ -100,9 +100,10 @@ export class MemoryService {
       if (!fs.existsSync(filePath)) return { version: 1, entries: [] }
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<MemoryFile>
       if (!parsed || !Array.isArray(parsed.entries)) return { version: 1, entries: [] }
-      // 防御单条畸形: 只保留结构完整的条目。createdAt 必须是有限数,
-      // 否则 getMemorySection 的 new Date(e.createdAt).toISOString() 抛
-      // RangeError 会打断整个 agent 运行(违背"读取失败不影响运行"承诺)
+      // 防御单条畸形: 只保留结构完整的条目。createdAt 必须是有限数且在
+      // Date 可表示值域(±8.64e15)内,否则 getMemorySection 的
+      // new Date(e.createdAt).toISOString() 抛 RangeError 会打断整个 agent
+      // 运行(违背"读取失败不影响运行"承诺)。有限但超值域同样不可用。
       const entries = parsed.entries.filter(
         (e) =>
           e &&
@@ -110,7 +111,8 @@ export class MemoryService {
           typeof e.content === 'string' &&
           typeof e.category === 'string' &&
           typeof e.createdAt === 'number' &&
-          Number.isFinite(e.createdAt),
+          Number.isFinite(e.createdAt) &&
+          Math.abs(e.createdAt) <= 8.64e15,
       )
       return { version: 1, entries }
     } catch (err) {

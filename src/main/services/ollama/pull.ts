@@ -49,24 +49,32 @@ export async function pullModel(
     const decoder = new TextDecoder()
     let buffer = ''
     let success = false
+    let errorMsg: string | undefined
+    // batch77: 单行解析收口 — 捕获 error 事件文案(磁盘满/模型名错可归因)
+    const handleLine = (line: string): void => {
+      if (!line.trim()) return
+      try {
+        const evt = JSON.parse(line) as OllamaPullProgress & { error?: string }
+        onProgress(evt)
+        if (evt.status === 'success') success = true
+        if (typeof evt.error === 'string' && evt.error) errorMsg = evt.error
+      } catch {
+        // 忽略解析失败的行
+      }
+    }
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''
-      for (const line of lines) {
-        if (!line.trim()) continue
-        try {
-          const evt = JSON.parse(line) as OllamaPullProgress
-          onProgress(evt)
-          if (evt.status === 'success') success = true
-        } catch {
-          // 忽略解析失败的行
-        }
-      }
+      for (const line of lines) handleLine(line)
     }
-    return { success }
+    // batch77: flush 解码器残留 + 处理无换行尾行 — 原末行 success 无 \n
+    // 即被丢,下载完成报失败诱发重复 pull。
+    buffer += decoder.decode()
+    if (buffer.trim()) handleLine(buffer)
+    return errorMsg ? { success: false, error: errorMsg } : { success }
   } catch (err) {
     // M-1 修复: abort 触发的 AbortError 视为用户取消,返回特定消息
     if (signal.aborted) {

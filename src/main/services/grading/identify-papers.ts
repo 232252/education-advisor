@@ -394,8 +394,12 @@ export async function identifyUnassignedPapers(
         if (key) pageOwners.set(`${key.base}::${key.page}`, p.studentName)
       }
     }
+    // batch77: 只处理本轮 targets 内的卷 — 原取全部未归组卷,上轮遗留/
+    // 并发新增的带空身份续页(不在 targets)会被错误并入本轮 anchor,
+    // 且 unresolved-- 破坏下方计数守恒。按 targets id 集合限定作用域。
+    const targetIds = new Set(targets.map((p) => p.id))
     const leftovers = current.papers
-      .filter((p) => p.studentName === null && p.files.length > 0)
+      .filter((p) => targetIds.has(p.id) && p.studentName === null && p.files.length > 0)
       .map((p) => ({ paper: p, key: parsePageKey(p.files[0]?.name ?? '') }))
       .filter(
         (x): x is { paper: GradingPaper; key: { base: string; page: number } } => x.key !== null,

@@ -90,7 +90,9 @@ export function extractAttachmentsFromItems(itemList: unknown): InboundAttachmen
       const aesKey = aeskeyHex
         ? Buffer.from(aeskeyHex, 'hex').toString('base64')
         : String(media.aes_key ?? '')
-      if (!enc) continue
+      // batch77: enc 存在而密钥空 → 拒绝。否则下载走加密通道拿密文,
+      // 空密钥跳过解密,AES 密文以 image.jpg 落盘喂模型/用户且无报错。
+      if (!enc || !aesKey) continue
       out.push({
         kind: 'image',
         fileKey: encodeWeixinMediaKey({
@@ -113,7 +115,8 @@ export function extractAttachmentsFromItems(itemList: unknown): InboundAttachmen
         type === WEIXIN_ITEM_TYPE_VIDEO
           ? 'video.mp4'
           : String(fileItem.file_name ?? 'file.bin') || 'file.bin'
-      if (!enc) continue
+      // batch77: enc 存在而密钥空 → 拒绝(同图片分支,防密文当明文落盘)
+      if (!enc || !aesKey) continue
       out.push({
         kind: 'file',
         fileKey: encodeWeixinMediaKey({

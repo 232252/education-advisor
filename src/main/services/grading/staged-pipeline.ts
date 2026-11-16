@@ -428,7 +428,9 @@ export function parseStagedGradeResponse(text: string, q: RubricQuestion): AiQue
         ),
       ].sort((a, b) => a - b)
     : []
-  let score = Number(r.score)
+  // batch77: score 须为有限数值 — Number(null/''/[]/false)=0 会静默判零分
+  // 并过发布门槛;先判类型再钳制,非数值拒绝(评分点选择路径不受影响)。
+  let score = typeof r.score === 'number' ? r.score : Number.NaN
   if (appliedMarks.length > 0 && preset.length > 0) {
     score = markScoreFromSelection(q.fullMark, preset, appliedMarks)
   } else if (!Number.isFinite(score)) {
