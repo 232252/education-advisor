@@ -54,6 +54,19 @@ export function resolveAppDataDir(): string {
   return app.getPath('userData')
 }
 
+/**
+ * batch61: agent 产物目录(data_archive/agent_outputs)唯一解析入口。
+ * 写侧(write_file)与读侧(报告中心)必须同源 — 此前写侧经
+ * resolveAppDataDir(dev=.app-data)、读侧经 __dirname 上两级(dev=src),
+ * 两侧错位致 agent 写的周报/谈话计划在报告中心永远不可见。
+ * dev: 项目根/data_archive/agent_outputs(与 agent 工具 cwd 连续);
+ * 打包: userData/data_archive/agent_outputs(安装目录只读)。
+ */
+export function resolveAgentOutputsDir(): string {
+  const base = isDevRuntime() ? projectRoot() : app.getPath('userData')
+  return path.join(base, 'data_archive', 'agent_outputs')
+}
+
 /** Rust eaa-cli 数据领地(env 覆盖最高优先;dev 落项目根) */
 export function resolveEaaDataDir(): string {
   const envOverride = process.env.EAA_DATA_DIR

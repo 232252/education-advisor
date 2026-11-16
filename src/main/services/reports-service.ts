@@ -9,20 +9,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ReportEntry, ReportListResult, ReportReadResult } from '@shared/types/reports'
-import { app } from 'electron'
 import { errText } from '../utils/err-text'
+import { resolveAgentOutputsDir } from './paths'
 
 const MAX_READ_BYTES = 5 * 1024 * 1024 // 5MB 上限,防超大文件拖垮渲染层
 
-/** 产物目录解析(与 skill-service 同款 dev/packaged 判定) */
+/**
+ * 产物目录解析 — batch61 委托 paths.resolveAgentOutputsDir(唯一来源)。
+ * 原独立判定 __dirname 上两级在 vitest/打包变换下与写侧错位,
+ * 写读两侧必须同源(见 paths.ts 注释)。
+ */
 export function getAgentOutputsDir(): string {
-  const resourcesPath = process.resourcesPath || ''
-  const isRealPackaged =
-    !resourcesPath.includes('node_modules') && !resourcesPath.includes('electron')
-  if (isRealPackaged) {
-    return path.join(app.getPath('userData'), 'data_archive', 'agent_outputs')
-  }
-  return path.resolve(__dirname, '..', '..', 'data_archive', 'agent_outputs')
+  return resolveAgentOutputsDir()
 }
 
 /** 列出全部产物(按修改时间倒序) */
