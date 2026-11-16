@@ -135,6 +135,31 @@ class SettingsService {
     return flushPersistence(this.persistence, () => this.settings)
   }
 
+  /**
+   * batch60: 从磁盘重载(备份恢复后调用)。
+   * 恢复把 settings.json 写盘但内存缓存不更新 — 此后任何 update()
+   * (如自动备份记 lastAutoAt)节流写盘都会用旧内存整体覆盖恢复值。
+   * 丢弃挂起的节流写盘(内容=恢复前旧内存),重读磁盘;在途写入完成后
+   * 同样以磁盘为准再读一次,防旧值 rename 晚于恢复落盘。
+   */
+  reloadFromDisk(): void {
+    if (this.persistence.saveTimer) {
+      clearTimeout(this.persistence.saveTimer)
+      this.persistence.saveTimer = null
+    }
+    this.persistence.needsResave = false
+    this.settings = loadOrDefaultSync(this.settingsPath)
+    if (this.persistence.writing) {
+      const state = this.persistence
+      void (async () => {
+        while (state.writing) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        this.settings = loadOrDefaultSync(this.settingsPath)
+      })()
+    }
+  }
+
   /** 获取最近一次错误信息 */
   getLastError(): string | null {
     return this.persistence.lastError

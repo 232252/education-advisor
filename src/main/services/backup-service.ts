@@ -310,6 +310,12 @@ export async function restoreFromZip(zipPath: string): Promise<RestoreResult> {
   //    zip 覆盖同名文件,zip 中不存在的旧文件保留(避免误删用户数据)。
   //    恢复语义是"覆盖式合并",与整目录清空相比更安全。
 
+  // batch60: 恢复含 settings.json 时重载内存缓存 — 否则用户即使不重启,
+  // 自动备份 update('backup.lastAutoAt') 的节流写盘也会用旧内存覆盖恢复值。
+  if (targets.some((t) => t.name === 'settings.json')) {
+    settingsService.reloadFromDisk()
+  }
+
   return { restoredFiles: entries.length - 1, safetyBackupPath }
 }
 
