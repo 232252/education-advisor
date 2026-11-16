@@ -409,7 +409,10 @@ export async function identifyUnassignedPapers(
         const anchorPaper = current.papers.find((p) => {
           if (p.studentName !== prevOwner || p.id === paper.id || p.ai) return false
           const lastKey = parsePageKey(p.files[p.files.length - 1]?.name ?? '')
-          return lastKey !== null && lastKey.base === key.base
+          // batch68: 末页页号须正好是待并页前一页 — 原只校验 base,
+          // 该生有两份同 base 卷时 .find 取数组首份(末页页号不符),
+          // shouldMergeContinuation 拒并后不再找下一份 → 续页漏并。
+          return lastKey !== null && lastKey.base === key.base && lastKey.page === key.page - 1
         })
         const lastKey = anchorPaper
           ? parsePageKey(anchorPaper.files[anchorPaper.files.length - 1]?.name ?? '')

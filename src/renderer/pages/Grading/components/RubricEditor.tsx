@@ -252,7 +252,16 @@ export function RubricEditor({ value, onChange }: RubricEditorProps) {
                     type="number"
                     value={m.points}
                     step={1}
-                    onChange={(e) => updateMark(q.id, mi, { points: Number(e.target.value) })}
+                    onChange={(e) => {
+                      // batch68: 清空 Number('')=0 会把 -2 扣分点静默变 0
+                      // (cleanPresetMarks 只滤 NaN 不滤 0,落盘保留)。
+                      // 与满分守卫同口径: 空串/非有限不上抛,保留原值。
+                      const raw = e.target.value
+                      if (raw.trim() === '') return
+                      const v = Number(raw)
+                      if (!Number.isFinite(v)) return
+                      updateMark(q.id, mi, { points: v })
+                    }}
                     title={t('page.grading.rubric.markPoints')}
                     aria-label={t('page.grading.rubric.markPoints')}
                     className={`${INPUT_BASE} w-16`}
