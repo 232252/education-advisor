@@ -344,6 +344,10 @@ export async function expandImportBatches(
   tmpDir: string,
 ): Promise<MaterializedBatch[]> {
   const out: MaterializedBatch[] = []
+  // batch59: 每批独立子目录 — materializePaperBatches 每次调用 seq 归零,
+  // 多批复用同一 tmpDir 时同名 PDF 都写 p1-同名-p1.jpg,后批覆盖前批
+  // (学生 A 被按学生 B 的卷面批改)。子目录隔离根治跨批碰撞。
+  let batchSeq = 0
   for (const batch of batches) {
     const archives: Array<{ path: string; name?: string }> = []
     const images: Array<{ path: string; name?: string }> = []
@@ -354,7 +358,9 @@ export async function expandImportBatches(
       else throw new Error(`不支持的文件类型 ${ext || '(无扩展名)'}(支持 jpg/png/webp/bmp/pdf/zip)`)
     }
     if (archives.length > 0) {
-      out.push(...(await materializePaperBatches(archives, tmpDir)))
+      batchSeq++
+      const batchDir = path.join(tmpDir, `b${batchSeq}`)
+      out.push(...(await materializePaperBatches(archives, batchDir)))
     }
     if (images.length > 0) out.push({ files: images })
   }

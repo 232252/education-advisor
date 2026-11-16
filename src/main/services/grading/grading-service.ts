@@ -327,9 +327,13 @@ class GradingService {
 
   async deleteTask(id: string): Promise<void> {
     assertTaskId(id)
-    await fsp.rm(this.taskPath(id), { force: true })
-    await fsp.rm(this.taskFilesDir(id), { recursive: true, force: true })
-    log('info', 'grading', `task deleted: ${id}`)
+    // batch59: 纳入按任务写队列 — 原直接 rm 与在途 importPapers 并发时,
+    // 导入末尾 atomicWrite 重建任务 JSON/mkdir 重建文件目录,已删任务复活。
+    await this.withTaskLock(id, async () => {
+      await fsp.rm(this.taskPath(id), { force: true })
+      await fsp.rm(this.taskFilesDir(id), { recursive: true, force: true })
+      log('info', 'grading', `task deleted: ${id}`)
+    })
   }
 
   async setStatus(id: string, status: GradingTaskStatus): Promise<GradingTask> {

@@ -210,6 +210,9 @@ export class EmailChannelAdapter implements ChannelAdapter {
           new Promise<void>((resolve) => setTimeout(resolve, Math.min(pollSeconds, 25) * 1000)),
         ])
       } catch (err) {
+        // batch59: 停止/客户端被替换后 idle() 因 logout reject —
+        // 不守卫会 startPoll 复活已清的定时器且向 UI 假报 connected。
+        if (this.idleAbort || this.imap !== client) return
         const msg = err instanceof Error ? err.message : String(err)
         log('warn', 'email', `IDLE failed, fallback poll: ${msg}`)
         this.inboundMode = 'poll'
@@ -237,8 +240,8 @@ export class EmailChannelAdapter implements ChannelAdapter {
       source: true,
     })) {
       if (this.seenUids.has(msg.uid)) continue
-      this.seenUids.add(msg.uid)
-      // 仅处理未见过的;启动时已标记存量,故此处均为增量
+      // batch59: 投递成功才标记已见 — 原先标记后投递,onMessage 抛错
+      // 即永久丢信(下轮被 skip)。失败保持未标记,下轮重投。
       const from = msg.envelope?.from?.[0]
       const fromAddr = from?.address || 'unknown@mail'
       const subject = msg.envelope?.subject || '(无主题)'
@@ -257,6 +260,7 @@ export class EmailChannelAdapter implements ChannelAdapter {
       }
       this.lastMessageAt = Date.now()
       ctx.bridge.onMessage(inbound)
+      this.seenUids.add(msg.uid)
       ctx.bridge.onStatus({
         status: 'connected',
         connectedAt: this.connectedAt,
@@ -290,6 +294,9 @@ export class EmailChannelAdapter implements ChannelAdapter {
     this.ctx = null
     this.status = 'disabled'
     this.detail = undefined
+    // batch59: UID 仅在单个邮箱会话内有意义 — 不清空则换账号重连后
+    // 同 UID 的新邮件被当"已见"跳过(静默丢信)。
+    this.seenUids.clear()
   }
 
   getStatus() {
