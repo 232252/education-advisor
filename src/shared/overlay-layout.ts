@@ -203,19 +203,30 @@ function noteBodyCandidates(deductionNotes: string[], comment: string): string[]
   return out
 }
 
-/** 按可用行数挑选最长能放下的候选;都放不下返回空(只留首行) */
+/** 按可用行数挑选最长能放下的候选;都放不下才截断末候选(只留首行时返回空) */
 function pickBodyLines(candidates: string[], maxEmWidth: number, linesAvail: number): string[] {
+  if (linesAvail <= 0 || candidates.length === 0) return []
+  // 先遍历全部候选找"完整放得下"的(丢评语保完整扣分优先于截断合并文本) —
+  // 原实现首候选放不下即截断返回,第二候选永远轮不到,评语占位挤掉扣分说明。
+  let lastLines: string[] = []
   for (const text of candidates) {
     const lines = wrapCjkText(text, maxEmWidth)
     if (lines.length <= linesAvail) return lines
-    if (linesAvail > 0) {
-      // 截断到可用行数,末行补省略号
-      const cut = lines.slice(0, linesAvail)
-      cut[cut.length - 1] = `${cut[cut.length - 1]}…`
-      return cut
-    }
+    lastLines = lines
   }
-  return []
+  // 全部候选都放不下: 截断最短候选到可用行数,末行补省略号。
+  // 省略号占宽须预留 — 末行恰满栏宽时直接追加会超宽(行宽不超栏宽规范)。
+  const cut = lastLines.slice(0, linesAvail)
+  const ellipsisEm = charEmWidth('…')
+  let last = cut[cut.length - 1] ?? ''
+  // 宽度按 em 口径比较: estimateTextWidthMm 返回 mm,须除以 (pt*0.3528) 还原 em
+  // (此处用 pt=1 估算再除 0.3528,等价于纯 em 累加,与 maxEmWidth 同单位)。
+  const emOf = (s: string): number => estimateTextWidthMm(s, 1) / 0.3528
+  while (last.length > 0 && emOf(last) + ellipsisEm > maxEmWidth) {
+    last = last.slice(0, -1)
+  }
+  cut[cut.length - 1] = `${last}…`
+  return cut
 }
 
 // ===== 主布局 =====
@@ -425,6 +436,42 @@ export function layoutOverlayPaper(input: OverlayLayoutInput): OverlayPaperLayou
     if (total) {
       total.xMm = total.xMm * scale + calib.dxMm
       total.yMm = total.yMm * scale + calib.dyMm
+    }
+    // 校准后重新钳制: 平移/缩放可能把痕迹推出纸面或落入硬件死区(<6mm),
+    // 静默打印会丢内容 — 逐元素拉回安全区并告警(教师知情,可调小校准量)。
+    const hard = OVERLAY_SAFE.hardEdgeMm
+    const xLimit = spec.widthMm - hard
+    const yLimit = spec.heightMm - hard
+    let clamped = false
+    const clampX = (x: number, w: number): number => {
+      const c = clamp(x, hard, Math.max(hard, xLimit - w))
+      if (Math.abs(c - x) > 0.01) clamped = true
+      return c
+    }
+    const clampY = (y: number): number => {
+      const c = clamp(y, hard, yLimit)
+      if (Math.abs(c - y) > 0.01) clamped = true
+      return c
+    }
+    for (const p of pages) {
+      for (const m of p.marks) {
+        m.xMm = clampX(m.xMm, estimateTextWidthMm(m.text, m.pt))
+        m.yMm = clampY(m.yMm)
+      }
+      for (const n of p.notes) {
+        n.xMm = clampX(n.xMm, n.widthMm)
+        n.yMm = clampY(n.yMm)
+      }
+    }
+    if (total) {
+      const totalW =
+        estimateTextWidthMm(total.mainText, total.mainPt) +
+        estimateTextWidthMm(total.subText, total.subPt)
+      total.xMm = clampX(total.xMm, totalW)
+      total.yMm = clampY(total.yMm)
+    }
+    if (clamped) {
+      warnings.push('校准平移/缩放使部分痕迹超出纸面边界,已钳回安全区(建议减小校准量)')
     }
   }
 

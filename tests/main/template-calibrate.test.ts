@@ -59,6 +59,8 @@ vi.mock('../../src/main/services/grading/grading-service', () => ({
     getTask: mocks.getTask,
     templateDirPath: mocks.templateDirPath,
     saveOverlayTemplate: mocks.saveOverlayTemplate,
+    // batch73: 标定全程经任务锁;单测直通执行(并发串行化由专项测试覆盖)
+    runWithTaskLock: (_taskId: string, fn: () => Promise<unknown>) => fn(),
   },
 }))
 vi.mock('../../src/main/services/grading/llm-call', () => ({

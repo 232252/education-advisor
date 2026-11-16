@@ -113,6 +113,26 @@ export class MqttChannelAdapter implements ChannelAdapter {
         ctx.bridge.onStatus({ status: 'error', detail: msg, lastErrorAt: Date.now() })
         failConnect(new Error(msg))
       })
+      // batch73: 运行期断线 — broker 断开只发 close/offline(不一定发 error),
+      // reconnectPeriod:0 不自动重连。原实现无监听 → status 停留 connected、
+      // client 非空,sendReply/push 向死客户端 publish 返回 {} 假成功丢回复。
+      const handleRuntimeDisconnect = (): void => {
+        // 仅处理当前活跃客户端的运行期断线;disconnect 已清引用/失败已清理的跳过
+        if (this.client !== client) return
+        cleanup()
+        this.client = null
+        this.status = 'error'
+        this.detail = 'MQTT 连接已断开'
+        this.connectedAt = undefined
+        ctx.bridge.onStatus({ status: 'error', detail: this.detail, lastErrorAt: Date.now() })
+        try {
+          client.end(true, {})
+        } catch {
+          /* ignore */
+        }
+      }
+      client.on('close', handleRuntimeDisconnect)
+      client.on('offline', handleRuntimeDisconnect)
       client.on('message', (topic: unknown, payload: unknown) => {
         // batch56: disconnect/失败后 this.client 已清,迟到消息不再转发(防幽灵入站)
         if (this.client !== client) return

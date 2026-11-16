@@ -40,8 +40,19 @@ export interface TemplateCalibrateResult {
 /**
  * 母版标定: 样卷图片留档 → 四点检测 → AI 逐题定位 → 落库 task.overlayTemplate。
  * 重复标定覆盖旧档(template/ 目录先清)。
+ * batch73: 全程纳入任务串行锁 — 文件替换(rm/write)原在锁外,两次标定交错时
+ * 后者的 rm 删掉前者已写样卷、前者后落库引用悬空。与删除任务并发同理。
  */
 export async function calibrateOverlayTemplate(
+  taskId: string,
+  imagePaths: string[],
+): Promise<TemplateCalibrateResult> {
+  return gradingService.runWithTaskLock(taskId, () =>
+    calibrateOverlayTemplateInner(taskId, imagePaths),
+  )
+}
+
+async function calibrateOverlayTemplateInner(
   taskId: string,
   imagePaths: string[],
 ): Promise<TemplateCalibrateResult> {
@@ -163,12 +174,17 @@ export async function calibrateOverlayTemplate(
 
   const missing = task.rubric.filter((q) => !boxes?.[q.id]).map((q) => q.title)
 
-  await gradingService.saveOverlayTemplate(taskId, {
-    files,
-    quads,
-    ...(boxes ? { boxes } : {}),
-    calibratedAt: new Date().toISOString(),
-  })
+  await gradingService.saveOverlayTemplate(
+    taskId,
+    {
+      files,
+      quads,
+      ...(boxes ? { boxes } : {}),
+      calibratedAt: new Date().toISOString(),
+    },
+    // 全程已持任务锁(runWithTaskLock),落库不再二次加锁(队列非重入)
+    { skipLock: true },
+  )
   log(
     'info',
     'grading',

@@ -175,6 +175,15 @@ class GradingService {
     return run
   }
 
+  /**
+   * 公开的任务串行锁入口: 供任务级多步操作(如母版标定的文件替换+落库)
+   * 纳入与内部写操作同一队列,防跨调用并发交错。
+   * 注意: fn 内不得再调本服务其他 withTaskLock 方法(队列非重入,会死锁)。
+   */
+  runWithTaskLock<T>(taskId: string, fn: () => Promise<T>): Promise<T> {
+    return this.withTaskLock(taskId, fn)
+  }
+
   // ===== 读 =====
 
   /** 任务列表(按更新时间倒序) */
@@ -864,6 +873,8 @@ class GradingService {
       boxes?: Record<string, import('@shared/types').GradeAnnotationBox>
       calibratedAt?: string
     },
+    /** 调用方已持任务锁(如母版标定全程)时传 true,避免非重入队列死锁 */
+    opts?: { skipLock?: boolean },
   ): Promise<GradingTask> {
     assertTaskId(taskId)
     if (!Array.isArray(template.files) || template.files.length === 0) {
@@ -914,7 +925,7 @@ class GradingService {
       }
       boxes = clean
     }
-    return this.withTaskLock(taskId, async () => {
+    const writeTemplate = async (): Promise<GradingTask> => {
       const task = await this.getTask(taskId)
       task.overlayTemplate = {
         files: template.files,
@@ -927,7 +938,8 @@ class GradingService {
       task.updatedAt = new Date().toISOString()
       await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
       return task
-    })
+    }
+    return opts?.skipLock ? writeTemplate() : this.withTaskLock(taskId, writeTemplate)
   }
 
   /** 试卷扫描件的绝对路径(预览/P3 批改读取用) */

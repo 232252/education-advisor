@@ -7,7 +7,7 @@
 
 import { sortPapersForPrint } from '@shared/grading-helpers'
 import type { GradingPaper, GradingTask, PrintOrder } from '@shared/types'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { tr, useT } from '../../../i18n'
 import { saveAs } from '../../../lib/dialog'
 import { getAPI } from '../../../lib/ipc-client'
@@ -25,6 +25,9 @@ export function useGradingMarksPrint() {
   const [views, setViews] = useState<GradingMarksPrintView[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  // 代际令牌: close/新导出递增,作废在途加载(同 useStudentPrintData 口径) —
+  // 否则逐卷 await 期间关闭浮层,晚到的 setTask/setViews 把旧数据"复活"。
+  const reqGenRef = useRef(0)
 
   const printPapers = useCallback(
     async (nextTask: GradingTask, papers: GradingPaper[], order: PrintOrder = 'name-asc') => {
@@ -33,20 +36,24 @@ export function useGradingMarksPrint() {
         toast.warning(t('page.grading.exportMarks.empty', '没有已批改的试卷可导出'))
         return
       }
+      const gen = ++reqGenRef.current
       setLoading(true)
       try {
         const loaded: GradingMarksPrintView[] = []
         for (const paper of sortPapersForPrint(graded, order)) {
           const imageUrls = await loadPaperImageUrls(nextTask.id, paper)
+          if (gen !== reqGenRef.current) return
           loaded.push({ paper, imageUrls })
         }
+        if (gen !== reqGenRef.current) return
         setTask(nextTask)
         setViews(loaded)
       } catch (err) {
+        if (gen !== reqGenRef.current) return
         console.error('[Print] load grading marks failed:', err)
         toast.error(t('print.loadFailed', '打印数据加载失败'))
       } finally {
-        setLoading(false)
+        if (gen === reqGenRef.current) setLoading(false)
       }
     },
     [t],
@@ -88,8 +95,10 @@ export function useGradingMarksPrint() {
   }, [task, t])
 
   const close = useCallback(() => {
+    reqGenRef.current++
     setTask(null)
     setViews(null)
+    setLoading(false)
   }, [])
 
   return { task, views, loading, exporting, printPapers, exportPdf, close }
