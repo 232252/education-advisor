@@ -3,6 +3,7 @@
 // (把 AgentStatusUpdate 映射到 chat 消息)
 // =============================================================
 
+import { hasInterruptMarker } from '@shared/agent-output-markers'
 import { formatLlmError } from '@shared/llm-error'
 import type { TokenUsage } from '@shared/types'
 import { t } from '../../i18n'
@@ -314,7 +315,10 @@ export function createAgentBridgeSlice(
             const lastMsg = msgs[msgs.length - 1]
             // P1-5 去重: 主进程对"部分输出+错误"已附 [中断] 标注行,
             // 渲染层不再重复追加第二份错误文本
-            const alreadyMarked = !!lastMsg?.content?.includes('[中断]')
+            // batch90: 标记判定收口 @shared/agent-output-markers(单一来源) —
+            // 此前此处硬编码 '[中断]' 字面量,与主进程产生点各写一份,
+            // 任一处改动即静默失配 → 错误文本被追加两遍。
+            const alreadyMarked = hasInterruptMarker(lastMsg?.content)
             if (!state.isStreaming || !lastMsg || lastMsg.role !== 'assistant') {
               // streaming 未开始,或最后消息不是 assistant → 新建一条承载错误
               // 注意: 不必先 set isStreaming:true,因为 addMessage 不依赖它,

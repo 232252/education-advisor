@@ -30,13 +30,18 @@ function pinyinKeys(text: string): { initials: string; full: string } {
 /**
  * 拼音命中评分: 首字母前缀 95 / 全拼前缀 85 / 全拼子串 75(随位置衰减)
  * — 介于直接文本命中(100)与次级字段(0.5~0.6x)之间。
- * 非纯小写字母查询或未命中返回 -1。
+ * 非纯字母查询或未命中返回 -1。
  */
 export function pinyinScore(query: string, text: string): number {
-  if (!ASCII_QUERY.test(query)) return -1
+  // batch90: 大小写归一后再判「纯字母查询」 — 原 /^[a-z]+$/ 让大写输入
+  // (Caps Lock 开启 / Shift 输入 ZS、Zhang)落进非字母分支直接返回 -1,
+  // 学生列表与命令面板对同一查询表现不一致(英文姓名大写能命中,
+  // 中文姓名大写拼音"无匹配"),教师会误判学生不存在。
+  const q = query.toLowerCase()
+  if (!ASCII_QUERY.test(q)) return -1
   const { initials, full } = pinyinKeys(text)
-  if (initials.startsWith(query)) return 95
-  if (full.startsWith(query)) return 85
-  const idx = full.indexOf(query)
+  if (initials.startsWith(q)) return 95
+  if (full.startsWith(q)) return 85
+  const idx = full.indexOf(q)
   return idx >= 0 ? 75 - Math.min(idx, 20) : -1
 }

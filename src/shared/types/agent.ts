@@ -95,6 +95,14 @@ export interface AgentExecution {
   status: 'success' | 'error' | 'timeout' | 'aborted'
   /** 实际执行的模型(provider/id) — 降级链回退后与用户设置可能不同,R2+ 可见性 */
   model?: string
+  /**
+   * batch90: 权威错误消息(仅失败路径填充),与 output 分离。
+   * 有部分输出时 output = 「模型正文 + 错误尾注」,cron 熔断器扫 output 判配额
+   * 会被正文里的「429/配额」等子串误判(如周报正文写"本月 API 配额使用率"
+   * →连续 3 次即熔断,该任务此后所有定时触发被跳过、静默停摆)。
+   * 失败分类的消费方应优先读本字段。
+   */
+  error?: string
 }
 
 interface RiskThresholds {

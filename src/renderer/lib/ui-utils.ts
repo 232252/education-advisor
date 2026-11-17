@@ -28,6 +28,11 @@ export function formatDateTime(ms: number): string {
   // 与同文件 formatBytes 口径一致,非法输入返回占位符
   if (!Number.isFinite(ms)) return '—'
   const d = new Date(ms)
+  // batch90: 超界 epoch 守卫(与 formatDate 同口径) — 有限但超出 Date
+  // 可表示范围的值(8.64e15+1 / 1e18)new Date() → Invalid,getTime() 为 NaN,
+  // 仍会拼出 "NaN-NaN-NaN NaN:NaN:NaN"。来源: cron lastRunAt(可手改/旧备份
+  // 恢复)、频道 connectedAt、报告 mtimeMs。
+  if (Number.isNaN(d.getTime())) return '—'
   const pad = (x: number) => String(x).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }

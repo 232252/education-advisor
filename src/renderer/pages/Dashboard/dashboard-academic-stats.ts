@@ -4,6 +4,7 @@
 // 百分制用 score/fullMark，避免语文 150 与物理 100 直接比原始分。
 // =============================================================
 
+import { isTotalSubjectId } from '@shared/academic-totals'
 import type { EAAStudent, ExamDef, GradeRecord, SubjectDef } from '@shared/types'
 import { calcSubjectAvg, meanPct, meanRaw, sortByDateDesc } from '../../lib/academics'
 import { SUBJECT_FILTER_ALL } from './dashboard-lens'
@@ -81,7 +82,10 @@ export interface AcademicStatsSummary {
 }
 
 function scopedRecords(grades: GradeRecord[], subjectId: string): GradeRecord[] {
-  if (subjectId === SUBJECT_FILTER_ALL) return grades
+  // batch90: 全科口径排除总分记录 — 总分与各单科混在一起等权平均,
+  // 会把均分从单科等权值拉向按满分加权值(满分不等时偏差明显),
+  // 连带及格率/分数段/不及格人数与待关注名单错报。
+  if (subjectId === SUBJECT_FILTER_ALL) return grades.filter((g) => !isTotalSubjectId(g.subjectId))
   return grades.filter((g) => g.subjectId === subjectId)
 }
 
@@ -220,6 +224,9 @@ export function computeExamSubjectAvgs(
 ): SubjectAvgItem[] {
   const items: SubjectAvgItem[] = []
   for (const sub of subjects) {
+    // batch90: 科目均分图不画总分 — 总分是各科之和,与单科均分不同量级,
+    // 同图展示会让单科柱体贴底且「科目均分」语义错误。
+    if (isTotalSubjectId(sub.id)) continue
     const avg = calcSubjectAvg(grades, sub.id)
     if (avg != null) items.push({ id: sub.id, name: sub.name, avg })
   }

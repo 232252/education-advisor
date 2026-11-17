@@ -5,6 +5,7 @@
 // 覆盖: 过滤/排序/聚合/偏科统计/趋势数据/考试对比构建/平均分计算
 // =============================================================
 
+import { isTotalSubjectId } from '@shared/academic-totals'
 import type { EAAEventRecord, EAAStudent, ExamDef, GradeRecord, SubjectDef } from '@shared/types'
 import { matchesClassFilter } from '../class-filter'
 import {
@@ -222,6 +223,10 @@ export function groupGradesByExam(grades: GradeRecord[]): Record<string, GradeRe
 export function analyzeSubjects(grades: GradeRecord[]): SubjectAnalysis {
   const subjectScores: Record<string, number[]> = {}
   for (const g of grades) {
+    // batch90: 排除总分科目 — AI 批改发布必带「总分」记录,其均分=各科之和
+    // 必然大于任何单科,不排除则「最强科目」恒为总分、真实最弱科目被挤掉,
+    // 教师据此做的补差判断错误。口径与 comparison.ts / print/grade-sheet.ts 一致。
+    if (isTotalSubjectId(g.subjectId)) continue
     if (g.score != null) {
       if (!subjectScores[g.subjectId]) subjectScores[g.subjectId] = []
       subjectScores[g.subjectId].push(g.score)
@@ -251,7 +256,9 @@ export function buildTrendData(
   const subjectIds = new Set<string>()
   for (const exam of sortedExams) {
     const gs = gradesByExam[exam.id] ?? []
-    for (const g of gs) subjectIds.add(g.subjectId)
+    // batch90: 排除总分科目 — 总分折线量级是单科的数倍,会把其余科目
+    // 压成贴底直线,趋势图失去可读性。
+    for (const g of gs) if (!isTotalSubjectId(g.subjectId)) subjectIds.add(g.subjectId)
   }
   const series = Array.from(subjectIds)
     .map((subId) => ({

@@ -101,6 +101,17 @@ export function maskIdCard(id?: string): string {
 export function maskPhone(phone?: string): string {
   if (!phone) return ''
   const digits = phone.replace(/\D/g, '')
-  if (digits.length < 7) return phone
-  return `${digits.slice(0, 3)}****${digits.slice(-4)}`
+  // 防呆: 无数字(如「暂无」)原样返回,不产出伪掩码
+  if (digits.length === 0) return phone
+  // 极短号(≤4 位分机号)无法有意义脱敏,原样返回优于伪掩码
+  if (digits.length <= 4) return phone
+  // batch90: 11 位及以上保持既有「前3后4」;更短号码按长度比例收敛可见位。
+  // 原实现对 7–10 位号码固定前3后4 → 7 位座机 8765432 变 876****5432,
+  // 实际暴露全部 7 位;带区号 010-8765432(10 位)暴露 7/10 位。
+  // 消费点是打印报告家长电话与导入预览,纸质件流转范围不可控,脱敏形同虚设。
+  const head = digits.length >= 11 ? 3 : Math.floor(digits.length / 3)
+  const tail = digits.length >= 11 ? 4 : Math.max(1, Math.floor(digits.length / 4))
+  // 首尾相接(极短号)时掩码无意义,原样返回不伪造脱敏假象
+  if (head + tail >= digits.length) return phone
+  return `${digits.slice(0, head)}****${digits.slice(digits.length - tail)}`
 }

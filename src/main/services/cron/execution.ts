@@ -5,6 +5,7 @@
 
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import { extractErrorTail } from '@shared/agent-output-markers'
 import type { AgentExecution, CronLogEntry, CronTask } from '@shared/types'
 import { log } from '../../utils/logger'
 import { matchesAnyKeyword, QUOTA_ERROR_KEYWORDS } from '../../utils/retry-keywords'
@@ -12,9 +13,45 @@ import { matchesAnyKeyword, QUOTA_ERROR_KEYWORDS } from '../../utils/retry-keywo
 /** circuit-breaker: 连续配额类错误达此阈值后,暂停该任务的 cron 触发 */
 export const CIRCUIT_BREAKER_THRESHOLD = 3
 
+/**
+ * batch90: 失败分类的取样窗口 — 错误尾注拼在 output 末尾(R170 有意为之),
+ * 取「尾部」而非全文才能既覆盖配额词、又不被模型正文里的无关子串污染。
+ */
+export const FAILURE_SIGNAL_TAIL = 1_000
+
+/** batch90: 日志 error 文本上限(R170 防爆内存/JSONL),截断保留含错误的尾部 */
+export const LOG_ERROR_MAX = 500
+
 /** 判断错误是否为配额类(持续会失败,值得熔断)。关键词表见 utils/retry-keywords(与续跑侧单一来源) */
 export function isQuotaError(msg: string): boolean {
   return matchesAnyKeyword(msg.toLowerCase(), QUOTA_ERROR_KEYWORDS)
+}
+
+/**
+ * batch90: 提取失败分类信号(配额判定的唯一依据)。
+ * 优先用权威错误 execution.error;缺失时退化为 output 的「尾部」窗口
+ * (兼容未填 error 的旧构造点/历史数据)。
+ *
+ * 不得用全文: 有部分输出时 output = 模型正文 + 错误尾注,正文里的
+ * 「429 / quota / 配额 / 用量上限」子串(周报写"本月 API 配额使用率"、
+ * 订单号 1429、金额 4290)会被误判为配额失败,连续 3 次即熔断,
+ * 该任务此后所有定时触发被跳过 → 周报/风险预警静默停摆,
+ * 日志只留 skipped_circuit_breaker,教师须手动 runNow 或关开开关才恢复。
+ */
+export function failureSignal(execution: AgentExecution): string {
+  if (execution.error && execution.error.length > 0) return execution.error
+  // 退化: 从 output 里按错误尾注标记精确提取(agent/execution.ts 拼接的
+  // [中断]/[LLM 错误]/[error])。只在无标记时退回全文尾部窗口。
+  const tail = extractErrorTail(execution.output)
+  if (tail) return tail
+  const out = execution.output ?? ''
+  return out.length <= FAILURE_SIGNAL_TAIL ? out : out.slice(-FAILURE_SIGNAL_TAIL)
+}
+
+/** batch90: 日志用错误文本 — 超长时保留尾部(错误信息所在)而非开头 */
+export function clampLogError(raw: string): string {
+  if (raw.length <= LOG_ERROR_MAX) return raw
+  return `…${raw.slice(-LOG_ERROR_MAX)}`
 }
 
 /** circuit-breaker 状态机: per-task 连续失败计数 + 熔断状态
@@ -247,13 +284,24 @@ export function recordAgentRunOutcome(ctx: AgentOutcomeCtx): void {
       status: 'success',
     })
   } else {
-    // R170: errMsg 截断 — 失败时 execution.output 可能含上千字部分输出,全量进内存日志+JSONL 会膨胀
+    // batch90: 失败分类与日志文本分离 —
+    // ① 熔断判定用 failureSignal(权威错误优先,缺失才取 output 尾部窗口),
+    //    不再扫全文正文,消除误熔断(正文含「配额/429」子串)与漏熔断
+    //    (原 slice(0,500) 从头截断,把末尾的错误尾注整段砍掉,R170 被抵消)。
+    // ② 日志文本优先展示权威错误(诊断价值最高),仍按 R170 截断防爆。
     const rawErr = execution
-      ? execution.output || `agent 执行失败(status=${execution.status})`
+      ? execution.error ||
+        clampLogError(execution.output) ||
+        `agent 执行失败(status=${execution.status})`
       : '执行被中止(排队期间 abort)'
-    const errMsg = rawErr.length > 500 ? `${rawErr.slice(0, 500)}…` : rawErr
+    const errMsg = clampLogError(rawErr)
     task.lastStatus = 'error'
-    ctx.circuitBreaker.recordFailure(taskId, errMsg)
+    // batch90: 只有真实失败(error/timeout)才喂熔断器 —
+    // aborted 是用户主动中止/abortAgent,不是配额信号;此时 output 是纯模型
+    // 正文(无错误尾注),扫它等于拿正文猜配额,连续取消 3 次即误停摆。
+    if (execution && execution.status !== 'aborted') {
+      ctx.circuitBreaker.recordFailure(taskId, failureSignal(execution))
+    }
 
     ctx.pushLog({
       taskId,

@@ -20,6 +20,15 @@ export function gradeToNumber(grade: string): string | null {
   if (/初\s*中?\s*[二2]/.test(grade)) return '8'
   if (/初\s*中?\s*[一1]/.test(grade)) return '7'
   const cnMap = ['一', '二', '三', '四', '五', '六', '七', '八', '九']
+  // batch90: 汉字年级锚定 — 下面的 cnMap 全串 includes 按「一→九」顺序扫描,
+  // 会被班号里的汉字抢先命中: "五年级三班" 先中「三」→ G3-3(应 G5-3),
+  // 与真实"三年级3班"(G3-3)撞唯一键(class_id 是班级主键),建班冲突或
+  // 两班学生/成绩/名单互相串显。含「X年级」字样时以年级为准。
+  const cnGrade = grade.match(/([一二三四五六七八九])\s*年\s*级/)
+  if (cnGrade) {
+    const idx = cnMap.indexOf(cnGrade[1] as string)
+    if (idx >= 0) return String(idx + 1)
+  }
   for (let i = 0; i < cnMap.length; i++) {
     if (grade.includes(cnMap[i])) return String(i + 1)
   }

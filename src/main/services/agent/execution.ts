@@ -10,6 +10,11 @@
 
 import { join } from 'node:path'
 import type { AgentTool } from '@main/services/llm-contracts'
+import {
+  MARKER_CATCH_ERROR,
+  MARKER_INTERRUPTED,
+  MARKER_LLM_ERROR,
+} from '@shared/agent-output-markers'
 import type { AgentConfig, AgentExecution, AgentRunSource, AgentStatus } from '@shared/types'
 import type { BrowserWindow } from 'electron'
 import { errText } from '../../utils/err-text'
@@ -565,10 +570,10 @@ async function executeAgentRunInner(
     // 中断标注: 有部分输出时附 [中断] 行 — 渲染层错误分支据此去重(不二次追加)
     const rawOutput = stats.outputText
       ? hasError
-        ? `${stats.outputText}\n\n[中断] ${stats.lastErrorMessage}`
+        ? `${stats.outputText}\n\n${MARKER_INTERRUPTED} ${stats.lastErrorMessage}`
         : stats.outputText
       : hasError
-        ? `[LLM 错误] ${stats.lastErrorMessage}`
+        ? `${MARKER_LLM_ERROR} ${stats.lastErrorMessage}`
         : ''
     // 兜底还原(流式过滤器已处理绝大多数;对非化名文本是 no-op)
     const finalOutput = privacyGuard ? privacyGuard.deanonymize(rawOutput) : rawOutput
@@ -579,6 +584,9 @@ async function executeAgentRunInner(
       status: finalStatus,
       // R2+: 实际执行模型回传(tier→default→ollama 降级链的最终选择)
       model: `${model.provider}/${model.id}`,
+      // batch90: 权威错误(与 output 分离) — cron 熔断/失败分类据此判定,
+      // 不再扫含模型正文的 output。成功/中断路径无错误,留 undefined。
+      ...(hasError ? { error: stats.lastErrorMessage } : {}),
     }
     deps.appendExecution(id, execution)
 
@@ -615,6 +623,8 @@ async function executeAgentRunInner(
           totalCost: 0,
         }),
         status: 'error',
+        // batch90: setup 失败 output 即纯错误(无部分输出),同步写 error 字段
+        error: setupMsg,
       }
       deps.appendExecution(id, execution)
       notifyStatus(deps, win, id, 'error', { error: setupMsg })
@@ -638,10 +648,14 @@ async function executeAgentRunInner(
     // R170 修复: error 时 output 必须保留 errorMsg,即使已有部分输出。
     // 此前 outputText || errorMsg 在"部分输出 + 中途 429/quota"场景丢失错误关键词,
     // cron 熔断器 isQuotaError 匹配不到 output,配额耗尽后 cron 继续空转。
-    const catchOutput = stats.outputText ? `${stats.outputText}\n[error] ${errorMsg}` : errorMsg
+    const catchOutput = stats.outputText
+      ? `${stats.outputText}\n${MARKER_CATCH_ERROR} ${errorMsg}`
+      : errorMsg
     const execution: AgentExecution = {
       ...buildExecutionBase(id, prompt, catchOutput, startedAt, stats),
       status: isAborted || isTimeout ? 'timeout' : 'error',
+      // batch90: catch 路径权威错误 — 熔断/失败分类优先读它,不受正文干扰
+      error: errorMsg,
     }
     deps.appendExecution(id, execution)
 

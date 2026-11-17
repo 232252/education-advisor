@@ -3,6 +3,7 @@
 // Same score/fullMark → percent口径 as Dashboard computeStudentGradeRows.
 // =============================================================
 
+import { isTotalSubjectId } from '@shared/academic-totals'
 import type { ExamDef, GradeRecord } from '@shared/types'
 import { meanPct, meanRaw, sortByDateAsc } from '../../../lib/academics'
 import { SUBJECT_FILTER_ALL } from '../../Dashboard/dashboard-lens'
@@ -44,8 +45,12 @@ export function computeExamClassAverage(
 ): { average: number | null; recordedCount: number } {
   const perStudent: number[] = []
   for (const grades of Object.values(gradesByStudent)) {
+    // batch90: 全科口径排除总分记录(与仪表盘 scopedRecords 同口径) —
+    // 总分与单科混在一起等权平均会把班级均分拉向加权值,趋势图失真。
     const scoped =
-      subjectId === SUBJECT_FILTER_ALL ? grades : grades.filter((g) => g.subjectId === subjectId)
+      subjectId === SUBJECT_FILTER_ALL
+        ? grades.filter((g) => !isTotalSubjectId(g.subjectId))
+        : grades.filter((g) => g.subjectId === subjectId)
     const v = subjectId === SUBJECT_FILTER_ALL ? meanPct(scoped) : meanRaw(scoped)
     if (v != null) perStudent.push(v)
   }

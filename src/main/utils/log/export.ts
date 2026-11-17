@@ -28,11 +28,18 @@ export async function exportLog(name: string, targetPath: string): Promise<numbe
     // 拒绝写入到系统关键目录(防止覆盖系统文件)
     const sysBlockedPrefixes = getSystemBlockedPrefixes()
     const normalizedTarget = path.normalize(targetPath)
+    // batch90: Windows 路径大小写不敏感,path.normalize 不改大小写 →
+    // 'c:\windows\evil.log' / 'C:\WINDOWS\evil.log' 都能绕过 startsWith 比对
+    // 被实际写盘(写 Startup 目录即持久化执行)。Windows 侧统一小写化后比较;
+    // POSIX 大小写敏感,保持原口径不误伤 /ETC 这类合法同名目录。
+    const caseInsensitive = process.platform === 'win32'
+    const cmpTarget = caseInsensitive ? normalizedTarget.toLowerCase() : normalizedTarget
     for (const blocked of sysBlockedPrefixes) {
+      const cmpBlocked = caseInsensitive ? blocked.toLowerCase() : blocked
       if (
-        normalizedTarget === blocked ||
-        normalizedTarget.startsWith(blocked + path.sep) ||
-        normalizedTarget.startsWith(`${blocked}/`)
+        cmpTarget === cmpBlocked ||
+        cmpTarget.startsWith(cmpBlocked + path.sep) ||
+        cmpTarget.startsWith(`${cmpBlocked}/`)
       ) {
         return 0
       }
