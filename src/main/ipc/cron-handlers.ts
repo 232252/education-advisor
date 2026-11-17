@@ -5,8 +5,8 @@
 import * as IPC from '@shared/ipc-channels'
 import type { CronTask } from '@shared/types'
 import type { BrowserWindow } from 'electron'
-import cron from 'node-cron'
 import { agentService } from '../services/agent-service'
+import { validateCronExpression } from '../services/cron/task-persistence'
 import { cronService } from '../services/cron-service'
 import { handleIpc } from './handle'
 
@@ -50,17 +50,10 @@ export function registerCronHandlers(win: BrowserWindow) {
     if (typeof t.expression !== 'string' || t.expression.length === 0) {
       return { success: false, error: 'task.expression must be a non-empty string' }
     }
-    // R151 修复: 校验 cron 表达式字段数(5 或 6),拒绝 node-cron 误接受的 7+ 字段
-    const fieldCount = t.expression.trim().split(/\s+/).length
-    if (fieldCount < 5 || fieldCount > 6) {
-      return {
-        success: false,
-        error: `task.expression "${t.expression}" 字段数 ${fieldCount} 非法,cron 表达式应为 5 或 6 字段`,
-      }
-    }
-    // H-3 修复:校验 cron 表达式语法,拒绝如 "*/foo * * * *" 等畸形表达式
-    if (!cron.validate(t.expression)) {
-      return { success: false, error: `task.expression "${t.expression}" 不是合法的 cron 表达式` }
+    // batch88: 字段数+语法校验收口 validateCronExpression(与恢复侧共用单一来源)
+    const exprError = validateCronExpression(t.expression)
+    if (exprError) {
+      return { success: false, error: exprError }
     }
     // R151 修复: 校验 agentId 非空字符串(调度执行需要有效 agent)
     if (typeof t.agentId !== 'string' || t.agentId.length === 0) {
@@ -96,19 +89,10 @@ export function registerCronHandlers(win: BrowserWindow) {
         if (safePatch.expression.trim().length === 0) {
           return { success: false, error: 'expression 不能为空(清空表达式会让任务停摆)' }
         }
-        // R151 修复: 校验字段数(同 add)
-        const fc = safePatch.expression.trim().split(/\s+/).length
-        if (fc < 5 || fc > 6) {
-          return {
-            success: false,
-            error: `expression "${safePatch.expression}" 字段数 ${fc} 非法,应为 5 或 6 字段`,
-          }
-        }
-        if (!cron.validate(safePatch.expression)) {
-          return {
-            success: false,
-            error: `expression "${safePatch.expression}" 不是合法的 cron 表达式`,
-          }
+        // batch88: 字段数+语法校验收口 validateCronExpression(同 add/恢复)
+        const exprError = validateCronExpression(safePatch.expression)
+        if (exprError) {
+          return { success: false, error: exprError }
         }
       }
       // R151 修复: update 中若包含 agentId,也需校验非空

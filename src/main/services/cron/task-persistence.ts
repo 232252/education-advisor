@@ -22,6 +22,25 @@ export function isUserTask(id: string): boolean {
   return !id.startsWith('agent-schedule-') && id !== 'feishu-bitable-sync' && id !== 'auto-backup'
 }
 
+/**
+ * batch88: cron 表达式合法性单一来源(IPC add/update 与恢复共用口径)。
+ * 返回错误文案;合法返回 null。
+ * R151: node-cron.validate 对 7+ 字段误返回 true,须先卡字段数 5/6。
+ */
+export function validateCronExpression(expression: unknown): string | null {
+  if (typeof expression !== 'string' || expression.trim().length === 0) {
+    return 'expression 必须是非空字符串(空表达式会让任务静默停摆)'
+  }
+  const fieldCount = expression.trim().split(/\s+/).length
+  if (fieldCount < 5 || fieldCount > 6) {
+    return `expression "${expression}" 字段数 ${fieldCount} 非法,cron 表达式应为 5 或 6 字段`
+  }
+  if (!cron.validate(expression)) {
+    return `expression "${expression}" 不是合法的 cron 表达式`
+  }
+  return null
+}
+
 /** restoreUserTasksFile 所需的宿主能力(由 CronService 注入,保持薄委托) */
 interface UserTasksRestoreCtx {
   /** 经宿主 addTask 重建(重新生成 id 并走调度/落盘逻辑) */
@@ -43,6 +62,14 @@ export async function restoreUserTasksFile(
   let restored = 0
   for (const task of persisted) {
     if (!task || typeof task.id !== 'string' || !isUserTask(task.id)) continue
+    // batch88: 恢复侧校验表达式(与 IPC add 同口径) — 手改/损坏的
+    // cron.user.json 坏表达式任务原样恢复后 enabled=true 但
+    // scheduleCronJob validate 失败静默不注册,列表显示启用却永不触发。
+    const exprError = validateCronExpression(task.expression)
+    if (exprError) {
+      log('warn', 'cron', `跳过恢复任务 "${task.name ?? task.id}": ${exprError}`)
+      continue
+    }
     // 不直接复用旧 id，避免与当前会话冲突；用 addTask 重新生成 id
     // 但保留 expression/name/agentId/prompt/enabled/modelTier 等业务字段
     try {
