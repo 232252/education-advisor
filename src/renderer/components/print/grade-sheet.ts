@@ -42,13 +42,18 @@ export function buildGradeSheetRows(
     const scores: Record<string, number | null> = {}
     let total = 0
     let hasScore = false
+    // batch89: 已发布权威总分(AI 发布/教师复核后的总分记录)优先 —
+    // 原完全弃用总分记录只逐科求和,某科记录缺失时 total=残缺部分和,
+    // 仅有总分记录时 total=null 不参与排名。
+    let authoritativeTotal: number | null = null
     for (const sid of subjectIds) {
       const g = records.find((r) => r.subjectId === sid)
       if (g && g.score != null) {
         scores[sid] = g.score
-        // batch83: 总分科目(AI 发布考试带总分记录)不计入求和 —
-        // 否则逐科和再加总分记录 = 2×真实总分。仍保留 scores 供列展示。
-        if (!isTotalSubjectId(sid)) {
+        // batch83: 总分科目不计入求和(否则 2×真实总分),仍保留 scores 供列展示。
+        if (isTotalSubjectId(sid)) {
+          authoritativeTotal = g.score
+        } else {
           total += g.score
           hasScore = true
         }
@@ -56,11 +61,12 @@ export function buildGradeSheetRows(
         scores[sid] = null
       }
     }
+    const finalTotal = authoritativeTotal ?? (hasScore ? total : null)
     return {
       name: s.name,
       classId: s.class_id ?? null,
       scores,
-      total: hasScore ? total : null,
+      total: finalTotal,
       rank: null,
     }
   })

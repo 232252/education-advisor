@@ -3,7 +3,7 @@
 // 127.0.0.1 及当前网卡地址,证书落到 userData/webui-tls/
 // =============================================================
 
-import { createHash, createPrivateKey, X509Certificate } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import net from 'node:net'
@@ -66,9 +66,14 @@ function fingerprintOf(certPem: string): string {
 function isUsablePair(key: string, cert: string): boolean {
   if (!key.includes('BEGIN') || !cert.includes('BEGIN CERTIFICATE')) return false
   try {
-    createPrivateKey(key)
+    const priv = createPrivateKey(key)
     const x509 = new X509Certificate(cert)
     if (!x509.fingerprint256) return false
+    // batch89: 配对守卫 — key A + cert B 混配各自可解析但握手必败。
+    // 比较私钥导出公钥与证书公钥(SPKI PEM 规范化后逐字比对)。
+    const pubFromKey = createPublicKey(priv).export({ type: 'spki', format: 'pem' }).toString()
+    const pubFromCert = x509.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    if (pubFromKey !== pubFromCert) return false
     // batch48: 有效期守卫 — 自签证书默认 365 天,过期后必须重新生成,
     // 否则 HTTPS 网关永远出示过期证书,浏览器拒绝、局域网 WebUI 不可达。
     const now = Date.now()

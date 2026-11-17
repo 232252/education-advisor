@@ -207,11 +207,24 @@ export function securityHeaders(): Record<string, string> {
 const FAIL_LIMIT = 12
 const LOCK_MS = 30_000
 
+/**
+ * batch89: 限流键 — IPv6 按 /64 前缀计数(常规分配单位),
+ * 原按完整地址计数,同一 /64 内换地址即重置 12 次额度,可无限爆破令牌。
+ * IPv4/回环仍逐地址(::1 的 /64 是 0:0:0:0,为避免把无关地址误并,
+ * 回环与 IPv4 保持原口径)。
+ */
+function authFailKey(ip: string): string {
+  const a = normalizeRemoteAddress(ip) || ip
+  if (a === '::1' || a === 'localhost') return a
+  const prefix = ipv6Prefix64(a)
+  return prefix ? `v6/${prefix}` : a
+}
+
 export function createAuthGuard() {
   const fails = new Map<string, { n: number; lockUntil: number }>()
   return {
     blocked(ip: string): boolean {
-      const key = normalizeRemoteAddress(ip) || ip
+      const key = authFailKey(ip)
       const row = fails.get(key)
       if (!row) return false
       if (row.lockUntil && Date.now() < row.lockUntil) return true
@@ -222,14 +235,14 @@ export function createAuthGuard() {
       return false
     },
     fail(ip: string): void {
-      const key = normalizeRemoteAddress(ip) || ip
+      const key = authFailKey(ip)
       const row = fails.get(key) || { n: 0, lockUntil: 0 }
       row.n += 1
       if (row.n >= FAIL_LIMIT) row.lockUntil = Date.now() + LOCK_MS
       fails.set(key, row)
     },
     ok(ip: string): void {
-      fails.delete(normalizeRemoteAddress(ip) || ip)
+      fails.delete(authFailKey(ip))
     },
   }
 }

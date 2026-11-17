@@ -23,7 +23,7 @@ export function useClassActions(counts: ClassCountMap, reload: () => Promise<voi
   /** 确认后执行班级操作的公共流程: 失败 toast → 成功消息 + 刷新 → 关闭确认框 */
   const runClassAction = async (
     label: string,
-    action: () => Promise<{ success: boolean; error?: string }>,
+    action: () => Promise<{ success: boolean; error?: string; warning?: string }>,
     failKey: string,
     okText: string,
   ) => {
@@ -35,6 +35,10 @@ export function useClassActions(counts: ClassCountMap, reload: () => Promise<voi
       }
       // 写后使共享班级缓存失效: 学生页等其它消费方立即读到最新班级列表
       invalidateClassCache()
+      // batch89: 删除级联清理失败的后端警告必须呈现,不再假成功
+      if (res.warning) {
+        toast.error(res.warning)
+      }
       setActionMessageAuto(okText)
       await reload()
     } catch (err) {

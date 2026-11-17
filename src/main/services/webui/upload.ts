@@ -22,6 +22,18 @@ export function headerValue(value: string | string[] | undefined): string {
   return value ?? ''
 }
 
+/**
+ * batch89: 按码点截断(不劈代理对),预算以 UTF-16 单元计与文件-system
+ * 文件名长度口径一致;截断点落高代理时回退一格。
+ */
+function truncateCodePoints(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text
+  let end = maxUnits
+  const code = text.charCodeAt(end - 1)
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1 // 末尾是孤立高代理 → 回退
+  return text.slice(0, end)
+}
+
 /** 只留文件名,去掉路径与 Windows 非法字符 */
 export function sanitizeUploadFilename(raw: string): string {
   let name = raw.replace(/\0/g, '').trim()
@@ -33,7 +45,17 @@ export function sanitizeUploadFilename(raw: string): string {
   name = name.replace(/[/\\]/g, '')
   const base = path.basename(name).replace(/[<>:"|?*]/g, '_')
   const cleaned = base.replace(/^\.+/, '').trim() || 'upload.bin'
-  return cleaned.length > MAX_NAME_CHARS ? cleaned.slice(0, MAX_NAME_CHARS) : cleaned
+  if (cleaned.length <= MAX_NAME_CHARS) return cleaned
+  // batch89: 超长名保留扩展名 — 原 slice(0,120) 可砍掉 .xlsx,
+  // 下游按扩展名分派(read_excel/批改)失败;截断只作用于主名部分。
+  // 扩展名本身超长(>16 单元)视为无扩展名,防扩展名吃满预算。
+  const dot = cleaned.lastIndexOf('.')
+  const ext = dot > 0 ? cleaned.slice(dot) : ''
+  if (ext && ext.length <= 16) {
+    const stem = truncateCodePoints(cleaned.slice(0, dot), MAX_NAME_CHARS - ext.length)
+    return stem + ext
+  }
+  return truncateCodePoints(cleaned, MAX_NAME_CHARS)
 }
 
 export async function saveUploadedBuffer(

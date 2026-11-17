@@ -81,6 +81,9 @@ export function registerClassCrudHandlers(): void {
       if (invalidId) return invalidId
       const result = classService.delete(id)
       // 级联清理:把 EAA 中 class_id 指向该班的学生清除 class_id,避免"幽灵 class_id"导致数据不互通
+      // batch89: 级联失败不再静默 — 读取失败/部分清理失败在信封附 warning,
+      // 教师能看到"班级已删但学生班级归属未清理"而非假成功。
+      let cascadeWarning: string | undefined
       if (result.success && result.classId) {
         try {
           // eaaBridge.execute() 返回 EAAResult { success, data, stderr, exitCode }
@@ -88,7 +91,10 @@ export function registerClassCrudHandlers(): void {
           const listRes = await eaaBridge.execute<{
             students?: Array<{ name: string; class_id?: string | null }>
           }>({ command: 'list-students', args: [] })
-          const students = listRes?.data?.students ?? []
+          if (!listRes?.success) {
+            cascadeWarning = `班级已删除,但读取学生名单失败,${result.classId} 的学生班级归属未清理;请在学生页手动调整`
+          }
+          const students = listRes?.success ? (listRes.data?.students ?? []) : []
           const toClear = students.filter((s) => s.class_id === result.classId)
           console.log('[Class] cascade cleanup:', {
             classId: result.classId,
@@ -120,13 +126,17 @@ export function registerClassCrudHandlers(): void {
             }
           }
           console.log(`[Class] cascade cleanup done: cleared ${clearedCount}/${toClear.length}`)
+          if (!cascadeWarning && clearedCount < toClear.length) {
+            cascadeWarning = `班级已删除,但 ${toClear.length - clearedCount}/${toClear.length} 名学生的班级归属清理失败;请在学生页手动调整`
+          }
         } catch (e) {
           console.warn('[Class] cascade clear class_id failed:', e)
+          cascadeWarning = `班级已删除,但学生班级归属清理出错(${result.classId});请在学生页手动调整`
         }
         // 级联清理后让 students/ranking/score 缓存失效,确保下次加载看到最新数据
         invalidateStudentsCacheNow()
       }
-      return result
+      return cascadeWarning ? { ...result, warning: cascadeWarning } : result
     },
     {
       label: (id: string) => `class:delete failed for "${id}"`,
