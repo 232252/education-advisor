@@ -496,6 +496,7 @@ files:
   - "!node_modules/@pnpm/exe.linux-s390x/**"
   - "!node_modules/@pnpm/exe.linux-x64/**"
   - "!node_modules/@pnpm/exe.linux-x64-musl/**"
+  - "!node_modules/@pnpm/exe.netbsd-x64/**"
   - "!node_modules/@pnpm/exe.win32-arm64/**"
   - "!node_modules/@pnpm/exe.win32-x64/**"
   - "!node_modules/@sindresorhus/is/**"
