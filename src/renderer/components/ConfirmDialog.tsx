@@ -25,6 +25,9 @@ interface ConfirmDialogProps {
   onConfirm: () => void
   /** 取消回调 */
   onCancel: () => void
+  /** 是否可取消(默认 true)。false 时隐藏取消按钮,Esc/遮罩不关闭 —
+   * 用于"必须完成"的收尾引导(如备份恢复后重启,取消会让内存旧态覆盖恢复数据)。 */
+  dismissible?: boolean
 }
 
 export function ConfirmDialog({
@@ -36,6 +39,7 @@ export function ConfirmDialog({
   variant = 'default',
   onConfirm,
   onCancel,
+  dismissible = true,
 }: ConfirmDialogProps) {
   const confirmRef = useRef<HTMLButtonElement>(null)
 
@@ -45,13 +49,13 @@ export function ConfirmDialog({
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        onCancel()
+        if (dismissible) onCancel()
       } else if (e.key === 'Enter') {
         e.preventDefault()
         // 防呆: 焦点在取消按钮时 Enter 应取消(原生语义),不全局劫持成
         // onConfirm(危险删除误确认);其余情况(含自动聚焦确认按钮)仍确认。
         const active = document.activeElement
-        if (active instanceof HTMLButtonElement && active !== confirmRef.current) {
+        if (dismissible && active instanceof HTMLButtonElement && active !== confirmRef.current) {
           onCancel()
           return
         }
@@ -62,7 +66,7 @@ export function ConfirmDialog({
     // 自动聚焦确认按钮
     confirmRef.current?.focus()
     return () => document.removeEventListener('keydown', handleKey)
-  }, [open, onConfirm, onCancel])
+  }, [open, onConfirm, onCancel, dismissible])
 
   if (!open) return null
 
@@ -72,7 +76,7 @@ export function ConfirmDialog({
     <div
       className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[60]"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onCancel()
+        if (dismissible && e.target === e.currentTarget) onCancel()
       }}
     >
       <div
@@ -97,9 +101,11 @@ export function ConfirmDialog({
           {message}
         </p>
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={onCancel}>
-            {cancelText}
-          </Button>
+          {dismissible && (
+            <Button variant="secondary" size="sm" onClick={onCancel}>
+              {cancelText}
+            </Button>
+          )}
           <Button ref={confirmRef} variant={confirmVariant} size="sm" onClick={onConfirm}>
             {confirmText}
           </Button>

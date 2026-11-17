@@ -316,7 +316,7 @@
   "settings.backup.restoreConfirmTitle": "Restore from Backup",
   "settings.backup.restoreConfirmMsg": "This will overwrite all core data (settings / student data / database / scheduled tasks) with the backup contents. A safety backup is created automatically first, and the app must restart afterwards. Continue?",
   "settings.backup.restartTitle": "Restart App",
-  "settings.backup.restartMsg": "Data restored. Restart now to apply?",
+  "settings.backup.restartMsg": "Data restored. A restart is required now — continuing without restarting lets stale in-memory data overwrite the restored content. Please restart immediately.",
   "settings.backup.restartNow": "Restart Now",
   "settings.mcp.enabled": "Enable MCP",
   "settings.mcp.enabled.desc": "When enabled, Agents can connect to external tools via Model Context Protocol; when disabled, all MCP servers run in no-op mode",

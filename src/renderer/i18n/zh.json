@@ -315,7 +315,7 @@
   "settings.backup.restoreConfirmTitle": "从备份恢复",
   "settings.backup.restoreConfirmMsg": "将用备份内容覆盖当前全部核心数据(设置/学生数据/数据库/定时任务)。恢复前会自动创建安全备份,完成后需要重启应用。确定继续?",
   "settings.backup.restartTitle": "重启应用",
-  "settings.backup.restartMsg": "数据已恢复,重启后生效。现在重启?",
+  "settings.backup.restartMsg": "数据已恢复,须立即重启生效。继续使用会让内存中的旧数据覆盖刚恢复的内容,请立即重启。",
   "settings.backup.restartNow": "立即重启",
   "settings.mcp.enabled": "启用 MCP",
   "settings.mcp.enabled.desc": "开启后 Agent 可通过 Model Context Protocol 接入外部工具;关闭后所有 MCP 服务器进入 no-op 模式",

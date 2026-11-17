@@ -53,6 +53,18 @@ export class EmailChannelAdapter implements ChannelAdapter {
   // 低于基线的历史邮件不得当新信投递(防全量回放+自动回信骚扰)。
   private baselineUidNext: number | undefined
   private inboundMode: 'idle' | 'poll' | 'smtp-only' = 'smtp-only'
+  // batch92: IMAP 运行期断线自动重连(imapflow 不自动重连,断线后
+  // usable=false,poll tick 静默跳过 → 渠道假活)。参照 wecom batch49/80。
+  private connGeneration = 0
+  private stopped = true
+  private reconnecting = false
+  private gaveUp = false
+  private reconnectAttempts = 0
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  // batch80 同型: stop 清退避 timer 时须唤醒挂起 Promise,否则守护永真。
+  private reconnectWake: (() => void) | null = null
+  private password = ''
+  private static readonly MAX_RECONNECT_ATTEMPTS = 8
 
   async validateConfig(
     ctx: Pick<ChannelRuntimeContext, 'config' | 'getSecret'>,
@@ -70,10 +82,16 @@ export class EmailChannelAdapter implements ChannelAdapter {
   async connect(ctx: ChannelRuntimeContext): Promise<void> {
     this.ctx = ctx
     this.idleAbort = false
+    // batch92: 新连接代数 — 旧客户端的 close/error 迟到事件按归属丢弃。
+    this.connGeneration++
+    this.stopped = false
+    this.gaveUp = false
+    this.reconnectAttempts = 0
     ctx.bridge.onStatus({ status: 'connecting' })
     this.status = 'connecting'
 
     const password = ((await ctx.getSecret('password')) ?? '').trim()
+    this.password = password
     try {
       const nodemailer = (await import('nodemailer')) as unknown as {
         createTransport: (opts: Record<string, unknown>) => {
@@ -157,10 +175,19 @@ export class EmailChannelAdapter implements ChannelAdapter {
       logger: false,
     })
     this.imap = client
+    // batch92: 运行期断线检测 — 原 error 只打日志、无 close 监听,
+    // imapflow 断线后 usable=false,poll/idle 静默空转,UI 恒 connected。
+    const onDown = (reason: string) => {
+      if (this.stopped || this.imap !== client) return
+      log('warn', 'email', `imap down: ${reason}`)
+      this.handleImapDown(ctx, client, reason)
+    }
     client.on('error', (err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err)
       log('warn', 'email', `imap error: ${msg}`)
+      onDown(msg)
     })
+    client.on('close', () => onDown('connection closed'))
     await client.connect()
     const opened = await client.mailboxOpen(mailbox)
     // batch79: 记录 uidNext 基线 — 标记失败时 fetchNew 用它拦历史 UID。
@@ -180,6 +207,91 @@ export class EmailChannelAdapter implements ChannelAdapter {
       this.inboundMode = 'poll'
       this.startPoll(ctx, client, pollSeconds)
     }
+  }
+
+  // batch92: 断线收尾 — 清引用/停表/停 idle,上报 error 让 UI 感知,再退避重建。
+  private handleImapDown(ctx: ChannelRuntimeContext, client: ImapFlowLike, reason: string): void {
+    this.imap = null
+    this.idleAbort = true
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer)
+      this.pollTimer = null
+    }
+    // UID/基线仅单会话有意义(同 disconnect 口径),重建后重新标记。
+    this.seenUids.clear()
+    this.baselineUidNext = undefined
+    void client.logout().catch(() => {})
+    this.status = 'error'
+    this.detail = `IMAP 连接断开(${reason}),正在自动重连…`
+    ctx.bridge.onStatus({ status: 'error', detail: this.detail, lastErrorAt: Date.now() })
+    this.scheduleReconnect(ctx)
+  }
+
+  // batch92: 指数退避重建入站连接(SMTP 出站无长连接,不受影响)。
+  private scheduleReconnect(ctx: ChannelRuntimeContext): void {
+    if (this.stopped || this.gaveUp || this.reconnecting) return
+    if (this.reconnectAttempts >= EmailChannelAdapter.MAX_RECONNECT_ATTEMPTS) {
+      this.gaveUp = true
+      this.status = 'error'
+      this.detail = 'IMAP 多次重连失败,已停止自动重试;请检查网络/授权码后重新启用渠道。'
+      ctx.bridge.onStatus({ status: 'error', detail: this.detail, lastErrorAt: Date.now() })
+      log('warn', 'email', 'reconnect gave up')
+      return
+    }
+    this.reconnecting = true
+    const attempt = ++this.reconnectAttempts
+    const delay = this.reconnectDelayMs(attempt)
+    log('info', 'email', `reconnect attempt ${attempt} in ${delay}ms`)
+    void (async () => {
+      try {
+        await new Promise<void>((resolve) => {
+          this.reconnectWake = resolve
+          this.reconnectTimer = setTimeout(resolve, delay)
+        })
+        this.reconnectTimer = null
+        this.reconnectWake = null
+        if (this.stopped) return
+        this.idleAbort = false
+        await this.startImapInbound(ctx, this.password)
+        if (this.stopped) {
+          // 重建在途时 disconnect: 迟到的连接立即收尾,不留活连接。
+          const late = this.imap
+          this.imap = null
+          if (late) void late.logout().catch(() => {})
+          return
+        }
+        this.reconnectAttempts = 0
+        this.status = 'connected'
+        this.connectedAt = Date.now()
+        this.detail =
+          this.inboundMode === 'idle'
+            ? 'SMTP + IMAP IDLE 双向已就绪(断线后已自动恢复)'
+            : 'SMTP + IMAP 轮询收信已就绪(断线后已自动恢复)'
+        ctx.bridge.onStatus({
+          status: 'connected',
+          connectedAt: this.connectedAt,
+          detail: this.detail,
+          degraded: this.inboundMode !== 'idle',
+        })
+        log('info', 'email', `reconnected mode=${this.inboundMode}`)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        log('warn', 'email', `reconnect failed: ${msg}`)
+        if (!this.stopped) {
+          this.status = 'error'
+          this.detail = `IMAP 重连失败(${msg}),稍后重试…`
+          ctx.bridge.onStatus({ status: 'error', detail: this.detail, lastErrorAt: Date.now() })
+        }
+      } finally {
+        this.reconnecting = false
+        if (!this.stopped && !this.gaveUp) this.scheduleReconnect(ctx)
+      }
+    })()
+  }
+
+  // 测试可覆写缩短退避;生产 5s 起步指数封顶 60s(与 wecom 同口径)。
+  private reconnectDelayMs(attempt: number): number {
+    return Math.min(5000 * 2 ** (attempt - 1), 60_000)
   }
 
   private async markExistingUids(client: ImapFlowLike): Promise<void> {
@@ -222,6 +334,12 @@ export class EmailChannelAdapter implements ChannelAdapter {
         // 不守卫会 startPoll 复活已清的定时器且向 UI 假报 connected。
         if (this.idleAbort || this.imap !== client) return
         const msg = err instanceof Error ? err.message : String(err)
+        // batch92: 客户端已死(usable=false)时降级轮询只会空转 —
+        // 走断线重建;仍可用的纯 IDLE 故障才降级轮询。
+        if (!client.usable) {
+          this.handleImapDown(ctx, client, msg)
+          return
+        }
         log('warn', 'email', `IDLE failed, fallback poll: ${msg}`)
         this.inboundMode = 'poll'
         this.detail = `SMTP 就绪;IMAP IDLE 不可用已降级轮询(${msg})`
@@ -293,6 +411,18 @@ export class EmailChannelAdapter implements ChannelAdapter {
   }
 
   async disconnect(): Promise<void> {
+    // batch92: 停止重连守护 — 代数递增使在途重建收尾,唤醒退避挂起
+    // (batch80 同型: 只清 timer 不唤醒会让 reconnecting 永真)。
+    this.stopped = true
+    this.connGeneration++
+    this.gaveUp = false
+    this.reconnectAttempts = 0
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.reconnectWake?.()
+    this.reconnectWake = null
     this.idleAbort = true
     if (this.pollTimer) {
       clearInterval(this.pollTimer)
@@ -308,6 +438,7 @@ export class EmailChannelAdapter implements ChannelAdapter {
       }
     }
     this.ctx = null
+    this.password = ''
     this.status = 'disabled'
     this.detail = undefined
     // batch59: UID 仅在单个邮箱会话内有意义 — 不清空则换账号重连后

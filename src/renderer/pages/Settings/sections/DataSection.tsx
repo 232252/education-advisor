@@ -376,13 +376,19 @@ export function DataSection({ settings, onSave }: DataSectionProps) {
       <ConfirmDialog
         open={confirmRestart}
         title={t('settings.backup.restartTitle', '重启应用')}
-        message={t('settings.backup.restartMsg', '数据已恢复,重启后生效。现在重启?')}
+        message={t(
+          'settings.backup.restartMsg',
+          '数据已恢复,须立即重启生效。继续使用会让内存中的旧数据覆盖刚恢复的内容,请立即重启。',
+        )}
         confirmText={t('settings.backup.restartNow', '立即重启')}
+        dismissible={false}
         onConfirm={() => {
           setConfirmRestart(false)
           void getAPI().sys.restartApp()
         }}
-        onCancel={() => setConfirmRestart(false)}
+        onCancel={() => {
+          /* 不可取消: 恢复后必须重启,防内存旧态覆盖恢复数据 */
+        }}
       />
       <ConfirmDialog
         open={confirmFactoryReset}
