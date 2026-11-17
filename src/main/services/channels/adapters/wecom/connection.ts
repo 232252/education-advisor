@@ -252,6 +252,9 @@ class WecomBotService extends EventEmitter {
     if (!queue) return
     if (!queue.submit({ parsed: result.parsed })) {
       log('warn', 'wecom', `pending queue full (${queue.pendingCount}), drop message`)
+      // batch96: 丢弃须撤销去重标记 — 平台重推同 msgid 原被「已见」
+      // 静默跳过,消息丢失无补救(weixin batch85 同型)。
+      if (msgId) this.dedup.forget(msgId)
       this.client?.sendCommand('aibot_respond_msg', result.delivery.reqId, {
         msgtype: 'text',
         text: { content: '当前消息处理繁忙,请稍后再发。' },
@@ -350,6 +353,9 @@ class WecomBotService extends EventEmitter {
   /** 主动推送(aibot_send_msg;「用户先发过消息」前置条件由平台侧校验) */
   sendProactive(chatId: string, text: string): void {
     if (!this.client) throw new Error('企微未连接,无法主动推送')
+    // batch96: 重连期 ws=null 时 sendJson 静默 no-op → push 假成功,
+    // cron 提醒静默丢失。底层未连接明确抛错,交调用方重试/告警。
+    if (!this.client.isConnected()) throw new Error('企微连接中断(重连中),无法主动推送')
     const reqId = `${WECOM_CMD.SEND_MSG}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
     this.client.sendCommand(WECOM_CMD.SEND_MSG, reqId, {
       chatid: chatId,

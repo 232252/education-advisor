@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import { log } from '../../../utils/logger'
 
 /** 保存成功的附件信息 */
@@ -29,7 +30,9 @@ export function sanitizeFileName(name: string): string {
     .replace(/[. ]+$/g, '')
   if (!cleaned || cleaned === '.' || cleaned === '..') return 'file'
   // 防呆: 截断可能重新引入尾点/空格(Windows 非法),截断后再清洗一次
-  const truncated = cleaned.length > 80 ? cleaned.slice(0, 80).replace(/[. ]+$/g, '') : cleaned
+  // batch96: 码点安全截断 — 原 slice(0,80) 恰劈 emoji 代理对致文件名损坏
+  const truncated =
+    cleaned.length > 80 ? truncateUtf16Safe(cleaned, 80).replace(/[. ]+$/g, '') : cleaned
   return truncated || 'file'
 }
 

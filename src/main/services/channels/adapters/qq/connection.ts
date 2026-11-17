@@ -131,12 +131,12 @@ class QqBotService extends EventEmitter {
       router: this.router,
       commandContext: createCommandContext(win),
       sendText: async (messageId, text) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
         await api.replyOutbound(delivery, text)
       },
       createSession: async (messageId) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
         return createQqReplySession(api, delivery)
       },
@@ -201,7 +201,7 @@ class QqBotService extends EventEmitter {
   ): Promise<void> {
     const api = this.api
     if (!api) throw new Error('QQ 未连接')
-    const delivery = this.deliveries.get(providerMessageId)
+    const delivery = this.getDelivery(providerMessageId)
     if (!delivery) throw new Error(`消息 ${providerMessageId} 的投递信息已失效`)
     await api.replyOutbound(delivery, text, media)
   }
@@ -213,13 +213,21 @@ class QqBotService extends EventEmitter {
   ): ReplySession {
     const api = this.api
     if (!api) throw new Error('QQ 未连接')
-    const delivery = this.deliveries.get(providerMessageId)
+    const delivery = this.getDelivery(providerMessageId)
     if (!delivery) throw new Error(`消息 ${providerMessageId} 的投递信息已失效`)
     return createQqReplySession(api, delivery, media)
   }
 
   getDelivery(providerMessageId: string): QqDeliveryInfo | undefined {
-    return this.deliveries.get(providerMessageId)
+    const d = this.deliveries.get(providerMessageId)
+    if (d) {
+      // batch96: 真 LRU — 原 FIFO 逐出(注释称 LRU 但 get 不重插),
+      // >256 条长任务早插入但仍待回复的投递被逐出 → "投递信息已失效"
+      // (wecom batch30 同型)。get 刷新热度。
+      this.deliveries.delete(providerMessageId)
+      this.deliveries.set(providerMessageId, d)
+    }
+    return d
   }
 
   private async downloadAttachment(
@@ -259,12 +267,17 @@ class QqBotService extends EventEmitter {
     if (!queue) return
     if (!queue.submit({ parsed: result.parsed })) {
       log('warn', 'qq', `pending queue full (${queue.pendingCount}), drop`)
+      // batch96: 丢弃须撤销去重标记 — RESUME/重推同 id 原被「已见」
+      // 静默跳过,消息丢失无补救(weixin batch85 同型)。
+      this.dedup.forget(result.parsed.messageId)
       void this.api?.replyText(result.delivery, '当前消息队列繁忙,请稍后重试').catch(() => {})
     }
   }
 
   private rememberDelivery(msgId: string, delivery: QqDeliveryInfo): void {
-    if (this.deliveries.size >= DELIVERY_CACHE_MAX) {
+    // batch96: 同键先删再插(Map.set 已有键不改插入序,与真 LRU 口径一致)
+    if (this.deliveries.has(msgId)) this.deliveries.delete(msgId)
+    else if (this.deliveries.size >= DELIVERY_CACHE_MAX) {
       const oldest = this.deliveries.keys().next().value
       if (oldest !== undefined) this.deliveries.delete(oldest)
     }

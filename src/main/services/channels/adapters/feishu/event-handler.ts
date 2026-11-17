@@ -68,6 +68,9 @@ export function createMessageReceiveHandler(
         `pending queue full (${deps.messageQueue.pendingCount}), drop message`,
       )
       if (messageId) {
+        // batch96: 丢弃须撤销去重标记 — 飞书至少一次投递,重投同
+        // message_id 原被「已见」静默跳过,消息丢失无补救(weixin batch85 同型)。
+        deps.dedup.forget(messageId)
         void sendReply(deps.getSdkClient(), messageId, '当前消息处理繁忙,请稍后再发。').catch(
           () => {},
         )

@@ -115,6 +115,12 @@ export class WecomWsClient extends EventEmitter {
     this.sendJson({ cmd, headers: { req_id: reqId }, body })
   }
 
+  /** batch96: 底层 WS 是否已建立 — 重连期 ws=null 时 sendJson 静默 no-op,
+   *  主动推送须先查此态否则假成功(cron 提醒静默丢失)。 */
+  isConnected(): boolean {
+    return this.ws !== null
+  }
+
   // ===========================================================
   // 内部
   // ===========================================================

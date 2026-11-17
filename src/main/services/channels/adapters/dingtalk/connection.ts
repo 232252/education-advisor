@@ -156,7 +156,7 @@ class DingtalkBotService extends EventEmitter {
       router: this.router,
       commandContext: createCommandContext(win),
       sendText: async (messageId, text) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
         await api.replyText(
           delivery.sessionWebhook,
@@ -165,7 +165,7 @@ class DingtalkBotService extends EventEmitter {
         )
       },
       createSession: async (messageId, placeholderText) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
         return createDingtalkReplySession(
           { api, delivery, cardTemplateId: this.creds?.cardTemplateId },
@@ -173,7 +173,7 @@ class DingtalkBotService extends EventEmitter {
         )
       },
       downloadAttachment: async (messageId, att) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) return { ok: false, error: `消息 ${messageId} 的投递信息已失效` }
         return api.downloadAttachment({
           downloadCode: att.fileKey,
@@ -271,6 +271,10 @@ class DingtalkBotService extends EventEmitter {
     if (!queue) return
     if (!queue.submit({ parsed: result.parsed })) {
       log('warn', 'dingtalk', `pending queue full (${queue.pendingCount}), drop message`)
+      // batch96: 丢弃须撤销双层去重标记 — 钉钉重发时协议 messageId 换新值
+      // 但 data.msgId 不变,任一层残留都会把重投静默跳过(weixin batch85 同型)。
+      if (msgId) this.msgIdDedup.forget(msgId)
+      if (protocolMessageId) this.dedup.forget(protocolMessageId)
       void this.api
         ?.replyText(
           result.delivery.sessionWebhook,
@@ -281,9 +285,23 @@ class DingtalkBotService extends EventEmitter {
     }
   }
 
+  /** batch96: 读投递信息并刷新 LRU 热度(get 即重插到尾部);未命中 undefined。
+   *  原 FIFO 逐出(注释称 LRU 但 get 不重插),>256 条长任务早插入但仍待
+   *  回复的投递被逐出 → "投递信息已失效"(wecom batch30 同型)。 */
+  private getDelivery(msgId: string): DingtalkDeliveryInfo | undefined {
+    const d = this.deliveries.get(msgId)
+    if (d) {
+      this.deliveries.delete(msgId)
+      this.deliveries.set(msgId, d)
+    }
+    return d
+  }
+
   /** 投递信息 LRU(新条目插入尾部,超限逐出头部) */
   private rememberDelivery(msgId: string, delivery: DingtalkDeliveryInfo): void {
-    if (this.deliveries.size >= DELIVERY_CACHE_MAX) {
+    // batch96: 同键先删再插(Map.set 已有键不改插入序,与真 LRU 口径一致)
+    if (this.deliveries.has(msgId)) this.deliveries.delete(msgId)
+    else if (this.deliveries.size >= DELIVERY_CACHE_MAX) {
       const oldest = this.deliveries.keys().next().value
       if (oldest !== undefined) this.deliveries.delete(oldest)
     }

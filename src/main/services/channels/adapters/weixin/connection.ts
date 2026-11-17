@@ -160,12 +160,12 @@ class WeixinBotService extends EventEmitter {
       router: this.router,
       commandContext: createCommandContext(win),
       sendText: async (messageId, text) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
         await client.sendText(delivery.toUserId, text, delivery.contextToken)
       },
       createSession: async (messageId, _placeholder) => {
-        const delivery = this.deliveries.get(messageId)
+        const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
         return createWeixinReplySession(client, delivery)
       },
@@ -315,7 +315,21 @@ class WeixinBotService extends EventEmitter {
     }
   }
 
+  /** batch96: 读投递信息并刷新 LRU 热度(get 即重插到尾部);未命中 undefined。
+   *  原 FIFO 逐出(>256 条长任务早插入但仍待回复的投递被逐出 →
+   *  "投递信息已失效",wecom batch30 同型)。 */
+  private getDelivery(messageId: string): WeixinDeliveryInfo | undefined {
+    const d = this.deliveries.get(messageId)
+    if (d) {
+      this.deliveries.delete(messageId)
+      this.deliveries.set(messageId, d)
+    }
+    return d
+  }
+
   private rememberDelivery(messageId: string, delivery: WeixinDeliveryInfo): void {
+    // batch96: 同键先删再插(Map.set 已有键不改插入序,与真 LRU 口径一致)
+    if (this.deliveries.has(messageId)) this.deliveries.delete(messageId)
     this.deliveries.set(messageId, delivery)
     if (this.deliveries.size > DELIVERY_CACHE_MAX) {
       const first = this.deliveries.keys().next().value

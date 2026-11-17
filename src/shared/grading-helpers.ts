@@ -4,6 +4,7 @@
 // - 文件名 → 学生匹配建议(上传归组用)
 // =============================================================
 
+import { truncateUtf16Safe } from './text-truncate'
 import type {
   AiGradeResult,
   AiQuestionResult,
@@ -242,7 +243,8 @@ export interface PaperMarkOverlay {
 function clipMarkText(s: string, max = MARK_NOTE_TEXT_MAX): string {
   const t = s.trim()
   if (t.length <= max) return t
-  return `${t.slice(0, Math.max(0, max - 1))}…`
+  // batch96: 码点安全截断 — 原 slice 恰劈 emoji 代理对时打印出孤立代理乱码
+  return `${truncateUtf16Safe(t, Math.max(0, max - 1))}…`
 }
 
 function formatMarkNote(m: PresetMark): string {

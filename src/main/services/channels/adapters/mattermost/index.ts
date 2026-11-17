@@ -28,6 +28,8 @@ export class MattermostChannelAdapter implements ChannelAdapter {
   private botToken = ''
   private botUserId = ''
   private ws: WebSocket | null = null
+  /** batch96: 当前连接的收尾入口(摘监听+关 ws+清引用;connect 内赋值) */
+  private cleanupActiveSocket: (() => void) | null = null
   private seq = 1
   private stopRequested = false
 
@@ -75,6 +77,23 @@ export class MattermostChannelAdapter implements ChannelAdapter {
       })
       this.ws = ws
       let authed = false
+      // batch96: 连接收尾统一入口 — 清引用+摘消息监听+关 ws。
+      let cleanupSocket = (): void => {
+        if (this.ws === ws) this.ws = null
+        try {
+          ws.close()
+        } catch {
+          /* ignore */
+        }
+      }
+      // 认证失败统一清理(mqtt batch56 同型) — 原 error/超时只 reject
+      // 不 close 不清引用: 活 ws 等迟到 hello 把状态翻回 connected 并
+      // 转发幽灵入站。先 reject 再 close(close 同步触发的兜底 reject
+      // 被 Promise 首个 settle 掩盖,真实错误保留)。
+      const failConnect = (err: Error): void => {
+        reject(err)
+        cleanupSocket()
+      }
       ws.on('open', () => {
         // 部分部署靠 header;再发 authentication challenge 兼容
         ws.send(
@@ -85,7 +104,7 @@ export class MattermostChannelAdapter implements ChannelAdapter {
           }),
         )
       })
-      ws.on('message', (data) => {
+      const onMessage = (data: unknown): void => {
         try {
           const pkt = JSON.parse(String(data)) as {
             event?: string
@@ -145,17 +164,32 @@ export class MattermostChannelAdapter implements ChannelAdapter {
         } catch (err) {
           log('warn', 'mattermost', `ws parse: ${err instanceof Error ? err.message : err}`)
         }
-      })
+      }
+      ws.on('message', onMessage)
+      cleanupSocket = (): void => {
+        if (this.ws === ws) this.ws = null
+        try {
+          // ws 类型声明未暴露 EventEmitter 方法,窄化后按事件名摘监听
+          ;(ws as unknown as { removeAllListeners(event?: string): void }).removeAllListeners(
+            'message',
+          )
+          ws.close()
+        } catch {
+          /* ignore */
+        }
+      }
+      // 运行期失败经同一入口收尾(this.fail 调用)
+      this.cleanupActiveSocket = cleanupSocket
       ws.on('error', (err: unknown) => {
-        if (!authed) reject(err instanceof Error ? err : new Error(String(err)))
+        if (!authed) failConnect(err instanceof Error ? err : new Error(String(err)))
         else this.fail(ctx, err instanceof Error ? err.message : String(err))
       })
       ws.on('close', () => {
         if (!this.stopRequested && authed) this.fail(ctx, 'Mattermost WS 已断开')
-        if (!authed) reject(new Error('Mattermost WS 在认证前关闭'))
+        if (!authed) failConnect(new Error('Mattermost WS 在认证前关闭'))
       })
       setTimeout(() => {
-        if (!authed) reject(new Error('Mattermost WS 连接超时'))
+        if (!authed) failConnect(new Error('Mattermost WS 连接超时'))
       }, 20_000)
     })
     log('info', 'mattermost', `connected ${this.baseUrl}`)
@@ -165,16 +199,26 @@ export class MattermostChannelAdapter implements ChannelAdapter {
     this.status = 'error'
     this.detail = msg
     ctx.bridge.onStatus({ status: 'error', detail: msg, lastErrorAt: Date.now() })
+    // batch96: 运行期 error 同样收尾 — 清引用+摘监听+关 ws,不留半开
+    // 连接继续投递幽灵入站(mqtt batch56 同口径)。
+    this.cleanupActiveSocket?.()
+    this.cleanupActiveSocket = null
   }
 
   async disconnect(): Promise<void> {
     this.stopRequested = true
-    try {
-      this.ws?.close()
-    } catch {
-      // ignore
+    // batch96: 统一收尾(摘监听+关 ws+清引用);无句柄时兜底关裸 ws
+    if (this.cleanupActiveSocket) {
+      this.cleanupActiveSocket()
+      this.cleanupActiveSocket = null
+    } else {
+      try {
+        this.ws?.close()
+      } catch {
+        // ignore
+      }
+      this.ws = null
     }
-    this.ws = null
     this.ctx = null
     this.status = 'disabled'
   }

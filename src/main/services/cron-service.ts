@@ -105,6 +105,33 @@ class CronService {
     })
   }
 
+  /**
+   * batch96: 备份恢复后从磁盘重载用户任务(settings batch60 同型)。
+   * restoreFromZip 替换 cron.user.json 后内存仍持旧任务:任何 toggle/add
+   * 或退出 flush 都会把旧任务写回覆盖恢复值,旧定时器还继续触发。
+   * 清挂起写盘 → 清旧用户任务(含调度/nextRunAt/熔断态) → 按盘重建。
+   * 系统任务(agent-schedule 前缀、bitable、auto-backup)不动,由各自 sync 重建。
+   */
+  async reloadUserTasksFromDisk(): Promise<void> {
+    if (this.userTasksWriteTimer) {
+      clearTimeout(this.userTasksWriteTimer)
+      this.userTasksWriteTimer = null
+    }
+    for (const [id] of this.tasks) {
+      if (!isUserTask(id)) continue
+      this.unschedule(id)
+      this.tasks.delete(id)
+      this.nextRunAt.delete(id)
+      this.circuitBreaker.reset(id)
+    }
+    await this.loadUserTasks()
+    // 重建经 addTask 触发的节流写盘内容与磁盘一致,直接取消防无谓 IO
+    if (this.userTasksWriteTimer) {
+      clearTimeout(this.userTasksWriteTimer)
+      this.userTasksWriteTimer = null
+    }
+  }
+
   /** R87 BUG-1 修复：将用户任务持久化到 cron.user.json（节流避免高频写盘；shutdown 时立即 flush） */
   private persistUserTasksDebounced(): void {
     if (this.userTasksWriteTimer) return

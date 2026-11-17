@@ -336,6 +336,20 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
     settingsService.reloadFromDisk()
   }
 
+  // batch96: 恢复含 cron.user.json 时重载定时服务 — 否则旧内存任务在
+  // 任何 toggle/add 或退出 flush 时写回覆盖恢复值,旧定时器还继续触发。
+  // 惰性导入: cron-service → auto-backup-task → backup-service 存在环,
+  // 静态导入会把定时链拖进每个备份调用方。失败不阻断恢复(文件已落盘,
+  // 重启后自然一致),记警告供排查。
+  if (targets.some((t) => t.name === 'cron.user.json')) {
+    try {
+      const { cronService } = await import('./cron-service')
+      await cronService.reloadUserTasksFromDisk()
+    } catch (err) {
+      console.warn('[Backup] cron reload after restore failed:', err)
+    }
+  }
+
   return { restoredFiles: entries.length - 1, safetyBackupPath }
 }
 
