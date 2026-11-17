@@ -167,7 +167,16 @@ function serveStatic(res: http.ServerResponse, rendererRoot: string, urlPath: st
     return
   }
   let resolved = filePath
-  if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
+  // batch87: existsSync 与 statSync 之间文件被删/独占(EBUSY/EACCES)时
+  // statSync 同步抛错,onRequest 无 try 会成 uncaughtException 崩主进程
+  // (batch62 只兜了读流 error)。stat 失败按「不可用」走 index 回退。
+  let usable = false
+  try {
+    usable = fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()
+  } catch {
+    usable = false
+  }
+  if (!usable) {
     const fallback = resolveWithinRoot(rendererRoot, '/index.html')
     if (!fallback || !fs.existsSync(fallback)) {
       write(res, 404, 'not found', 'text/plain; charset=utf-8')

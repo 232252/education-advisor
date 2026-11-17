@@ -29,6 +29,12 @@ function enrichFromIdCard(data: StudentProfileData): StudentProfileData {
 
 class ProfileService {
   private profilesDir: string
+  /**
+   * batch87: 按学生串行化 update 的读-改-写。
+   * 原 update 先异步 get 再 set 无锁,两个并发 update 均读到旧档,
+   * 后写者覆盖先写者补丁 → 字段静默丢失。锁键用清洗名(与文件同口径)。
+   */
+  private updateQueues: Map<string, Promise<unknown>> = new Map()
 
   constructor() {
     // R2-17: 统一经 path-resolver(此前硬编码 userData/eaa-data/profiles,dev 分叉)
@@ -77,6 +83,28 @@ class ProfileService {
   /** 部分更新学生扩展档案（合并） */
   // H-11 修复: 改为异步
   async update(
+    name: string,
+    patch: Partial<StudentProfileData>,
+  ): Promise<{ success: boolean; error?: string }> {
+    // batch87: 读-改-写按学生串行(锁键=safeFileName,与档案文件同口径),
+    // 并发 update 不再互相覆盖补丁。不同学生互不阻塞。
+    const key = safeFileName(name)
+    const prev = this.updateQueues.get(key) ?? Promise.resolve()
+    const run = prev.then(
+      () => this.updateUnlocked(name, patch),
+      () => this.updateUnlocked(name, patch),
+    )
+    this.updateQueues.set(
+      key,
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    )
+    return run
+  }
+
+  private async updateUnlocked(
     name: string,
     patch: Partial<StudentProfileData>,
   ): Promise<{ success: boolean; error?: string }> {

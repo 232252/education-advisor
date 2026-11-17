@@ -294,6 +294,15 @@ export function parseStudentImportSheets(
     }
     sheetsUsed.push(sheet.name)
     totalRows += preview.totalRows
+    // batch87: 跨表累计总量闸 — 单表限 MAX_IMPORT_ROWS 但多表累加
+    // 原无上限,3 表×3000 行绕过限制(内存/主进程阻塞风险)。
+    // 超限整体拒绝零行,与单表超限同口径。
+    if (totalRows > MAX_IMPORT_ROWS) {
+      return {
+        ...empty,
+        error: `数据行数过多: 跨表累计 ${totalRows}（上限 ${MAX_IMPORT_ROWS} 行）`,
+      }
+    }
     for (const row of preview.rows) {
       seen.add(row.name)
       rows.push(row)

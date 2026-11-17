@@ -10,9 +10,16 @@ import cron from 'node-cron'
 import { atomicWrite } from '../../utils/atomic-write'
 import { log } from '../../utils/logger'
 
-/** 判断是否为用户任务（非系统任务）。系统任务包括 agent-schedule-* 和 feishu-bitable-sync */
+/**
+ * 判断是否为用户任务（非系统任务）。
+ * 系统任务: agent-schedule-*、feishu-bitable-sync、auto-backup。
+ * batch87: auto-backup 原漏排除 — shutdown 落盘 cron.user.json 后,
+ * 重启 restore 经 addTask 生成 task-* 克隆(agentId __backup__),
+ * 每日双备份且占用户配额;与 auto-backup-task「不落盘」注释对齐。
+ * 恢复侧同一判定,旧版误存条目一并跳过。
+ */
 export function isUserTask(id: string): boolean {
-  return !id.startsWith('agent-schedule-') && id !== 'feishu-bitable-sync'
+  return !id.startsWith('agent-schedule-') && id !== 'feishu-bitable-sync' && id !== 'auto-backup'
 }
 
 /** restoreUserTasksFile 所需的宿主能力(由 CronService 注入,保持薄委托) */
