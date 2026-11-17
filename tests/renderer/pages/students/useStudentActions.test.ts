@@ -149,7 +149,7 @@ describe('useStudentActions', () => {
       expect(options.loadStudents).toHaveBeenCalledTimes(1)
     })
 
-    it('分配班级失败不阻塞成功提示', async () => {
+    it('分配班级失败: 明示失败不假报成功, 学生已创建仍刷新列表(batch34/91 契约)', async () => {
       apiMocks.addStudent.mockResolvedValue({ success: true, data: '', stderr: '', exitCode: 0 })
       apiMocks.classAssign.mockRejectedValue(new Error('assign failed'))
       const { result, options } = setup({ newStudentName: '小明', newStudentClassId: 'G7-1' })
@@ -158,7 +158,10 @@ describe('useStudentActions', () => {
         await result.current.handleAddStudent()
       })
 
-      expect(options.setActionMessageAuto.mock.calls[0][0]).toContain('小明')
+      const msg = options.setActionMessageAuto.mock.calls[0][0] as string
+      expect(msg).toContain('失败')
+      expect(msg).not.toContain('成功')
+      // 学生本体已创建,列表仍须刷新(否则新学生不可见)
       expect(options.loadStudents).toHaveBeenCalledTimes(1)
     })
 

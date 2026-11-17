@@ -71,6 +71,8 @@ export interface StudentImportParams {
     classId?: string | null
     alreadyExists?: boolean
     studentId?: string
+    /** 考号/准考证号（batch91: 与学号并存，写入档案并登记隐私实体） */
+    examNumber?: string
     idCard?: string
     gender?: string
     birthDate?: string

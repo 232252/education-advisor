@@ -29,7 +29,7 @@
   "common.none": "无",
   "common.remove": "移除",
   "common.close": "关闭",
-  "common.splitPane.hint": "拖动调整分栏宽度 · 双击复位",
+  "common.splitPane.hint": "拖动或方向键调整分栏宽度 · 双击复位",
   "common.empty.noData": "暂无数据",
   "common.empty.noTrendData": "暂无趋势数据",
   "common.chart.trend": "成绩趋势",

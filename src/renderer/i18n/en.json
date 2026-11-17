@@ -29,7 +29,7 @@
   "common.none": "None",
   "common.remove": "Remove",
   "common.close": "Close",
-  "common.splitPane.hint": "Drag to resize · double-click to reset",
+  "common.splitPane.hint": "Drag or use arrow keys to resize · double-click to reset",
   "common.empty.noData": "No data yet",
   "common.empty.noTrendData": "No trend data yet",
   "common.chart.trend": "Score Trend",

@@ -5,6 +5,7 @@
 
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import { validateCronExpression as sharedValidateCronExpression } from '@shared/cron-validate'
 import type { CronTask } from '@shared/types'
 import cron from 'node-cron'
 import { atomicWrite } from '../../utils/atomic-write'
@@ -24,18 +25,15 @@ export function isUserTask(id: string): boolean {
 
 /**
  * batch88: cron 表达式合法性单一来源(IPC add/update 与恢复共用口径)。
+ * batch91: 结构校验收口 shared/cron-validate(与渲染端同口径,宏 + 5/6 字段;
+ * 原本地实现拒宏而渲染端放行,双端漂移)。node-cron.validate 保留为交叉闸。
  * 返回错误文案;合法返回 null。
- * R151: node-cron.validate 对 7+ 字段误返回 true,须先卡字段数 5/6。
+ * R151: node-cron.validate 对 7+ 字段误返回 true,shared 已先卡字段数 5/6。
  */
 export function validateCronExpression(expression: unknown): string | null {
-  if (typeof expression !== 'string' || expression.trim().length === 0) {
-    return 'expression 必须是非空字符串(空表达式会让任务静默停摆)'
-  }
-  const fieldCount = expression.trim().split(/\s+/).length
-  if (fieldCount < 5 || fieldCount > 6) {
-    return `expression "${expression}" 字段数 ${fieldCount} 非法,cron 表达式应为 5 或 6 字段`
-  }
-  if (!cron.validate(expression)) {
+  const structError = sharedValidateCronExpression(expression)
+  if (structError) return structError
+  if (!cron.validate(expression as string)) {
     return `expression "${expression}" 不是合法的 cron 表达式`
   }
   return null

@@ -158,6 +158,9 @@ export function registerStudentExcelHandlers(): void {
             if (!failErr) {
               const patch = fieldsToProfilePatch({
                 studentId: r.studentId,
+                // batch91: 考号此前未转发 → UI 导入链路档案考号永不落盘,
+                // 成绩按考号匹配静默失败,隐私引擎漏登考号实体(同 batch48 agent 链路口径)
+                examNumber: r.examNumber,
                 classId: r.classId,
                 idCard: r.idCard,
                 gender: r.gender,

@@ -126,15 +126,21 @@ export function useStudentActions({
           assignFailed = true
         }
       }
-      setActionMessageAuto(
-        result.success && !assignFailed
-          ? `${t('status.success')}: ${newStudentName}`
-          : `${t('status.failed')}: ${newStudentName}`,
-      )
-      setNewStudentName('')
-      setNewStudentClassId('')
-      setAddingStudent(false)
-      loadStudents()
+      if (result.success && !assignFailed) {
+        setActionMessageAuto(`${t('status.success')}: ${newStudentName}`)
+        setNewStudentName('')
+        setNewStudentClassId('')
+        setAddingStudent(false)
+        loadStudents()
+      } else {
+        // batch91: 失败透出具体原因(重名/班级锁定等),否则教师只见
+        // 「操作失败: 姓名」无从排查;失败不清空表单,便于改正重试
+        const detail = !result.success
+          ? getErrorMessage(result)
+          : t('toast.students.assignFailed', '调班失败')
+        setActionMessageAuto(`${t('status.failed')}: ${detail}`)
+        if (result.success) loadStudents()
+      }
     } catch {
       setActionMessageAuto(t('status.failed'))
     }
@@ -359,6 +365,8 @@ export function useStudentActions({
           classId: r.classId,
           alreadyExists: r.alreadyExists,
           studentId: r.studentId,
+          // batch91: 考号随载荷进主进程(漏拷则预览可见、落盘为空)
+          examNumber: r.examNumber,
           idCard: r.idCard,
           gender: r.gender,
           birthDate: r.birthDate,

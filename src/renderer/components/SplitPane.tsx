@@ -26,15 +26,20 @@ function clampRatio(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v))
 }
 
-function loadRatio(storageKey: string, fallback: number): number {
+// batch91: 恢复值钳到调用方 min/max(原硬编码 0.05-0.95 忽略 props,
+// 存储值可越出调用方声明的范围)
+function loadRatio(storageKey: string, fallback: number, min: number, max: number): number {
   try {
     const raw = window.localStorage.getItem(storageKey)
-    if (raw === null) return fallback
-    return clampRatio(Number.parseFloat(raw), 0.05, 0.95)
+    if (raw === null) return clampRatio(fallback, min, max)
+    return clampRatio(Number.parseFloat(raw), min, max)
   } catch {
-    return fallback
+    return clampRatio(fallback, min, max)
   }
 }
+
+/** 键盘微调步长(2%) */
+const KEY_STEP = 0.02
 
 export function SplitPane({
   storageKey,
@@ -45,7 +50,7 @@ export function SplitPane({
   children,
 }: SplitPaneProps) {
   const { t } = useT()
-  const [ratio, setRatio] = useState(() => loadRatio(storageKey, defaultRatio))
+  const [ratio, setRatio] = useState(() => loadRatio(storageKey, defaultRatio, minRatio, maxRatio))
   const [dragging, setDragging] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
 
@@ -107,12 +112,24 @@ export function SplitPane({
           // 左键起拖;双击复位由 onDoubleClick 处理
           if (e.button === 0) setDragging(true)
         }}
+        onKeyDown={(e) => {
+          // batch91: role=separator + tabIndex=0 必须兑现键盘操作
+          // (方向键 2% 步进,Home/End 到边界;钳到调用方 min/max)
+          let next: number | null = null
+          if (e.key === 'ArrowLeft') next = ratio - KEY_STEP
+          else if (e.key === 'ArrowRight') next = ratio + KEY_STEP
+          else if (e.key === 'Home') next = minRatio
+          else if (e.key === 'End') next = maxRatio
+          if (next === null) return
+          e.preventDefault()
+          setRatio(clampRatio(next, minRatio, maxRatio))
+        }}
         onDoubleClick={() => setRatio(clampRatio(defaultRatio, minRatio, maxRatio))}
         className={cn(
           'w-1.5 shrink-0 cursor-col-resize bg-gray-200 transition-colors hover:bg-blue-300 dark:bg-white/[0.08] dark:hover:bg-blue-500/50',
           dragging && 'bg-blue-400 dark:bg-blue-500',
         )}
-        title={t('common.splitPane.hint', '拖动调整分栏宽度 · 双击复位')}
+        title={t('common.splitPane.hint', '拖动或方向键调整分栏宽度 · 双击复位')}
       />
       <div className="min-w-0 flex-1 overflow-hidden">{children[1]}</div>
     </div>

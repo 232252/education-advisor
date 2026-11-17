@@ -49,10 +49,14 @@ describe('cron-utils', () => {
       expect(result.error).toContain('5')
     })
 
-    it('多于 5 段应无效', () => {
-      const result = validateCron('0 * * * * *')
+    it('6 段(带秒)应有效 — batch91 双端统一(node-cron 支持,原渲染端硬拒)', () => {
+      expect(validateCron('0 * * * * *')).toEqual({ valid: true })
+    })
+
+    it('7 段应无效(node-cron 误接受,须卡字段数)', () => {
+      const result = validateCron('0 0 * * * * *')
       expect(result.valid).toBe(false)
-      expect(result.error).toContain('5')
+      expect(result.error).toContain('字段数')
     })
 
     it('分钟 > 59 应无效', () => {
