@@ -26,78 +26,70 @@ const ALLOWLIST: Record<string, string> = {
   'pages/Classes/lib/class-grades-ai-prompt.ts': '学业分析 AI 提示词,发给模型的上下文文本(非 UI 文案,同 chat-message.ts 先例)',
 }
 
-/** R2-13 长尾白名单(行级,必须注明理由;只允许「数据即文案」行,UI 文案必须接线) */
-const ALLOWLIST_LINE: Record<string, Record<number, string>> = {
-  'pages/Classes/ClassesPage.tsx': {
-    99: '动态生成班级名数据(如 "3班")',
+/** R2-13 长尾白名单(文本键,必须注明理由;只允许「数据即文案」行)
+ *  文本键而非行号键: 行号随任何上方编辑漂移会误报为新增裸中文,
+ *  文本键与 baseline 同机制(file+text),行号漂移免疫。 */
+const ALLOWLIST_TEXT: Record<string, Record<string, string>> = {
+  "pages/Classes/components/ClassGradesAiPanel.tsx": {
+    "ai.message.includes('失败') || ai.message.toLowerCase().includes('fail')": "ai.message 错误态字符串比对(失败/fail),非展示文案",
   },
-  'pages/Classes/components/ClassGradesAiPanel.tsx': {
-    140: 'ai.message 错误态字符串比对(失败/fail),非展示文案',
+  "pages/Dashboard/components/ClassComparisonPanel.tsx": {
+    "{c.riskDistribution.极高}": "EAARiskLevel 数据键值(极高/高/中/低 来自后端枚举,属性访问非文案)",
+    "{c.riskDistribution.高}": "EAARiskLevel 数据键值",
+    "{c.riskDistribution.中}": "EAARiskLevel 数据键值",
+    "{c.riskDistribution.低}": "EAARiskLevel 数据键值",
+    "<span className=\"font-mono text-red-500\">{d.riskDistribution.极高}</span>": "EAARiskLevel 数据键值",
+    "<span className=\"font-mono text-orange-500\">{d.riskDistribution.高}</span>": "EAARiskLevel 数据键值",
+    "<span className=\"font-mono text-yellow-500\">{d.riskDistribution.中}</span>": "EAARiskLevel 数据键值",
+    "<span className=\"font-mono text-green-500\">{d.riskDistribution.低}</span>": "EAARiskLevel 数据键值",
   },
-  'pages/Dashboard/components/ClassComparisonPanel.tsx': {
-    93: 'EAARiskLevel 数据键值(极高/高/中/低 来自后端枚举,属性访问非文案)',
-    96: 'EAARiskLevel 数据键值',
-    99: 'EAARiskLevel 数据键值',
-    102: 'EAARiskLevel 数据键值',
-    169: 'EAARiskLevel 数据键值',
-    173: 'EAARiskLevel 数据键值',
-    177: 'EAARiskLevel 数据键值',
-    181: 'EAARiskLevel 数据键值',
+  "pages/Dashboard/components/ScoreDistChartCard.tsx": {
+    "if (label.includes('极高')) return ['#ef4444', '#dc2626']": "分数段 label 比对",
+    "if (label.includes('低')) return ['#f97316', '#ea580c']": "分数段 label 比对",
+    "if (label.includes('中')) return ['#eab308', '#ca8a04']": "分数段 label 比对",
   },
-  'pages/Dashboard/components/ScoreDistChartCard.tsx': {
-    29: '分数段 label 与后端枚举比对选色(数据匹配非 UI 文案)',
-    31: '分数段 label 比对',
-    32: '分数段 label 比对',
-    33: '分数段 label 比对',
+  "pages/Dashboard/dashboard-academic-stats.ts": {
+    "FAIL: '不及格(<60%)',": "成绩分段数据层 key",
+    "PASS: '及格(60-75%)',": "成绩分段数据层 key",
+    "GOOD: '良好(75-85%)',": "成绩分段数据层 key",
+    "EXCELLENT: '优秀(>=85%)',": "成绩分段数据层 key",
   },
-  'pages/Dashboard/dashboard-academic-stats.ts': {
-    13: '成绩分段数据层 key(与 SCORE_INTERVAL_LABELS 同款,渲染层经 i18n 映射)',
-    14: '成绩分段数据层 key',
-    15: '成绩分段数据层 key',
-    16: '成绩分段数据层 key',
+  "pages/Chat/lib/chat-message.ts": {
+    "? `需要查看图片内容时,若你的工具列表里有 read_image,可直接传入上述绝对路径查看(能识别卷面文字与图形);没有该工具则只基于路径与教师描述工作。\\n`": "发给模型的图片附件视觉提示语(非 UI 文案,同 84-87 先例)",
   },
-  'pages/Chat/lib/chat-message.ts': {
-    84: '上传 Excel 给 Agent 的数据定界提示(非 UI 文案)',
-    85: '上传 Excel 给 Agent 的数据定界提示',
-    86: '上传 Excel 给 Agent 的工具调用说明(非 UI 文案)',
-    87: '上传 Excel 给 Agent 的数据定界提示',
-    109: '发给模型的图片附件视觉提示语(非 UI 文案,同 84-87 先例)',
+  "pages/Dashboard/components/RiskDistChartCard.tsx": {
+    "name === '极高' ? '#ef4444' : name === '高' ? '#f97316' : name === '中' ? '#eab308' : '#22c55e'": "风险等级枚举名比对选色(数据匹配)",
+    "tooltip: itemTooltip(chartTheme, { formatter: '{b}: {c} 人 ({d}%)' }),": "echarts tooltip 模板串,{c} 人 为数值单位",
   },
-  'pages/Dashboard/components/RiskDistChartCard.tsx': {
-    22: '风险等级枚举名比对选色(数据匹配)',
-    33: 'echarts tooltip 模板串,{c} 人 为数值单位',
+  "pages/Dashboard/components/ReasonDistCard.tsx": {
+    "{(REASON_CODE_LABELS[item.code || ''] ?? item.code) || '未知'}": "原因码标签表查值失败时的兜底展示(数据即文案)",
   },
-  'pages/Dashboard/components/ReasonDistCard.tsx': {
-    57: '原因码标签表查值失败时的兜底展示(数据即文案)',
+  "pages/Models/components/RecommendedModelCard.tsx": {
+    "m.tier === 'GPU/大内存'": "m.tier 后端枚举值比对(GPU/大内存 等)",
+    ": m.tier === 'CPU进阶'": "m.tier 后端枚举值比对",
+    "m.chineseLevel === '优秀'": "m.chineseLevel 后端枚举值比对(优秀)",
   },
-  'pages/Models/components/RecommendedModelCard.tsx': {
-    46: 'm.tier 后端枚举值比对(GPU/大内存 等)',
-    48: 'm.tier 后端枚举值比对',
-    57: 'm.chineseLevel 后端枚举值比对(优秀)',
+  "components/onboarding/OnboardingWizardBody.tsx": {
+    "const [grade, setGrade] = useState('七年级')": "表单默认值=示例数据(七年级),随向导写入业务数据",
+    "const [className, setClassName] = useState('1班')": "表单默认值=示例数据(1班)",
   },
-  'components/onboarding/OnboardingWizardBody.tsx': {
-    41: '表单默认值=示例数据(七年级),随向导写入业务数据',
-    42: '表单默认值=示例数据(1班)',
+  "components/onboarding/steps/ClassStep.tsx": {
+    "const GRADE_PRESETS = ['七年级', '八年级', '九年级', '高一', '高二', '高三']": "年级预设数据项,直接写入业务数据",
+    "const NAME_PRESETS = Array.from({ length: 20 }, (_, i) => `${i + 1}班`)": "班级名预设数据项(1班~20班)",
   },
-  'components/onboarding/steps/ClassStep.tsx': {
-    12: '年级预设数据项,直接写入业务数据',
-    14: '班级名预设数据项(1班~20班)',
+  "pages/Students/tabs/AIAnalysisTab.tsx": {
+    "line.includes('操行总结') ||": "解析 AI 输出的分节标题",
+    "line.includes('风险预警') ||": "解析 AI 输出的分节标题",
+    "line.includes('行为模式') ||": "解析 AI 输出的分节标题",
   },
-  'pages/Students/tabs/AIAnalysisTab.tsx': {
-    53: '解析 AI 输出的分节标题(数据匹配)',
-    54: '解析 AI 输出的分节标题',
-    55: '解析 AI 输出的分节标题',
-    56: '解析 AI 输出的分节标题',
-    124: '对自身 toast 消息文本做成功/失败分流(数据流 hack)',
+  "pages/Students/tabs/ProfileTab.tsx": {
+    "<div className={`text-xs ${msg.includes('失败') ? 'text-red-500' : 'text-green-500'}`}>": "对自身 toast 消息文本做成功/失败分流(数据流 hack)",
   },
-  'pages/Students/tabs/ProfileTab.tsx': {
-    119: '对自身 toast 消息文本做成功/失败分流(数据流 hack)',
+  "pages/Students/tabs/EventsTab.tsx": {
+    "const result = await getAPI().eaa.revertEvent(eventId ?? '', `由 ${studentName} 档案页撤销`)": "撤销事件写入 EAA 的审计备注(业务数据非 UI 文案)",
   },
-  'pages/Students/tabs/EventsTab.tsx': {
-    165: '撤销事件写入 EAA 的审计备注(业务数据非 UI 文案)',
-  },
-  'pages/Academics/lib/grade-entry.ts': {
-    127: '成绩录入 AI system prompt 的匹配规则(发给模型的上下文文本,非 UI 文案,同 chat-message.ts 先例)',
+  "pages/Academics/lib/grade-entry.ts": {
+    "1. name 必须与学生名单中的姓名完全一致(逐字相同);名单外的姓名原样返回,不要猜测近似匹配": "成绩录入 AI system prompt 的匹配规则(发给模型的上下文文本,非 UI 文案,同 chat-message.ts 先例)",
   },
 }
 
@@ -180,14 +172,16 @@ function collectHits(): Array<{ file: string; line: number; text: string }> {
         } else if (e.name.endsWith('.tsx') || e.name.endsWith('.ts')) {
           const rel = path.relative(RENDERER_ROOT, p).replace(/\\/g, '/')
           if (ALLOWLIST[rel]) continue
-          const lineAllow: Record<number, string> = ALLOWLIST_LINE[rel] ?? {}
+          const textAllow = ALLOWLIST_TEXT[rel] ?? {}
           const lines = fs.readFileSync(p, 'utf-8').split('\n')
           const stripped = stripBlockComments(lines)
           const noT = stripTInvocations(stripped)
           stripped.forEach((noBlock, i) => {
             const noComment = stripLineComment(noT[i] ?? '')
-            if (CJK.test(noComment) && !lineAllow[i + 1]) {
-              hits.push({ file: rel, line: i + 1, text: lines[i]!.trim().slice(0, 120) })
+            const text = lines[i]!.trim().slice(0, 120)
+            // 文本键匹配(行号漂移免疫): 同一文件内该文本出现即豁免
+            if (CJK.test(noComment) && !textAllow[text]) {
+              hits.push({ file: rel, line: i + 1, text })
             }
           })
         }
