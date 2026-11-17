@@ -13,6 +13,7 @@ import { applyAutoClassRanks } from '@shared/class-rank'
 import type { AcademicConfig, ExamDef, GradeRecord } from '@shared/types'
 import { atomicWrite } from '../utils/atomic-write'
 import { log } from '../utils/logger'
+import { emitAcademicGradesSynced } from './academic-events'
 import { getAppPaths } from './paths'
 
 const DEFAULT_CONFIG: AcademicConfig = {
@@ -307,20 +308,73 @@ class AcademicService {
       const normalized = fullMark !== undefined ? { ...r, fullMark } : r
       deduped.set(`${r.studentName}\0${r.examId}\0${r.subjectId}`, normalized)
     }
-    // Auto classRank: >=2 students per exam+subject -> competition ranks (see shared/class-rank.ts)
-    const rankedRecords = applyAutoClassRanks([...deduped.values()])
-
+    // batch86: 排名按「库内已有 + 本批覆盖」全集重算 —
+    // 原 applyAutoClassRanks 只看本批:单生改分(本批 1 人)不重算,
+    // 该生与全班排名全部陈旧;两人子集批按子集排 1/2 覆盖全班口径。
+    // 排名规则单一来源仍是 shared/class-rank(competition 口径/缺考清排名/
+    // 全集仅 1 人保留手工排名),此处只负责把库内记录并进同一口径。
+    const incoming = [...deduped.values()]
     const byStudent = new Map<string, Omit<GradeRecord, 'updatedAt'>[]>()
-    for (const r of rankedRecords) {
+    for (const r of incoming) {
       const arr = byStudent.get(r.studentName)
-      if (arr) {
-        arr.push(r)
-      } else {
-        byStudent.set(r.studentName, [r])
+      if (arr) arr.push(r)
+      else byStudent.set(r.studentName, [r])
+    }
+    const affectedGroups = new Set(incoming.map((r) => `${r.examId}\0${r.subjectId}`))
+    // 组内其他学生(本批未提交但排名可能变化)的排名同步清单
+    const rankSyncOnly = new Map<string, GradeRecord[]>()
+    for (const key of affectedGroups) {
+      const [examId, subjectId] = key.split('\0')
+      const groupIncoming = incoming.filter((r) => r.examId === examId && r.subjectId === subjectId)
+      const incomingNames = new Set(groupIncoming.map((r) => r.studentName))
+      // 排名参考读取容错: getExamGrades 内部逐文件容错,但目录级读错误
+      // 不应阻断写分(排名尽力而为;本批学生自身文件的损坏校验仍在锁内)。
+      let stored: Record<string, GradeRecord[]>
+      try {
+        stored = await this.getExamGrades(examId, subjectId)
+      } catch {
+        stored = {}
+      }
+      const merged: Array<Omit<GradeRecord, 'updatedAt'>> = []
+      for (const [name, recs] of Object.entries(stored)) {
+        if (incomingNames.has(name)) continue // 本批记录以提交值为准
+        for (const g of recs) {
+          // 撞名清洗同落一文件:只取本人记录(batch66 口径)
+          if (g.studentName === name) merged.push(g)
+        }
+      }
+      merged.push(...groupIncoming)
+      const ranked = applyAutoClassRanks(merged)
+      for (const r of ranked) {
+        if (incomingNames.has(r.studentName)) {
+          // 回填重算后的排名到本批记录(缺考时 classRank 已被规则清除)
+          const target = byStudent
+            .get(r.studentName)
+            ?.find((x) => x.examId === examId && x.subjectId === subjectId)
+          if (target) {
+            if (r.classRank === undefined) delete target.classRank
+            else target.classRank = r.classRank
+          }
+        } else {
+          const prev = stored[r.studentName]?.find(
+            (g) => g.examId === examId && g.subjectId === subjectId,
+          )
+          if (prev && prev.classRank !== r.classRank) {
+            const synced = { ...prev }
+            if (r.classRank === undefined) delete synced.classRank
+            else synced.classRank = r.classRank
+            const arr = rankSyncOnly.get(r.studentName)
+            if (arr) arr.push(synced)
+            else rankSyncOnly.set(r.studentName, [synced])
+          }
+        }
       }
     }
+    // 排名同步涉及的学生也纳入写盘集合(锁内合并,不动其他考试/科目)
+    for (const name of rankSyncOnly.keys()) {
+      if (!byStudent.has(name)) byStudent.set(name, [])
+    }
 
-    let count = 0
     const now = new Date().toISOString()
     const counts = await Promise.all(
       Array.from(byStudent.entries()).map(([studentName, recs]) =>
@@ -344,12 +398,33 @@ class AcademicService {
             }
             n++
           }
-          await this.writeGrades(studentName, existing)
+          // batch86: 组内其他学生的排名同步 — 只改 classRank(+updatedAt),
+          // 分数与其他字段保持原值;记录已不存在(并发删除)则跳过。
+          let synced = false
+          for (const s of rankSyncOnly.get(studentName) ?? []) {
+            const idx = existing.findIndex(
+              (g) =>
+                g.studentName === s.studentName &&
+                g.examId === s.examId &&
+                g.subjectId === s.subjectId,
+            )
+            if (idx < 0) continue
+            const next = { ...existing[idx], updatedAt: now }
+            if (s.classRank === undefined) delete next.classRank
+            else next.classRank = s.classRank
+            existing[idx] = next
+            synced = true
+          }
+          if (n > 0 || synced) {
+            await this.writeGrades(studentName, existing)
+          }
           return n
         }),
       ),
     )
-    count = counts.reduce((a, b) => a + b, 0)
+    const count = counts.reduce((a, b) => a + b, 0)
+    // 排名同步涉及但不在本批提交名单里的学生 → 通知缓存层失效
+    emitAcademicGradesSynced([...rankSyncOnly.keys()])
     log('info', 'academic', `batch set grades: ${count} records across ${byStudent.size} students`)
     return count
   }

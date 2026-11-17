@@ -11,7 +11,7 @@
 - 用 `eaa_grading_from_files` 的 `grading_strategy` 指定 `fast` / `standard` / `dual` / `extreme`。`grading_mode` 仍只是 strict / normal / lenient。不传策略时开批仍按 standard；教师说了极致 AI 就必须传 `extreme`，不会再被缺省吃掉。
 - `extreme` 在建任务或把已有任务改成极致（`eaa_grading_set_strategy`）之前，弹出与批改页相同的费用确认框。工具在主进程里等待，教师点确认后才写入；点取消则不建任务、不改策略。模型填写的 `confirm: true` 不是这次点击。
 - `dual` 未配置第二模型时直接失败，错误是「未配置第二模型」，不会降成 standard。
-- `eaa_set_grade` 改一场已有考试里一名学生的一科分数。`eaa_delete_exam` 删除考试并级联成绩，同样等待教师点击；取消则不删。
+- `eaa_set_grade` 改一场已有考试里一名学生的一科分数。学生必须在花名册中（考试绑定班级时按该班核对，否则按全校核对；花名册读取失败按拒绝处理），不在册的姓名不会写盘——与 `eaa_import_grades` 的「禁止编学生」同口径（2026-11-17 起）。改分后该考试该科目的班级排名按「库内已有＋本次修改」全集重算，组内其他学生的排名同步更新（competition 口径：同分并列、缺考清排名）。`eaa_delete_exam` 删除考试并级联成绩，同样等待教师点击；取消则不删。
 - `eaa_restore_class` 把存档班级恢复到日常列表。`eaa_archive_class` 的说明改为指向这个工具。
 - SOUL、AGENTS、公共规则和技能 `AI_GRADING`、`ACADEMIC_ANALYSIS`、`STUDENT_MANAGEMENT` 按上面的真实工具来写。`bug-hunter` 不再要求自己跑测试。`executor` 不再声称能备份或自维护。supervisor / validator 仍是停用角色。
 

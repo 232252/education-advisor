@@ -10,12 +10,15 @@ import { Type } from 'typebox'
 import { invalidateOnExamsWrite, invalidateOnGradesWrite } from '../../../ipc/academic/cache'
 import { sanitizeName } from '../../../utils/sanitize'
 import { academicService } from '../../academic-service'
+import { eaaBridge } from '../../eaa-bridge'
 import { requireTeacherConfirm } from '../../teacher-confirm'
 import { jsonResult } from './shared'
 
 const setGradeParams = Type.Object({
   exam_id: Type.String({ description: '考试 ID。先用 eaa_exams 取得，不要猜。' }),
-  student: Type.String({ description: '学生姓名，须与成绩记录里的姓名一致' }),
+  student: Type.String({
+    description: '学生姓名，须与花名册一致（先用 eaa_list_students 核对，不在册会被拒绝）',
+  }),
   subject: Type.String({
     description: '科目 ID 或科目名，如 math 或 数学。先看 eaa_exams 返回的 subjects。',
   }),
@@ -37,6 +40,34 @@ async function requireExam(examId: string): Promise<ExamDef> {
     throw new Error(`考试不存在: ${examId}。请先调用 eaa_exams 获取有效考试 ID`)
   }
   return exam
+}
+
+/**
+ * batch86: 花名册守卫 — 学生必须在册才能写分。
+ * 考试绑定 classId 时按该班花名册匹配;无班级考试按全校花名册。
+ * 读取失败 fail-closed 拒绝写入(不得静默放行幻觉姓名落盘成幽灵成绩)。
+ * 与 eaa_import_grades 的对号口径一致:禁止编学生。
+ */
+async function requireRosterStudent(student: string, exam: ExamDef): Promise<void> {
+  const result = await eaaBridge.execute<{
+    students?: Array<{ name?: string; class_id?: string | null }>
+  }>({ command: 'list-students', args: [] })
+  if (!result.success) {
+    throw new Error(`读取花名册失败,未写入: ${result.stderr || '未知错误'}`)
+  }
+  const list = Array.isArray(result.data?.students) ? result.data.students : []
+  const inRoster = list.some((s) => {
+    const name = typeof s?.name === 'string' ? s.name.trim() : ''
+    if (name !== student) return false
+    return exam.classId ? (s.class_id ?? '') === exam.classId : true
+  })
+  if (!inRoster) {
+    const scope = exam.classId ? `班级 ${exam.classId} 的` : '全校'
+    throw new Error(
+      `学生 ${student} 不在${scope}花名册中,未写入。` +
+        '请用 eaa_list_students 核对姓名(可能是错别字);没有该学生时先经教师确认导入花名册,禁止直接编造学生写分。',
+    )
+  }
 }
 
 async function resolveSubject(
@@ -67,6 +98,7 @@ export const setGradeTool: AgentTool<typeof setGradeParams> = {
   execute: async (_toolCallId, params) => {
     const exam = await requireExam(params.exam_id)
     const student = sanitizeName(params.student, 'name')
+    await requireRosterStudent(student, exam)
     const subject = await resolveSubject(params.subject, exam)
     if (params.score !== null && !Number.isFinite(params.score)) {
       throw new Error('score 必须是有限数字或 null')

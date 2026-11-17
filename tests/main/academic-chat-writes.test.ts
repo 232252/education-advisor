@@ -16,11 +16,16 @@ const mocks = vi.hoisted(() => {
       if (name === 'userData') return tmpDir
       throw new Error(`Unexpected path: ${name}`)
     }),
+    // batch86: eaa_set_grade 增加花名册守卫,夹具学生须在册
+    eaaExecute: vi.fn(),
   }
 })
 
 vi.mock('electron', () => ({
   app: { getPath: mocks.getPath, isPackaged: false },
+}))
+vi.mock('../../src/main/services/eaa-bridge', () => ({
+  eaaBridge: { execute: mocks.eaaExecute },
 }))
 
 import { academicService } from '../../src/main/services/academic-service'
@@ -33,6 +38,15 @@ import {
 
 beforeAll(async () => {
   await fsp.mkdir(mocks.userDataDir, { recursive: true })
+  mocks.eaaExecute.mockResolvedValue({
+    success: true,
+    data: {
+      students: [
+        { name: '张三', class_id: 'G7-1' },
+        { name: '李四', class_id: 'G7-1' },
+      ],
+    },
+  })
 })
 
 afterAll(async () => {

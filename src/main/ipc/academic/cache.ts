@@ -4,6 +4,7 @@
 // =============================================================
 
 import type { AcademicConfig, ExamDef, GradeRecord } from '@shared/types'
+import { onAcademicGradesSynced } from '../../services/academic-events'
 import { TtlLruCache } from '../../services/eaa-cache'
 
 /**
@@ -40,3 +41,10 @@ export function invalidateOnGradesWrite(studentNames: string[]): void {
   // 受影响学生可能出现在任意班级组合里, 直接全清(容量 64, 成本可控)
   academicCache.classGrades.clear()
 }
+
+// batch86: batchSetGrades 排名合并会顺带改写组内其他学生的 classRank,
+// 这些学生不在调用方(教师改 1 人)的失效名单里 — 订阅服务层同步事件,
+// 否则 UI 5s TTL 内读到陈旧排名。服务层不反向依赖 IPC,保持解耦。
+onAcademicGradesSynced((studentNames) => {
+  invalidateOnGradesWrite(studentNames)
+})

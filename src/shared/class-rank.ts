@@ -13,6 +13,11 @@
 //   classRank untouched (avoids all-subjects single-student saves
 //   wiping real class ranks with "1").
 // - Null scores: classRank cleared (undefined).
+//
+// batch86: academic-service 传入的是「库内已有 + 本批覆盖」的全集,
+// 不再只传本批 — 单生改分/子集批也会按全班口径重算,组内其他学生的
+// 排名由服务层同步落盘(经 academic-events 广播缓存失效)。
+// 本模块保持纯函数,不感知存储。
 // =============================================================
 
 export interface RankableGrade {
