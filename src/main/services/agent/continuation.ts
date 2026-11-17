@@ -48,10 +48,14 @@ export function answerLooksUnfinished(input: {
   turnCount: number
   stopReason: string
 }): boolean {
-  if (input.turnCount >= MIN_TURN_COUNT) return false
   const reason = input.stopReason.trim().toLowerCase()
   if (reason === 'aborted') return false
+  // batch93: 空输出检查先于轮次闸 — 模型跑 3+ 轮工具后最终轮空输出(stop)
+  // 原被 turnCount>=MIN_TURN_COUNT 提前判"已完成",静默空回复记 success。
+  // 空回复无论轮次都要续跑(与函数头注释一致);循环侧有 MAX_CONTINUATIONS
+  // 与"无进展提前退出"兜底,不会无限追问。
   if (!input.outputLength) return true
+  if (input.turnCount >= MIN_TURN_COUNT) return false
   if (FINISHED_STOP.has(reason)) return false
   if (TRUNCATED_STOP.has(reason)) return input.outputLength < MIN_OUTPUT_CHARS
   return input.outputLength < MIN_OUTPUT_CHARS

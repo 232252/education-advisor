@@ -85,7 +85,14 @@ export function registerCronHandlers(win: BrowserWindow) {
       // batch76: expression 存在即校验 — 原 length>0 守卫跳过空串,
       // scheduleCronJob 对 '' validate 失败静默 return 不注册 job 但报成功,
       // 任务 enabled=true 却永不触发(静默停摆)。空串明确拒绝。
-      if (typeof safePatch.expression === 'string') {
+      if ('expression' in safePatch) {
+        // batch93: 非字符串表达式必须在此拒绝 — service.updateTask 先
+        // unschedule 再 Object.assign 再 schedule,node-cron validate 对
+        // 非字符串直接 throw,任务已被毁(enabled=true 永不调度+脏值落盘
+        // 重启恢复侧校验失败静默丢弃)。
+        if (typeof safePatch.expression !== 'string') {
+          return { success: false, error: 'expression 必须是字符串(cron 表达式)' }
+        }
         if (safePatch.expression.trim().length === 0) {
           return { success: false, error: 'expression 不能为空(清空表达式会让任务停摆)' }
         }

@@ -28,6 +28,7 @@ import type { BrowserWindow } from 'electron'
 import { Type } from 'typebox'
 import { errText } from '../../utils/err-text'
 import { textResult } from '../eaa/tools/shared'
+import type { PrivacyGuard } from './privacy-guard'
 
 /** delegate_to 唯一注入的协调者角色(其他角色不获得该工具,防递归风暴) */
 export const DELEGATE_SOURCE_AGENT_ID = 'main'
@@ -123,6 +124,7 @@ function awaitWithAbort<T>(
 export function createDelegateToTool(
   deps: DelegateToolDeps,
   context: { sourceAgentId: string; win?: BrowserWindow },
+  privacyGuard?: PrivacyGuard,
 ): AgentTool<typeof delegateToParams> {
   return {
     name: 'delegate_to',
@@ -157,10 +159,15 @@ export function createDelegateToTool(
       // 委托结果回传封顶: 目标 agent 的完整输出会整体注入发起方上下文,
       // 一次周报/深度分析动辄数万字符,不封顶就会挤爆 main 的上下文并过早触发压缩
       const capOutput = (text: string): string => {
-        if (!text || text.length <= MAX_DELEGATED_OUTPUT_CHARS) return text || ''
+        // batch95: 回传前再脱敏 — 目标运行的 execution.output 末尾已
+        // deanonymize(真名基准态,给教师看),但本工具结果注入 main 的
+        // LLM 上下文,原样回传会把真名送回模型(出域泄漏,与 batch93
+        // save_memory 回执同型旁路)。先脱敏再截断,化名口径与 main 一致。
+        const safe = privacyGuard ? privacyGuard.anonymize(text || '') : text || ''
+        if (!safe || safe.length <= MAX_DELEGATED_OUTPUT_CHARS) return safe
         return (
-          `${text.slice(0, MAX_DELEGATED_OUTPUT_CHARS)}…\n` +
-          `[结果超长,已截断至 ${MAX_DELEGATED_OUTPUT_CHARS}/${text.length} 字符。需要完整内容时: 重新委托并在 task 中要求把完整结果写入本地文件(write_file),然后用 read_file 分页读取]`
+          `${safe.slice(0, MAX_DELEGATED_OUTPUT_CHARS)}…\n` +
+          `[结果超长,已截断至 ${MAX_DELEGATED_OUTPUT_CHARS}/${safe.length} 字符。需要完整内容时: 重新委托并在 task 中要求把完整结果写入本地文件(write_file),然后用 read_file 分页读取]`
         )
       }
 

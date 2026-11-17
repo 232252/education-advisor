@@ -17,6 +17,7 @@ import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
 import { errText } from '../../utils/err-text'
 import { textResult } from '../eaa/tools/shared'
+import type { PrivacyGuard } from './privacy-guard'
 
 /** 拥有 escalate_to_main 的能力标记(在 agents.yaml capabilities 中声明) */
 export const ESCALATE_CAPABILITY = 'escalate'
@@ -57,6 +58,7 @@ function capField(text: string, max: number): string {
 export function createEscalateToMainTool(
   deps: EscalationToolDeps,
   context: { sourceAgentId: string },
+  privacyGuard?: PrivacyGuard,
 ): AgentTool<typeof escalateParams> {
   return {
     name: 'escalate_to_main',
@@ -97,7 +99,12 @@ export function createEscalateToMainTool(
 
       if (deps.sendFeishuAlert) {
         try {
-          const push = await deps.sendFeishuAlert(reportText)
+          // batch93: 飞书直推是给教师本人看的本地出站通道 — 脱敏运行下
+          // 模型只见化名,直推 S_001 会让班主任无法定位学生,紧急上报失去
+          // 可行动性。推送前还原真名;main 队列文本保持化名(注入 main 的
+          // 运行提示,main 侧工具入参经 wrapTool 自行还原)。
+          const pushText = privacyGuard ? privacyGuard.deanonymize(reportText) : reportText
+          const push = await deps.sendFeishuAlert(pushText)
           if (push.skipped) {
             lines.push(`飞书推送跳过(${push.skipped})。`)
           } else if (push.success) {

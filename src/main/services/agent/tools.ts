@@ -132,11 +132,11 @@ export async function buildAgentTools(
     ...guardedMcpTools, // MCP 工具(动态注入,工具名前缀 mcp_<serverId>_)
   ]
   if (delegateDeps && id === DELEGATE_SOURCE_AGENT_ID) {
-    tools.push(createDelegateToTool(delegateDeps, { sourceAgentId: id, win }))
+    tools.push(createDelegateToTool(delegateDeps, { sourceAgentId: id, win }, privacyGuard))
   }
   const capSet = new Set(config.capabilities.map((c) => c.toLowerCase()))
   if (escalationDeps && capSet.has(ESCALATE_CAPABILITY)) {
-    tools.push(createEscalateToMainTool(escalationDeps, { sourceAgentId: id }))
+    tools.push(createEscalateToMainTool(escalationDeps, { sourceAgentId: id }, privacyGuard))
   }
   return tools
 }

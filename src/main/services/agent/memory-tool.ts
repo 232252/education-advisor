@@ -49,12 +49,17 @@ export function createMemoryTool(
         const content = privacyGuard ? privacyGuard.deanonymize(raw) : raw
         const entry = await memoryService.addEntry(agentId, content, category)
         // 回执回显完整存储内容: 只回显前 100 字时模型无法察觉截断,
-        // 会以为完整保存了(长内容实际被截断到 500 字符)
-        const wasTruncated = entry.content.endsWith('…') || entry.content.length < content.length
+        // 会以为完整保存了(长内容实际被截断到 500 字符)。
+        // batch93: 截断判据只看长度 — 存储截断是裸 slice 不追加省略号,
+        // endsWith('…') 会把天然以省略号结尾的短内容误报截断。
+        const wasTruncated = entry.content.length < content.length
+        // batch93: 回执回显须再脱敏 — 落盘是真名(本地基准态),但回执回流
+        // LLM 上下文,直接回显 entry.content 会把真名送回模型(出域泄漏)。
+        const echo = privacyGuard ? privacyGuard.anonymize(entry.content) : entry.content
         const lines = [
           entry.deduped
-            ? `已存在相同内容的记忆,已刷新其时间而未重复保存: [${entry.category}] ${entry.content}`
-            : `已保存记忆 [${entry.category}] ${entry.content}`,
+            ? `已存在相同内容的记忆,已刷新其时间而未重复保存: [${entry.category}] ${echo}`
+            : `已保存记忆 [${entry.category}] ${echo}`,
         ]
         if (wasTruncated) {
           lines.push('注意: 内容超过单条存储上限,已被截断 — 请把长内容压缩成一句话再保存。')

@@ -206,6 +206,11 @@ export class TelegramChannelAdapter implements ChannelAdapter {
       // 原先静默吞掉,finalize 假成功,用户永远看到占位消息。
       const body = res.json as { ok?: boolean; description?: string } | null
       if (!res.ok || !body?.ok) {
+        // batch93: "message is not modified" 是良性错误 — 最后一次 update
+        // 与 finalize 文本相同是常态(都取 execution.output),Telegram 对
+        // 同文本报 ok:false。原先抛错 → pipeline catch 走 fail 用错误提示
+        // 覆盖已显示的正确回复。vendor/dsh-im 同口径视为成功。
+        if (body?.description?.includes('message is not modified')) return
         throw new Error(body?.description || res.text.slice(0, 200) || `HTTP ${res.status}`)
       }
     }
