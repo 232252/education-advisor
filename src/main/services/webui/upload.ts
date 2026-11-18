@@ -36,7 +36,10 @@ function truncateCodePoints(text: string, maxUnits: number): string {
 
 /** 只留文件名,去掉路径与 Windows 非法字符 */
 export function sanitizeUploadFilename(raw: string): string {
-  let name = raw.replace(/\0/g, '').trim()
+  // batch101: C0 控制符(Windows 写盘失败)与 bidi/零宽字符(U+202E 扩展名
+  // 伪装 evil‮gpj.exe 显示为 exe.jpg)一并剥除 — 原仅剥 \0。
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: 有意清洗控制字符
+  let name = raw.replace(/[\u0000-\u001f\u202A-\u202E\u2066-\u2069\u200B-\u200F]/g, '').trim()
   try {
     name = decodeURIComponent(name)
   } catch {

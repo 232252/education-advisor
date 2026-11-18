@@ -89,12 +89,23 @@ export function parseChineseIdCard(raw: unknown): ParsedChineseIdCard | null {
   return null
 }
 
-/** 身份证脱敏：保留前 4 后 3 */
+/** 身份证脱敏：标准 15/18 位保留前 4 后 3;短值按比例收敛(batch101) */
 export function maskIdCard(id?: string): string {
   if (!id) return ''
   const n = normalizeIdCard(id)
-  if (n.length < 8) return n
-  return `${n.slice(0, 4)}${'*'.repeat(Math.max(n.length - 7, 3))}${n.slice(-3)}`
+  // 极短值(≤4)无法有意义脱敏,原样返回优于伪掩码(与 maskPhone 同口径)
+  if (n.length <= 4) return n
+  // batch101: 非标准长度按长度比例收敛可见位 — 原固定前4后3对 8 位值
+  // 仅 1 星暴露 7/8(profile 可存任意字符串证件号,打印/预览泄露)。
+  // 15/18 位标准口径不变(前4后3);更短值可见位 ≤ floor(len/3)。
+  if (n.length !== 15 && n.length !== 18) {
+    const visible = Math.max(1, Math.floor(n.length / 3))
+    const head = Math.ceil(visible / 2)
+    const tail = visible - head
+    const stars = n.length - visible
+    return `${n.slice(0, head)}${'*'.repeat(stars)}${tail > 0 ? n.slice(-tail) : ''}`
+  }
+  return `${n.slice(0, 4)}${'*'.repeat(n.length - 7)}${n.slice(-3)}`
 }
 
 /** 手机号脱敏：保留前 3 后 4 */

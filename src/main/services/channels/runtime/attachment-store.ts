@@ -25,6 +25,9 @@ export function sanitizeFileName(name: string): string {
   const cleaned = name
     // biome-ignore lint/suspicious/noControlCharactersInRegex: 有意清洗控制字符
     .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_')
+    // batch101: bidi/零宽字符剥除 — U+202E 可伪装扩展名(evil‮gpj.exe
+    // 显示为 exe.jpg),C0 已剥但 bidi 漏网(与 webui/upload 同口径)。
+    .replace(/[\u202A-\u202E\u2066-\u2069\u200B-\u200F]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[. ]+$/g, '')

@@ -32,7 +32,7 @@ import {
   saveNow as saveNowPersistence,
   scheduleSave as scheduleSavePersistence,
 } from './settings/persistence'
-import { validateUpdate } from './settings/validation'
+import { isDangerousKey, validateUpdate } from './settings/validation'
 
 class SettingsService {
   private settingsPath: string
@@ -86,6 +86,11 @@ class SettingsService {
     // RISK 修复: 校验 models 是数组
     if (!Array.isArray(models)) {
       throw new Error(`models must be an array, got ${typeof models}`)
+    }
+    // batch101: 动态键危险键守卫 — 本方法绕过 dotPath 校验,
+    // '__proto__' 直写会替换 customModels 原型损坏设置结构(与 update 同口径)。
+    if (typeof providerId !== 'string' || providerId.length === 0 || isDangerousKey(providerId)) {
+      throw new Error(`Invalid providerId '${providerId}' (empty or dangerous key)`)
     }
     if (!this.settings.models.customModels) {
       this.settings.models.customModels = {}

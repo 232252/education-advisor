@@ -9,6 +9,14 @@
 
 import { DEFAULT_SETTINGS } from './defaults'
 
+/** L-9: 原型链污染危险键(单一来源;update dotPath 与 setCustomModels 共用) */
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** batch101: 动态键写入前判定(设置服务 setCustomModels 绕过 dotPath 校验) */
+export function isDangerousKey(key: string): boolean {
+  return DANGEROUS_KEYS.has(key)
+}
+
 /**
  * 校验 dotPath 与 value(原 update() 的校验部分,逐字搬移):
  * - 校验 dotPath 非空、所有段非空
@@ -28,9 +36,8 @@ export function validateUpdate(dotPath: string, value: unknown): void {
     throw new Error(`dotPath contains empty segment: ${dotPath}`)
   }
   // L-9 修复: 防止原型链污染 — 拒绝 __proto__ / constructor / prototype 作为 key
-  const dangerousKeys = new Set(['__proto__', 'constructor', 'prototype'])
   for (const k of keys) {
-    if (dangerousKeys.has(k)) {
+    if (isDangerousKey(k)) {
       throw new Error(`dotPath contains dangerous key '${k}': ${dotPath}`)
     }
   }

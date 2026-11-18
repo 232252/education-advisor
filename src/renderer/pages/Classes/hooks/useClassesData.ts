@@ -53,10 +53,12 @@ export function useClassesData() {
   }, [loadClasses])
 
   // 学生数统计: class_id → 人数(store 数据到达后自动重算)
+  // batch101: 排除软删除 — 原含 Deleted 致人数虚高,删班守卫被已删学生
+  // 永久阻止(班里实际已无在读学生);与名单/其余页面口径一致。
   const counts = useMemo(() => {
     const map: ClassCountMap = {}
     for (const s of allStudents) {
-      if (s.class_id) map[s.class_id] = (map[s.class_id] ?? 0) + 1
+      if (s.class_id && s.status !== 'Deleted') map[s.class_id] = (map[s.class_id] ?? 0) + 1
     }
     return map
   }, [allStudents])

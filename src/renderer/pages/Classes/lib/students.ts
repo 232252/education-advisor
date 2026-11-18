@@ -7,17 +7,20 @@ import type { EAARiskLevel, EAAStudent } from '@shared/types'
 /** 风险等级排序权重（极高 → 低） */
 export const RISK_ORDER: Record<EAARiskLevel, number> = { 极高: 0, 高: 1, 中: 2, 低: 3 }
 
-/** 本班学生（按 class_id 过滤 + 按风险等级排序） */
+/** 本班学生（按 class_id 过滤 + 按风险等级排序）
+ *  batch101: 排除软删除 — store 存未过滤全量,Students/Academics/Dashboard
+ *  等消费方均滤 Deleted,此处漏网致已删学生仍现班级名单。 */
 export function filterClassStudents(allStudents: EAAStudent[], classId: string): EAAStudent[] {
   return allStudents
-    .filter((s) => s.class_id === classId)
+    .filter((s) => s.class_id === classId && s.status !== 'Deleted')
     .sort((a, b) => RISK_ORDER[a.risk] - RISK_ORDER[b.risk])
 }
 
-/** 可分入的学生：未分班 + 其他班（不含本班），按姓名排序 */
+/** 可分入的学生：未分班 + 其他班（不含本班），按姓名排序
+ *  batch101: 排除软删除 — 已删学生不得被分入班级。 */
 export function filterAssignableStudents(allStudents: EAAStudent[], classId: string): EAAStudent[] {
   return allStudents
-    .filter((s) => s.class_id !== classId)
+    .filter((s) => s.class_id !== classId && s.status !== 'Deleted')
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
