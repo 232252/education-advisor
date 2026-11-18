@@ -36,6 +36,10 @@ describe('useExamGradeSheet — 加载失败信封', () => {
       await result.current.printSheet(exam)
     })
     expect(mocks.toastError).toHaveBeenCalled()
+    // batch100: 失败分支只 toast 不 return,继续 setSheet 弹全空成绩单
+    // 可被打印(误导打印件)。失败 → 不得产出 sheet。
+    expect(result.current.sheet).toBeNull()
+    expect(result.current.loading).toBe(false)
   })
 
   it('getClassGrades 成功 → 不告警(回归锚)', async () => {

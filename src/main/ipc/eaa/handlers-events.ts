@@ -99,7 +99,9 @@ export function registerEventHandlers({ invalidateStudentsCache }: EventHandlers
         return { success: true, data: { events: [], students: [] } }
       }
       if (limit !== undefined && limit > 0) {
-        args.push('--limit', String(Math.min(1000, Math.floor(limit))))
+        // batch100: 下界钳 ≥1(与 buildRangeArgs 同口径) — 0<limit<1 时
+        // floor→0 直发 '--limit 0',CLI 返回空结果误导搜索无命中。
+        args.push('--limit', String(Math.min(1000, Math.max(1, Math.floor(limit)))))
       }
       return await eaaBridge.execute({ command: 'search', args })
     },
@@ -115,8 +117,10 @@ export function registerEventHandlers({ invalidateStudentsCache }: EventHandlers
         return { success: false, error: built.error, stderr: built.error, exitCode: -1 }
       }
       // M10: 有效 limit 与 buildRangeArgs 的截断逻辑一致;未传 limit 时取 Rust CLI 默认 1000
+      // batch100: 补 Math.max(1,…) — 原 floor(0.5)=0 使 events.length>=0 恒真,
+      // 空结果也标 truncated(前端误提示缩小日期范围),与 CLI 收到的 --limit 1 漂移。
       const effectiveLimit =
-        limit !== undefined && limit > 0 ? Math.min(1000, Math.floor(limit)) : 1000
+        limit !== undefined && limit > 0 ? Math.min(1000, Math.max(1, Math.floor(limit))) : 1000
       const result = await eaaBridge.execute<EAARangeData>({ command: 'range', args: built.args })
       // M10: 截断告警 — events 达到有效 limit 时附加 truncated: true,前端据此提示缩小日期范围
       if (

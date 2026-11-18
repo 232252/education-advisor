@@ -257,6 +257,11 @@ class AcademicService {
       if (!r.studentName || typeof r.studentName !== 'string') {
         throw new Error(`batchSetGrades: records[${i}].studentName 必须是非空字符串`)
       }
+      // batch100: subjectId 必填 — subjects=[] 的考试跳过下方成员校验,
+      // 直调方传 undefined 时记录丢科目字段落盘,统计/筛选/打印静默错乱。
+      if (!r.subjectId || typeof r.subjectId !== 'string') {
+        throw new Error(`batchSetGrades: records[${i}].subjectId 必须是非空字符串`)
+      }
       if (r.score !== null && (typeof r.score !== 'number' || !Number.isFinite(r.score))) {
         throw new Error(`batchSetGrades: records[${i}].score 必须是有限数字或 null`)
       }

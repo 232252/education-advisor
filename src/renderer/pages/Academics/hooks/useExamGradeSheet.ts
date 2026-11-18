@@ -54,6 +54,9 @@ export function useExamGradeSheet(
             // 无提示误导打印件。失败 → 可见告警。
             console.error('[Print] load grade sheet failed:', res)
             toast.error(t('print.loadFailed', '打印数据加载失败'))
+            // batch100: 告警后必须终止 — 原继续 setSheet 弹全空成绩单可被
+            // 打印(教师拿到全空打印件误以为全班缺考)。
+            return
           }
         }
         if (gen !== reqGenRef.current) return

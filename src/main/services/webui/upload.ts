@@ -44,7 +44,9 @@ export function sanitizeUploadFilename(raw: string): string {
   }
   name = name.replace(/[/\\]/g, '')
   const base = path.basename(name).replace(/[<>:"|?*]/g, '_')
-  const cleaned = base.replace(/^\.+/, '').trim() || 'upload.bin'
+  // batch100: 尾点/尾随空白一并剥除 — Windows CreateFile 落盘时剥尾点,
+  // 'a.xlsx.' 实际落盘 'a.xlsx',与返回 path 不一致致下游 read_excel/批改 ENOENT。
+  const cleaned = base.replace(/^\.+/, '').replace(/[.\s]+$/, '') || 'upload.bin'
   if (cleaned.length <= MAX_NAME_CHARS) return cleaned
   // batch89: 超长名保留扩展名 — 原 slice(0,120) 可砍掉 .xlsx,
   // 下游按扩展名分派(read_excel/批改)失败;截断只作用于主名部分。
