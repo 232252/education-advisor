@@ -39,6 +39,37 @@ function safeSize(p: string): number {
   }
 }
 
+/** batch111: 从文件尾按块反向读够行数即止 — 原 readFile 整文件再 split,
+ *  日志无单文件大小轮转(仅 30 天保留),单日可达数百 MB,tail 语义却全量
+ *  读入拖垮主进程。块读只取尾部所需字节,结果与全量读口径一致。 */
+async function readTailLines(file: string, lines: number): Promise<string> {
+  const stat = await fsp.stat(file)
+  if (stat.size === 0) return ''
+  const CHUNK = 64 * 1024
+  const fh = await fsp.open(file, 'r')
+  try {
+    let pos = stat.size
+    let buf = Buffer.alloc(0)
+    // 多读 1 行用于判断是否已覆盖文件头(不足 lines 时返回全部)
+    const need = lines + 1
+    while (pos > 0) {
+      const readSize = Math.min(CHUNK, pos)
+      pos -= readSize
+      const chunk = Buffer.alloc(readSize)
+      await fh.read(chunk, 0, readSize, pos)
+      buf = Buffer.concat([chunk, buf])
+      // 换行数 >= need 即已覆盖所需行(尾部换行 split 出的空元素也计入)
+      let nl = 0
+      for (let i = 0; i < buf.length; i++) if (buf[i] === 0x0a) nl++
+      if (nl >= need) break
+    }
+    const all = buf.toString('utf-8').split('\n')
+    return all.slice(-lines).join('\n')
+  } finally {
+    await fh.close()
+  }
+}
+
 /** 读文件 tail */
 export async function readLogTail(name: string, lines = 100): Promise<string> {
   // lines<=0 返回空串 — slice(-0) 等价 slice(0) 会返回整个文件,
@@ -54,9 +85,7 @@ export async function readLogTail(name: string, lines = 100): Promise<string> {
     const file = path.resolve(loggerState.logsDir, name)
     const rel = path.relative(loggerState.logsDir, file)
     if (rel.startsWith('..') || path.isAbsolute(rel)) return ''
-    const content = await fsp.readFile(file, 'utf-8')
-    const all = content.split('\n')
-    return all.slice(-lines).join('\n')
+    return await readTailLines(file, Math.floor(lines))
   } catch {
     return ''
   }

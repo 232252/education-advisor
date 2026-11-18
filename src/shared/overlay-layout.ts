@@ -222,8 +222,12 @@ function pickBodyLines(candidates: string[], maxEmWidth: number, linesAvail: num
   // 宽度按 em 口径比较: estimateTextWidthMm 返回 mm,须除以 (pt*0.3528) 还原 em
   // (此处用 pt=1 估算再除 0.3528,等价于纯 em 累加,与 maxEmWidth 同单位)。
   const emOf = (s: string): number => estimateTextWidthMm(s, 1) / 0.3528
+  // batch111: 按码点回退 — slice(0,-1) 按 UTF-16 码元截半 emoji/扩展 CJK
+  // 产生孤立代理项,打印乱码(与 truncateUtf16Safe 同口径)。
   while (last.length > 0 && emOf(last) + ellipsisEm > maxEmWidth) {
-    last = last.slice(0, -1)
+    const cps = Array.from(last)
+    cps.pop()
+    last = cps.join('')
   }
   cut[cut.length - 1] = `${last}…`
   return cut

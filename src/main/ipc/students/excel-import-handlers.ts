@@ -30,8 +30,8 @@ import { handleIpc } from '../handle'
 import {
   buildClassIndex,
   MAX_IMPORT_ROWS,
-  parseStudentImportMatrix,
-  readExcelMatrix,
+  parseStudentImportSheets,
+  readExcelSheets,
   TEMPLATE_HEADERS,
   TEMPLATE_SHEET_NAME,
   validateExcelFilePath,
@@ -55,10 +55,12 @@ export function registerStudentExcelHandlers(): void {
       if (!validated.ok) {
         return { success: false, error: validated.error, rows: [], errors: [], totalRows: 0 }
       }
-      const matrix = readExcelMatrix(filePath)
+      // batch111: 多表合并 — 原 readExcelMatrix 只读首表,寄宿/走读分表
+      // 第 2 表起学生全部丢失且无提示(Agent 链路早已用 parseStudentImportSheets)。
+      const sheets = readExcelSheets(filePath)
       const existingNames = await fetchExistingStudentNames()
       const classIndex = buildClassIndex(classService.list())
-      return parseStudentImportMatrix(matrix, existingNames, classIndex)
+      return parseStudentImportSheets(sheets, existingNames, classIndex)
     },
     {
       timer: 'students:parse-excel',
