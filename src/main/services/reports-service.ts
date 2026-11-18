@@ -55,7 +55,10 @@ export function listReports(): ReportListResult {
 
 /** 读取单个产物(文件名必须落在产物目录内,防路径穿越) */
 export function readReport(fileName: string): ReportReadResult {
-  if (!fileName || fileName.includes('/') || fileName.includes('\\') || fileName.includes('..')) {
+  // batch102: 去掉 '..' 子串误拒 — 'a..b.md' 是合法文件名且 listReports
+  // 会列出,原判定致列表可见点击必报非法。穿越由分隔符拒绝+下方解析后
+  // 目录边界双重守卫兜底('..' 单段解析到父目录被边界拦截)。
+  if (!fileName || fileName.includes('/') || fileName.includes('\\') || fileName.includes('\0')) {
     return { success: false, error: '非法文件名' }
   }
   const dir = getAgentOutputsDir()

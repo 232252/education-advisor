@@ -41,6 +41,14 @@ type LoginSession = WeixinSession | QqSession
 
 const SESSION_TTL_MS = 5 * 60 * 1000
 
+/** batch102: QQ 轮询瞬时错误判定 — 网络抖动/HTTP 5xx/网关超时不废码 */
+function isTransientQqPollError(msg: string | undefined): boolean {
+  if (!msg) return false
+  return /fetch failed|abort|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|network|HTTP 5\d\d/i.test(
+    msg,
+  )
+}
+
 class ChannelLoginSessionManager {
   private sessions = new Map<string, LoginSession>()
 
@@ -55,16 +63,18 @@ class ChannelLoginSessionManager {
     const session = this.sessions.get(loginId)
     if (!session) return { status: 'expired', detail: '登录会话不存在或已过期' }
     if (session.cancelled) return { status: 'cancelled' }
-    if (Date.now() > session.expiresAt) {
-      session.status = 'expired'
-      return { status: 'expired', detail: '二维码已过期,请重新扫码' }
-    }
+    // batch102: 终态短路先于 TTL — confirmed 后凭据已落库渠道已启用,
+    // 对话框滞留/补轮询超 5 分钟不得覆写 expired 误报"请重新扫码"。
     if (
       session.status === 'confirmed' ||
       session.status === 'error' ||
       session.status === 'expired'
     ) {
       return this.toPollResult(session)
+    }
+    if (Date.now() > session.expiresAt) {
+      session.status = 'expired'
+      return { status: 'expired', detail: '二维码已过期,请重新扫码' }
     }
 
     if (session.channelId === WEIXIN_MANIFEST_ID) {
@@ -186,13 +196,26 @@ class ChannelLoginSessionManager {
         log('info', 'channels-login', `qq QR confirmed, appId=${appId}`)
         return
       }
+      // batch102: 瞬时服务端错误(HTTP 5xx/网关超时)不废码 — 保持 pending
+      // 续轮询;真错误(无效会话/解密失败/业务拒绝)仍进终态。
+      if (result.status === 'error' && isTransientQqPollError(result.message)) {
+        session.status = 'pending'
+        return
+      }
       session.status = result.status
       if (result.status === 'error') session.detail = result.message
       if (result.status === 'expired') session.detail = '二维码已过期'
       if (result.status === 'scanned') session.detail = '已扫码,请在手机上确认'
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      // batch102: 网络抖动(fetch failed/ECONNRESET/abort/timeout)保持
+      // pending — 原一律 error 终态,一次抖动永久废码须重扫(weixin 同口径)。
+      if (isTransientQqPollError(msg)) {
+        session.status = 'pending'
+        return
+      }
       session.status = 'error'
-      session.detail = err instanceof Error ? err.message : String(err)
+      session.detail = msg
     }
   }
 

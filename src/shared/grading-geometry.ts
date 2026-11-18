@@ -95,7 +95,14 @@ export function solveHomography(src: QuadPoint[], dst: QuadPoint[]): Homography 
 /** 用 H 映射单点 */
 export function mapPoint(h: Homography, p: QuadPoint): QuadPoint {
   const d = h[6] * p.x + h[7] * p.y + h[8]
-  return { x: (h[0] * p.x + h[1] * p.y + h[2]) / d, y: (h[3] * p.x + h[4] * p.y + h[5]) / d }
+  // batch102: 除零守卫 — 退化单应在部分区域 d≈0,直除产 Infinity/NaN
+  // 穿透套打 clamp(Math.min/max 对 NaN 原样透传)静默落打印件。
+  // 分母非有限/为零 → 返回原点兜底(调用方钳制到安全区并告警)。
+  if (!Number.isFinite(d) || d === 0) return { x: 0, y: 0 }
+  const x = (h[0] * p.x + h[1] * p.y + h[2]) / d
+  const y = (h[3] * p.x + h[4] * p.y + h[5]) / d
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return { x: 0, y: 0 }
+  return { x, y }
 }
 
 /**

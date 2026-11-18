@@ -30,6 +30,18 @@ export function useReportsData() {
   selectedNameRef.current = selectedName
   // select 竞态令牌:快速 A→B 时 A 晚到响应不得覆盖 B 内容
   const selectReqRef = useRef(0)
+  // batch102: 延迟刷新定时器纳入清理 — 原裸 setTimeout 卸载后仍发 IPC
+  // (P2-6 同型,useSchedulerData 已修对照)。
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current)
+        refreshTimerRef.current = null
+      }
+    },
+    [],
+  )
 
   // 列表加载收口至 useIpcQuery — 修复: 原实现 fetchList 从未在挂载时
   // 触发,首次进入报告中心列表恒为空,必须手点刷新
@@ -99,8 +111,12 @@ export function useReportsData() {
       setError(errText(err))
     } finally {
       setGenerating(false)
-      // agent 运行是异步的,稳定延迟后刷新一次列表
-      setTimeout(() => void fetchList(), 5000)
+      // agent 运行是异步的,稳定延迟后刷新一次列表(batch102: 受管+卸载清理)
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
+      refreshTimerRef.current = setTimeout(() => {
+        refreshTimerRef.current = null
+        void fetchList()
+      }, 5000)
     }
   }, [fetchList])
 
