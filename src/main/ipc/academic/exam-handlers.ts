@@ -13,8 +13,10 @@ import { academicCache, invalidateOnExamsWrite } from './cache'
 export function registerAcademicExamHandlers(): void {
   // 列出考试(可选 ?semester=xxx)
   handleIpc(IPC.IPC_ACADEMIC_LIST_EXAMS, async (_e: IpcMainInvokeEvent, semester?: string) => {
-    // R136 优化: TTL 缓存 key 按 semester 区分(空参 → 'all')
-    const cacheKey = semester ?? 'all'
+    // R136 优化: TTL 缓存 key 按 semester 区分。
+    // batch97: 空参哨兵改 '\0all\0'(与 getClassGrades 同口径) — 原 'all'
+    // 与真实学期名 'all' 同键互串,先查者结果污染后查者直至 TTL/失效。
+    const cacheKey = semester ?? '\0all\0'
     const cached = academicCache.exams.get(cacheKey)
     if (cached) {
       return { success: true, data: cached }

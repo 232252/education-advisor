@@ -9,8 +9,10 @@
 
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { isRealIsoDate } from '@shared/academic-time'
 import { PAPER_SPECS, type PageQuad, quadIsUsable } from '@shared/grading-geometry'
 import { GRADING_STRATEGIES } from '@shared/grading-helpers'
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import type {
   AiGradeResult,
   GradingPaper,
@@ -83,7 +85,22 @@ function assertPaperId(id: string): void {
 
 /** 存储文件名净化(保留中文,去路径分隔符等危险字符) */
 function safeStoredName(name: string): string {
-  return name.replace(/[/\\:*?"<>|\s]+/g, '_').slice(-120)
+  const cleaned = name.replace(/[/\\:*?"<>|\s]+/g, '_')
+  // batch97: 尾截 120 须码点安全 — 原 slice(-120) 切口落在 emoji 对中间
+  // 时开头留孤立低代理: JSON 判不撞名但 Node 写盘归一 U+FFFD 物理同名,
+  // 后页覆盖前页(batch51 碰撞守卫被绕过)。反转后走共享截断(单一来源)
+  // 再反转还原: 截断点的高代理回退等价于尾段起点的低代理前移。
+  return [...truncateUtf16Safe([...cleaned].reverse().join(''), 120)].reverse().join('')
+}
+
+/** batch97: examDate 门禁 — 发布链直取 task.examDate 入 exams.json,
+ *  与考试入口(exam-handlers batch84)同口径: 非 undefined 必须是真实
+ *  历法日期字符串。number 落盘会让渲染端 sortByDateDesc 抛 TypeError。 */
+function assertExamDate(value: unknown): void {
+  if (value === undefined) return
+  if (typeof value !== 'string' || !isRealIsoDate(value.trim())) {
+    throw new Error('examDate 必须是真实历法日期字符串(YYYY-MM-DD)')
+  }
 }
 
 /** 入参对象形状检查(四点/校准等松散结构用) */
@@ -243,6 +260,8 @@ class GradingService {
     }
     assertGradingMode(input.gradingMode)
     assertGradingStrategy(input.gradingStrategy)
+    // batch97: 发布链直取 task.examDate 入 exams.json,入口同考试口径拒非法值
+    assertExamDate(input.examDate)
     const rubric = input.rubric ?? []
     validateRubric(rubric)
     await this.ensureDirs()
@@ -321,11 +340,17 @@ class GradingService {
         }
         task.semester = patch.semester
       }
-      for (const key of ['classId', 'className', 'subjectId', 'examDate'] as const) {
+      for (const key of ['classId', 'className', 'subjectId'] as const) {
         const value = patch[key]
         if (value === undefined || typeof value === 'string') {
           task[key] = value
         }
+      }
+      // batch97: examDate 非 undefined 必须是真实历法日期字符串 —
+      // 原 typeof 守卫对 number/伪日期静默忽略(教师以为已改),明确报错。
+      if ('examDate' in patch) {
+        assertExamDate(patch.examDate)
+        task.examDate = patch.examDate
       }
       if (patch.rubric !== undefined) task.rubric = patch.rubric
       task.updatedAt = new Date().toISOString()

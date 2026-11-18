@@ -23,6 +23,7 @@ import {
   createAuthGuard,
   localIpv6Prefix64s,
   originAllowed,
+  parseRequestUrl,
   remoteAllowed,
   securityHeaders,
   sessionCookie,
@@ -122,7 +123,14 @@ async function proxyDev(
   res: http.ServerResponse,
   devProxyUrl: string,
 ): Promise<void> {
-  const target = new URL(req.url || '/', devProxyUrl)
+  // batch97: 畸形请求目标安全拒绝(正常相对路径解析结果与原实现一致)
+  let target: URL
+  try {
+    target = new URL(req.url || '/', devProxyUrl)
+  } catch {
+    write(res, 400, 'bad request target', 'text/plain; charset=utf-8')
+    return
+  }
   await new Promise<void>((resolve) => {
     const p = http.request(
       {
@@ -333,12 +341,18 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
   }
 
   const onRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
+    // batch97: 畸形请求目标先于鉴权安全解析 — 原 new URL 抛错无守卫,
+    // 未鉴权请求即可 uncaughtException 且响应永挂连接泄漏。
+    const url = parseRequestUrl(req)
+    if (!url) {
+      write(res, 400, 'bad request target', 'text/plain; charset=utf-8')
+      return
+    }
     if (!admit(req, res)) return
-    const fromQuery = new URL(req.url || '/', 'https://webui.local').searchParams.get('k')
+    const fromQuery = url.searchParams.get('k')
     if (fromQuery && tokensMatch(fromQuery, opts.token)) {
       res.setHeader('Set-Cookie', sessionCookie(opts.token, opts.protocol === 'https'))
     }
-    const url = new URL(req.url || '/', 'https://webui.local')
     if (url.pathname === '/ws') {
       write(res, 426, 'upgrade required', 'text/plain; charset=utf-8')
       return
@@ -388,8 +402,9 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
   const wss = new WebSocketServer({ noServer: true })
 
   const onUpgrade = (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
-    const url = new URL(req.url || '/', 'https://webui.local')
-    if (url.pathname !== '/ws') {
+    // batch97: 畸形升级目标安全断连(与 onRequest 同口径,零 uncaught)
+    const url = parseRequestUrl(req)
+    if (url?.pathname !== '/ws') {
       socket.destroy()
       return
     }

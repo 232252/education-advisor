@@ -8,6 +8,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { catalogUsdPerMillionToPerToken } from '@shared/model-cost'
 
 export interface DshCatalogProvider {
   id: string
@@ -180,10 +181,12 @@ function toCatalogModel(raw: Record<string, unknown>): DshCatalogModel | null {
     reasoningLevels: Array.isArray((raw as { reasoningLevels?: unknown }).reasoningLevels)
       ? (raw as { reasoningLevels: unknown[] }).reasoningLevels.map((x) => String(x))
       : undefined,
-    costPerInputToken: num(cost.input, 0),
-    costPerOutputToken: num(cost.output, 0),
-    costCacheRead: num(cost.cacheRead, 0),
-    costCacheWrite: num(cost.cacheWrite, 0),
+    // batch97: 目录标价是美元/百万 token,须换算为每 token(与 pi-ai 同口径),
+    // 否则界面 formatCost 乘回百万后 $0.30 显示 $300000。
+    costPerInputToken: catalogUsdPerMillionToPerToken(num(cost.input, 0)),
+    costPerOutputToken: catalogUsdPerMillionToPerToken(num(cost.output, 0)),
+    costCacheRead: catalogUsdPerMillionToPerToken(num(cost.cacheRead, 0)),
+    costCacheWrite: catalogUsdPerMillionToPerToken(num(cost.cacheWrite, 0)),
     baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : '',
   }
 }

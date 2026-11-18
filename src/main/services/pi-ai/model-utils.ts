@@ -5,6 +5,7 @@ import type { Api, Model } from '@main/services/llm-contracts'
 // =============================================================
 
 import { getModel, getModels } from '@earendil-works/pi-ai/compat'
+import { catalogUsdPerMillionToPerToken } from '@shared/model-cost'
 import { visibleThinkingLevels } from '@shared/thinking-levels'
 import type { ModelInfo } from '@shared/types'
 import { errText } from '../../utils/err-text'
@@ -127,13 +128,8 @@ export function resolveModel(providerId: string, modelId: string): Model<Api> | 
   return model
 }
 
-/**
- * pi-ai 目录的 cost 是美元/百万 token（calculateCost 再除以 1e6）。
- * ModelInfo 的 costPer* 是每 token，界面会再乘回百万。不除的话 $0.30 会显示成 $300000。
- */
-export function catalogUsdPerMillionToPerToken(rate: number): number {
-  return Number.isFinite(rate) ? rate / 1_000_000 : 0
-}
+// batch97: 换算收口 shared/model-cost(dsh 目录同用);此处 re-export 保持既有导入方兼容
+export { catalogUsdPerMillionToPerToken } from '@shared/model-cost'
 
 /** 静态模型 → ModelInfo 映射(fetchProviderModels 的合并入参之一) */
 export function buildStaticModelInfos(models: Model<Api>[]): ModelInfo[] {

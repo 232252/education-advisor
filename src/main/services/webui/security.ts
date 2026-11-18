@@ -159,9 +159,23 @@ export function originAllowed(
   }
 }
 
+/**
+ * batch97: 请求目标安全解析(网关所有 new URL 的单一入口)。
+ * 畸形绝对形式请求行(如 `GET http://[ HTTP/1.1`)使 new URL 抛
+ * Invalid URL — admit/onRequest/onUpgrade 无守卫时未鉴权请求即可
+ * uncaughtException 且响应永挂。解析失败返回 null,调用方回 400/断连。
+ */
+export function parseRequestUrl(req: IncomingMessage): URL | null {
+  try {
+    return new URL(req.url || '/', 'https://webui.local')
+  } catch {
+    return null
+  }
+}
+
 export function tokenFromRequest(req: IncomingMessage): string {
-  const url = new URL(req.url || '/', 'https://webui.local')
-  const q = url.searchParams.get('k')
+  const url = parseRequestUrl(req)
+  const q = url?.searchParams.get('k')
   if (q) return q
   const auth = req.headers.authorization
   if (typeof auth === 'string') {

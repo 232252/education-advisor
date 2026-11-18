@@ -87,6 +87,8 @@ export class EmailChannelAdapter implements ChannelAdapter {
     this.stopped = false
     this.gaveUp = false
     this.reconnectAttempts = 0
+    // batch97: 新代数从干净重连状态开始(跨代旧协程已放弃复位职责)
+    this.reconnecting = false
     ctx.bridge.onStatus({ status: 'connecting' })
     this.status = 'connecting'
 
@@ -150,7 +152,11 @@ export class EmailChannelAdapter implements ChannelAdapter {
     log('info', 'email', `connected mode=${this.inboundMode}`)
   }
 
-  private async startImapInbound(ctx: ChannelRuntimeContext, password: string): Promise<void> {
+  private async startImapInbound(
+    ctx: ChannelRuntimeContext,
+    password: string,
+    gen: number = this.connGeneration,
+  ): Promise<void> {
     let ImapFlowCtor: new (opts: Record<string, unknown>) => ImapFlowLike
     try {
       const mod = (await import('imapflow')) as unknown as {
@@ -174,6 +180,12 @@ export class EmailChannelAdapter implements ChannelAdapter {
       auth: { user: String(ctx.config.username), pass: password },
       logger: false,
     })
+    // batch97: 跨代守卫 — 模块 import/客户端构造期间 disconnect/新 connect
+    // 已递增代数时,不得把旧客户端登记进 this.imap 覆盖新连接。
+    if (gen !== this.connGeneration || this.stopped) {
+      void client.logout().catch(() => {})
+      return
+    }
     this.imap = client
     // batch92: 运行期断线检测 — 原 error 只打日志、无 close 监听,
     // imapflow 断线后 usable=false,poll/idle 静默空转,UI 恒 connected。
@@ -189,6 +201,12 @@ export class EmailChannelAdapter implements ChannelAdapter {
     })
     client.on('close', () => onDown('connection closed'))
     await client.connect()
+    // batch97: 握手在途期间换代 — 只有引用仍是己方才清理,不得抹新连接。
+    if (gen !== this.connGeneration || this.stopped) {
+      if (this.imap === client) this.imap = null
+      void client.logout().catch(() => {})
+      return
+    }
     const opened = await client.mailboxOpen(mailbox)
     // batch79: 记录 uidNext 基线 — 标记失败时 fetchNew 用它拦历史 UID。
     this.baselineUidNext =
@@ -241,6 +259,11 @@ export class EmailChannelAdapter implements ChannelAdapter {
     this.reconnecting = true
     const attempt = ++this.reconnectAttempts
     const delay = this.reconnectDelayMs(attempt)
+    // batch97: 代数守卫 — disconnect/重新 connect 都递增代数。旧协程在
+    // 退避/重建在途期间跨代后,迟到结果不得覆盖新连接状态/抹新计数/
+    // 续退避建双连接(batch92 声明的 connGeneration 此前从未消费)。
+    const gen = this.connGeneration
+    const stale = () => gen !== this.connGeneration
     log('info', 'email', `reconnect attempt ${attempt} in ${delay}ms`)
     void (async () => {
       try {
@@ -250,14 +273,13 @@ export class EmailChannelAdapter implements ChannelAdapter {
         })
         this.reconnectTimer = null
         this.reconnectWake = null
-        if (this.stopped) return
+        if (this.stopped || stale()) return
         this.idleAbort = false
-        await this.startImapInbound(ctx, this.password)
-        if (this.stopped) {
-          // 重建在途时 disconnect: 迟到的连接立即收尾,不留活连接。
-          const late = this.imap
-          this.imap = null
-          if (late) void late.logout().catch(() => {})
+        await this.startImapInbound(ctx, this.password, gen)
+        if (this.stopped || stale()) {
+          // 重建在途时 disconnect/换代: 代数已失配 ⇒ this.imap 绝不可能
+          // 是己方(要么 null 要么新代连接),己方客户端由 startImapInbound
+          // 内部守卫自行收尾,此处不得触碰 this.imap。
           return
         }
         this.reconnectAttempts = 0
@@ -277,14 +299,19 @@ export class EmailChannelAdapter implements ChannelAdapter {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         log('warn', 'email', `reconnect failed: ${msg}`)
-        if (!this.stopped) {
+        // 跨代失败: 己方半建连接由 startImapInbound 内部守卫收尾,
+        // 此处不得触碰 this.imap(可能已是新代连接)。
+        if (!this.stopped && !stale()) {
           this.status = 'error'
           this.detail = `IMAP 重连失败(${msg}),稍后重试…`
           ctx.bridge.onStatus({ status: 'error', detail: this.detail, lastErrorAt: Date.now() })
         }
       } finally {
-        this.reconnecting = false
-        if (!this.stopped && !this.gaveUp) this.scheduleReconnect(ctx)
+        // 跨代旧协程不得复位新代数的 reconnecting/续退避(会建双连接)
+        if (!stale()) {
+          this.reconnecting = false
+          if (!this.stopped && !this.gaveUp) this.scheduleReconnect(ctx)
+        }
       }
     })()
   }
@@ -417,6 +444,9 @@ export class EmailChannelAdapter implements ChannelAdapter {
     this.connGeneration++
     this.gaveUp = false
     this.reconnectAttempts = 0
+    // batch97: 跨代旧协程不再复位 reconnecting(守卫),停用须同步复位,
+    // 否则标志残留 true 挡住下次 connect 后新断线的 scheduleReconnect。
+    this.reconnecting = false
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
