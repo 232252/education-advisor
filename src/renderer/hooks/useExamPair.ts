@@ -6,7 +6,7 @@
 // =============================================================
 
 import type { EAAEventRecord, ExamDef } from '@shared/types'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getAPI } from '../lib/ipc-client'
 
 /** 考试 A/B 选择状态;不足两场时不预选(空串) */
@@ -17,6 +17,12 @@ export function useExamPairSelection(sortedExams: ExamDef[]) {
   const [examBId, setExamBId] = useState(() =>
     sortedExams.length >= 2 ? sortedExams[sortedExams.length - 1].id : '',
   )
+  // batch115: 渲染期同步追踪当前选择 — effect 里据此算碰撞落点,
+  // updater 保持纯函数(StrictMode 双调用安全)。
+  const aRef = useRef(examAId)
+  const bRef = useRef(examBId)
+  aRef.current = examAId
+  bRef.current = examBId
 
   // 考试列表晚到(异步加载)时补默认值;已手动选择且仍有效的不覆盖;
   // 选中考试被删除(id 不在列表)时重置为默认,避免残留失效 id 致操行对比静默消失。
@@ -33,8 +39,27 @@ export function useExamPairSelection(sortedExams: ExamDef[]) {
     }
     const defA = sortedExams[sortedExams.length - 2].id
     const defB = sortedExams[sortedExams.length - 1].id
-    setExamAId((prev) => (prev && ids.has(prev) ? prev : defA))
-    setExamBId((prev) => (prev && ids.has(prev) ? prev : defB))
+    // batch115: 删末场后 B 失效回落 defB 可能与保留的 A 碰撞(A===B 自己比自己
+    // 静默归零)。先算 B 的落点,A 失效或与新 B 相同时回落 defA;defA 仍碰撞
+    // (两场列表 A 保留=defB)则取另一场。
+    const prevA = aRef.current
+    const prevB = bRef.current
+    const aValid = !!prevA && ids.has(prevA)
+    const bValid = !!prevB && ids.has(prevB)
+    // batch115: 仅在「有失效 id 自动回落」时消除碰撞 — 教师手动把 B 设成
+    // 与 A 相同是无效组合契约(useCompareData 早退+loading 复位),不得纠正。
+    if (aValid && bValid) return
+    const nextB = bValid ? prevB : defB
+    let nextA: string
+    if (aValid && prevA !== nextB) {
+      nextA = prevA
+    } else if (defA !== nextB) {
+      nextA = defA
+    } else {
+      nextA = sortedExams.find((e) => e.id !== nextB)?.id ?? ''
+    }
+    setExamAId(nextA)
+    setExamBId(nextB)
   }, [sortedExams])
 
   return { examAId, setExamAId, examBId, setExamBId }

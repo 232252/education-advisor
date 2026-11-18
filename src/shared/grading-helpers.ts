@@ -536,9 +536,11 @@ function fileNameOf(p: string): string {
   return i >= 0 ? p.slice(i + 1) : p
 }
 
-/** 去掉扩展名 */
+/** 去掉扩展名。
+ * batch115: 后缀须含字母才算扩展名 — 点号流水扫描仪输出 IMG.001/IMG.002
+ * (无扩展名)原被剥成同一 img,两份不同试卷误并组。纯数字后缀保留。 */
 function stripExt(name: string): string {
-  return name.replace(/\.[a-z0-9]+$/i, '')
+  return name.replace(/\.(?=[a-z0-9]*[a-z])[a-z0-9]+$/i, '')
 }
 
 /**

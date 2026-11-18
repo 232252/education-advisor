@@ -32,7 +32,13 @@ export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
   const stepMatch = minuteField.match(/^(?:\*|0-59)\/(\d+)$/)
   if (stepMatch) {
     const step = Number(stepMatch[1])
-    return Number.isFinite(step) && step < minMinutes
+    if (!Number.isFinite(step) || step <= 0) return false
+    if (step < minMinutes) return true
+    // batch115: 跨小时回绕间隔 — */19 触发 0,19,38,57,57→次小时 0 仅 3 分钟,
+    // 原只判 step 放行;60 的因子(5/10/15/30)回绕间隔=step 不受影响。
+    const lastFire = Math.floor(59 / step) * step
+    const wrapGap = 60 - lastFire
+    return wrapGap < minMinutes
   }
   // batch48: 裸全范围 `0-59` 语义等价 `*`(每分钟),同样拦截
   if (minuteField === '0-59') return true
@@ -137,7 +143,13 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
     const minutes = typeof intervalRaw === 'number' ? intervalRaw : Number(intervalRaw) || 360
     if (minutes < 60) {
       // B6-2: 分钟数模式下也强制不低于 5 分钟
-      const safeMinutes = Math.max(5, Math.round(minutes))
+      let safeMinutes = Math.max(5, Math.round(minutes))
+      // batch115: 非 60 因子的步进跨小时回绕间隔可能 <5 分钟(*/19 回绕 3 分钟),
+      // 上调到最近的 60 因子,兑现"不低于5分钟"承诺。
+      const divisors = [5, 6, 10, 12, 15, 20, 30]
+      if (!divisors.includes(safeMinutes)) {
+        safeMinutes = divisors.find((d) => d >= safeMinutes) ?? 30
+      }
       expr = `*/${safeMinutes} * * * *`
     } else {
       const hours = Math.max(1, Math.round(minutes / 60))

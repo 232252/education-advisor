@@ -89,7 +89,9 @@ async function composeSnapshotMessageInternal(): Promise<string> {
       return `snapshot unavailable: ${result.stderr || 'no data'}`.slice(0, 200)
     }
     const num = (label: string): number | null => {
-      const m = new RegExp(`${label}[^\\d]*(\\d+)`).exec(text)
+      // batch115: 限制行内匹配 — 原 [^\d]* 可跨行,`加分: 暂无\n扣分: 2次`
+      // 会越过换行抓到扣分的 2,快照写"加分2次"假数据进飞书表。
+      const m = new RegExp(`${label}[^\\d\\n]*(\\d+)`).exec(text)
       return m ? Number(m[1]) : null
     }
     const events = num('事件数')
