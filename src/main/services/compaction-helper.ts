@@ -415,11 +415,15 @@ export function compactChatMessagesSimple(
   const threshold = maxTokens - reserveTokens
   if (totalTokens <= threshold) return clean
 
+  // batch99: keepRecent 上限按窗口 40% 收敛(与 compactAgentMessages 同口径) —
+  // 小窗口模型上用户填 16000 会让全部消息都算近期 → splitIndex=0 原样返回,
+  // 摘要失败走本兜底时超阈值不压缩,每轮 API 上下文超限。
+  const effectiveKeepRecent = Math.min(keepRecentTokens, Math.max(1, Math.floor(maxTokens * 0.4)))
   let recentTokens = 0
   let splitIndex = clean.length
   for (let i = clean.length - 1; i >= 0; i--) {
     const t = estimateOne(clean[i].content)
-    if (recentTokens + t > keepRecentTokens) break
+    if (recentTokens + t > effectiveKeepRecent) break
     recentTokens += t
     splitIndex = i
   }

@@ -8,6 +8,7 @@
 
 import type { EAAResult } from '../../services/eaa-bridge'
 import { TtlLruCache } from '../../services/eaa-cache'
+import { sanitizeName } from '../../utils/sanitize'
 
 /** 各 EAA handler 共享的缓存上下文(每次 registerEAAHandlers 调用时新建) */
 export interface EaaCacheContext {
@@ -42,7 +43,10 @@ export function prefillScoreCacheFromRanking(
     for (const item of data.ranking) {
       const studentName = item.name ?? item.entity_id
       if (studentName && typeof item.score === 'number') {
-        scoreCache.set(studentName, {
+        // batch99: 键与读侧(handlers-students)同口径 score:${safeName} —
+        // 原裸名键预热永不命中(读侧查 score:张三),且名为 hist:张三 的
+        // 学生预热会污染张三的 history 缓存(batch32 只修了读侧)。
+        scoreCache.set(`score:${sanitizeName(studentName, 'name')}`, {
           success: true,
           data: { score: item.score, entity_id: item.entity_id, name: studentName },
         })

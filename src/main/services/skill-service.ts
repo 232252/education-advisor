@@ -95,14 +95,30 @@ class SkillService {
       try {
         const st = fs.statSync(dir)
         if (!st.isDirectory()) return `missing:${dir}`
-        // mtime 精度不够两目录比较,掺入文件数;单文件内容变化不改变上层
-        // 判定 —— 用户改技能文件会走 saveSkill/deleteSkill,后者显式失效缓存
-        return `${st.mtimeMs}:${fs.readdirSync(dir).length}:${dir}`
+        // batch99: 掺入每个技能文件自身的 mtime+size — 顶层目录 mtime 只看
+        // 直接子项增删,外部编辑(编辑器/git 同步)顶层 .md 内容或子目录
+        // SKILL.md 都不改变它,原签名恒同 → agent 持续用旧技能。
+        // saveSkill/deleteSkill 的显式失效仍保留(写入与 stat 竞态兜底)。
+        const parts: string[] = [`${st.mtimeMs}:${dir}`]
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          try {
+            if (entry.isFile() && entry.name.endsWith('.md')) {
+              const f = fs.statSync(path.join(dir, entry.name))
+              parts.push(`${entry.name}:${f.mtimeMs}:${f.size}`)
+            } else if (entry.isDirectory()) {
+              const f = fs.statSync(path.join(dir, entry.name, 'SKILL.md'))
+              parts.push(`${entry.name}/:${f.mtimeMs}:${f.size}`)
+            }
+          } catch {
+            // 子目录无 SKILL.md / 读取瞬间被删 → 跳过
+          }
+        }
+        return parts.join('|')
       } catch {
         return `missing:${dir}`
       }
     }
-    return `${sigOf(this.userSkillsDir)}|${sigOf(this.projectSkillsDir)}`
+    return `${sigOf(this.userSkillsDir)}#${sigOf(this.projectSkillsDir)}`
   }
 
   /** 写/删技能后失效缓存(下次 listSkills 重扫) */

@@ -93,7 +93,9 @@ export function registerAcademicGradeHandlers(): void {
       // ["a,b","c"] 与 ["a","b,c"] 同键,命中彼此缓存返回错误班级数据
       // batch89: 全科哨兵用 NUL 包裹 — 原 'all' 与真实科目 id='all'
       // 同键互串(自定义科目可叫 all);NUL 不可能出现在合法科目 id 中。
-      const cacheKey = `${JSON.stringify(safeNames.slice().sort())}|${examId}|${subjectId ?? '\0all\0'}`
+      // batch99: 整体 JSON 编码 — 原分段拼接 examId/subjectId 含 '|' 时
+      // ('x|y','z') 与 ('x','y|z') 同键互串(batch16 只编码了姓名段)。
+      const cacheKey = JSON.stringify([safeNames.slice().sort(), examId, subjectId ?? '\0all\0'])
       const cached = academicCache.classGrades.get(cacheKey)
       if (cached) {
         return { success: true, data: cached }

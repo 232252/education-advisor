@@ -86,8 +86,11 @@ export async function resolveSessionFile(
   const dir = sessionWorkspaceDir(rootDir, sessionId)
   if (!dir || !relPath) return null
   const full = resolve(dir, relPath)
-  const rel = relative(dir, full)
-  if (rel.startsWith('..') || resolve(dir, rel) !== full) return null
+  // batch99: 前缀边界判定 — 原 relative+startsWith('..') 对异盘绝对
+  // 路径(D:\x)/UNC 失效: Windows relative 返回绝对路径不以 '..' 开头,
+  // resolve(dir,rel)===full 恒成立 → 放行,save-as 可另存任意盘文件。
+  const dirWithSep = dir.endsWith(sep) ? dir : dir + sep
+  if (!full.startsWith(dirWithSep)) return null
   try {
     const info = await stat(full)
     return info.isFile() ? full : null
