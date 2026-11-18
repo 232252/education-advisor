@@ -60,7 +60,13 @@ export function extractErrorTail(output: string | undefined | null): string | nu
     for (;;) {
       const idx = output.indexOf(marker, from)
       if (idx < 0) break
-      hits.push({ idx, marker })
+      // batch126: 行首锚定 — 标记须位于行首(容忍缩进),正文行中合法引用
+      // (周报解释日志格式"[error] 429 quota")不算尾注,否则 cron 退化路径
+      // 误判配额失败连续熔断停摆(hasInterruptMarker batch124 同口径)。
+      const lineStart = output.lastIndexOf('\n', idx - 1) + 1
+      if (output.slice(lineStart, idx).trim().length === 0) {
+        hits.push({ idx, marker })
+      }
       from = idx + marker.length
     }
   }

@@ -57,6 +57,9 @@ export function effectiveQuestionScore(
  */
 export function effectiveTotalScore(paper: Pick<GradingPaper, 'ai' | 'review'>): number | null {
   if (!paper.ai) return null
+  // batch126: 空题目数组(AI 解析退化产物)→ null — 原循环不执行返回 0,
+  // 空结果卷伪装"已批 0 分"显示 0/满分并计入均分。
+  if (paper.ai.questions.length === 0) return null
   let total = 0
   for (const q of paper.ai.questions) {
     const score = effectiveQuestionScore(paper, q.questionId)
@@ -77,6 +80,8 @@ export function effectiveTotalScoreForRubric(
   rubric: RubricQuestion[],
 ): number | null {
   if (!paper.ai) return null
+  // batch126: 空量规无题目可合成 → null(与 effectiveTotalScore 同口径)
+  if (rubric.length === 0) return null
   let total = 0
   for (const q of rubric) {
     const score = effectiveQuestionScore(paper, q.id)

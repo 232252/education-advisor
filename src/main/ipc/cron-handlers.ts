@@ -119,6 +119,15 @@ export function registerCronHandlers(win: BrowserWindow) {
       if ('name' in safePatch && typeof safePatch.name !== 'string') {
         return { success: false, error: 'name 必须是字符串' }
       }
+      // batch126: 空名/纯空白拒绝 — 与 add 对称,原只查类型,空名经
+      // Object.assign 落盘永久存活 UI 空白。
+      if (
+        'name' in safePatch &&
+        typeof safePatch.name === 'string' &&
+        safePatch.name.trim().length === 0
+      ) {
+        return { success: false, error: 'name 不能为空' }
+      }
       if ('prompt' in safePatch && typeof safePatch.prompt !== 'string') {
         return { success: false, error: 'prompt 必须是字符串' }
       }

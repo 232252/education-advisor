@@ -10,7 +10,11 @@
 // =============================================================
 
 import type { AgentTool } from '@main/services/llm-contracts'
-import { effectiveQuestionScore, effectiveTotalScore } from '@shared/grading-helpers'
+import {
+  effectiveQuestionScore,
+  effectiveTotalScoreForRubric,
+  rubricFullMark,
+} from '@shared/grading-helpers'
 import { Type } from 'typebox'
 import { gradingService } from '../../grading/grading-service'
 import { jsonResult } from './shared'
@@ -39,7 +43,11 @@ const EMPTY_GRADING_HINT =
 /** 任务级概览(不含逐题明细,控制输出体量) */
 function taskOverview(task: Awaited<ReturnType<typeof gradingService.listTasks>>[number]) {
   const graded = task.papers.filter((p) => p.status === 'graded')
-  const totals = graded.map((p) => effectiveTotalScore(p)).filter((v): v is number => v !== null)
+  // batch126: 量规口径 — 原 effectiveTotalScore 只遍历 AI 自身题目,
+  // AI 缺题但教师已覆盖时均分是部分和,与 publish/summary 背离。
+  const totals = graded
+    .map((p) => effectiveTotalScoreForRubric(p, task.rubric))
+    .filter((v): v is number => v !== null)
   return {
     id: task.id,
     name: task.name,
@@ -48,7 +56,7 @@ function taskOverview(task: Awaited<ReturnType<typeof gradingService.listTasks>>
     date: task.examDate ?? '',
     class: task.className ?? '',
     questions: task.rubric.length,
-    full_mark: task.rubric.reduce((s, q) => s + q.fullMark, 0),
+    full_mark: rubricFullMark(task.rubric),
     papers: task.papers.length,
     graded: graded.length,
     failed: task.papers.filter((p) => p.status === 'failed').length,
@@ -71,8 +79,9 @@ function studentPaperView(
     task_id: task.id,
     date: task.examDate ?? '',
     status: paper.status,
-    total: effectiveTotalScore(paper),
-    full_mark: task.rubric.reduce((s, q) => s + q.fullMark, 0),
+    // batch126: 量规口径同概览 — 教师覆盖分不得被忽略
+    total: effectiveTotalScoreForRubric(paper, task.rubric),
+    full_mark: rubricFullMark(task.rubric),
     questions: task.rubric.map((q) => ({
       question: q.title,
       ai_score: paper.ai?.questions.find((a) => a.questionId === q.id)?.score ?? null,

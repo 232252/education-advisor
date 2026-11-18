@@ -100,7 +100,13 @@ export async function addBitableRecord(
       path: `/bitable/v1/apps/${appToken}/tables/${tableId}/records`,
       body: { fields },
     })
-    return { success: true, recordId: data.data?.record?.record_id }
+    // batch126: code=0 缺 record_id 不得假成功 — 原 undefined 仍 success:true,
+    // 同步执行记 success 重置熔断,记录实际未写入(list 侧同型契约)。
+    const recordId = data.data?.record?.record_id
+    if (!recordId) {
+      return { success: false, error: '飞书写入响应缺少 record_id,记录可能未写入,请重试' }
+    }
+    return { success: true, recordId }
   } catch (err) {
     return { success: false, error: errText(err) }
   }

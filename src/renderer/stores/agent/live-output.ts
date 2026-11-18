@@ -30,8 +30,13 @@ export function _flushLiveOutput(set: (fn: (s: AgentState) => Partial<AgentState
     const next = s.liveOutput + combined
     // 超过上限时保留尾部 (最新输出),截断头部
     if (next.length > LIVE_OUTPUT_MAX_CHARS) {
+      // batch126: 切口落在低代理时前进一格整对丢弃 — 原裸 slice(-N)
+      // 产出孤立低代理(batch96/111 同型漏网)。
+      let start = next.length - LIVE_OUTPUT_MAX_CHARS
+      const code = next.charCodeAt(start)
+      if (code >= 0xdc00 && code <= 0xdfff) start += 1
       return {
-        liveOutput: `\n…[输出已截断,仅保留最近 ${LIVE_OUTPUT_MAX_CHARS} 字符]\n${next.slice(-LIVE_OUTPUT_MAX_CHARS)}`,
+        liveOutput: `\n…[输出已截断,仅保留最近 ${LIVE_OUTPUT_MAX_CHARS} 字符]\n${next.slice(start)}`,
       }
     }
     return { liveOutput: next }
