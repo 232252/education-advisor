@@ -319,8 +319,12 @@ export function parseQuadResponse(
   const pt = (v: unknown): QuadPoint | null => {
     if (typeof v !== 'object' || v === null) return null
     const o = v as Record<string, unknown>
-    const x = Number(o.x)
-    const y = Number(o.y)
+    // batch116: 只认 number — Number(null)=0/Number('')=0/Number(true)=1
+    // 随后 isFinite 恒真,退化坐标被当 (0,0) 产出角点错位的"合法"四点,
+    // 套打红痕整体偏移落错位置。
+    if (typeof o.x !== 'number' || typeof o.y !== 'number') return null
+    const x = o.x
+    const y = o.y
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null
     return {
       x: clampNum(x, 0, 1) * imageWidth,

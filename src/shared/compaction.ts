@@ -11,6 +11,11 @@
  * 否则 UI 阈值线与实际压缩时机背离(旧 UI 用 max 忽略用户值)。
  */
 export function computeAdaptiveReserve(reserveTokens: number, contextWindow: number): number {
-  const base = Math.max(4096, Math.min(reserveTokens, Math.floor(contextWindow * 0.1)))
+  // batch116: 非有限/≤0 窗口(目录模型缺字段 undefined/NaN)原 Math.floor(NaN)
+  // 穿透返回 NaN,threshold 比较恒 false 自动压缩静默失效每轮超窗。
+  // 渲染端有 modelContext>0 守卫,主进程同口径回退固定 reserve。
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return 4096
+  const reserve = Number.isFinite(reserveTokens) ? reserveTokens : 4096
+  const base = Math.max(4096, Math.min(reserve, Math.floor(contextWindow * 0.1)))
   return Math.min(base, Math.max(1, Math.floor(contextWindow / 2)))
 }

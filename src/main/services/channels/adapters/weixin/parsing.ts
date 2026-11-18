@@ -42,6 +42,10 @@ export function decodeWeixinMediaKey(fileKey: string): WeixinMediaMeta | null {
     const json = Buffer.from(fileKey.slice('wxmedia:'.length), 'base64url').toString('utf8')
     const obj = JSON.parse(json) as WeixinMediaMeta
     if (!obj.encryptQueryParam) return null
+    // batch116: batch77 只堵了提取侧,历史落盘/畸形 fileKey 解出 aesKey:''
+    // → media.ts 跳过解密,AES 密文以 image.jpg 落盘喂模型。消费侧同守卫。
+    if (typeof obj.aesKey !== 'string' || obj.aesKey.length === 0) return null
+    if (obj.kind !== 'image' && obj.kind !== 'file') return null
     return obj
   } catch {
     return null

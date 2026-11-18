@@ -108,7 +108,18 @@ export function useMultiLoader<T extends Record<string, unknown>>(
         if (pendingCount === 0) setLoading(false)
       }
       for (const [key, fn] of entries) {
-        fn().then(
+        // batch116: fetcher 同步 throw 原穿透 load→useEffect,pendingCount
+        // 永不减 loading 闩死,其余 key 结果也被错误边界吞掉。
+        // 逐项 try/catch 转 rejected 走统一 settle(保持同步发起时序,
+        // Promise.resolve().then(fn) 的微任务延迟会破坏禁用态即时断言)。
+        let p: Promise<unknown>
+        try {
+          p = fn()
+        } catch (reason) {
+          settleOne(key, { status: 'rejected', reason })
+          continue
+        }
+        p.then(
           (value) => settleOne(key, { status: 'fulfilled', value }),
           (reason) => settleOne(key, { status: 'rejected', reason }),
         )

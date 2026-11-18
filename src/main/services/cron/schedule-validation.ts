@@ -152,8 +152,14 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
       }
       expr = `*/${safeMinutes} * * * *`
     } else {
-      const hours = Math.max(1, Math.round(minutes / 60))
-      expr = `0 */${Math.min(23, hours)} * * *`
+      let hours = Math.max(1, Math.round(minutes / 60))
+      // batch116: 非 24 因子的小时步进跨午夜回绕间隔可能远小于设定
+      // (*/23 触发 0/23 点,回绕仅 1 小时),下调到最近的 24 因子。
+      const hourDivisors = [1, 2, 3, 4, 6, 8, 12]
+      if (!hourDivisors.includes(hours)) {
+        hours = [...hourDivisors].reverse().find((d) => d <= hours) ?? 1
+      }
+      expr = `0 */${hours} * * *`
     }
   }
   return expr

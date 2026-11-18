@@ -102,6 +102,17 @@ export function registerCronHandlers(win: BrowserWindow) {
           return { success: false, error: exprError }
         }
       }
+      // batch116: enabled/name/prompt 类型校验 — 原任意类型经 Object.assign
+      // 入库,'false' 字符串 truthy 持续调度、number 名称渲染崩溃。
+      if ('enabled' in safePatch && typeof safePatch.enabled !== 'boolean') {
+        return { success: false, error: 'enabled 必须是布尔值' }
+      }
+      if ('name' in safePatch && typeof safePatch.name !== 'string') {
+        return { success: false, error: 'name 必须是字符串' }
+      }
+      if ('prompt' in safePatch && typeof safePatch.prompt !== 'string') {
+        return { success: false, error: 'prompt 必须是字符串' }
+      }
       // R151 修复: update 中若包含 agentId,也需校验非空
       if (
         'agentId' in safePatch &&
@@ -133,7 +144,14 @@ export function registerCronHandlers(win: BrowserWindow) {
   // H-3 修复: 加 try-catch
   handleIpc(
     IPC.IPC_CRON_TOGGLE,
-    (_e, id: string, enabled: boolean) => cronService.toggleTask(id, enabled),
+    (_e, id: string, enabled: boolean) => {
+      // batch116: 非布尔拒绝 — 字符串 'false' truthy 会把任务启用并落盘
+      // 脏值,scheduler-binding 只判 !task.enabled 持续调度。
+      if (typeof enabled !== 'boolean') {
+        return { success: false, error: 'enabled 必须是布尔值' }
+      }
+      return cronService.toggleTask(id, enabled)
+    },
     {
       label: (id: string) => `cron:toggle failed for "${id}"`,
     },
