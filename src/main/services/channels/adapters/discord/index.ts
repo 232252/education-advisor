@@ -274,6 +274,9 @@ export class DiscordChannelAdapter implements ChannelAdapter {
     const delay = this.reconnectDelayMs(attempt)
     log('info', 'discord', `reconnect attempt ${attempt} in ${delay}ms`)
     void (async () => {
+      // batch108: 成功标志 — 原 finally 无条件续退避,成功路径也再 schedule,
+      // connect 覆盖旧活 WS 不关闭 → 连接无限累积消息 N 倍投递。
+      let succeeded = false
       try {
         await new Promise<void>((resolve) => {
           this.reconnectWake = resolve
@@ -289,13 +292,14 @@ export class DiscordChannelAdapter implements ChannelAdapter {
           return
         }
         this.reconnectAttempts = 0
+        succeeded = true
         log('info', 'discord', 'reconnected')
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         log('warn', 'discord', `reconnect failed: ${msg}`)
       } finally {
         this.reconnecting = false
-        if (!this.stopRequested && !this.gaveUp) this.scheduleReconnect(ctx)
+        if (!succeeded && !this.stopRequested && !this.gaveUp) this.scheduleReconnect(ctx)
       }
     })()
   }

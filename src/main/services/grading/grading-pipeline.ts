@@ -18,6 +18,7 @@ import {
   type StudentCandidate,
 } from '@shared/grading-helpers'
 import * as IPC from '@shared/ipc-channels'
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import type {
   AiGradeResult,
   AiQuestionResult,
@@ -345,7 +346,8 @@ export function parseDeductions(
     if (!Number.isFinite(pts) || pts <= 0 || reason.length === 0) continue
     out.push({
       points: Math.min(Math.round(pts * 100) / 100, fullMark),
-      reason: reason.slice(0, 60),
+      // batch108: 码点安全截断 — slice(0,60) 劈 emoji 代理对致批注乱码
+      reason: truncateUtf16Safe(reason, 60),
     })
   }
   if (out.length === 0 || score >= fullMark) return undefined

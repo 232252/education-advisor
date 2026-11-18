@@ -15,6 +15,13 @@ export function safeFileName(name: string): string {
   if (typeof name !== 'string' || name.trim().length === 0) {
     throw new Error('file name must be a non-empty string')
   }
+  // batch108: Windows 保留设备名(CON/NUL/PRN/AUX/COM1-9/LPT1-9)拒绝 —
+  // profiles/CON.json 在 Windows 是设备路径,写入失败/异常档案建不出。
+  // 大小写无关;精确匹配(含带扩展名形式 CON.txt),CONAN/COM10 不受影响。
+  const stem = name.trim().replace(/\.[^.]*$/, '')
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(stem)) {
+    throw new Error(`file name uses a Windows reserved device name: ${name}`)
+  }
   return name.replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]/g, '_')
 }
 

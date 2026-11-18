@@ -327,6 +327,8 @@ async function executeAgentRunInner(
   let agent: AgentRuntimeLike | null = null
   let collector: ReturnType<typeof createEventCollector> | null = null
   let unsubscribe: (() => void) | null = null
+  // batch108: 脱敏流式还原器提升 — catch 路径也要 flush carry 尾部
+  let streamDeanon: ReturnType<PrivacyGuard['createStreamDeanonymizer']> | undefined
   let dbExecId = -1
   // batch50: catch 路径(含安装期失败)也要构造执行记录 — 声明提升,
   // stats 在收集器建立前为零值占位,建立后指向真实聚合对象。
@@ -454,7 +456,7 @@ async function executeAgentRunInner(
     // 脱敏开启时,流式增量先经 carry 过滤器安全还原(尾部疑似化名前缀的字符
     // 扣到下一段再判定,避免 "S_001" 被切成两半漏替换),再进入收集器 —
     // stats.outputText 与推送给渲染进程的内容因此都已是真名。
-    const streamDeanon = privacyGuard?.createStreamDeanonymizer()
+    streamDeanon = privacyGuard?.createStreamDeanonymizer()
     const collectorHandler = (event: Parameters<typeof collectorInst.handler>[0]) => {
       if (
         streamDeanon &&
@@ -629,6 +631,16 @@ async function executeAgentRunInner(
       deps.appendExecution(id, execution)
       notifyStatus(deps, win, id, 'error', { error: setupMsg })
       throw err
+    }
+    // batch108: 异常路径同样释放脱敏 carry 尾部(与成功路径同口径) —
+    // 原只刷收集器,waitForIdle 超时/异常时 carry 扣留的尾部(如 "S_")
+    // 从 output/DB 永久丢失。
+    if (streamDeanon) {
+      const rest = streamDeanon.flush()
+      if (rest) {
+        stats.outputText += rest
+        sendAgentStatus(win, id, 'running', { output: rest })
+      }
     }
     // 异常路径同样先刷出缓冲,保证渲染端已收到的流式输出完整
     collector.flushPendingOutput()

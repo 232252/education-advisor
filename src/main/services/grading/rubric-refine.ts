@@ -9,6 +9,7 @@ import type { Api, AssistantMessage, Message, Model } from '@main/services/llm-c
 // 纯函数(prompt 构造/解析)单独导出以便测试。
 // =============================================================
 
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import type { PresetMark, RubricQuestion } from '@shared/types'
 import { parseJsonWithRepair } from '../../utils/json-repair'
 import { log } from '../../utils/logger'
@@ -80,7 +81,8 @@ export function cleanRefinedMarks(raw: PresetMark[], fullMark: number): PresetMa
     const note = typeof m?.note === 'string' ? m.note.trim() : ''
     if (!Number.isFinite(abs) || abs <= 0 || note.length === 0) continue
     const points = -Math.min(Math.round(abs * 100) / 100, fullMark) // 模型偶给正数 — 统一负数化
-    const clipped = { points, note: note.slice(0, 60) }
+    // batch108: 码点安全截断(与 parseDeductions 同口径,不劈代理对)
+    const clipped = { points, note: truncateUtf16Safe(note, 60) }
     const key = `${clipped.points}|${clipped.note}`
     if (seen.has(key)) continue // 完全同点去重(防重复倾倒)
     seen.add(key)

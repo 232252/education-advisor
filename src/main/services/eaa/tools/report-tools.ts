@@ -133,9 +133,14 @@ export const rankingTool: AgentTool<typeof rankingParams> = {
     '这是高分榜 — 找低分/高风险学生时传足够大的 n（如 999），从列表末尾看。',
   parameters: rankingParams,
   execute: async (_toolCallId, params, signal) => {
+    // batch108: 整数校验 — 原只查 >0,n=2.5 透传 String(2.5) 给 CLI、
+    // slice(0,2.5) 截 2 条,与"正整数"契约不符。
     if (
       params.n !== undefined &&
-      (typeof params.n !== 'number' || !Number.isFinite(params.n) || params.n <= 0)
+      (typeof params.n !== 'number' ||
+        !Number.isFinite(params.n) ||
+        !Number.isInteger(params.n) ||
+        params.n <= 0)
     ) {
       throw new Error(`参数 n 必须是正整数,收到: ${JSON.stringify(params.n)}`)
     }
