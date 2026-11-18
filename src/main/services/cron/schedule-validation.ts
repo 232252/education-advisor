@@ -60,6 +60,13 @@ export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
         if (cur === undefined || prev === undefined) continue
         if (cur - prev < minMinutes) return true
       }
+      // batch119: 跨小时回绕间隔 — '0,56' 相邻差 56 但 56→次小时 0 仅 4 分钟,
+      // 与单项 */N(batch115)同口径补判。
+      const first = sorted[0]
+      const last = sorted[sorted.length - 1]
+      if (first !== undefined && last !== undefined && sorted.length >= 2) {
+        if (60 - last + first < minMinutes) return true
+      }
     }
   }
   return false

@@ -110,7 +110,10 @@ export function parseWecomMessage(
       }
     }
     case 'voice': {
-      const text = str((b.voice as { content?: unknown } | undefined)?.content) || '[语音消息]'
+      // batch119: trim 后判空 — 纯空白转写 truthy 绕过占位喂 Agent
+      // (text 分支有 trim,voice 漏网)。
+      const text =
+        str((b.voice as { content?: unknown } | undefined)?.content).trim() || '[语音消息]'
       return {
         parsed: { ...base, text, attachments: [] },
         delivery: { reqId, chatType, chatId, userId, attachments: [] },
@@ -154,7 +157,9 @@ export function parseWecomMessage(
             text?: { content?: unknown }
             image?: unknown
           }
-          if (str(it.msgtype) === 'text' && str(it.text?.content)) texts.push(str(it.text?.content))
+          // batch119: trim 后判空 — [' ',' '] join 后非空绕过空判喂 Agent
+          if (str(it.msgtype) === 'text' && str(it.text?.content).trim())
+            texts.push(str(it.text?.content).trim())
           if (str(it.msgtype) === 'image') {
             const att = mediaAttachment(it.image, 'image', 'image.png')
             if (att) attachments.push(att)

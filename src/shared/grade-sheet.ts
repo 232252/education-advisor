@@ -227,7 +227,11 @@ export function parseGradeSheetMatrix(
 }
 
 function compactId(raw: string): string {
-  const t = raw.replace(/\s+/g, '').toLowerCase()
+  // batch119: Excel 数字单元格/CSV 把考号 7 格式化成 '7.0' — 剥「整数+.0+」
+  // 尾缀还原整数(全局去点会把 7.0 拼成 70 误命中他人,小数考号非整数形态
+  // 不剥,保持原样交 unmatched 人工核对)。
+  const trimmed = raw.trim().replace(/\.0+$/, '')
+  const t = trimmed.replace(/\s+/g, '').toLowerCase()
   // batch69: 纯数字编号去前导零(01≡1) — 与 grading-helpers
   // normalizeNumberForMatch 同口径(2026-09-13 实测事故确立)。
   // Excel 数字单元格考号 1 对档案学号 '01' 原先 unmatched。

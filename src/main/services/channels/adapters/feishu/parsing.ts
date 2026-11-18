@@ -60,7 +60,16 @@ function extractPostText(content: string): string {
   let body: Record<string, unknown> = parsed
   if (!Array.isArray(parsed.content)) {
     const zh = parsed.zh_cn
-    if (zh && typeof zh === 'object' && !Array.isArray(zh)) {
+    // batch119: zh_cn 须含 content 数组或非空 title 才优先 — 原只要是对象
+    // 就无条件选中,{} 空包屏蔽 en_us 等可用语言包,整条消息当空 post 丢弃。
+    const zhUsable =
+      zh &&
+      typeof zh === 'object' &&
+      !Array.isArray(zh) &&
+      (Array.isArray((zh as { content?: unknown }).content) ||
+        (typeof (zh as { title?: unknown }).title === 'string' &&
+          ((zh as { title: string }).title as string).trim().length > 0))
+    if (zhUsable) {
       body = zh as Record<string, unknown>
     } else {
       for (const v of Object.values(parsed)) {
@@ -124,7 +133,10 @@ export function parseIncomingMessage(
     if (opts.allowGroups === false) return null
     if (!opts.botOpenId) return null // 身份未就绪,无法确认@的是谁 → 保守忽略
     const mentions = msg.mentions ?? []
-    if (!mentions.some((m) => m.id?.open_id === opts.botOpenId)) return null
+    // batch119: 畸形元素守卫 — m=null 时读 id TypeError,先于 extractText
+    // 执行且 dedup 已 remember,异常后重投被跳过消息永久丢(batch118 同型)。
+    if (!mentions.some((m) => m && typeof m === 'object' && m.id?.open_id === opts.botOpenId))
+      return null
   }
 
   let text = ''

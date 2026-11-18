@@ -34,8 +34,17 @@ export class RecentFilesStore {
   private readonly maxChats: number
 
   constructor(options: RecentFilesOptions = {}) {
-    this.perChat = options.perChat ?? DEFAULT_PER_CHAT
-    this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
+    // batch119: 与 maxChats 对称的有限正数校验 — perChat:-1 时 slice(0,-1)
+    // 每次 note 净增一条无界增长;ttlMs:NaN 时 fresh 恒 false 记忆全失效
+    // 且 prune 永不清过期。
+    this.perChat =
+      Number.isFinite(options.perChat) && (options.perChat as number) >= 1
+        ? Math.floor(options.perChat as number)
+        : DEFAULT_PER_CHAT
+    this.ttlMs =
+      Number.isFinite(options.ttlMs) && (options.ttlMs as number) > 0
+        ? (options.ttlMs as number)
+        : DEFAULT_TTL_MS
     this.maxChats =
       Number.isFinite(options.maxChats) && (options.maxChats as number) >= 1
         ? Math.floor(options.maxChats as number)
