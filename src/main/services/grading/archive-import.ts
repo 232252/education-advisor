@@ -357,12 +357,15 @@ export async function materializePaperBatches(
 export async function expandImportBatches(
   batches: Array<{ files: Array<{ path: string; name?: string }> }>,
   tmpDir: string,
+  startSeq = 0,
 ): Promise<MaterializedBatch[]> {
   const out: MaterializedBatch[] = []
   // batch59: 每批独立子目录 — materializePaperBatches 每次调用 seq 归零,
   // 多批复用同一 tmpDir 时同名 PDF 都写 p1-同名-p1.jpg,后批覆盖前批
   // (学生 A 被按学生 B 的卷面批改)。子目录隔离根治跨批碰撞。
-  let batchSeq = 0
+  // batch106: startSeq 由调用方按任务既有批次前缀推算 — 跨次补录导入
+  // 原每次归零产出相同 b1- 逻辑名,identify 页键跨导入碰撞串卷。
+  let batchSeq = startSeq
   for (const batch of batches) {
     const archives: Array<{ path: string; name?: string }> = []
     const images: Array<{ path: string; name?: string }> = []

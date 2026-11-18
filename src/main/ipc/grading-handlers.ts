@@ -222,9 +222,16 @@ export function registerGradingHandlers(win: BrowserWindow): void {
     for (const q of questions) {
       // 防呆: fullMark 必须正数 — 0/负数/null 经 Number() 都是"有限数",
       // 放行会让 rubric-refine 产 0 分题或正"扣分点",白耗模型调用。
-      const fullMark = Number(q.fullMark)
+      // batch106: 类型守卫 — Number(true)=1/Number([10])=10 透传,
+      // 扣分点被 Math.min 全钳成 -1。只认 number 或纯数字字符串。
+      if (!isRecord(q)) throw new Error('questions 每项需含 id/title/fullMark(正数)')
+      const rawFullMark = q.fullMark
+      const validType =
+        typeof rawFullMark === 'number' ||
+        (typeof rawFullMark === 'string' && /^[+-]?(\d+(\.\d+)?|\.\d+)$/.test(rawFullMark.trim()))
+      const fullMark = Number(rawFullMark)
       if (
-        !isRecord(q) ||
+        !validType ||
         typeof q.id !== 'string' ||
         typeof q.title !== 'string' ||
         !Number.isFinite(fullMark) ||

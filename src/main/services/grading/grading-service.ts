@@ -418,7 +418,16 @@ class GradingService {
         throw new Error(`当前状态(${task.status})不可导入试卷(草稿/就绪/待复核可补录)`)
       }
       return withTempDir(async (tmpDir) => {
-        const expanded = await expandImportBatches(batches, tmpDir)
+        // batch106: 跨次补录批次序号接续 — 扫描既有文件逻辑名的 bN- 前缀
+        // 取最大值,新导入从 max+1 起,页键不与首次导入碰撞(串卷根治)。
+        let maxBatchSeq = 0
+        for (const p of task.papers) {
+          for (const f of p.files) {
+            const m = f.name.match(/^b(\d+)-/)
+            if (m) maxBatchSeq = Math.max(maxBatchSeq, Number(m[1]))
+          }
+        }
+        const expanded = await expandImportBatches(batches, tmpDir, maxBatchSeq)
         if (task.papers.length + expanded.length > MAX_PAPERS_PER_TASK) {
           throw new Error(`超出单任务试卷上限 ${MAX_PAPERS_PER_TASK}`)
         }
@@ -808,6 +817,11 @@ class GradingService {
       const task = await this.getTask(taskId)
       const paper = this.findPaper(task, paperId)
       if (paper.files.length === 0) throw new Error('该试卷没有扫描件')
+      // batch106: 长度必须与页数一致 — 3 页卷存 1 个 quad 时对齐状态
+      // .some(q==null) 为 false 误判"已对齐",缺页无四角仍套打红痕错位。
+      if (cleaned.length !== paper.files.length) {
+        throw new Error(`四角数量(${cleaned.length})与试卷页数(${paper.files.length})不一致`)
+      }
       paper.overlayQuads = cleaned
       task.updatedAt = new Date().toISOString()
       await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))

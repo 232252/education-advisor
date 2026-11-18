@@ -336,9 +336,16 @@ export async function identifyUnassignedPapers(
       let anchor: { id: string; state: AnchorState } | null = null
       if (match.suggested && taken.has(match.suggested)) {
         const current = await gradingService.getTask(taskId)
-        const found = current.papers.find(
+        const candidates = current.papers.filter(
           (p) => p.studentName === match.suggested && p.id !== paper.id,
         )
+        // batch106: 优先可并卷(无 AI 且 pending/unassigned) — 原 .find 取
+        // 数组首份,该生有旧已批卷+新 pending 卷时续页被误判 duplicates
+        // (batch68 续页兜底同型漏网)。无可并卷才取首份落 duplicates。
+        const found =
+          candidates.find(
+            (p) => p.ai === undefined && (p.status === 'pending' || p.status === 'unassigned'),
+          ) ?? candidates[0]
         if (found) {
           anchor = {
             id: found.id,

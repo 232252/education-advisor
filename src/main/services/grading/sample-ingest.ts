@@ -96,7 +96,13 @@ export function sniffImageMime(buf: Buffer): string | null {
   ) {
     return 'image/webp'
   }
-  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) return 'image/bmp'
+  // batch106: BMP 头 6-9 字节为保留字须 0 — 仅查 BM 两字节会把
+  // "BM"开头文本/CSV 误判 bmp,前置门拒收后魔数重试解码失败整包摄取失败。
+  // 短样本(<10 字节)无保留字可查,保持既有 BM 判定兼容。
+  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    if (buf.length < 10) return 'image/bmp'
+    if (buf[6] === 0 && buf[7] === 0 && buf[8] === 0 && buf[9] === 0) return 'image/bmp'
+  }
   return null
 }
 
