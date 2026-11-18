@@ -77,22 +77,41 @@ export function useConductEvents(
   limit: number,
 ): EAAEventRecord[] | null {
   const [events, setEvents] = useState<EAAEventRecord[] | null>(null)
+  const examA = exams.find((e) => e.id === examAId)
+  const examB = exams.find((e) => e.id === examBId)
+  const dateA = examA?.date
+  const dateB = examB?.date
+  // batch120: 副作用只依赖「区间键」而非 exams 数组身份 — 调用方每渲染
+  // 传新数组(如 useCompareData 的原始 exams prop)时,原 [exams,...] 依赖
+  // 使每次 setEvents 触发的重渲染都重拉 range,清旧 null→数据→null 死循环。
+  const rangeKey =
+    examAId && examBId && dateA && dateB
+      ? dateA <= dateB
+        ? `${dateA}\0${dateB}\0${limit}`
+        : `${dateB}\0${dateA}\0${limit}`
+      : ''
+  const prevKeyRef = useRef(rangeKey)
 
   useEffect(() => {
-    const examA = exams.find((e) => e.id === examAId)
-    const examB = exams.find((e) => e.id === examBId)
-    if (!examAId || !examBId || !examA?.date || !examB?.date) {
+    if (!rangeKey) {
+      prevKeyRef.current = ''
       setEvents(null)
       return
     }
+    // batch120: 切换先清旧 — 代际守卫只防晚到覆盖,不防在途展示:
+    // 新请求挂起期间上一对考试的事件仍被 metrics 消费(瞬态串台)。
+    // 仅区间真正变化时清,同键重渲染不重复拉取。
+    if (prevKeyRef.current !== rangeKey) {
+      prevKeyRef.current = rangeKey
+      setEvents(null)
+    }
+    const [start, end] = rangeKey.split('\0')
     // 代际防护: 切换考试对后,晚到的旧响应不得覆盖新数据
     let cancelled = false
     void (async () => {
       try {
         // 选择器不限 A/B 先后;区间必须升序,否则 range(start>end) 被拒
         // → 操行对比整列静默消失。ISO 日期串可直接字典序比较。
-        const [start, end] =
-          examA.date <= examB.date ? [examA.date, examB.date] : [examB.date, examA.date]
         const res = await getAPI().eaa.range(start, end, limit)
         if (!cancelled) setEvents(res.success && res.data ? res.data.events : null)
       } catch (err) {
@@ -103,7 +122,7 @@ export function useConductEvents(
     return () => {
       cancelled = true
     }
-  }, [exams, examAId, examBId, limit])
+  }, [rangeKey, limit])
 
   return events
 }

@@ -15,6 +15,8 @@ const { resolveBitableSyncExpression } = await import(
 
 /** 计算小时步进表达式相邻触发间隔(含跨日回绕)的最小值(小时) */
 function minHourGap(expr: string): number {
+  // batch120: 无安全因子时落每日(24h),属不降频兜底
+  if (/^0 0 \* \* \*$/.test(expr)) return 24
   const m = expr.match(/^0 \*\/(\d+) \* \* \*$/)
   if (!m) return Number.NaN
   const step = Number(m[1])

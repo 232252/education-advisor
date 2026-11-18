@@ -39,16 +39,18 @@ function fmtScore(n: number): number {
   return Math.round(n * 100) / 100
 }
 
-/** 中位数: 奇数取中间,偶数取中间两数均值(round 2 位) */
+/** 中位数: 奇数取中间,偶数取中间两数均值(统一 round 2 位) */
 export function medianOf(scores: number[]): number | null {
   if (scores.length === 0) return null
   const sorted = [...scores].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)
   const midVal = sorted[mid]
   if (midVal === undefined) return null
-  if (sorted.length % 2 === 1) return midVal
+  // batch120: 奇数分支同样 fmtScore — 原直接返回 midVal,含小数分数时
+  // 输出 43.33… 长尾小数,与平均/最高/最低口径背离。
+  if (sorted.length % 2 === 1) return fmtScore(midVal)
   const below = sorted[mid - 1]
-  return below === undefined ? midVal : fmtScore((below + midVal) / 2)
+  return below === undefined ? fmtScore(midVal) : fmtScore((below + midVal) / 2)
 }
 
 /** 分数段(按总分/满分比例): [label, minRatio, maxRatio) 递减排列 */

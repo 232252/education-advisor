@@ -38,14 +38,18 @@ function truncateCodePoints(text: string, maxUnits: number): string {
 export function sanitizeUploadFilename(raw: string): string {
   // batch101: C0 控制符(Windows 写盘失败)与 bidi/零宽字符(U+202E 扩展名
   // 伪装 evil‮gpj.exe 显示为 exe.jpg)一并剥除 — 原仅剥 \0。
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: 有意清洗控制字符
-  let name = raw.replace(/[\u0000-\u001f\u202A-\u202E\u2066-\u2069\u200B-\u200F]/g, '').trim()
+  const stripInvisible = (s: string) =>
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: 有意清洗控制字符
+    s.replace(/[\u0000-\u001f\u202A-\u202E\u2066-\u2069\u200B-\u200F]/g, '')
+  let name = stripInvisible(raw).trim()
   try {
     name = decodeURIComponent(name)
   } catch {
     /* 已是明文 */
   }
-  name = name.replace(/[/\\]/g, '')
+  // batch120: 解码后再剥一次 — 百分号编码的 bidi/控制符(%E2%80%AE/%00)
+  // 原在解码前清洗被绕过,解码产物直达产物伪装扩展名/写盘异常。
+  name = stripInvisible(name).replace(/[/\\]/g, '')
   const base = path.basename(name).replace(/[<>:"|?*]/g, '_')
   // batch100: 尾点/尾随空白一并剥除 — Windows CreateFile 落盘时剥尾点,
   // 'a.xlsx.' 实际落盘 'a.xlsx',与返回 path 不一致致下游 read_excel/批改 ENOENT。

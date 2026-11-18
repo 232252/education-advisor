@@ -132,7 +132,9 @@ export function parseIncomingMessage(
   if (chatType !== 'p2p') {
     if (opts.allowGroups === false) return null
     if (!opts.botOpenId) return null // 身份未就绪,无法确认@的是谁 → 保守忽略
-    const mentions = msg.mentions ?? []
+    // batch120: 容器级守卫 — mentions 为 {}/字符串时 .some TypeError,
+    // ?? [] 只兜 null/undefined(batch119 元素级守卫的容器层漏网)。
+    const mentions = Array.isArray(msg.mentions) ? msg.mentions : []
     // batch119: 畸形元素守卫 — m=null 时读 id TypeError,先于 extractText
     // 执行且 dedup 已 remember,异常后重投被跳过消息永久丢(batch118 同型)。
     if (!mentions.some((m) => m && typeof m === 'object' && m.id?.open_id === opts.botOpenId))
@@ -145,7 +147,8 @@ export function parseIncomingMessage(
   if (msg.message_type === 'text') {
     // 解析消息文本(content 是 JSON 字符串: {"text":"@_user_1 你好"})
     // R6-7 修复:使用 feishu-message-utils.extractText 防止原型链污染
-    text = extractText(msg.content, msg.mentions ?? [])
+    // batch120: 容器级守卫同群聊路径 — 非数组 mentions 不得进 .map
+    text = extractText(msg.content, Array.isArray(msg.mentions) ? msg.mentions : [])
   } else if (msg.message_type === 'post') {
     text = extractPostText(msg.content)
   } else if (msg.message_type === 'file') {

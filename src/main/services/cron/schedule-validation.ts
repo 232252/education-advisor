@@ -150,23 +150,27 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
     const minutes = typeof intervalRaw === 'number' ? intervalRaw : Number(intervalRaw) || 360
     if (minutes < 60) {
       // B6-2: 分钟数模式下也强制不低于 5 分钟
-      let safeMinutes = Math.max(5, Math.round(minutes))
+      const safeMinutes = Math.max(5, Math.round(minutes))
       // batch115: 非 60 因子的步进跨小时回绕间隔可能 <5 分钟(*/19 回绕 3 分钟),
       // 上调到最近的 60 因子,兑现"不低于5分钟"承诺。
+      // batch120: 45/50/55 无 ≥ 因子 — 原 ?? 30 反而比设定更频繁,
+      // 落每小时(60 分钟)才是不降频方向。
       const divisors = [5, 6, 10, 12, 15, 20, 30]
-      if (!divisors.includes(safeMinutes)) {
-        safeMinutes = divisors.find((d) => d >= safeMinutes) ?? 30
-      }
-      expr = `*/${safeMinutes} * * * *`
+      const bumped = divisors.includes(safeMinutes)
+        ? safeMinutes
+        : divisors.find((d) => d >= safeMinutes)
+      expr = bumped === undefined ? '0 * * * *' : `*/${bumped} * * * *`
     } else {
-      let hours = Math.max(1, Math.round(minutes / 60))
+      const hours = Math.max(1, Math.round(minutes / 60))
       // batch116: 非 24 因子的小时步进跨午夜回绕间隔可能远小于设定
-      // (*/23 触发 0/23 点,回绕仅 1 小时),下调到最近的 24 因子。
+      // (*/23 触发 0/23 点,回绕仅 1 小时),收敛到 24 因子。
+      // batch120: 13–23h 无 ≤ 因子可用且回绕危险 — 原下调 */12 比设定
+      // 更频繁,落每日(24h)才是不降频方向;≤12h 仍取最近因子。
       const hourDivisors = [1, 2, 3, 4, 6, 8, 12]
-      if (!hourDivisors.includes(hours)) {
-        hours = [...hourDivisors].reverse().find((d) => d <= hours) ?? 1
-      }
-      expr = `0 */${hours} * * *`
+      const fitted = hourDivisors.includes(hours)
+        ? hours
+        : [...hourDivisors].reverse().find((d) => d <= hours)
+      expr = fitted === undefined || hours > 12 ? '0 0 * * *' : `0 */${fitted} * * *`
     }
   }
   return expr

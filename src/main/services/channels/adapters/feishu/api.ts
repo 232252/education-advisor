@@ -29,7 +29,9 @@ interface FeishuBizResponse {
 }
 
 function isBizOk(json: FeishuBizResponse | null): boolean {
-  return !!json && (json.code === 0 || json.code === undefined)
+  // batch120: 缺 code 不再视为成功 — 网关 5xx 返回无 code 的 JSON
+  // (如 {"error":...})原被当成功,终稿 PUT 假成功卡片停旧文本。
+  return !!json && json.code === 0
 }
 
 /** 带鉴权的 JSON API 请求(失败抛错,由调用方捕获降级) */
@@ -46,6 +48,9 @@ async function apiFetch(
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     signal: AbortSignal.timeout(CARD_TIMEOUT_MS),
   })
+  // batch120: 非 2xx 直接失败 — 与 feishu/request.ts 同口径,
+  // 网关错误页/限流响应不得进业务判定。
+  if (!res.ok) return null
   return (await res.json()) as FeishuBizResponse
 }
 

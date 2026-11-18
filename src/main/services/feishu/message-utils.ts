@@ -77,7 +77,9 @@ export function extractText(
   let cleaned = raw
   // batch118: 畸形元素守卫 — m=null 或 key 非字符串时 map 取 key TypeError,
   // 调用链先 dedup.remember 再解析,异常后重投也被跳过消息永久丢。
-  const keys = mentions
+  // batch120: 容器级守卫 — 非数组 mentions 同样不得进 .map。
+  const safeMentions = Array.isArray(mentions) ? mentions : []
+  const keys = safeMentions
     .map((m) => (m && typeof m.key === 'string' ? m.key : ''))
     .filter((k) => k.length > 0)
   keys.sort((a, b) => b.length - a.length)

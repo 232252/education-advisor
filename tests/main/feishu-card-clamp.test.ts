@@ -27,7 +27,7 @@ function captureFetch() {
   const calls: Array<{ body: string }> = []
   globalThis.fetch = vi.fn(async (_url: unknown, init?: { body?: string }) => {
     calls.push({ body: init?.body ?? '' })
-    return { json: async () => ({ code: 0 }) } as Response
+    return { ok: true, status: 200, json: async () => ({ code: 0 }) } as Response
   }) as unknown as typeof fetch
   return calls
 }
