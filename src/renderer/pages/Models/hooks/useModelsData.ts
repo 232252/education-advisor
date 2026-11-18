@@ -94,7 +94,18 @@ export function useModelsData() {
       try {
         const result = await getAPI().ai.testConnection(providerId, typed)
         if (result.success) {
-          if (typed) await getAPI().ai.setApiKey(providerId, typed)
+          // batch110: 查保存信封 — setApiKey {success:false} 原被忽略,
+          // 显示「连接成功」但 Key 未落库,下次运行撞认证错。
+          if (typed) {
+            const saved2 = await getAPI().ai.setApiKey(providerId, typed)
+            if (!saved2.success) {
+              setTestResults((p) => ({
+                ...p,
+                [providerId]: testState('error', 'page.models.test.keySaveFailed'),
+              }))
+              return
+            }
+          }
           setTestResults((p) => ({
             ...p,
             [providerId]: testState('ok', 'page.models.test.ok', {
@@ -126,7 +137,12 @@ export function useModelsData() {
   const handleDeleteApiKey = useCallback(
     async (providerId: string) => {
       try {
-        await getAPI().ai.deleteApiKey(providerId)
+        // batch110: 查删除信封 — {success:false} 原被忽略,报「已删除」但 Key 仍在
+        const res = await getAPI().ai.deleteApiKey(providerId)
+        if (!res.success) {
+          toast.error(tr('models.toast.keyDeleteFailed', { id: providerId }))
+          return
+        }
         // 清理 modelsMap 缓存（封装在 hook 内）
         clearProviderCache(providerId)
         loadProviders()
@@ -193,7 +209,12 @@ export function useModelsData() {
             : [...blacklist, providerId]
           : blacklist.filter((id) => id !== providerId)
         if (next === blacklist) return
-        await getAPI().settings.set('models.providerBlacklist', next)
+        // batch110: 查设置信封 — {success:false} 原被忽略,报「已隐藏」但未落盘
+        const res = await getAPI().settings.set('models.providerBlacklist', next)
+        if (!res.success) {
+          toast.error(`${failText}: ${res.error ?? ''}`)
+          return
+        }
         toast.success(okText)
         loadProviders()
       } catch (err) {

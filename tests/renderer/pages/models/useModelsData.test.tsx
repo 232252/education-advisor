@@ -88,7 +88,10 @@ describe('useModelsData', () => {
     mocks.listProviders.mockResolvedValue(FIXTURE)
     mocks.listModels.mockResolvedValue([])
     mocks.settingsGet.mockResolvedValue({ models: { providerBlacklist: [] } })
-    mocks.settingsSet.mockResolvedValue(undefined)
+    // batch110: 产品代码查信封,mock 须返回真实成功形态(undefined 会误判失败)
+    mocks.settingsSet.mockResolvedValue({ success: true })
+    mocks.setApiKey.mockResolvedValue({ success: true })
+    mocks.deleteApiKey.mockResolvedValue({ success: true })
   })
 
   afterEach(() => {
@@ -173,7 +176,7 @@ describe('useModelsData', () => {
 
     it('成功: 保存 Key 并显示延迟与模型,重新加载 providers', async () => {
       mocks.testConnection.mockResolvedValue({ success: true, latencyMs: 5, model: 'gpt-test' })
-      mocks.setApiKey.mockResolvedValue(undefined)
+      mocks.setApiKey.mockResolvedValue({ success: true })
       const { result } = await renderLoaded()
 
       act(() => {
@@ -248,7 +251,7 @@ describe('useModelsData', () => {
   })
   describe('handleDeleteApiKey', () => {
     it('成功: 清理缓存 + 重新加载 + toast + testResults', async () => {
-      mocks.deleteApiKey.mockResolvedValue(undefined)
+      mocks.deleteApiKey.mockResolvedValue({ success: true })
       const { result } = await renderLoaded()
 
       // 先展开 anthropic 建立缓存 — 但初始 loadAll 只拉 openai

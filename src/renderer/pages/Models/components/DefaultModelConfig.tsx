@@ -90,9 +90,32 @@ export const DefaultModelConfig = memo(function DefaultModelConfig({
             : path === 'models.highQualityModel'
               ? value
               : highQualityModel || value
-        if (provider && model) await getAPI().ai.selectDshRoute({ provider, model })
+        if (provider && model) {
+          // batch110: 查路由信封 — selectDshRoute 失败经 handleIpc 转
+          // {success:false} 不抛错,原显示「已保存」但路由未落盘。
+          const route = await getAPI().ai.selectDshRoute({ provider, model })
+          if ((route as { success?: boolean }).success === false) {
+            setSaveToastAuto('error', 3000)
+            toast.error(tr('page.models.default.saveFailedPath', { path }))
+            return
+          }
+        } else {
+          // batch110: 路由条件不满足(如清空 Provider/模型)仍须持久化 settings,
+          // 否则 UI 显示已切换但重启后回退旧值;原实现此分支静默跳过保存。
+          const res = await getAPI().settings.set(path, value)
+          if (!res.success) {
+            setSaveToastAuto('error', 3000)
+            toast.error(tr('page.models.default.saveFailedPath', { path }))
+            return
+          }
+        }
       } else {
-        await getAPI().settings.set(path, value)
+        const res = await getAPI().settings.set(path, value)
+        if (!res.success) {
+          setSaveToastAuto('error', 3000)
+          toast.error(tr('page.models.default.saveFailedPath', { path }))
+          return
+        }
       }
       setSaveToastAuto('ok', 2000)
     } catch (err) {
@@ -134,14 +157,20 @@ export const DefaultModelConfig = memo(function DefaultModelConfig({
         saveSetting(path, value)
         // 同时添加到 customModels 列表，让模型选择器可见
         try {
-          await getAPI().ai.addCustomModel({
+          // batch110: 查添加信封 — {success:false} 原被忽略,模型未加入仍无提示
+          const added = await getAPI().ai.addCustomModel({
             providerId: defaultProvider,
             modelId: value,
             name: value,
           })
+          if ('success' in added && added.success === false) {
+            toast.error(tr('models.toast.modelAddFailed', { err: added.error ?? '' }))
+            return
+          }
           onRefreshModels(defaultProvider)
         } catch (err) {
           console.warn(`[DefaultModelConfig] Failed to add custom model (${path}):`, err)
+          toast.error(tr('models.toast.modelAddFailed', { err: String(err) }))
         }
       }
       setOverride(null)
