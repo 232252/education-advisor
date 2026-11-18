@@ -41,10 +41,12 @@ export function questionSubjectIds(rubric: GradingTask['rubric']): string[] {
  *   试卷 — 缺题卷整卷进 skipped,不发"总分=部分和、逐题缺一科"的记录
  * - 总分记录与逐题记录同批写入;note 标注 AI 批改溯源
  */
-export function buildPublishPayload(task: GradingTask): PublishPayload {
+export function buildPublishPayload(task: GradingTask, noteOverride?: string): PublishPayload {
   const subjectIds = questionSubjectIds(task.rubric)
   const fullMarkTotal = task.rubric.reduce((sum, q) => sum + q.fullMark, 0)
-  const note = `AI批改·${task.name}`
+  // batch105: 重发布沿用首次发布锚定的 note — 任务改名后新 note 与旧记录
+  // 失配,对账清理不到旧生成绩(幽灵成绩)。锚定值由服务层传入。
+  const note = noteOverride ?? `AI批改·${task.name}`
   const date = task.examDate || task.createdAt.slice(0, 10)
 
   const examInput: Omit<ExamDef, 'id' | 'createdAt'> = {

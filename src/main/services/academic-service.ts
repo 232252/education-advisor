@@ -70,12 +70,30 @@ class AcademicService {
 
   /** 读取学业配置(文件不存在时返回默认配置) */
   async getConfig(): Promise<AcademicConfig> {
+    let content: string
     try {
-      const content = await fsp.readFile(this.configPath, 'utf-8')
-      return JSON.parse(content) as AcademicConfig
-    } catch {
-      return DEFAULT_CONFIG
+      content = await fsp.readFile(this.configPath, 'utf-8')
+    } catch (err) {
+      // batch105: 缺文件=合法初始态回退默认;其他读错误不得静默回退 —
+      // 自定义满分损坏后按默认 150 校验会放行越界分(与 listExams 同口径)。
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return DEFAULT_CONFIG
+      throw new Error(`读取学业配置失败,已中止以防按默认满分误校验: ${this.configPath}`)
     }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(content)
+    } catch {
+      throw new Error(`学业配置损坏(非合法 JSON),已中止: ${this.configPath}`)
+    }
+    // batch105: 合法 JSON 但缺 subjects 数组 → 下游 subjects.map 崩 TypeError
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !Array.isArray((parsed as AcademicConfig).subjects)
+    ) {
+      throw new Error(`学业配置结构异常(缺 subjects 数组),已中止: ${this.configPath}`)
+    }
+    return parsed as AcademicConfig
   }
 
   // ===== Exams =====
@@ -475,6 +493,57 @@ class AcademicService {
       }
       const removed = existing.length - filtered.length
       log('info', 'academic', `grades removed: ${studentName} × ${examId} (${removed} records)`)
+      // batch105: 删除后重算受影响组的排名(batch86 写分侧同型漏网) —
+      // 删第1名后其余学生 classRank 仍 2/3,学业页/周报名次错。
+      // 锁外按组重算:被删学生记录已不在库,getExamGrades 即删后全集。
+      const affected = new Set(
+        existing
+          .filter(
+            (g) =>
+              g.studentName === studentName &&
+              g.examId === examId &&
+              (opts?.note === undefined || g.note === opts.note),
+          )
+          .map((g) => g.subjectId),
+      )
+      const syncedNames = new Set<string>()
+      for (const subjectId of affected) {
+        let stored: Record<string, GradeRecord[]>
+        try {
+          stored = await this.getExamGrades(examId, subjectId)
+        } catch {
+          continue // 排名尽力而为,不阻断删除
+        }
+        const merged: Array<Omit<GradeRecord, 'updatedAt'>> = []
+        for (const [name, recs] of Object.entries(stored)) {
+          for (const g of recs) {
+            if (g.studentName === name) merged.push(g)
+          }
+        }
+        const ranked = applyAutoClassRanks(merged)
+        const now = new Date().toISOString()
+        for (const r of ranked) {
+          const prev = stored[r.studentName]?.find(
+            (g) => g.examId === examId && g.subjectId === subjectId,
+          )
+          if (!prev || prev.classRank === r.classRank) continue
+          await this.withGradeLock(r.studentName, async () => {
+            const recs = await this.getGrades(r.studentName)
+            const idx = recs.findIndex(
+              (g) =>
+                g.studentName === r.studentName && g.examId === examId && g.subjectId === subjectId,
+            )
+            if (idx < 0) return
+            const next = { ...recs[idx], updatedAt: now }
+            if (r.classRank === undefined) delete next.classRank
+            else next.classRank = r.classRank
+            recs[idx] = next
+            await this.writeGrades(r.studentName, recs)
+          })
+          syncedNames.add(r.studentName)
+        }
+      }
+      if (syncedNames.size > 0) emitAcademicGradesSynced([...syncedNames])
       return removed
     })
   }

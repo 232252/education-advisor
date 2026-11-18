@@ -222,6 +222,9 @@ export interface GradingTask {
   /** 发布时间与生成的考试 ID(发布后回填) */
   publishedAt?: string
   publishedExamId?: string
+  /** batch105: 首次发布锚定的溯源 note — 任务改名后重发布对账仍按
+   *  锚定值清理旧生成绩(原按当前 task.name 现算,改名即失配留幽灵成绩) */
+  publishedNote?: string
   /** 套打回写设置(纸张规格 + 试打校准) */
   overlayPrint?: OverlayPrintSettings
   /** 套打母版标定(样卷留档 + 模板逐题作答区) */

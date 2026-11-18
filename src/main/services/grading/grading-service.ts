@@ -219,7 +219,16 @@ class GradingService {
         const parsed: unknown = JSON.parse(content)
         // batch51: 合法 JSON 但非对象(null/123/[])会在 try 外的 sort 读
         // updatedAt 时崩溃,一个坏文件拖垮整个列表 — 入列前校验形状。
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        // batch105: {} 也是对象但缺 id/name/papers,入列后渲染端
+        // task.papers.length TypeError 整页崩 — 关键字段一并校验。
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          typeof (parsed as GradingTask).id === 'string' &&
+          typeof (parsed as GradingTask).name === 'string' &&
+          Array.isArray((parsed as GradingTask).papers)
+        ) {
           tasks.push(parsed as GradingTask)
         }
       } catch {
@@ -501,6 +510,11 @@ class GradingService {
     assertPaperId(paperId)
     return this.withTaskLock(taskId, async () => {
       const task = await this.getTask(taskId)
+      // batch105: 批改中禁删卷(importPapers 有守卫此处漏网) — 删物理文件
+      // 致管线读图失败,savePaperError 对已删卷再抛"试卷不存在"。
+      if (task.status === 'grading') {
+        throw new Error('AI 批改进行中,不可删除试卷')
+      }
       const idx = task.papers.findIndex((p) => p.id === paperId)
       if (idx < 0) throw new Error(`试卷不存在: ${paperId}`)
       const [removed] = task.papers.splice(idx, 1)
@@ -527,6 +541,11 @@ class GradingService {
     if (anchorId === sourceId) throw new Error('anchor 与 source 不能是同一份试卷')
     return this.withTaskLock(taskId, async () => {
       const task = await this.getTask(taskId)
+      // batch105: 批改中禁合并(与 removePaper 同口径) — 管线正在读图,
+      // 记录转移会让后续 saveAiResult 找不到 source 卷。
+      if (task.status === 'grading') {
+        throw new Error('AI 批改进行中,不可合并试卷')
+      }
       const anchor = this.findPaper(task, anchorId)
       const source = this.findPaper(task, sourceId)
       if (anchor.ai) {
@@ -1021,7 +1040,10 @@ class GradingService {
       if (task.status !== 'review' && task.status !== 'published') {
         throw new Error(`任务状态 ${task.status} 不可发布(需先完成批改进入复核)`)
       }
-      const payload = buildPublishPayload(task)
+      // batch105: 溯源 note 首次发布锚定 — published 态可改名,按当前
+      // task.name 现算 note 会让改名后重发布对账失配,旧生成绩永久残留。
+      const taskNote = task.publishedNote ?? `AI批改·${task.name}`
+      const payload = buildPublishPayload(task, taskNote)
       if (payload.records.length === 0) {
         const reasons = payload.skipped.map((s) => s.reason).join('、')
         throw new Error(`没有可发布的成绩(${reasons})`)
@@ -1045,7 +1067,6 @@ class GradingService {
       // batch84: 删除按 note 过滤 — 原 some(note) 判定却整考试全删,
       // 教师同考试手工录入(upsert 后无 note)被连带删除。
       const currentStudents = new Set(payload.records.map((r) => r.studentName))
-      const taskNote = `AI批改·${task.name}`
       const existing = await academicService.getExamGrades(examId)
       for (const [studentName, grades] of Object.entries(existing)) {
         if (currentStudents.has(studentName)) continue
@@ -1056,6 +1077,7 @@ class GradingService {
       await academicService.batchSetGrades(payload.records.map((r) => ({ ...r, examId })))
       task.status = 'published'
       task.publishedExamId = examId
+      task.publishedNote = taskNote
       task.publishedAt = new Date().toISOString()
       task.updatedAt = task.publishedAt
       await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
