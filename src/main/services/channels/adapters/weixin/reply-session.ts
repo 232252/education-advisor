@@ -21,10 +21,15 @@ export function createWeixinReplySession(
     },
     async finalize(finalText: string) {
       if (finished) return
-      finished = true
       const text = (finalText || lastText || '').trim()
-      if (!text) return
+      if (!text) {
+        finished = true
+        return
+      }
+      // batch107: 发送成功后才闩死 — 原先置 finished 再 await,发送失败后
+      // pipeline 兜底 session.fail 被 finished 挡掉,用户无回复也无报错。
       await client.sendText(delivery.toUserId, text, delivery.contextToken)
+      finished = true
     },
     async fail(errorText: string) {
       if (finished) return

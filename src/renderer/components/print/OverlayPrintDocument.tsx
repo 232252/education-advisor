@@ -243,7 +243,11 @@ export function OverlayPrintDocument({
           ...(wantSaveCalib ? { calibration: c } : {}),
           ...(wantSaveDevice ? { deviceName } : {}),
         })
-        .then(() => {
+        .then((res) => {
+          // batch107: 查信封 — handleIpc 失败回 {success:false} 不抛,
+          // 原 .then 无条件标已存,一次失败后 decideOverlaySave 永不再触发,
+          // 校准/打印机静默丢失。失败不更新快照,下次变更仍会重试。
+          if (res && typeof res === 'object' && 'success' in res && !res.success) return
           savedRef.current = {
             spec: wantSaveSpec ? specId : savedRef.current.spec,
             calib: c,

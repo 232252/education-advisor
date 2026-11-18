@@ -102,6 +102,12 @@ export const importGradesTool: AgentTool<typeof importGradesParams> = {
     if (!classes.some((c) => c.class_id === classId)) {
       throw new Error(`班级不存在: ${classId}。请先 eaa_list_classes，没有则 eaa_create_class`)
     }
+    // batch107: 考试名非空守卫 — IPC 路径(exam-handlers)拒空名,工具路径
+    // 原 trim 后直落盘,空名考试污染学业列表。
+    const examName = params.exam_name?.trim() ?? ''
+    if (!examName) {
+      throw new Error('考试名 exam_name 不能为空。请给出如「2026春第一次月考」的名称。')
+    }
     const validated = validateExcelFilePath(params.excel_path)
     if (!validated.ok) throw new Error(validated.error)
 
@@ -176,6 +182,15 @@ export const importGradesTool: AgentTool<typeof importGradesParams> = {
 
     const config = await academicService.getConfig()
     const fullMarkBySubject = new Map(config.subjects.map((s) => [s.id, s.fullMark] as const))
+    // batch107: 科目必须都在学业配置内 — 幻觉 subject_id('maths')原按
+    // 兜底满分100建考试写分,事后 eaa_set_grade resolveSubject 拒该科目,
+    // 工具层无法改分(幽灵科目)。建考前拒绝,提示可用科目。
+    const unknownSubjects = subjectIds.filter((id) => !fullMarkBySubject.has(id))
+    if (unknownSubjects.length > 0) {
+      throw new Error(
+        `科目 ${unknownSubjects.join('、')} 不在学业配置中,未创建考试也未写入。可用科目: ${config.subjects.map((s) => s.id).join('、')}。请核对 subject_id 或成绩表科目列后重试。`,
+      )
+    }
     // batch67: 建考试前预校验分数范围 — 原 createExam 立即落盘后
     // batchSetGrades 才校验抛错,越界分(负/超满分)留下孤儿考试,
     // 重试一次多一个空考试。此处先拒,不建考试。

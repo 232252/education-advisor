@@ -76,6 +76,14 @@ export function selectModelForRun(
   if (route?.provider && route?.model) {
     const providerId = route.provider
     const modelId = route.model
+    // batch107: 路由 provider 须有 key(与 selectModel 对称) — 教师删 key
+    // 后原直返路由模型撞认证错,而非回落默认 provider。
+    if (!hasApiKey(providerId)) {
+      console.warn(
+        `[AgentService] selectModel: DSH route provider ${providerId} has no API key; falling back to settings tier`,
+      )
+      return selectModel(tier, ollamaInstalledModelIds)
+    }
     const staticModel = getModel(
       providerId as Parameters<typeof getModel>[0],
       modelId as Parameters<typeof getModel>[1],
