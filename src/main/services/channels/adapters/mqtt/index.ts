@@ -16,7 +16,7 @@ import { MQTT_MANIFEST_ID, mqttManifest } from './manifest'
 type MqttClientLike = {
   on(event: string, cb: (...args: unknown[]) => void): void
   subscribe(topic: string): void
-  publish(topic: string, payload: string): void
+  publish(topic: string, payload: string, cb?: (err?: Error | null) => void): void
   end(force: boolean, opts: Record<string, unknown>, cb?: () => void): void
 }
 
@@ -187,9 +187,22 @@ export class MqttChannelAdapter implements ChannelAdapter {
     }
   }
 
+  /** batch109: 等发布回调 — 原 publish 后直接返回 {},broker 拒发/断线
+   *  竞态窗口内发布失败异步走 error 事件,回复已报成功但实际丢失。 */
+  private publishChecked(topic: string, text: string): Promise<void> {
+    const client = this.client
+    if (!client) return Promise.reject(new Error('MQTT 未连接'))
+    return new Promise<void>((resolve, reject) => {
+      client.publish(topic, text, (err) => {
+        if (err) reject(err instanceof Error ? err : new Error(String(err)))
+        else resolve()
+      })
+    })
+  }
+
   async sendReply(_msg: InboundMessage, content: OutboundContent): Promise<{ messageId?: string }> {
     if (!this.client || !this.publishTopic) throw new Error('MQTT 未连接')
-    this.client.publish(this.publishTopic, content.text)
+    await this.publishChecked(this.publishTopic, content.text)
     return {}
   }
 
@@ -197,7 +210,7 @@ export class MqttChannelAdapter implements ChannelAdapter {
     if (!this.client) throw new Error('MQTT 未连接')
     const topic = target.chatId || this.publishTopic
     if (!topic) throw new Error('缺少发布 Topic')
-    this.client.publish(topic, content.text)
+    await this.publishChecked(topic, content.text)
     return {}
   }
 }

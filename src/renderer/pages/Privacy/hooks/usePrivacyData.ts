@@ -103,7 +103,13 @@ export function usePrivacyData() {
   // 锁定隐私引擎(清空主进程内存中的密码)
   const handleLock = async () => {
     try {
-      await getAPI().privacy.lock()
+      // batch109: 查信封 — lock 异常经 handleIpc 转 {success:false} 不抛错,
+      // 原实现失败仍报「已锁定」并清空 UI,主进程内存密码实际未清(安全)。
+      const res = await getAPI().privacy.lock()
+      if (!res.success) {
+        toast.error(t('toast.privacy.lockFailed'))
+        return
+      }
       setUnlocked(false)
       setIsLoaded(false)
       setIsInitialized(false)

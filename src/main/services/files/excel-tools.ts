@@ -87,7 +87,16 @@ export const readExcelTool: AgentTool<typeof readExcelParams> = {
     }
 
     const worksheet = workbook.Sheets[targetSheet]
-    const maxRows = params.maxRows || MAX_EXCEL_ROWS
+    // batch109: maxRows 守卫 — 原 `|| 5000` 不拒负数:-1 时 slice(0,-1)
+    // 静默丢末行且回执称「已截断为 -1 行」;0.5 → 空表;超大值无上限。
+    let maxRows = MAX_EXCEL_ROWS
+    if (params.maxRows !== undefined) {
+      const n = params.maxRows
+      if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) {
+        throw new Error(`maxRows 必须是正数（收到 ${String(n)}）`)
+      }
+      maxRows = Math.min(Math.max(1, Math.floor(n)), MAX_EXCEL_ROWS)
+    }
 
     const data = XLSX.utils.sheet_to_json(worksheet, {
       header: 1,

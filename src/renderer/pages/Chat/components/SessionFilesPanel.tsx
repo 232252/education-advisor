@@ -4,9 +4,10 @@
 // =============================================================
 
 import type { WorkspaceFileEntry } from '@shared/api/workspace'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
+import { toast } from '../../../stores/toastStore'
 
 function formatSize(bytes: number): string {
   if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)} MB`
@@ -19,7 +20,11 @@ export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([])
   const [loading, setLoading] = useState(false)
 
+  // batch109: 代际令牌 — 面板跨会话保持挂载,快速切换会话时旧会话
+  // 慢响应不得覆盖新会话列表;卸载后晚到响应也不得复活状态。
+  const reqGenRef = useRef(0)
   const refresh = useCallback(async () => {
+    const gen = ++reqGenRef.current
     if (!sessionId) {
       setFiles([])
       return
@@ -27,23 +32,32 @@ export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
     setLoading(true)
     try {
       const res = await getAPI().workspace.listFiles(sessionId)
+      if (gen !== reqGenRef.current) return
       setFiles(res.success ? res.files : [])
     } catch {
+      if (gen !== reqGenRef.current) return
       setFiles([])
     } finally {
-      setLoading(false)
+      if (gen === reqGenRef.current) setLoading(false)
     }
   }, [sessionId])
 
   useEffect(() => {
     void refresh()
+    return () => {
+      reqGenRef.current++
+    }
   }, [refresh])
 
   const saveAs = async (relPath: string) => {
     try {
-      await getAPI().workspace.saveAs(sessionId, relPath)
+      // batch109: 查信封 — 文件不存在/复制失败原被静默吞,教师无感知
+      const res = await getAPI().workspace.saveAs(sessionId, relPath)
+      if (!res.success && !res.canceled) {
+        toast.error(res.error || t('page.chat.files.saveAsFailed', '另存失败'))
+      }
     } catch {
-      /* 另存失败不阻断面板 */
+      toast.error(t('page.chat.files.saveAsFailed', '另存失败'))
     }
   }
 

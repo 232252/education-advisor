@@ -28,6 +28,9 @@ export class SlackChannelAdapter implements ChannelAdapter {
   private ws: WebSocket | null = null
   private stopRequested = false
   private botUserId = ''
+  // batch109: 连接代数 — connect/disconnect 递增,fetch/握手 await 后复查,
+  // 停用期间完成的旧协程不得建 WS/改状态(mattermost batch96 同型)。
+  private connGeneration = 0
 
   async validateConfig(
     ctx: Pick<ChannelRuntimeContext, 'config' | 'getSecret'>,
@@ -44,8 +47,11 @@ export class SlackChannelAdapter implements ChannelAdapter {
   async connect(ctx: ChannelRuntimeContext): Promise<void> {
     this.ctx = ctx
     this.stopRequested = false
+    const gen = ++this.connGeneration
+    const stale = (): boolean => this.stopRequested || gen !== this.connGeneration
     this.botToken = ((await ctx.getSecret('botToken')) ?? '').trim()
     const appToken = ((await ctx.getSecret('appToken')) ?? '').trim()
+    if (stale()) return
     ctx.bridge.onStatus({ status: 'connecting' })
     this.status = 'connecting'
 
@@ -57,6 +63,7 @@ export class SlackChannelAdapter implements ChannelAdapter {
       },
       body: '',
     })
+    if (stale()) return
     const authBody = auth.json as { ok?: boolean; user_id?: string; error?: string } | null
     if (!auth.ok || !authBody?.ok) {
       const msg = `Slack bot token 无效: ${authBody?.error || auth.text.slice(0, 200)}`
@@ -73,6 +80,7 @@ export class SlackChannelAdapter implements ChannelAdapter {
       },
       body: '',
     })
+    if (stale()) return
     const connBody = conn.json as { ok?: boolean; url?: string; error?: string } | null
     if (!conn.ok || !connBody?.ok || !connBody.url) {
       const msg = `Socket Mode 打开失败: ${connBody?.error || conn.text.slice(0, 200)}(需开启 Socket Mode 并使用 xapp 级别 App Token)`
@@ -85,7 +93,30 @@ export class SlackChannelAdapter implements ChannelAdapter {
       const ws = new WebSocket(socketUrl)
       this.ws = ws
       let ready = false
+      let settled = false
+      let dead = false
+      // batch109: 失败路径统一收尾 — 原 reject 不 close 不清引用,
+      // 迟到 hello 把状态翻回 connected 并继续投递幽灵入站。
+      const failConnect = (err: Error): void => {
+        if (settled) return
+        settled = true
+        dead = true
+        clearTimeout(timer)
+        if (this.ws === ws) this.ws = null
+        try {
+          ws.close()
+        } catch {
+          /* ignore */
+        }
+        reject(err)
+      }
+      const timer = setTimeout(() => {
+        failConnect(new Error('Slack Socket Mode 连接超时'))
+      }, 20_000)
       ws.on('message', (data) => {
+        // 已失败/已停用的旧连接: 迟到帧不改状态不投递
+        // (dead 只在失败路径置位;握手成功后 settled=true 但入站须继续)
+        if (dead || this.ws !== ws) return
         try {
           const pkt = JSON.parse(String(data)) as {
             type?: string
@@ -104,7 +135,13 @@ export class SlackChannelAdapter implements ChannelAdapter {
             }
           }
           if (pkt.type === 'hello') {
+            if (stale()) {
+              failConnect(new Error('Slack 连接已取消'))
+              return
+            }
             ready = true
+            settled = true
+            clearTimeout(timer)
             this.status = 'connected'
             this.connectedAt = Date.now()
             this.detail = proxyHint(String(ctx.config.proxyUrl ?? ''))
@@ -149,18 +186,28 @@ export class SlackChannelAdapter implements ChannelAdapter {
         }
       })
       ws.on('error', (err: unknown) => {
-        if (!ready) reject(err instanceof Error ? err : new Error(String(err)))
-        else this.fail(ctx, err instanceof Error ? err.message : String(err))
+        const e = err instanceof Error ? err : new Error(String(err))
+        if (!ready) {
+          failConnect(e)
+        } else {
+          // batch109: 运行期失败须关 ws — 原只改状态,旧连接继续喂 agent
+          this.fail(ctx, e.message)
+          try {
+            ws.close()
+          } catch {
+            /* ignore */
+          }
+        }
       })
       ws.on('close', () => {
-        if (!this.stopRequested && ready) {
+        if (!ready) {
+          failConnect(new Error('Slack WS 在 hello 前关闭'))
+          return
+        }
+        if (!this.stopRequested && this.ws === ws) {
           this.fail(ctx, 'Slack Socket Mode 已断开')
         }
-        if (!ready) reject(new Error('Slack WS 在 hello 前关闭'))
       })
-      setTimeout(() => {
-        if (!ready) reject(new Error('Slack Socket Mode 连接超时'))
-      }, 20_000)
     })
     log('info', 'slack', 'socket mode connected')
   }
@@ -168,11 +215,15 @@ export class SlackChannelAdapter implements ChannelAdapter {
   private fail(ctx: ChannelRuntimeContext, msg: string): void {
     this.status = 'error'
     this.detail = msg
+    // batch109: 失败即清引用 — message 处理器按 this.ws 归属守卫,
+    // 旧连接迟到帧不再投递(与 mqtt batch56/73 同口径)。
+    this.ws = null
     ctx.bridge.onStatus({ status: 'error', detail: msg, lastErrorAt: Date.now() })
   }
 
   async disconnect(): Promise<void> {
     this.stopRequested = true
+    this.connGeneration++
     try {
       this.ws?.close()
     } catch {

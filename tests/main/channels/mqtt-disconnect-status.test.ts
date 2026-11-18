@@ -21,8 +21,10 @@ class FakeMqttClient {
     this.handlers.set(event, [...(this.handlers.get(event) ?? []), cb])
   }
   subscribe(): void {}
-  publish(topic: string, payload: string): void {
+  publish(topic: string, payload: string, cb?: (err?: Error | null) => void): void {
     this.publishCalls.push({ topic, payload })
+    // batch109: 产品代码等发布回调确认,桩须模拟 mqtt.js 成功回调
+    cb?.(null)
   }
   end(_force: boolean, _opts: Record<string, unknown>, cb?: () => void): void {
     this.ended += 1

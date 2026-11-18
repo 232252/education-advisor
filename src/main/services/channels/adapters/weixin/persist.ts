@@ -11,10 +11,16 @@ export interface WeixinPersistState {
   contextByUser: Record<string, string>
 }
 
-function safeReadJson(filePath: string): unknown {
+/** 解析落盘的 token map;非对象/损坏返回 null(与「文件不存在」区分由调用方处理) */
+function parseTokenMap(text: string): Record<string, string> | null {
   try {
-    if (!fs.existsSync(filePath)) return null
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    const raw: unknown = JSON.parse(text)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof k === 'string' && typeof v === 'string' && v) out[k] = v
+    }
+    return out
   } catch {
     return null
   }
@@ -29,20 +35,51 @@ export function loadWeixinPersist(stateDir: string): WeixinPersistState {
   } catch {
     /* ignore */
   }
-  const raw = safeReadJson(ctxFile)
   const contextByUser: Record<string, string> = {}
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof k === 'string' && typeof v === 'string' && v) contextByUser[k] = v
+  try {
+    if (fs.existsSync(ctxFile)) {
+      const text = fs.readFileSync(ctxFile, 'utf8')
+      const parsed = parseTokenMap(text)
+      if (parsed) {
+        Object.assign(contextByUser, parsed)
+      } else {
+        // batch109: 损坏文件保留 .corrupt 备份 — 原静默当空 map,随后
+        // 回写仅含新会话的 map,老用户 contextToken 永久丢失且无从排查。
+        try {
+          fs.writeFileSync(`${ctxFile}.corrupt`, text, 'utf8')
+        } catch {
+          /* ignore */
+        }
+        log('warn', 'weixin', 'context_tokens.json 损坏,已保留 .corrupt 备份并按空表启动')
+      }
     }
+  } catch {
+    /* ignore */
   }
   return { cursor, contextByUser }
+}
+
+/** batch109: 同步原子写 — tmp 写完再 rename,崩溃只留 tmp 不产生半截
+ *  正式文件。保持同步签名: 游标保存嵌在轮询同步段,调用即落盘。 */
+function atomicWriteSync(filePath: string, data: string): void {
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+  try {
+    fs.writeFileSync(tmpPath, data, 'utf8')
+    fs.renameSync(tmpPath, filePath)
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath)
+    } catch {
+      /* ignore */
+    }
+    throw err
+  }
 }
 
 export function saveWeixinCursor(stateDir: string, cursor: string): void {
   try {
     fs.mkdirSync(stateDir, { recursive: true })
-    fs.writeFileSync(path.join(stateDir, 'cursor.txt'), cursor ?? '', 'utf8')
+    atomicWriteSync(path.join(stateDir, 'cursor.txt'), cursor ?? '')
   } catch (err) {
     log('debug', 'weixin', `save cursor failed: ${err instanceof Error ? err.message : err}`)
   }
@@ -51,13 +88,20 @@ export function saveWeixinCursor(stateDir: string, cursor: string): void {
 export function saveWeixinContextTokens(stateDir: string, map: Map<string, string>): void {
   try {
     fs.mkdirSync(stateDir, { recursive: true })
-    const obj: Record<string, string> = {}
-    for (const [k, v] of map) obj[k] = v
-    fs.writeFileSync(
-      path.join(stateDir, 'context_tokens.json'),
-      JSON.stringify(obj, null, 0),
-      'utf8',
-    )
+    const ctxFile = path.join(stateDir, 'context_tokens.json')
+    // batch109: 保存前合并磁盘可解析部分 — 加载期损坏/失败时内存 map
+    // 可能仅含新会话,直接整体覆写会丢全部老用户 token(无法回复旧会话)。
+    // 内存值优先(同键更新生效);磁盘损坏则跳过合并(load 已留 .corrupt)。
+    let merged: Record<string, string> = {}
+    try {
+      if (fs.existsSync(ctxFile)) {
+        merged = parseTokenMap(fs.readFileSync(ctxFile, 'utf8')) ?? {}
+      }
+    } catch {
+      /* 读失败按空表,不阻断保存 */
+    }
+    for (const [k, v] of map) merged[k] = v
+    atomicWriteSync(ctxFile, JSON.stringify(merged, null, 0))
   } catch (err) {
     log(
       'debug',

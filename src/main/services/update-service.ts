@@ -50,9 +50,10 @@ interface UpdateProgress {
  * - 纯数字段按数值比较,非数字段按字符串比较;数字段优先级低于非数字段
  */
 export function compareSemver(a: string, b: string): number {
-  // 移除 v 前缀,按首个 '-' 分离主版本号与 pre-release 标识
-  const cleanA = a.replace(/^v/, '')
-  const cleanB = b.replace(/^v/, '')
+  // 移除 v 前缀;batch109: 先剥 build 元数据('+...' 按 semver 不参与优先级) —
+  // 原 '1.2.4+build' 末段 Number NaN 比较恒 false 判等,真实新版被吞漏报更新。
+  const cleanA = a.replace(/^v/, '').split('+')[0] ?? ''
+  const cleanB = b.replace(/^v/, '').split('+')[0] ?? ''
   const dashA = cleanA.indexOf('-')
   const dashB = cleanB.indexOf('-')
   const mainA = dashA === -1 ? cleanA : cleanA.slice(0, dashA)
