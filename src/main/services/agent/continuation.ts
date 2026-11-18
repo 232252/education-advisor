@@ -55,9 +55,12 @@ export function answerLooksUnfinished(input: {
   // 空回复无论轮次都要续跑(与函数头注释一致);循环侧有 MAX_CONTINUATIONS
   // 与"无进展提前退出"兜底,不会无限追问。
   if (!input.outputLength) return true
+  // batch104: 触顶截断判定先于轮次闸(batch93 空输出同型漏网) —
+  // ≥3 轮工具后最终轮 length 截断短输出原被轮次闸提前判"已完成",
+  // 静默截断记 success。截断短输出无论轮次都要续跑(函数头注释口径)。
+  if (TRUNCATED_STOP.has(reason)) return input.outputLength < MIN_OUTPUT_CHARS
   if (input.turnCount >= MIN_TURN_COUNT) return false
   if (FINISHED_STOP.has(reason)) return false
-  if (TRUNCATED_STOP.has(reason)) return input.outputLength < MIN_OUTPUT_CHARS
   return input.outputLength < MIN_OUTPUT_CHARS
 }
 

@@ -78,7 +78,13 @@ export function SchemaForm({ basePath, fields, values, onSave }: SchemaFormProps
               // 与 NumberSettingRow(batch39)同口径。
               if (e.target.value.trim() === '') return
               const v = Number(e.target.value)
-              if (Number.isFinite(v)) onSave(path, v)
+              if (!Number.isFinite(v)) return
+              // batch104: 端口类字段须整数 1-65535 — 原 -1/0.5/99999 照写,
+              // validation 不拒且 manager 判"已配置",连接必败无从排查。
+              if (/port$/i.test(field.name) && (!Number.isInteger(v) || v < 1 || v > 65535)) {
+                return
+              }
+              onSave(path, v)
             }}
             className={cn(INPUT_SM, 'w-32')}
           />

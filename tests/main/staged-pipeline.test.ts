@@ -472,15 +472,19 @@ describe('perSubQuestionMark 除法分支舍入残差', () => {
     expect(outcome.result.deductions?.[0]?.points).toBe(3.33)
   })
 
-  it('评分点分支口径锁定: fullMark=10、3 小题、「第1小题 3 分」→ 错 1 = 7、全错 = 1(不改为比例口径)', () => {
+  it('评分点分支: 已标注小题按标注扣,未覆盖小题回落均分(batch104 口径)', () => {
     const preset = q({
       id: 'q-pre',
       title: '一、单选题',
       fullMark: 10,
       presetMarks: [{ points: 3, note: '第1小题 3 分' }],
     })
+    // 第1小题错按标注 3 扣 → 7
     expect(ruleScoreQuestion(preset, ref3, answers(1)).result.score).toBe(7)
-    expect(ruleScoreQuestion(preset, ref3, answers(3)).result.score).toBe(1)
+    // batch104: 全错 = 3(第1小题标注) + 10/3×2(未覆盖回落均分) → 0.33。
+    // 旧契约「全错=1」把首条标注 3 当全体 per(3×3=9),部分标注场景
+    // 系统性错分(与 staged-uneven-submarks 回落均分契约同口径)。
+    expect(ruleScoreQuestion(preset, ref3, answers(3)).result.score).toBe(0.33)
   })
 })
 

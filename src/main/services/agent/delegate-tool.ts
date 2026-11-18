@@ -23,6 +23,7 @@
 // =============================================================
 
 import type { AgentTool } from '@main/services/llm-contracts'
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import type { AgentExecution } from '@shared/types'
 import type { BrowserWindow } from 'electron'
 import { Type } from 'typebox'
@@ -165,8 +166,9 @@ export function createDelegateToTool(
         // save_memory 回执同型旁路)。先脱敏再截断,化名口径与 main 一致。
         const safe = privacyGuard ? privacyGuard.anonymize(text || '') : text || ''
         if (!safe || safe.length <= MAX_DELEGATED_OUTPUT_CHARS) return safe
+        // batch104: 码点安全截断(不劈代理对,batch96 漏网消费方)
         return (
-          `${safe.slice(0, MAX_DELEGATED_OUTPUT_CHARS)}…\n` +
+          `${truncateUtf16Safe(safe, MAX_DELEGATED_OUTPUT_CHARS)}…\n` +
           `[结果超长,已截断至 ${MAX_DELEGATED_OUTPUT_CHARS}/${safe.length} 字符。需要完整内容时: 重新委托并在 task 中要求把完整结果写入本地文件(write_file),然后用 read_file 分页读取]`
         )
       }

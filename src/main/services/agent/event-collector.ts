@@ -5,6 +5,7 @@
 // =============================================================
 
 import type { AgentEvent } from '@main/services/llm-contracts'
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import type { BrowserWindow } from 'electron'
 import { log, logChat } from '../../utils/logger'
 import { createDeltaBatcher } from '../stream-batcher'
@@ -15,12 +16,14 @@ function toolResultPreview(result: unknown): string | undefined {
   try {
     const r = result as { content?: Array<{ type?: string; text?: string }>; error?: unknown }
     const text = r?.content?.find((c) => c.type === 'text')?.text
+    // batch104: 码点安全截断 — slice(0,200) 劈 emoji 代理对,孤立 surrogate
+    // 经 IPC 到渲染端乱码(batch96 漏网消费方)。
     if (typeof text === 'string' && text.length > 0) {
-      return text.length > 200 ? `${text.slice(0, 200)}…` : text
+      return text.length > 200 ? `${truncateUtf16Safe(text, 200)}…` : text
     }
     if (r?.error !== undefined) {
       const errText = String(r.error)
-      return errText.length > 200 ? `${errText.slice(0, 200)}…` : errText
+      return errText.length > 200 ? `${truncateUtf16Safe(errText, 200)}…` : errText
     }
     return undefined
   } catch {
@@ -39,7 +42,7 @@ function argsPreview(args: unknown): unknown {
   const MAX_KEYS = 40
   const walk = (v: unknown, depth: number): unknown => {
     if (typeof v === 'string') {
-      return v.length > MAX_STR ? `${v.slice(0, MAX_STR)}…(原长 ${v.length})` : v
+      return v.length > MAX_STR ? `${truncateUtf16Safe(v, MAX_STR)}…(原长 ${v.length})` : v
     }
     if (Array.isArray(v)) {
       if (depth >= 2) return `…共 ${v.length} 项`

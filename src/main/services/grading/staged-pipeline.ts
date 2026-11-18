@@ -246,6 +246,11 @@ export function parseTranscribeResponse(text: string): TranscribedItem[] {
   const rawAnswers = (parsed as { answers?: unknown })?.answers
   const items: TranscribedItem[] = []
   const push = (no: unknown, value: unknown, uncertain: unknown) => {
+    // batch104: 小题号类型守卫 — Number(true)=1/Number(['2'])=2 被收为
+    // 小题号串题(batch77 只修 score 类型同型漏网)。只认 number 或纯数字
+    // 字符串(对象形式键本就是字符串),其余拒收。
+    const validNo = typeof no === 'number' || (typeof no === 'string' && /^\d+$/.test(no.trim()))
+    if (!validNo) return
     const n = Number(no)
     if (!Number.isInteger(n) || n < 1 || n > 200) return
     const v =
@@ -321,9 +326,16 @@ export function ruleScoreQuestion(
 ): RuleScoreOutcome {
   // batch63: 题名可推导期望小题数时优先用之 — ref 部分解析(条目不全)
   // 时按 ref.size 算 per 会虚增每题扣分(30/5=6 而真实每小题 3 分)。
-  const per = perSubQuestionMark(q, expectedSubCountOf(q) ?? ref.size)
+  const subCount = expectedSubCountOf(q) ?? ref.size
+  const per = perSubQuestionMark(q, subCount)
   // batch75: 不均匀分值按小题号取对应分值,无对应条目回落均分 per
   const markMap = subQuestionMarkMap(q)
+  // batch104: 部分标注时未覆盖小题回落「均分」而非首条标注分值 —
+  // perSubQuestionMark 取首条「第N小题」绝对值作全体 per,满分6共3小题
+  // 仅标"第1小题-4"时第2小题错扣4得2(应扣均分2得4)。有标注但未覆盖
+  // 的小题用 fullMark/subCount;完全无标注仍走 per(保持既有口径)。
+  const evenShare = Number.isInteger(subCount) && subCount > 0 ? q.fullMark / subCount : q.fullMark
+  const fallback = markMap.size > 0 ? evenShare : per
   const byNo = new Map(items.map((i) => [i.no, i]))
   const deductions: NonNullable<AiQuestionResult['deductions']> = []
   const uncertainNos: number[] = []
@@ -337,7 +349,7 @@ export function ruleScoreQuestion(
     if (got === expect) continue
     errors++
     if (item?.uncertain) uncertainNos.push(no)
-    const mark = markMap.get(no) ?? per
+    const mark = markMap.get(no) ?? fallback
     totalDeduction += mark
     deductions.push({
       points: Math.round(mark * 100) / 100, // 展示文本舍入到 2 位;score 才是权威值
