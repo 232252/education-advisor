@@ -14,6 +14,9 @@ import { resolveAgentOutputsDir } from './paths'
 
 const MAX_READ_BYTES = 5 * 1024 * 1024 // 5MB 上限,防超大文件拖垮渲染层
 
+/** 报告产物扩展名白名单 — listReports 与 readReport 共用单一来源(batch117) */
+const REPORT_EXTS = ['.md', '.json', '.txt']
+
 /**
  * 产物目录解析 — batch61 委托 paths.resolveAgentOutputsDir(唯一来源)。
  * 原独立判定 __dirname 上两级在 vitest/打包变换下与写侧错位,
@@ -41,7 +44,7 @@ export function listReports(): ReportListResult {
   for (const e of entries) {
     if (!e.isFile()) continue
     const ext = path.extname(e.name).toLowerCase()
-    if (!['.md', '.json', '.txt'].includes(ext)) continue
+    if (!REPORT_EXTS.includes(ext)) continue
     try {
       const st = fs.statSync(path.join(dir, e.name))
       reports.push({ name: e.name, size: st.size, mtimeMs: st.mtimeMs, ext })
@@ -60,6 +63,11 @@ export function readReport(fileName: string): ReportReadResult {
   // 目录边界双重守卫兜底('..' 单段解析到父目录被边界拦截)。
   if (!fileName || fileName.includes('/') || fileName.includes('\\') || fileName.includes('\0')) {
     return { success: false, error: '非法文件名' }
+  }
+  // batch117: 与 listReports 同口径 — 原不查扩展名,目录内 agent 误写的
+  // .bin/无扩展名文件可经 IPC 读出,绕过列表白名单。
+  if (!REPORT_EXTS.includes(path.extname(fileName).toLowerCase())) {
+    return { success: false, error: '不支持的报告类型' }
   }
   const dir = getAgentOutputsDir()
   const filePath = path.join(dir, fileName)

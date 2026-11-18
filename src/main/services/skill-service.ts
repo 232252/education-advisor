@@ -27,6 +27,12 @@ function validateSkillName(name: string): string | null {
   if (/^\.+$/.test(name)) {
     return 'Invalid skill name (dot-only names escape the skills directory)'
   }
+  // batch117: Windows 保留设备名 — writeFileSync('NUL.md') 写入设备被丢弃,
+  // 返回 success:true 但目录无文件(假成功)。与 safeFileName(batch108)同口径,
+  // 精确匹配 CONAN/COM10 等非保留名不受影响。
+  if (/^(CON|PRN|AUX|NUL|COM\d|LPT\d)$/i.test(name)) {
+    return 'Invalid skill name (Windows reserved device name)'
+  }
   return null
 }
 
@@ -267,9 +273,28 @@ class SkillService {
     // 尝试 YAML frontmatter(兼容 CRLF — Windows 编辑器保存的 SKILL.md)
     const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
     if (fmMatch) {
-      const descMatch = fmMatch[1].match(/description:\s*(.+)/)
+      const descMatch = fmMatch[1].match(/description:[ \t]*(.+)/)
       // 限长: 技能描述原样注入 system prompt,不限长时一行恶意/超长描述就是注入点
-      if (descMatch) return descMatch[1].trim().slice(0, 200)
+      if (descMatch) {
+        const inline = descMatch[1].trim()
+        // batch117: 块标量指示符(> / | / >- / |- 等)— 原只取行内值,
+        // 标准 SKILL.md 折叠写法被解析成 '>'/'|' 垃圾字符注入提示词。
+        // 收集后续缩进行拼接(折叠空格/literal 换行统一空格)。
+        if (/^[>|][+-]?$/.test(inline)) {
+          const fmLines = fmMatch[1].split(/\r?\n/)
+          const descIdx = fmLines.findIndex((l) => /^\s*description:/.test(l))
+          const block: string[] = []
+          for (let i = descIdx + 1; i < fmLines.length; i++) {
+            const line = fmLines[i]
+            if (/^\s*$/.test(line)) continue
+            if (!/^[ \t]+\S/.test(line)) break // 回到顶格键即块结束
+            block.push(line.trim())
+          }
+          if (block.length > 0) return block.join(' ').slice(0, 200)
+        } else {
+          return inline.slice(0, 200)
+        }
+      }
     }
 
     // 回退：取第一行非空非标题文字

@@ -11,6 +11,7 @@
 //                      主进程单例,保持可在 vitest 中直接测试。
 // =============================================================
 
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import { errText } from '../../../../utils/err-text'
 import { type EAAResult, getErrorMessage } from '../../../eaa/types'
 
@@ -121,7 +122,9 @@ const TEXT_PREVIEW_LIMIT = 1800 // 单条文本消息建议上限 ~4000 字符,�
 
 function truncate(text: string, limit = TEXT_PREVIEW_LIMIT): string {
   if (text.length <= limit) return text
-  return `${text.slice(0, limit)}\n…(共 ${text.length} 字,已截断)`
+  // batch117: 码点边界回退 — 原裸 slice 在第 1800 单元恰为高代理时
+  // 劈开 emoji/扩展 CJK 代理对,IM 回复乱码(与 feishu alerts 同口径)。
+  return `${truncateUtf16Safe(text, limit)}\n…(共 ${text.length} 字,已截断)`
 }
 
 function formatEAA(result: EAAResult): string {

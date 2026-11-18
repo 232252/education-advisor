@@ -30,13 +30,20 @@ export const MAX_TOOL_RESULT_CHARS = 20000
  */
 export function truncateForResult(content: string, offset = 0, nextAction?: string): string {
   const total = content.length
-  const slice = content.slice(offset, offset + MAX_TOOL_RESULT_CHARS)
-  if (offset + slice.length >= total) {
+  // batch117: 码点边界回退 — 裸 slice 在边界恰为高代理时本页尾部孤立代理,
+  // 且 next 指向低代理致续读页开头又孤立,两页都乱码进 LLM 上下文。
+  let end = Math.min(offset + MAX_TOOL_RESULT_CHARS, total)
+  if (end < total) {
+    const code = content.charCodeAt(end - 1)
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1
+  }
+  const slice = content.slice(offset, end)
+  if (end >= total) {
     return offset > 0
       ? `${slice}\n\n[分页] 已返回第 ${offset}~${total} 字符(文件到此结束)。`
       : slice
   }
-  const next = offset + slice.length
+  const next = end
   const action = nextAction ?? `如需后续内容,请用 offset=${next} 参数再次调用。`
   return `${slice}\n\n[已截断] 文件共 ${total} 字符,本次返回第 ${offset}~${next} 字符。${action}`
 }

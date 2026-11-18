@@ -67,9 +67,13 @@ class ProfileService {
       // 数字字符串归一为 number;非数字文本/非法成绩映射拒绝入库)
       const typeError = validateProfileFieldTypes(data)
       if (typeError) return { success: false, error: typeError }
+      // batch117: 校验放行千分位(DECIMAL_TEXT_RE),归一须先去逗号 —
+      // Number('1,000')=NaN 落盘 null 教师录入静默丢失,与 grade-sheet
+      // parseScoreCell 的 Number(t.replace(/,/g,'')) 同口径。
+      const rate: unknown = data.attendanceRate
       const normalized: StudentProfileData =
-        typeof data.attendanceRate === 'string'
-          ? { ...data, attendanceRate: Number(data.attendanceRate) }
+        typeof rate === 'string'
+          ? { ...data, attendanceRate: Number(rate.replace(/,/g, '')) }
           : data
       const filePath = this.profilePath(name)
       await atomicWrite(filePath, JSON.stringify(enrichFromIdCard(normalized), null, 2))
