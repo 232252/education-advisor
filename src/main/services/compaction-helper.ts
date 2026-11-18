@@ -11,6 +11,7 @@
 
 import type { AgentMessage, Api, CompactionSettings, Model } from '@main/services/llm-contracts'
 import { computeAdaptiveReserve as computeAdaptiveReserveShared } from '@shared/compaction'
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import { errText } from '../utils/err-text'
 import { completeDshText } from './dsh/text-call'
 
@@ -439,7 +440,9 @@ export function compactChatMessagesSimple(
     oldMessages
       .map(
         (m, i) =>
-          `${i + 1}. [${m.role}]: ${m.content.slice(0, 200)}${m.content.length > 200 ? '...' : ''}`,
+          // batch125: 码点边界回退 — 原裸 slice(0,200) 第 200 单元恰为
+          // 高代理时产出孤立 surrogate 注入 LLM 上下文(batch96 同型漏网)。
+          `${i + 1}. [${m.role}]: ${truncateUtf16Safe(m.content, 200)}${m.content.length > 200 ? '...' : ''}`,
       )
       .join('\n')
   return [{ role: 'user', content: summary }, ...recentMessages]

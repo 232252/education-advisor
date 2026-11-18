@@ -246,8 +246,10 @@ describe('chat-queue — 合并窗口/会话并行/命令直通(阶段 0)', () =
     await vi.advanceTimersByTimeAsync(100) // 占位已发,窗口未到
     await q.cancelAll()
     expect(dropped).toEqual([{ count: 1 }])
-    // 停止后新 submit 不再处理
-    expect(q.submit(makeItem('c1', '停止后来消息'))).toBe(true)
+    // 停止后新 submit 不再处理。
+    // batch125: 返回 false=未接收 — 原 true 假接收致调用方不撤销去重标记,
+    // 停止窗口消息重投被「已见」跳过永久丢;false 走既有 forget+繁忙分支。
+    expect(q.submit(makeItem('c1', '停止后来消息'))).toBe(false)
     await vi.advanceTimersByTimeAsync(3000)
     expect(dropped).toEqual([{ count: 1 }])
   })

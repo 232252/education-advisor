@@ -107,7 +107,11 @@ export class ChatMessageQueue {
    * @returns false = 已满,调用方应回"繁忙"并丢弃
    */
   submit(item: QueueItem): boolean {
-    if (this.stopped) return true // 已停止(连接断开),静默接收避免误导性"繁忙"回复
+    // batch125: 已停止(连接断开)返回 false=未接收 — 原返回 true 假接收,
+    // 调用方以为已入队不 forget 去重标记,cancelAll 到关 WS 之间到达的消息
+    // 重投被「已见」跳过永久丢(batch96 丢弃须撤销同型)。调用方既有
+    // false 分支会 forget+回繁忙,重投可再处理。
+    if (this.stopped) return false
     if (this.isFull()) return false
     this.pending++
 

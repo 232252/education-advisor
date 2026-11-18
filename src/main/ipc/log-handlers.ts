@@ -19,7 +19,7 @@ import {
   readLogTailByLevel,
   searchLog,
 } from '../utils/logger'
-import { handleIpc, registerSendHandler } from './handle'
+import { handleIpc, isWebUiInvokeEvent, registerSendHandler } from './handle'
 
 export function registerLogHandlers(): void {
   registerSendHandler(IPC.IPC_LOG_WRITE_RENDERER, (_event, level: unknown, msg: unknown) => {
@@ -49,7 +49,12 @@ export function registerLogHandlers(): void {
   registerPassThrough(IPC.IPC_LOG_FILTER, 'readLogTailByLevel', readLogTailByLevel)
   registerPassThrough(IPC.IPC_LOG_SEARCH, 'searchLog', searchLog)
 
-  handleIpc(IPC.IPC_LOG_EXPORT_DIALOG, async (_event, sourceName: string) => {
+  handleIpc(IPC.IPC_LOG_EXPORT_DIALOG, async (event, sourceName: string) => {
+    // batch125: WebUI 不能弹主机对话框(sys-handlers 同契约) —
+    // 局域网手机用户原可触发教师主机模态框阻塞 UI。
+    if (isWebUiInvokeEvent(event)) {
+      return { canceled: true, bytes: 0, path: undefined }
+    }
     try {
       const result = await dialog.showSaveDialog({
         title: '导出日志文件',

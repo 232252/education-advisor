@@ -166,7 +166,9 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
         : divisors.find((d) => d >= safeMinutes)
       expr = bumped === undefined ? '0 * * * *' : `*/${bumped} * * * *`
     } else {
-      const hours = Math.max(1, Math.round(minutes / 60))
+      // batch125: ceil 而非 round — 80 分钟原 round(1.33)=1 → 每小时,
+      // 实际 60<设定 80 违反不降频契约(batch120 锁定)。
+      const hours = Math.max(1, Math.ceil(minutes / 60))
       // batch116: 非 24 因子的小时步进跨午夜回绕间隔可能远小于设定
       // (*/23 触发 0/23 点,回绕仅 1 小时),收敛到 24 因子。
       // batch120: 13–23h 无 ≤ 因子可用且回绕危险 — 原下调 */12 比设定

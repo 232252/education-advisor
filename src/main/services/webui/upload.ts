@@ -62,9 +62,11 @@ export function sanitizeUploadFilename(raw: string): string {
   const ext = dot > 0 ? cleaned.slice(dot) : ''
   if (ext && ext.length <= 16) {
     const stem = truncateCodePoints(cleaned.slice(0, dot), MAX_NAME_CHARS - ext.length)
-    return stem + ext
+    // batch125: 截断可能重新引入尾点/尾空格(主名内部点恰在边界) —
+    // Windows CreateFile 剥尾点致落盘名与返回 path 不一致(batch100 同型)。
+    return (stem.replace(/[.\s]+$/, '') || 'upload') + ext
   }
-  return truncateCodePoints(cleaned, MAX_NAME_CHARS)
+  return truncateCodePoints(cleaned, MAX_NAME_CHARS).replace(/[.\s]+$/, '') || 'upload.bin'
 }
 
 export async function saveUploadedBuffer(

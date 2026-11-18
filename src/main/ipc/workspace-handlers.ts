@@ -9,7 +9,7 @@ import * as IPC from '@shared/ipc-channels'
 import { type BrowserWindow, dialog } from 'electron'
 import { listSessionFiles, resolveSessionFile } from '../services/dsh/session-workspace'
 import { resolveAppDataDir } from '../services/paths'
-import { handleIpc } from './handle'
+import { handleIpc, isWebUiInvokeEvent } from './handle'
 
 export function registerWorkspaceHandlers(win: BrowserWindow): void {
   handleIpc(
@@ -29,7 +29,12 @@ export function registerWorkspaceHandlers(win: BrowserWindow): void {
 
   handleIpc(
     IPC.IPC_WORKSPACE_SAVE_AS,
-    async (_e, sessionId: unknown, relPath: unknown) => {
+    async (e, sessionId: unknown, relPath: unknown) => {
+      // batch125: WebUI 不能弹主机对话框(sys-handlers 同契约) —
+      // 局域网手机用户原可触发教师主机模态框阻塞 UI。
+      if (isWebUiInvokeEvent(e)) {
+        return { success: false, canceled: true, error: 'WebUI 不支持另存为对话框' }
+      }
       if (typeof sessionId !== 'string' || typeof relPath !== 'string') {
         return { success: false, error: 'sessionId and relPath required' }
       }

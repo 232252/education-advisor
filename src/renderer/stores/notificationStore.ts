@@ -40,16 +40,24 @@ function loadPersisted(): NotificationItem[] {
     if (!Array.isArray(parsed)) return []
     // batch122: 恢复与 push/persist 同口径 — 上限截断 + read 布尔归一,
     // 旧版本/异常写入超量或脏布尔不得全量载入。
-    return parsed
-      .filter(
-        (n): n is NotificationItem =>
-          n != null &&
-          typeof n.id === 'string' &&
-          typeof n.title === 'string' &&
-          typeof n.createdAt === 'number',
-      )
-      .slice(0, MAX_ITEMS)
-      .map((n) => ({ ...n, read: n.read === true }))
+    return (
+      parsed
+        .filter(
+          (n): n is NotificationItem =>
+            n != null &&
+            typeof n.id === 'string' &&
+            typeof n.title === 'string' &&
+            typeof n.createdAt === 'number',
+        )
+        .slice(0, MAX_ITEMS)
+        // batch125: message 非字符串归一 undefined — 脏数据 message:{} 原样
+        // 通过,NotificationPanel {n.message} 渲染对象 React 抛错通知中心崩。
+        .map((n) => ({
+          ...n,
+          read: n.read === true,
+          message: typeof n.message === 'string' ? n.message : undefined,
+        }))
+    )
   } catch {
     return []
   }

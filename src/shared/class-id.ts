@@ -12,6 +12,9 @@ export function gradeToNumber(grade: string): string | null {
   if (grade.includes('高三') || /高\s*3/.test(grade)) return '12'
   if (grade.includes('高二') || /高\s*2/.test(grade)) return '11'
   if (grade.includes('高一') || /高\s*1/.test(grade)) return '10'
+  // batch125: 高四(复读班)无标准年级映射 — 原落 cnMap 命中「四」→4,
+  // G4-3 与真实四年级3班撞唯一键(batch90/98 同型)。返回 null 交人工。
+  if (/高\s*[四4]/.test(grade)) return null
   // batch98: 高中全称「高中一年级/高中1年级」— 简写别名拦不住,落入下方
   // 汉字锚定会判成小学 1/2/3,G1-3 与真实一年级3班撞 class_id 唯一键。
   const seniorFull = grade.match(/高\s*中\s*([一二三123])/)
