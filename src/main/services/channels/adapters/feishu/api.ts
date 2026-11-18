@@ -112,8 +112,14 @@ export async function sendCardReply(
       },
       path: { message_id: messageId },
     })) as { code?: number; msg?: string }
-    if (res && typeof res.code === 'number' && res.code !== 0) {
-      log('warn', 'feishu-bot', `card reply rejected: code=${res.code} msg=${res.msg ?? ''}`)
+    // batch123: 缺 code 不算成功 — SDK resolve {}/null 原判成功,卡片从未
+    // 送达却进流式会话,终稿 PUT 成功不走纯文本兜底回复静默丢失。
+    if (res?.code !== 0) {
+      log(
+        'warn',
+        'feishu-bot',
+        `card reply rejected: code=${res?.code ?? 'missing'} msg=${res?.msg ?? ''}`,
+      )
       return false
     }
     return true

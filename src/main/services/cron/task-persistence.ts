@@ -68,6 +68,19 @@ export async function restoreUserTasksFile(
       log('warn', 'cron', `跳过恢复任务 "${task.name ?? task.id}": ${exprError}`)
       continue
     }
+    // batch123: 与 IPC add(batch121)对称的字段类型守卫 — 手改/损坏的
+    // cron.user.json 中 agentId:123/enabled:'false'(truthy)/name 非字符串
+    // 原样恢复调度,每次触发报错或 UI 渲染 undefined。
+    if (
+      typeof task.name !== 'string' ||
+      typeof task.agentId !== 'string' ||
+      task.agentId.length === 0 ||
+      (task.prompt !== undefined && typeof task.prompt !== 'string') ||
+      (task.enabled !== undefined && typeof task.enabled !== 'boolean')
+    ) {
+      log('warn', 'cron', `跳过恢复任务 "${task.id}": 字段类型非法(name/agentId/prompt/enabled)`)
+      continue
+    }
     // 不直接复用旧 id，避免与当前会话冲突；用 addTask 重新生成 id
     // 但保留 expression/name/agentId/prompt/enabled/modelTier 等业务字段
     try {

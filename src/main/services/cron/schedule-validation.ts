@@ -3,6 +3,7 @@
 // 从 cron-service.ts 抽出,逻辑零修改(逐行对照搬迁)
 // =============================================================
 
+import { validateCronExpression } from '@shared/cron-validate'
 import cron from 'node-cron'
 import { log } from '../../utils/logger'
 
@@ -127,7 +128,11 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
     // 已经是完整的 cron 表达式（5 字段）。B6-2 修复: 必须通过 node-cron 校验,
     // 否则任意 "a b c d e" 或 "* * * * *" 都会被当作合法 cron,导致无限/错误调度。
     const candidate = intervalRaw.trim()
-    if (!cron.validate(candidate)) {
+    // batch123: shared 结构闸先行(5/6 字段+倒序区间) — node-cron.validate
+    // 对 7+ 字段误返 true(R151),isTooAggressiveCron 只处理 5/6 字段,
+    // '0 */1 * * * * *' 原判安全原样注册。
+    const structureError = validateCronExpression(candidate)
+    if (structureError || !cron.validate(candidate)) {
       log(
         'warn',
         'cron',

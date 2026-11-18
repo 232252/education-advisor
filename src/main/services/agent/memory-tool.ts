@@ -52,7 +52,9 @@ export function createMemoryTool(
         // 会以为完整保存了(长内容实际被截断到 500 字符)。
         // batch93: 截断判据只看长度 — 存储截断是裸 slice 不追加省略号,
         // endsWith('…') 会把天然以省略号结尾的短内容误报截断。
-        const wasTruncated = entry.content.length < content.length
+        // batch123: 去重命中返回旧条目,长度差是空白变体(dedupeKey 去空白)
+        // 不是截断 — 4<7 误报会误导模型压缩重存。
+        const wasTruncated = !entry.deduped && entry.content.length < content.length
         // batch93: 回执回显须再脱敏 — 落盘是真名(本地基准态),但回执回流
         // LLM 上下文,直接回显 entry.content 会把真名送回模型(出域泄漏)。
         const echo = privacyGuard ? privacyGuard.anonymize(entry.content) : entry.content

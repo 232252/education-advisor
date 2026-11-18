@@ -45,16 +45,19 @@ export async function sendReply(
         },
         path: { message_id: messageId },
       })) as { code?: number; msg?: string }
-      if (res && typeof res.code === 'number' && res.code !== 0) {
-        if (attempt === 1 && RETRYABLE_CODES.has(res.code)) {
-          log('warn', 'feishu-bot', `reply rate-limited (code=${res.code}), retry once`)
+      // batch123: 缺 code 不算成功 — SDK resolve {}/null(网关异常)原直接
+      // 记 "reply sent",回复静默丢失。与 api.ts isBizOk(batch120)同口径。
+      if (res?.code !== 0) {
+        const code = res?.code
+        if (attempt === 1 && typeof code === 'number' && RETRYABLE_CODES.has(code)) {
+          log('warn', 'feishu-bot', `reply rate-limited (code=${code}), retry once`)
           await new Promise((r) => setTimeout(r, RETRY_DELAY_MS))
           continue
         }
         log(
           'error',
           'feishu-bot',
-          `reply rejected by feishu: code=${res.code} msg=${res.msg ?? ''}`,
+          `reply rejected by feishu: code=${code ?? 'missing'} msg=${res?.msg ?? ''}`,
         )
         return
       }

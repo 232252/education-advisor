@@ -53,7 +53,12 @@ export async function listBitableTables(
         path: `/bitable/v1/apps/${appToken}/tables${query}`,
       })
       tables.push(...(data.data?.items ?? []))
-      if (!data.data?.has_more || !data.data?.page_token) break
+      if (!data.data?.has_more) break
+      // batch123: has_more=true 缺 page_token 不得静默截断 — 原直接 break
+      // 返回部分列表假成功,教师选不到目标表且无提示。
+      if (!data.data?.page_token) {
+        return { success: false, error: '飞书分页响应缺少 page_token,表列表可能不完整,请重试' }
+      }
       pageToken = data.data.page_token
     }
     return { success: true, tables }
