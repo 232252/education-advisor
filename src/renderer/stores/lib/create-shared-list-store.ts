@@ -92,6 +92,12 @@ export function createSharedListStore<T>(fetcher: SharedListFetcher<T>) {
         } finally {
           if (gen === get()._generation) {
             set({ loading: false, _pending: null })
+          } else {
+            // batch121: 被 invalidate 作废的在途请求落地时也要复位 loading —
+            // 原 gen 失配跳过复位,失效后无人再 fetch 时 UI 永久转圈。
+            // 新代请求已自行 set loading:true,此处复位不覆盖其状态语义
+            // (新代落地时会再复位);settled 置真表示首次尝试已完成。
+            set({ loading: false, settled: true })
           }
         }
       })()

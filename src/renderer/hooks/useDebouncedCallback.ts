@@ -16,11 +16,17 @@ export function useDebouncedCallback<TArgs extends unknown[]>(
   const fnRef = useRef(fn)
   fnRef.current = fn
 
+  // batch121: 依赖 [ms] — 原 [] 仅卸载清理,ms 100→1000 后旧 timer 仍按
+  // 100ms 触发,与文件头「re-render 变化时清理」契约漂移。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ms 变化须重跑 cleanup 清在途 timer,刻意依赖
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current)
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
     }
-  }, [])
+  }, [ms])
 
   return useCallback(
     (...args: TArgs) => {

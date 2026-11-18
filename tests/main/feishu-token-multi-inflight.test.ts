@@ -16,7 +16,7 @@ function deferred<T>() {
 }
 
 function tokenResponse(token: string) {
-  return { json: async () => ({ code: 0, tenant_access_token: token, expire: 7200 }) }
+  return { ok: true, status: 200, json: async () => ({ code: 0, tenant_access_token: token, expire: 7200 }) }
 }
 
 describe('getTenantToken — 异 appId 并发去重', () => {

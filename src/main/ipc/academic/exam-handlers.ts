@@ -46,6 +46,9 @@ export function registerAcademicExamHandlers(): void {
       if (!isRealIsoDate(exam.date.trim())) {
         throw new Error('exam.date must be a real calendar date (YYYY-MM-DD)')
       }
+      // batch121: 校验按 trim 却按原值落盘 — ' 2026-05-01' 字典序恒排最前,
+      // 区间键/eaa.range 收带空格日期被拒 → 操行对比静默消失。归一后落盘。
+      exam.date = exam.date.trim()
       if (!Array.isArray(exam.subjects)) {
         throw new Error('exam.subjects must be an array')
       }
@@ -55,11 +58,20 @@ export function registerAcademicExamHandlers(): void {
       // 此处强制规范化为 string[], 拒绝非法元素。
       const normalizedSubjects: string[] = []
       for (const s of exam.subjects) {
+        // batch121: 空串/纯空白科目拒绝 — 与 batch100 服务层「subjectId
+        // 必须非空」同口径,空科目考试建成后该科永远无法录分。
         if (typeof s === 'string') {
-          normalizedSubjects.push(s)
+          if (s.trim().length === 0) {
+            throw new Error('exam.subjects must not contain empty subject IDs')
+          }
+          normalizedSubjects.push(s.trim())
         } else if (s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string') {
           // 容错: 接受 {id, name, fullMark} 形式, 提取 id
-          normalizedSubjects.push((s as { id: string }).id)
+          const id = (s as { id: string }).id.trim()
+          if (id.length === 0) {
+            throw new Error('exam.subjects must not contain empty subject IDs')
+          }
+          normalizedSubjects.push(id)
         } else {
           throw new Error('exam.subjects must be an array of subject ID strings')
         }

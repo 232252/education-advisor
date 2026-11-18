@@ -66,6 +66,15 @@ export function registerCronHandlers(win: BrowserWindow) {
         error: `task.agentId "${t.agentId}" 不存在,请使用 agent.list 查看可用 agent`,
       }
     }
+    // batch121: 与 update(batch116)对称 — enabled:'false' truthy 字符串
+    // 直落盘持续调度;prompt 非字符串喂给 agentRunner 异常。缺省允许
+    // (服务层默认 enabled=true/prompt 回退泛化提示)。
+    if ('enabled' in t && t.enabled !== undefined && typeof t.enabled !== 'boolean') {
+      return { success: false, error: 'task.enabled 必须是布尔值' }
+    }
+    if ('prompt' in t && t.prompt !== undefined && typeof t.prompt !== 'string') {
+      return { success: false, error: 'task.prompt 必须是字符串' }
+    }
     const id = cronService.addTask(task as Omit<CronTask, 'id'>)
     return { success: true, id }
   })

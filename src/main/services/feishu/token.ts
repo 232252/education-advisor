@@ -69,7 +69,17 @@ export async function getTenantToken(
       body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
       signal: AbortSignal.timeout(FEISHU_FETCH_TIMEOUT_MS),
     })
-    const data = (await res.json()) as TenantTokenResponse
+    // batch121: 与 request.ts 同口径 — 非 2xx/非 JSON 响应带诊断信息,
+    // 原裸 res.json() 网关 502 HTML 页抛裸 SyntaxError 无法定位。
+    if (!res.ok) {
+      throw new Error(`Feishu token HTTP ${res.status} (tenant_access_token)`)
+    }
+    let data: TenantTokenResponse
+    try {
+      data = (await res.json()) as TenantTokenResponse
+    } catch {
+      throw new Error(`Feishu token 响应非 JSON (HTTP ${res.status}, tenant_access_token)`)
+    }
     if (data.code !== 0 || !data.tenant_access_token) {
       throw new Error(`Feishu auth failed: code=${data.code} msg=${data.msg}`)
     }

@@ -19,6 +19,8 @@ function deferredResponse(token: string) {
   const impl = vi.fn(async () => {
     await gate
     return {
+      ok: true,
+      status: 200,
       json: async () => ({ code: 0, tenant_access_token: token, expire: 7200 }),
     } as Response
   })
