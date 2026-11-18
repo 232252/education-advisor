@@ -36,6 +36,10 @@ export function gradeToNumber(grade: string): string | null {
     const idx = cnMap.indexOf(cnGrade[1] as string)
     if (idx >= 0) return String(idx + 1)
   }
+  // batch122: 纯班号标签先排除 — 「十二班」「三班」整体是班号不是年级,
+  // 原 cnMap 扫描命中「二」→2 产出 G2-12 撞真实低年级唯一键。
+  // 带年级前缀(高一十二班/四年级三班)不受影响,走上方锚定/别名。
+  if (/^[一二三四五六七八九十\d]+\s*班$/.test(grade.trim())) return null
   for (let i = 0; i < cnMap.length; i++) {
     if (grade.includes(cnMap[i])) return String(i + 1)
   }

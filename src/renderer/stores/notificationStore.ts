@@ -38,13 +38,18 @@ function loadPersisted(): NotificationItem[] {
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (n): n is NotificationItem =>
-        n != null &&
-        typeof n.id === 'string' &&
-        typeof n.title === 'string' &&
-        typeof n.createdAt === 'number',
-    )
+    // batch122: 恢复与 push/persist 同口径 — 上限截断 + read 布尔归一,
+    // 旧版本/异常写入超量或脏布尔不得全量载入。
+    return parsed
+      .filter(
+        (n): n is NotificationItem =>
+          n != null &&
+          typeof n.id === 'string' &&
+          typeof n.title === 'string' &&
+          typeof n.createdAt === 'number',
+      )
+      .slice(0, MAX_ITEMS)
+      .map((n) => ({ ...n, read: n.read === true }))
   } catch {
     return []
   }

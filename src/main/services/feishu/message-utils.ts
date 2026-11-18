@@ -67,8 +67,10 @@ export function extractText(
     // cleaned.trim() TypeError 且去重已 remember → 消息永久丢。
     raw = typeof parsed.text === 'string' ? parsed.text : ''
   } catch {
-    // content 不是合法 JSON,直接用原始字符串
-    raw = content
+    // content 不是合法 JSON,直接用原始字符串。
+    // batch122: content 本体非字符串(畸形事件对象/数字)时原样赋值后
+    // cleaned.trim() TypeError,dedup 已 remember 重投被跳过消息永久丢。
+    raw = typeof content === 'string' ? content : ''
   }
   if (!raw) return ''
   // 去掉 @机器人 占位符(@_user_1 等),保留其余文本。

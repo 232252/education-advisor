@@ -36,8 +36,12 @@ export function useAgentStreamOutput() {
   const resetOutput = () => setOutput('')
 
   const startSession = ({ filter, onResult }: StartSessionOptions): AgentStreamSession => {
+    // batch122: 收集期是否已见过本轮命中事件 — settle 快照兜底只在此时
+    // 生效;否则 store 里可能是上一轮的陈旧 idle,立即放行会截断本轮输出。
+    let sawEvent = false
     const unsub = useAgentStore.getState().subscribeStatus((data) => {
       if (!filter(data.agentId)) return
+      sawEvent = true
       if (data.output) {
         setOutput((prev) => prev + data.output)
       }
@@ -66,11 +70,16 @@ export function useAgentStreamOutput() {
             if (!filter(data.agentId)) return
             if (data.status === 'idle' || data.status === 'error') finish()
           })
-          // 防呆: agent 极快完成时终态事件先于订阅到达,查当前状态快照,
-          // 已终态则立即放行,不挂满 120s 封顶。
-          const current = useAgentStore.getState().agents.find((a) => filter(a.id))
-          if (current && (current.status === 'idle' || current.status === 'error')) {
-            finish()
+          // 防呆: agent 极快完成时终态事件先于 settle 订阅到达,查当前状态
+          // 快照,已终态则立即放行,不挂满 120s 封顶。
+          // batch122: 仅收集期已见本轮事件时才承认快照 — runManual 已启动
+          // 即 resolve,新一轮 running 未到达时 store 仍是上一轮 idle,
+          // 无条件查快照会提前放行截断本轮输出(UI 假报已生成)。
+          if (sawEvent) {
+            const current = useAgentStore.getState().agents.find((a) => filter(a.id))
+            if (current && (current.status === 'idle' || current.status === 'error')) {
+              finish()
+            }
           }
         }),
       finish: unsub,

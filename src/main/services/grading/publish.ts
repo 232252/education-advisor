@@ -11,7 +11,11 @@
 
 import { todayIsoDate } from '@shared/academic-time'
 import { TOTAL_SUBJECT_ID } from '@shared/academic-totals'
-import { effectiveQuestionScore, effectiveTotalScoreForRubric } from '@shared/grading-helpers'
+import {
+  effectiveQuestionScore,
+  effectiveTotalScoreForRubric,
+  rubricFullMark,
+} from '@shared/grading-helpers'
 import type { ExamDef, GradeRecord, GradingTask } from '@shared/types'
 
 // batch83: 常量单一来源收口到 @shared/academic-totals(渲染端求和/筛选同口径)
@@ -44,7 +48,9 @@ export function questionSubjectIds(rubric: GradingTask['rubric']): string[] {
  */
 export function buildPublishPayload(task: GradingTask, noteOverride?: string): PublishPayload {
   const subjectIds = questionSubjectIds(task.rubric)
-  const fullMarkTotal = task.rubric.reduce((sum, q) => sum + q.fullMark, 0)
+  // batch122: 收口 rubricFullMark( finite 守卫) — 历史任务 fullMark=null/NaN
+  // 原裸加落盘 NaN→序列化 null,学业页满分损坏且与 CSV 汇总口径背离。
+  const fullMarkTotal = rubricFullMark(task.rubric)
   // batch105: 重发布沿用首次发布锚定的 note — 任务改名后新 note 与旧记录
   // 失配,对账清理不到旧生成绩(幽灵成绩)。锚定值由服务层传入。
   const note = noteOverride ?? `AI批改·${task.name}`
