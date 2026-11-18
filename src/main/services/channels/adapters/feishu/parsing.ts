@@ -60,26 +60,22 @@ function extractPostText(content: string): string {
   let body: Record<string, unknown> = parsed
   if (!Array.isArray(parsed.content)) {
     const zh = parsed.zh_cn
-    // batch119: zh_cn 须含 content 数组或非空 title 才优先 — 原只要是对象
-    // 就无条件选中,{} 空包屏蔽 en_us 等可用语言包,整条消息当空 post 丢弃。
-    const zhUsable =
-      zh &&
-      typeof zh === 'object' &&
-      !Array.isArray(zh) &&
-      (Array.isArray((zh as { content?: unknown }).content) ||
-        (typeof (zh as { title?: unknown }).title === 'string' &&
-          ((zh as { title: string }).title as string).trim().length > 0))
-    if (zhUsable) {
-      body = zh as Record<string, unknown>
+    // batch119: zh_cn 须含实质内容才优先 — {} 空包屏蔽可用语言包。
+    // batch124: content 空数组同样不算实质内容(en_us:{content:[]} 仍会
+    // 遮蔽后面有文字的 ja_jp);回退循环同口径,且接受仅标题包。
+    const langPackUsable = (v: unknown): v is Record<string, unknown> => {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+      const content = (v as { content?: unknown }).content
+      if (Array.isArray(content) && content.length > 0) return true
+      const title = (v as { title?: unknown }).title
+      return typeof title === 'string' && title.trim().length > 0
+    }
+    if (langPackUsable(zh)) {
+      body = zh
     } else {
       for (const v of Object.values(parsed)) {
-        if (
-          v &&
-          typeof v === 'object' &&
-          !Array.isArray(v) &&
-          Array.isArray((v as { content?: unknown }).content)
-        ) {
-          body = v as Record<string, unknown>
+        if (langPackUsable(v)) {
+          body = v
           break
         }
       }

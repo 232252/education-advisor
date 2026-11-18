@@ -27,7 +27,17 @@ export const ERROR_MARKERS: readonly string[] = [
 
 /** 渲染层去重用的标记(P1-5: 已附 [中断] 标注则不二次追加错误文本) */
 export function hasInterruptMarker(text: string | undefined | null): boolean {
-  return !!text && text.includes(MARKER_INTERRUPTED)
+  // batch124: 只认末行以标记开头的尾注 — 原全文 includes,模型正文合法
+  // 提及"[中断]"(向教师解释标记用法)时真实 LLM 错误提示被去重吞掉。
+  // 尾注恒定拼在输出末尾(extractErrorTail 同口径);行首锚定排除行中引用。
+  if (!text) return false
+  const lines = text.split(/\r?\n/)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = (lines[i] ?? '').trim()
+    if (line.length === 0) continue
+    return line.startsWith(MARKER_INTERRUPTED)
+  }
+  return false
 }
 
 /**

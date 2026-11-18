@@ -283,11 +283,19 @@ export function matchGradeRowsToRoster(
     let hit: GradeRosterStudent | null = unique(byName.get(row.name.trim()))
     let matchedBy: GradeMatchResult['matchedBy'] = hit ? 'name' : null
 
+    // batch124: 学号列非空即终止 — 歧义(≥2候选)时不得再跨列回退考号,
+    // 否则考号唯一命中另一学生即把分数静默记给第三人(batch76 考号列
+    // 对称问题的学号侧漏网)。仅学号列空/无候选才继续考号列。
+    let studentNoAmbiguous = false
     if (!hit && row.studentNumber) {
-      hit = unique(byStudentNo.get(compactId(row.studentNumber)))
+      const snCandidates = byStudentNo.get(compactId(row.studentNumber))
+      if (snCandidates && snCandidates.length > 0) {
+        hit = unique(snCandidates)
+        if (!hit) studentNoAmbiguous = true
+      }
       if (hit) matchedBy = 'student_number'
     }
-    if (!hit && row.examNumber) {
+    if (!hit && !studentNoAmbiguous && row.examNumber) {
       const examKey = compactId(row.examNumber)
       // batch76: 考号列非空即终止 — 歧义(≥2候选)时 unique 返回 null,
       // 不得再 ?? 回退学号列把分数静默记给第三人;仅考号列空才跨列回退。

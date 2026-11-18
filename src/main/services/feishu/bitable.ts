@@ -44,6 +44,7 @@ export async function listBitableTables(
     // 静默缺失教师选不到目标表。循环追 page_token 聚合,上限 50 页防失控。
     const tables: BitableTable[] = []
     let pageToken: string | undefined
+    let exhausted = true
     for (let page = 0; page < 50; page++) {
       const query = pageToken ? `?page_token=${encodeURIComponent(pageToken)}` : ''
       const data = await feishuApiRequest<BitableListResponse>({
@@ -53,13 +54,21 @@ export async function listBitableTables(
         path: `/bitable/v1/apps/${appToken}/tables${query}`,
       })
       tables.push(...(data.data?.items ?? []))
-      if (!data.data?.has_more) break
+      if (!data.data?.has_more) {
+        exhausted = false
+        break
+      }
       // batch123: has_more=true 缺 page_token 不得静默截断 — 原直接 break
       // 返回部分列表假成功,教师选不到目标表且无提示。
       if (!data.data?.page_token) {
         return { success: false, error: '飞书分页响应缺少 page_token,表列表可能不完整,请重试' }
       }
       pageToken = data.data.page_token
+    }
+    // batch124: 50 页上限耗尽仍 has_more — 与缺 token 同型,部分列表
+    // 不得假成功(原 for 自然退出返回 success:true)。
+    if (exhausted) {
+      return { success: false, error: '表数量超过分页上限(50页),表列表不完整,请检查应用配置' }
     }
     return { success: true, tables }
   } catch (err) {
