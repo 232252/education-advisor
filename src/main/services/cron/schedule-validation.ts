@@ -16,7 +16,15 @@ import { log } from '../../utils/logger'
 export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
   const fields = expr.trim().split(/\s+/)
   if (fields.length < 5) return false
-  const minuteField = fields[0]
+  // batch114: 6 字段首段是秒 — 原恒取 fields[0] 当分钟,`0 * * * * *`(每秒)
+  // 被读成分钟='0' 判安全原样注册。秒段非固定单值即亚分钟级触发,直接判激进;
+  // 固定秒值再按真正的分钟段(fields[1])判定。
+  let minuteField = fields[0]
+  if (fields.length === 6) {
+    const secondField = fields[0]
+    if (!/^\d+$/.test(secondField)) return true
+    minuteField = fields[1]
+  }
   // `*` = 每分钟
   if (minuteField === '*') return true
   // `*/N` = 每 N 分钟;`0-59/N`(全范围步进)语义等价,同样拦截 —
@@ -33,8 +41,10 @@ export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
   // batch78: 逐逗号项展开(范围/步进)统一判定 — 原要求每项纯数字,
   // `*/1,30`(含步进)与 `0,1-59`(含范围)混合列表绕过护栏每分钟跑。
   // 注意: 单项纯范围(0-30/5-59)放行为既定口径,不在此推翻(仅多项列表展开)。
+  // batch114: 单项「范围+步进」(0-30/1)也展开判定 — 原两条路都不命中,
+  // 每小时 0–30 分每分钟触发成本失控;含 '/' 的单项才展开,裸范围口径不变。
   const parts = minuteField.split(',')
-  if (parts.length >= 2) {
+  if (parts.length >= 2 || (parts.length === 1 && minuteField.includes('/'))) {
     const minutes = expandMinuteParts(parts)
     if (minutes !== null) {
       const sorted = [...minutes].sort((a, b) => a - b)

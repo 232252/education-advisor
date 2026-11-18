@@ -15,7 +15,7 @@ interface BitableTable {
 interface BitableListResponse {
   code: number
   msg: string
-  data?: { items?: BitableTable[] }
+  data?: { items?: BitableTable[]; has_more?: boolean; page_token?: string }
 }
 
 /** MEDIUM 修复: 校验 token 格式,防止 URL 路径注入(如 ../ 或 / 等) */
@@ -40,13 +40,23 @@ export async function listBitableTables(
   try {
     // MEDIUM 修复: 校验 appToken,防止 URL 路径注入
     validateToken(appToken, 'appToken')
-    const data = await feishuApiRequest<BitableListResponse>({
-      appId,
-      appSecret,
-      domain,
-      path: `/bitable/v1/apps/${appToken}/tables`,
-    })
-    return { success: true, tables: data.data?.items ?? [] }
+    // batch114: 飞书默认每页 20 — 原只取首页 items,多表 app 第 21 张起
+    // 静默缺失教师选不到目标表。循环追 page_token 聚合,上限 50 页防失控。
+    const tables: BitableTable[] = []
+    let pageToken: string | undefined
+    for (let page = 0; page < 50; page++) {
+      const query = pageToken ? `?page_token=${encodeURIComponent(pageToken)}` : ''
+      const data = await feishuApiRequest<BitableListResponse>({
+        appId,
+        appSecret,
+        domain,
+        path: `/bitable/v1/apps/${appToken}/tables${query}`,
+      })
+      tables.push(...(data.data?.items ?? []))
+      if (!data.data?.has_more || !data.data?.page_token) break
+      pageToken = data.data.page_token
+    }
+    return { success: true, tables }
   } catch (err) {
     return { success: false, error: errText(err) }
   }

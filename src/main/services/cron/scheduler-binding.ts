@@ -3,6 +3,7 @@
 // 从 cron-service.ts 的 schedule/unschedule 下沉,逻辑逐行对照搬迁
 // =============================================================
 
+import { validateCronExpression } from '@shared/cron-validate'
 import type { CronLogEntry, CronTask } from '@shared/types'
 import cron, { type ScheduledTask } from 'node-cron'
 import { log } from '../../utils/logger'
@@ -27,7 +28,10 @@ export function scheduleCronJob(
   task: CronTask,
   onFire: () => void,
 ): void {
-  if (!task.enabled || !cron.validate(task.expression)) return
+  // batch114: shared 结构校验先行(5/6 字段+倒序区间),node-cron 交叉闸保留 —
+  // 原裸 cron.validate 对 7+ 字段误判合法(R151),与 IPC 入口契约漂移。
+  if (!task.enabled || validateCronExpression(task.expression) !== null) return
+  if (!cron.validate(task.expression)) return
   // 防呆: 同 id 重复注册(toggleTask 对已启用任务直接 schedule,未先 unschedule)
   // 须先销毁旧 job — 否则旧 node-cron 任务永久存活、重复触发(UI 重复点击启用即泄漏)。
   const prev = state.scheduledJobs.get(id)

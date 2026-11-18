@@ -271,7 +271,9 @@ export function syncAgentScheduleTasks(
     const taskIds: string[] = []
     for (let i = 0; i < agent.schedule.length; i++) {
       const expression = agent.schedule[i]
-      if (!cron.validate(expression)) continue
+      // batch114: 与用户 IPC 同口径走 shared 结构校验(5/6 字段+倒序区间) —
+      // 原裸 cron.validate 对 7+ 字段误返回 true(R151),agent YAML 绕过闸。
+      if (validateCronExpression(expression) !== null) continue
 
       const id = `agent-schedule-${agent.id}-${i}`
       // 调度中心删除过的自动任务: 跳过重建,避免删了又被 sync 加回

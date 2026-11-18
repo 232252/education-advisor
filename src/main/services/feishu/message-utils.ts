@@ -62,19 +62,23 @@ export function extractText(
   let raw: string
   try {
     // R6-7 修复:使用 safeJsonParse 防止消息内容中的原型链污染
-    const parsed = safeJsonParse<{ text?: string }>(content)
-    raw = parsed.text ?? ''
+    const parsed = safeJsonParse<{ text?: unknown }>(content)
+    // batch114: text 非字符串(如 {"text":123})时原 ?? '' 不兜底,
+    // cleaned.trim() TypeError 且去重已 remember → 消息永久丢。
+    raw = typeof parsed.text === 'string' ? parsed.text : ''
   } catch {
     // content 不是合法 JSON,直接用原始字符串
     raw = content
   }
   if (!raw) return ''
-  // 去掉 @机器人 占位符(@_user_1 等),保留其余文本
+  // 去掉 @机器人 占位符(@_user_1 等),保留其余文本。
+  // batch114: 按 key 长度降序删除 — 短 key 是长 key 前缀时(@_user_1 vs
+  // @_user_10)先删短 key 会残留 '0' 进入 agent 提示。
   let cleaned = raw
-  for (const m of mentions) {
-    if (m.key) {
-      cleaned = cleaned.split(m.key).join('')
-    }
+  const keys = mentions.map((m) => m.key).filter((k) => k.length > 0)
+  keys.sort((a, b) => b.length - a.length)
+  for (const key of keys) {
+    cleaned = cleaned.split(key).join('')
   }
   return cleaned.trim()
 }
