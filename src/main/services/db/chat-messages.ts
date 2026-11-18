@@ -84,8 +84,12 @@ export function loadChatMessages(
 export function renameChatSession(ctx: DbClient, sessionId: string, title: string): boolean {
   if (!ctx.ready || !ctx.db) return false
   try {
-    ctx.db.prepare('UPDATE chat_sessions SET title = ? WHERE id = ?').run(title, sessionId)
-    return true
+    // batch98: 查 changes — 会话已被删后自动起名 UPDATE 0 行仍返 true,
+    // 渲染端按 {success:true} 更新本地标题,重启丢失(与 updateExecution 同口径)。
+    const res = ctx.db
+      .prepare('UPDATE chat_sessions SET title = ? WHERE id = ?')
+      .run(title, sessionId)
+    return res.changes > 0
   } catch (err) {
     const msg = errText(err)
     ctx.setError(msg)

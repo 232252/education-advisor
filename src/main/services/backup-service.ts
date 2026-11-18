@@ -105,6 +105,12 @@ async function collectBackupFiles(): Promise<LogicalFile[]> {
 
   files.push({ name: 'cron-logs.jsonl', absPath: path.join(userData, 'cron-logs.jsonl') })
   files.push({ name: 'cron.user.json', absPath: path.join(userData, 'cron.user.json') })
+  // batch98: 自动任务(agent-schedule-*)的启用/删除覆盖 — 漏备份则恢复后
+  // 已删任务被 yaml sync 重建、已关的自动提醒重新启用外发。
+  files.push({
+    name: 'cron.schedule-overrides.json',
+    absPath: path.join(userData, 'cron.schedule-overrides.json'),
+  })
 
   return files
 }
@@ -264,7 +270,12 @@ function mapEntryToTarget(name: string): string {
     if (!dbPath) throw new Error(`${name} has no runtime path`)
     return `${dbPath}${name.slice('workstation.db'.length)}`
   }
-  if (name === 'settings.json' || name === 'cron-logs.jsonl' || name === 'cron.user.json') {
+  if (
+    name === 'settings.json' ||
+    name === 'cron-logs.jsonl' ||
+    name === 'cron.user.json' ||
+    name === 'cron.schedule-overrides.json'
+  ) {
     return path.join(userData, name)
   }
   throw new Error(`unknown backup entry: ${name}`)

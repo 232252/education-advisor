@@ -43,7 +43,18 @@ export function scheduleCronJob(
   let timezone = 'Asia/Shanghai'
   try {
     const tz = settingsService.getSettings().general?.timezone
-    if (typeof tz === 'string' && tz.length > 0) timezone = tz
+    if (typeof tz === 'string' && tz.length > 0) {
+      // batch98: IANA 校验 — 'UTC+8'/'GMT+8'/'亚洲/上海' 等幻觉写法使
+      // node-cron LocalizedTime 构造 Intl.DateTimeFormat 抛 RangeError,
+      // scheduleCronJob 在 tasks.set 之后抛错 → 任务残留 enabled=true
+      // 永不调度(静默停摆)。与 get_current_time(batch55)同口径回退默认。
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz })
+        timezone = tz
+      } catch {
+        log('warn', 'cron', `Invalid timezone "${tz}" in settings, falling back to Asia/Shanghai`)
+      }
+    }
   } catch (err) {
     console.warn('[CronService] Failed to read timezone from settings, using default:', err)
   }

@@ -12,6 +12,13 @@ export function gradeToNumber(grade: string): string | null {
   if (grade.includes('高三') || /高\s*3/.test(grade)) return '12'
   if (grade.includes('高二') || /高\s*2/.test(grade)) return '11'
   if (grade.includes('高一') || /高\s*1/.test(grade)) return '10'
+  // batch98: 高中全称「高中一年级/高中1年级」— 简写别名拦不住,落入下方
+  // 汉字锚定会判成小学 1/2/3,G1-3 与真实一年级3班撞 class_id 唯一键。
+  const seniorFull = grade.match(/高\s*中\s*([一二三123])/)
+  if (seniorFull) {
+    const ch = seniorFull[1] as string
+    return String(10 + ('一二三'.indexOf(ch) >= 0 ? '一二三'.indexOf(ch) : Number(ch) - 1))
+  }
   // 初中别名同理先匹配：初一/初二/初三（含「初中二年级」「初 2」）不能掉进小学表，
   // 否则「初一」会被当成一年级，班级编号与小学撞车（G1-3）
   // batch71: 五四学制初四=九年级(先于 cnMap,否则「四」→4 撞小学 G4)
