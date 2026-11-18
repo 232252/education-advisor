@@ -235,12 +235,17 @@ export function orientQuadForSpec(quad: PageQuad, spec: PaperSpec): PageQuad {
   const landscape = w > h
   const specLandscape = spec.widthMm > spec.heightMm
   if (landscape === specLandscape) return quad
-  // 旋转后哪个方向更接近规格宽高比,就转哪边
+  // 旋转后哪个方向更接近规格宽高比,就转哪边。
+  // batch118: 度量用 hypot 全边长 — 原只取 x/y 分量,r1 的 tr-tl 是竖边
+  // x 差≈0,度量退化为倾斜量之比与宽高比无关,强透视倾斜误选仍横向的 r2。
   const r1 = { ...quad, tl: quad.bl, tr: quad.tl, br: quad.tr, bl: quad.br }
   const r2 = rotateQuadOnce(r1)
   const target = spec.widthMm / spec.heightMm
-  const ratio = (x: PageQuad) =>
-    Math.abs((Math.abs(x.tr.x - x.tl.x) / Math.abs(x.bl.y - x.tl.y) || 1) - target)
+  const ratio = (x: PageQuad) => {
+    const top = Math.hypot(x.tr.x - x.tl.x, x.tr.y - x.tl.y)
+    const left = Math.hypot(x.bl.x - x.tl.x, x.bl.y - x.tl.y)
+    return Math.abs((left > 0 ? top / left : 1) - target)
+  }
   return ratio(r1) <= ratio(r2) ? r1 : r2
 }
 

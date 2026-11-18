@@ -75,7 +75,11 @@ export function extractText(
   // batch114: 按 key 长度降序删除 — 短 key 是长 key 前缀时(@_user_1 vs
   // @_user_10)先删短 key 会残留 '0' 进入 agent 提示。
   let cleaned = raw
-  const keys = mentions.map((m) => m.key).filter((k) => k.length > 0)
+  // batch118: 畸形元素守卫 — m=null 或 key 非字符串时 map 取 key TypeError,
+  // 调用链先 dedup.remember 再解析,异常后重投也被跳过消息永久丢。
+  const keys = mentions
+    .map((m) => (m && typeof m.key === 'string' ? m.key : ''))
+    .filter((k) => k.length > 0)
   keys.sort((a, b) => b.length - a.length)
   for (const key of keys) {
     cleaned = cleaned.split(key).join('')

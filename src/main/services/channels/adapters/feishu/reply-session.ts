@@ -52,7 +52,7 @@ export async function createReplySession(
     const cardId = await createStreamingCard(token, placeholderText, summarize(placeholderText))
     if (cardId && (await sendCardReply(deps.getSdkClient(), messageId, cardId))) {
       log('info', 'feishu-bot', `streaming card created: ${cardId}`)
-      return createCardSession(token, cardId, placeholderText)
+      return createCardSession(token, cardId, placeholderText, deps, messageId)
     }
   }
   // 降级:纯文本占位。占位本身发不出去也不抛(最终回复仍会尝试发送)
@@ -62,7 +62,13 @@ export async function createReplySession(
 }
 
 /** CardKit 流式会话:节流更新 + sequence 严格递增 + PUT 串行保序 */
-function createCardSession(token: string, cardId: string, initialText: string): ReplySession {
+function createCardSession(
+  token: string,
+  cardId: string,
+  initialText: string,
+  deps: ReplySessionDeps,
+  messageId: string,
+): ReplySession {
   let finished = false
   // 初始卡片内容视为 sequence 1,后续每次 PUT 递增(官方要求严格递增,错误 300317)
   let sequence = 1
@@ -104,14 +110,21 @@ function createCardSession(token: string, cardId: string, initialText: string): 
         timer = null
       }
       const text = finalText || '(完成)'
+      let putOk = false
       chain = chain
         .catch(() => {})
         .then(async () => {
           // 终稿绕过节流强制发送,保证完整内容落卡
-          await updateCardElement(token, cardId, text, ++sequence)
+          putOk = await updateCardElement(token, cardId, text, ++sequence)
           await closeCardStream(token, cardId, ++sequence, summarize(text))
         })
       await chain
+      // batch118: PUT 失败(限流/权限)卡片停在旧文本 — api 契约"失败返回
+      // false 由调用方降级",纯文本兜底保证最终答案不丢(weixin 同型)。
+      if (!putOk) {
+        log('warn', 'feishu-bot', 'final card PUT failed, fallback to text reply')
+        await sendReply(deps.getSdkClient(), messageId, text)
+      }
       log('info', 'feishu-bot', `streaming card finalized (${text.length} chars)`)
     },
     async fail(errorText: string): Promise<void> {
@@ -121,13 +134,18 @@ function createCardSession(token: string, cardId: string, initialText: string): 
         clearTimeout(timer)
         timer = null
       }
+      let putOk = false
       chain = chain
         .catch(() => {})
         .then(async () => {
-          await updateCardElement(token, cardId, errorText, ++sequence)
+          putOk = await updateCardElement(token, cardId, errorText, ++sequence)
           await closeCardStream(token, cardId, ++sequence, summarize(errorText))
         })
       await chain
+      // batch118: 与 finalize 同口径 — 错误提示 PUT 失败也纯文本兜底
+      if (!putOk) {
+        await sendReply(deps.getSdkClient(), messageId, errorText)
+      }
     },
   }
 }

@@ -9,6 +9,7 @@
 // (examId, subjectId) upsert,重复发布=覆盖。
 // =============================================================
 
+import { todayIsoDate } from '@shared/academic-time'
 import { TOTAL_SUBJECT_ID } from '@shared/academic-totals'
 import { effectiveQuestionScore, effectiveTotalScoreForRubric } from '@shared/grading-helpers'
 import type { ExamDef, GradeRecord, GradingTask } from '@shared/types'
@@ -47,7 +48,12 @@ export function buildPublishPayload(task: GradingTask, noteOverride?: string): P
   // batch105: 重发布沿用首次发布锚定的 note — 任务改名后新 note 与旧记录
   // 失配,对账清理不到旧生成绩(幽灵成绩)。锚定值由服务层传入。
   const note = noteOverride ?? `AI批改·${task.name}`
-  const date = task.examDate || task.createdAt.slice(0, 10)
+  // batch118: createdAt 是 toISOString()(UTC),东八区凌晨 slice(0,10) 取到
+  // 昨天 — 日期一律本地时区(academic-time 契约),解析后按本地日历取日。
+  const created = new Date(task.createdAt)
+  const date =
+    task.examDate ||
+    (Number.isNaN(created.getTime()) ? task.createdAt.slice(0, 10) : todayIsoDate(created))
 
   const examInput: Omit<ExamDef, 'id' | 'createdAt'> = {
     name: task.name,

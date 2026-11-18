@@ -43,7 +43,8 @@ export function gradeToNumber(grade: string): string | null {
   if (/^\d+\s*班/.test(grade.trim())) return null
   // 防呆: 「2024级3班」的 2024 是入学年份不是年级,含「级」的年份标签
   // 不得取首个 \d+ 当年级(否则产出 G2024-2024)。无法可靠推断 → null 交人工。
-  if (/\d+\s*级/.test(grade)) return null
+  // batch118: 「届」同「级」— 2024届3班原落 \d+ 兜底取 2024 → G2024-3 撞唯一键
+  if (/\d+\s*[级届]/.test(grade)) return null
   const m = grade.match(/\d+/)
   return m ? m[0] : null
 }

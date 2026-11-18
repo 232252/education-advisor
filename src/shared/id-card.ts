@@ -19,7 +19,10 @@ export function normalizeIdCard(raw: string): string {
   const half = raw.replace(/[\uFF10-\uFF19]/g, (ch) =>
     String.fromCharCode(ch.charCodeAt(0) - 0xff10 + 0x30),
   )
-  return half.replace(/[\s'"‘’“”]/g, '').replace(/x$/i, 'X')
+  // batch118: 全角字母 Ｘ/ｘ 同样转半角 — 输入法全角尾码不转则合法 18 位证
+  // 被校验拒绝,档案性别/生日静默不回填。
+  const asciiX = half.replace(/[\uFF38\uFF58]/g, 'X')
+  return asciiX.replace(/[\s'"‘’“”]/g, '').replace(/x$/i, 'X')
 }
 
 function isValidYmd(year: number, month: number, day: number): boolean {

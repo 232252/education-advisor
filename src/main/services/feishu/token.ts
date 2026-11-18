@@ -23,11 +23,10 @@ let cachedToken: { token: string; expireAt: number; appId: string; domain: Feish
  * 避免竞态:多个调用同时发现 cachedToken 为 null 并各自发起 fetch。
  * 不同 appId 的调用不共享 in-flight Promise。
  */
-let tokenFetchInFlight: {
-  appId: string
-  domain: FeishuDomain
-  promise: Promise<{ token: string; expireSec: number }>
-} | null = null
+// batch118: 单槽位改 Map — 异 appId 并发时 B 创建覆盖 A 的槽,
+// A 的后续并发调用不复用、重复 fetch(注释承诺"同 appId 并发复用")。
+const tokenFetchInFlight = new Map<string, Promise<{ token: string; expireSec: number }>>()
+const inflightKey = (appId: string, domain: FeishuDomain) => `${appId}\0${domain}`
 
 /** 内部:获取 tenant_access_token,自动缓存到过期前 5 分钟 */
 export async function getTenantToken(
@@ -51,29 +50,18 @@ export async function getTenantToken(
     }
   }
   // M-6 修复: 如果同一 appId + domain 已有 in-flight Promise,复用它(避免并发重复获取 token)
-  if (
-    tokenFetchInFlight &&
-    tokenFetchInFlight.appId === appId &&
-    tokenFetchInFlight.domain === domain
-  ) {
+  const key = inflightKey(appId, domain)
+  const existing = tokenFetchInFlight.get(key)
+  if (existing) {
     console.log('[Feishu] Reusing in-flight token fetch')
-    await tokenFetchInFlight.promise
-    // in-flight 完成后 cachedToken 已被设置,从缓存读取
-    if (
-      cachedToken &&
-      cachedToken.appId === appId &&
-      cachedToken.domain === domain &&
-      cachedToken.expireAt > Date.now()
-    ) {
-      return {
-        token: cachedToken.token,
-        expireSec: Math.floor((cachedToken.expireAt - Date.now()) / 1000),
-      }
-    }
-    // 缓存仍未命中(不太可能),继续走正常 fetch 路径
+    // batch118: 直接返回在途承诺的结果 — 原 await 后读单槽 cachedToken,
+    // 异 appId 并发时缓存被后者覆盖,读不到又走 fetch 路径重复获取。
+    return existing
   }
-  // M-6 修复: 创建新的 in-flight Promise,仅对同一 appId+domain 去重
-  const promise = (async () => {
+  // M-6 修复: 创建新的 in-flight Promise,仅对同一 appId+domain 去重。
+  // batch118: 登记必须在首个 await 之前同步完成 — async IIFE 立即执行,
+  // 原「IIFE 后再 set」在 fetch 挂起时槽尚空,后续并发调用各自再发 fetch。
+  const doFetch = async (): Promise<{ token: string; expireSec: number }> => {
     const apiBase = getApiBase(domain)
     const res = await fetch(`${apiBase}/auth/v3/tenant_access_token/internal`, {
       method: 'POST',
@@ -92,21 +80,22 @@ export async function getTenantToken(
       domain,
     }
     return { token: data.tenant_access_token, expireSec: data.expire ?? 7200 }
-  })().finally(() => {
+  }
+  const promise = doFetch().finally(() => {
     // 防呆: 只清理属于自己的槽 — 异 appId 并发时先完成者
-    // 无条件置 null 会误清后者的 in-flight,引发重复 fetch。
-    if (tokenFetchInFlight?.promise === promise) {
-      tokenFetchInFlight = null
+    // 无条件清除会误清后者的 in-flight,引发重复 fetch。
+    if (tokenFetchInFlight.get(key) === promise) {
+      tokenFetchInFlight.delete(key)
     }
   })
-  tokenFetchInFlight = { appId, domain, promise }
+  tokenFetchInFlight.set(key, promise)
   return promise
 }
 
 /** M-6 修复: 强制刷新时同时清除缓存和 in-flight 引用,确保拿全新 token */
 export function clearTokenCache(): void {
   cachedToken = null
-  tokenFetchInFlight = null
+  tokenFetchInFlight.clear()
 }
 
 /** 内部诊断日志 */
