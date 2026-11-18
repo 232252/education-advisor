@@ -16,6 +16,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import { atomicWrite } from '../../utils/atomic-write'
 import { getAppPaths } from '../paths'
 
@@ -162,7 +163,9 @@ export class MemoryService {
   ): Promise<MemoryEntry & { deduped?: boolean }> {
     const fullTrimmed = content.trim()
     if (!fullTrimmed) throw new Error('记忆内容不能为空')
-    const trimmed = fullTrimmed.slice(0, MAX_CONTENT_CHARS_STORED)
+    // batch103: 码点安全截断 — 原 slice(0,500) 第 500 单元为高代理时
+    // 落盘孤立代理,prompt 乱码(batch96 漏网消费方)。
+    const trimmed = truncateUtf16Safe(fullTrimmed, MAX_CONTENT_CHARS_STORED)
     const safeCategory = category.trim().slice(0, 32) || 'general'
     const dedupeKey = fullTrimmed.replace(/\s+/g, '')
     // 读改写整体串行化: 防 await 写盘间隙另一调用读旧快照后写覆盖丢条目
@@ -262,7 +265,8 @@ export class MemoryService {
 /** 注入用单条截断: 优先在句末标点断开,避免否定词被拦腰截断导致语义反转 */
 function truncateAtSentence(text: string, max: number): string {
   if (text.length <= max) return text
-  const slice = text.slice(0, max)
+  // batch103: 码点安全截断(与存储侧同口径,不劈代理对)
+  const slice = truncateUtf16Safe(text, max)
   const m = slice.match(/[\s\S]*[。！？；.!?\n]/)
   if (m && m[0].trim().length >= Math.floor(max / 2)) return `${m[0].trim()}…`
   return `${slice.trimEnd()}…`

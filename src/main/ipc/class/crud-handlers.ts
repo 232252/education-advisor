@@ -5,6 +5,7 @@
 import * as IPC from '@shared/ipc-channels'
 import type { ClassUpsertParams } from '@shared/types'
 import type { IpcMainInvokeEvent } from 'electron'
+import { invalidateClassContextCache } from '../../services/agent/class-context'
 import { classService } from '../../services/class-service'
 import { eaaBridge } from '../../services/eaa-bridge'
 import { invalidateStudentsCacheNow } from '../eaa/cache'
@@ -22,7 +23,11 @@ export function registerClassCrudHandlers(): void {
     if (!params || typeof params !== 'object') {
       return { success: false, error: 'params must be an object' }
     }
-    return classService.create(params)
+    const result = classService.create(params)
+    // batch103: 写后失效 agent 班级上下文(与 eaa class-tools 同口径) —
+    // 原仅工具路径失效,UI 建班/改名/存档后 5 分钟 TTL 内注入旧班信息。
+    if (result.success) invalidateClassContextCache()
+    return result
   })
 
   // [w] 更新班级信息（名称/年级/备注/班主任）
@@ -40,7 +45,9 @@ export function registerClassCrudHandlers(): void {
     ) => {
       const invalidId = requireClassId(id)
       if (invalidId) return invalidId
-      return classService.update(id, fields)
+      const result = classService.update(id, fields)
+      if (result.success) invalidateClassContextCache()
+      return result
     },
     {
       label: (id: string) => `class:update failed for "${id}"`,
@@ -53,7 +60,9 @@ export function registerClassCrudHandlers(): void {
     async (_e: IpcMainInvokeEvent, id: string) => {
       const invalidId = requireClassId(id)
       if (invalidId) return invalidId
-      return classService.archive(id)
+      const result = classService.archive(id)
+      if (result.success) invalidateClassContextCache()
+      return result
     },
     {
       label: (id: string) => `class:archive failed for "${id}"`,
@@ -66,7 +75,9 @@ export function registerClassCrudHandlers(): void {
     async (_e: IpcMainInvokeEvent, id: string) => {
       const invalidId = requireClassId(id)
       if (invalidId) return invalidId
-      return classService.restore(id)
+      const result = classService.restore(id)
+      if (result.success) invalidateClassContextCache()
+      return result
     },
     {
       label: (id: string) => `class:restore failed for "${id}"`,
@@ -80,6 +91,7 @@ export function registerClassCrudHandlers(): void {
       const invalidId = requireClassId(id)
       if (invalidId) return invalidId
       const result = classService.delete(id)
+      if (result.success) invalidateClassContextCache()
       // 级联清理:把 EAA 中 class_id 指向该班的学生清除 class_id,避免"幽灵 class_id"导致数据不互通
       // batch89: 级联失败不再静默 — 读取失败/部分清理失败在信封附 warning,
       // 教师能看到"班级已删但学生班级归属未清理"而非假成功。

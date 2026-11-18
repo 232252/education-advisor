@@ -812,20 +812,32 @@ class GradingService {
         throw new Error('deviceName 必须是 ≤200 字符的字符串')
       }
     }
+    // batch103: 校准值归一化为 number 落库 — 原 Number() 校验通过后原样
+    // 存原值: 字符串数字落库后 overlay-layout `x*scale+dx` 变字符串拼接
+    // 坐标污染,.toFixed 崩打印页。接受有限 number 或纯数字字符串(网关
+    // JSON 可达),空串/非数字文本拒绝(Number('')=0 同型防呆)。
+    let nextCalibration: OverlayPrintSettings['calibration']
     if (patch.calibration !== undefined) {
       const c = patch.calibration
       if (!isRecordLike(c)) throw new Error('calibration 必须是对象')
-      const scale = Number(c.scalePct)
-      const dx = Number(c.dxMm)
-      const dy = Number(c.dyMm)
+      const toFinite = (v: unknown): number => {
+        if (typeof v === 'number') return v
+        if (typeof v === 'string' && /^[+-]?(\d+(\.\d+)?|\.\d+)$/.test(v.trim())) {
+          return Number(v.trim())
+        }
+        return Number.NaN
+      }
+      const scale = toFinite(c.scalePct)
+      const dx = toFinite(c.dxMm)
+      const dy = toFinite(c.dyMm)
       if (!Number.isFinite(scale) || scale < 90 || scale > 110) {
         throw new Error('scalePct 必须在 90–110 之间')
       }
       if (!Number.isFinite(dx) || Math.abs(dx) > 30) throw new Error('dxMm 必须在 ±30mm 内')
       if (!Number.isFinite(dy) || Math.abs(dy) > 30) throw new Error('dyMm 必须在 ±30mm 内')
+      nextCalibration = { scalePct: scale, dxMm: dx, dyMm: dy }
     }
     const nextSpecId = patch.paperSpecId
-    const nextCalibration = patch.calibration
     const nextDevice = patch.deviceName
     return this.withTaskLock(taskId, async () => {
       const task = await this.getTask(taskId)
@@ -851,8 +863,16 @@ class GradingService {
       if (task.status !== 'review' && task.status !== 'published') {
         throw new Error(`任务状态 ${task.status} 不可保存复核`)
       }
+      // batch103: 评语必须是字符串 — 原只校验 score/marks,overallComment:42
+      // 或 comment:{} 照存,summary-export/打印 .trim() 崩、复核台崩。
+      if (review.overallComment !== undefined && typeof review.overallComment !== 'string') {
+        throw new Error('复核总评语 overallComment 必须是字符串')
+      }
       const fullMarkById = new Map(task.rubric.map((q) => [q.id, q.fullMark]))
       for (const [questionId, override] of Object.entries(review.questions ?? {})) {
+        if (override.comment !== undefined && typeof override.comment !== 'string') {
+          throw new Error(`复核逐题评语 comment 必须是字符串: ${questionId}`)
+        }
         const qdef = task.rubric.find((q) => q.id === questionId)
         const full = qdef ? fullMarkById.get(questionId) : undefined
         if (full === undefined || !qdef) throw new Error(`复核含未知题目: ${questionId}`)

@@ -92,7 +92,14 @@ export class OnlineModelsFetcher {
           data?: Array<{ id: string; object?: string }>
         }
         if (data?.data && Array.isArray(data.data)) {
-          const onlineModels = data.data.map((m) => {
+          // batch103: 过滤无效条目 — 部分兼容端点返回缺 id/非字符串 id 的
+          // 占位项,直 map 产出 id=undefined 的 ModelInfo 进选择器,
+          // 选中后请求体 model 字段非法对话必败。
+          const validEntries = data.data.filter(
+            (m): m is { id: string; object?: string } =>
+              m !== null && typeof m === 'object' && typeof m.id === 'string' && m.id.length > 0,
+          )
+          const onlineModels = validEntries.map((m) => {
             // H-8 修复: 不再硬编码 contextWindow: 32768 / maxOutputTokens: 4096
             // 优先从 provider 的静态模型中查找同 id 模型获取真实参数,
             // 找不到才用保守默认值
