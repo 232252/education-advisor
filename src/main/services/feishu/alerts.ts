@@ -7,6 +7,7 @@
 // 未配置飞书 / 未开启开关时返回 skipped,调用方据此降级。
 // =============================================================
 
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import { errText } from '../../utils/err-text'
 import { keystoreService } from '../keystore-service'
 import { settingsService } from '../settings-service'
@@ -36,8 +37,10 @@ export interface FeishuAlertResult {
 }
 
 function truncate(text: string): string {
+  // batch113: 码点边界回退 — 原 slice(0,3500) 在第 3500 单元恰为高代理时
+  // 劈开 emoji/扩展 CJK 代理对,飞书 JSON 消息乱码/拒收。
   return text.length > FEISHU_TEXT_MAX_CHARS
-    ? `${text.slice(0, FEISHU_TEXT_MAX_CHARS)}\n...(已截断)`
+    ? `${truncateUtf16Safe(text, FEISHU_TEXT_MAX_CHARS)}\n...(已截断)`
     : text
 }
 

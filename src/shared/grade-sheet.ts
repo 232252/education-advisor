@@ -4,6 +4,7 @@
 // =============================================================
 
 import { DEFAULT_SUBJECTS } from './academic-defaults'
+import { DECIMAL_TEXT_RE } from './decimal-text'
 import { ROSTER_HEADER_SCAN_ROWS, ROSTER_IDENTITY_ALIASES } from './roster-profile'
 import { cellText, normalizeHeader } from './sheet-utils'
 
@@ -142,8 +143,9 @@ export function findGradeSheetHeaderRow(
   return null
 }
 
-/** 十进制分数文本（可带正负号/小数/千分位）；0x10、1e3 等不是分数 */
-const DECIMAL_SCORE_RE = /^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)$/
+/** 十进制分数文本（可带正负号/小数/千分位）；0x10、1e3 等不是分数。
+ * batch113: 收口 shared/decimal-text 单一来源(与出勤率校验同口径)。 */
+const DECIMAL_SCORE_RE = DECIMAL_TEXT_RE
 
 function parseScoreCell(raw: unknown): number | null | undefined {
   if (raw === null || raw === undefined) return null

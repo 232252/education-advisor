@@ -183,6 +183,12 @@ class WebUiService {
     keystoreService.setSecret(WEBUI_ACCESS_TOKEN_KEY, this.token)
     this.lastStartKey = null
     await this.syncFromSettings()
+    // batch113: start() 内部吞错只写 lastError — 重启失败后旧网关已停、
+    // 新令牌已落库,无条件 success:true 会让 UI 显示"已重新生成"但未监听。
+    // 应监听而未监听时如实返回失败(mode=off/不在时段不属失败)。
+    if (shouldWebUiListen(this.scheduleInput()) && !this.handle) {
+      return { success: false, error: this.lastError ?? '网关重启失败,未监听' }
+    }
     return { success: true }
   }
 

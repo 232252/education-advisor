@@ -6,6 +6,7 @@
 // 未知扩展字段([key: string]: unknown)不校验,保持向后兼容。
 // =============================================================
 
+import { DECIMAL_TEXT_RE } from './decimal-text'
 import type { StudentProfileData } from './types/academics'
 
 /** 类型声明为 string 的已知字段(含表单实际写入的扩展字段) */
@@ -60,9 +61,12 @@ export function validateProfileFieldTypes(data: StudentProfileData): string | nu
   }
   const rate: unknown = data.attendanceRate
   if (rate !== undefined) {
+    // batch113: 字符串分支只认十进制文本 — 原 Number.isFinite(Number(rate))
+    // 放行 '0x10'→16、'1e3'→1000、'Infinity',与 grade-sheet 分数口径背离,
+    // 出勤率 1000 污染统计/打印。
     const ok =
       (typeof rate === 'number' && Number.isFinite(rate)) ||
-      (typeof rate === 'string' && rate.trim() !== '' && Number.isFinite(Number(rate)))
+      (typeof rate === 'string' && DECIMAL_TEXT_RE.test(rate.trim()))
     if (!ok) return 'field "attendanceRate" must be a number or numeric string'
   }
   if (

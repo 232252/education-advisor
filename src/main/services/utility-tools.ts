@@ -99,6 +99,56 @@ export const getCurrentTimeTool: AgentTool<typeof currentTimeParams> = {
 // =============================================================
 
 /**
+ * batch113: 百分号展开 — 数字字面量后缀 % 展开为 (N/100);
+ * 闭括号后缀 % 把「整个配对括号组」包进 ((...)/100)。
+ * 原 /(\d+\.?\d*)%/ 全局替换会把 Math.round(85.5)% 的参数改写成
+ * (85.5/100) → 实算 Math.round(0.855)=1,静默错 100 倍。
+ * 从右向左处理,插入的括号不影响尚未处理的左侧下标。
+ */
+function expandPercent(input: string): string {
+  let s = input
+  for (let i = s.length - 1; i >= 0; i--) {
+    if (s[i] !== '%') continue
+    const prev = s[i - 1]
+    // 闭括号优先: `Math.round(85.5)%` 的 % 前是 ')' 不是数字 —
+    // 把整个配对括号组包进 ((...)/100);若括号组是函数调用的参数括号,
+    // 须连同函数名整体除百(否则 Math.round((85.5)/100)=1 而非 0.86)。
+    if (prev === ')') {
+      let depth = 0
+      let k = i - 1
+      for (; k >= 0; k--) {
+        if (s[k] === ')') depth++
+        else if (s[k] === '(') {
+          depth--
+          if (depth === 0) break
+        }
+      }
+      if (k < 0) throw new Error(`百分号前的括号不配对，请检查语法\n表达式: ${input}`)
+      // 函数名识别: 括号起点左侧紧邻白名单函数名(注意 log2/log10 尾数字,
+      // 不能用 \b 收尾)。命中则把函数名并入分组起点。
+      const fname = s
+        .slice(0, k)
+        .match(/Math\.(abs|round|ceil|floor|sqrt|pow|min|max|log|log2|log10)\s*$/)
+      const start = fname ? k - fname[0].length : k
+      const group = s.slice(start, i)
+      s = `${s.slice(0, start)}(${group}/100)${s.slice(i + 1)}`
+      i = start
+      continue
+    }
+    if (prev !== undefined && /[\d.]/.test(prev)) {
+      let j = i - 1
+      while (j >= 0 && /[\d.]/.test(s[j])) j--
+      const num = s.slice(j + 1, i)
+      s = `${s.slice(0, j + 1)}(${num}/100)${s.slice(i + 1)}`
+      i = j + 1
+      continue
+    }
+    throw new Error(`百分号位置无效，须紧跟数字或闭括号\n表达式: ${input}`)
+  }
+  return s
+}
+
+/**
  * 安全的数学表达式求值
  * 只允许: 数字、四则运算、括号、小数点、空格、常用数学函数
  * 禁止: 变量、赋值、函数调用（Math.* 白名单）、控制流
@@ -121,7 +171,11 @@ function safeEval(expr: string): number {
   // 注意:必须使用 'g' 标志,否则多组 Math.xxx 调用只会替换第一组,
   // 剩余的 Math.xxx 会被 allowedPattern 判定为含字母字符而错误拒绝。
   // 例: Math.min(1,2) + Math.max(3,4) 需要 g 标志才能全部替换为 0。
-  const mathFuncPattern = /\b(Math\.(abs|round|ceil|floor|sqrt|pow|min|max|log|log2|log10))\b/g
+  // batch113: 尾部 \b 改 (?=\s*\() 前瞻 — `Math.abs(-50)%` 中函数名后是
+  // '(' 没问题,但原 \b 在 `Math.abs(-50)%` 整体替换时受 )% 边界影响误拒;
+  // 前瞻只认「函数名+左括号」,语义更精确。
+  const mathFuncPattern =
+    /\b(Math\.(abs|round|ceil|floor|sqrt|pow|min|max|log|log2|log10))(?=\s*\()/g
 
   // 先移除合法的 Math.xxx 调用再检查
   const withoutMath = cleaned.replace(mathFuncPattern, '0')
@@ -132,15 +186,23 @@ function safeEval(expr: string): number {
     )
   }
 
-  // 将百分号转为除法
-  cleaned = cleaned.replace(/(\d+\.?\d*)%/g, '($1/100)')
+  // 将百分号转为除法。
+  // batch113: 原 /(\d+\.?\d*)%/ 会把 Math.round(85.5)% 的参数改写成
+  // (85.5/100) → 实算 Math.round(0.855)=1,教师期望 0.86,静默错 100 倍。
+  // 改为: 百分号只作用于「数字字面量」或「完整闭括号组」之后 —
+  // 数字后缀 % 仅当 % 前不是 ')' 时按字面量展开;')%' 则把整个闭括号组
+  // 包进 (.../100)。用配对扫描找 ')' 对应的 '(' 起点。
+  cleaned = expandPercent(cleaned)
 
   // 安全检查：不允许连续的运算符（如 ++, --, **）
   // 但要允许一元负号: "100 + -5"、"3 * -2"、"5 - -1" 中的 +-/ *-/ --/ /- 是合法的。
   // 先归一化:把 "运算符 + 一元减" 折叠掉,再检查是否还有连续运算符。
+  // batch113: 百分号展开后 `50% + -3` → `(50/100) + -3`,)+- 中的一元减
+  // 同样合法,归一补 ) 后运算符+减号折叠。
   const opsForCheck = cleaned
     .replace(/\s/g, '')
     .replace(/\(-/g, '(0-')
+    .replace(/\)([+\-*/])-/g, ')$1')
     .replace(/[+\-*/]-/g, (m) => m[0])
   if (/[+\-*/]{2,}/.test(opsForCheck)) {
     throw new Error('表达式包含连续运算符，请检查语法')

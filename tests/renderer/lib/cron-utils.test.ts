@@ -103,9 +103,9 @@ describe('cron-utils', () => {
       expect(validateCron('1-5/2 * * * *')).toEqual({ valid: true })
     })
 
-    it('范围倒置 "5-1" 仍应通过（不检查逻辑顺序）', () => {
-      // 基本格式校验通过，不做语义检查
-      expect(validateCron('5-1 * * * *')).toEqual({ valid: true })
+    it('范围倒置 "5-1" 应拒绝(batch113: node-cron 展开为空集,任务静默永不触发)', () => {
+      const result = validateCron('5-1 * * * *')
+      expect(result.valid).toBe(false)
     })
 
     it('数字带尾部垃圾 "3x" 应无效(parseInt 不得吞垃圾)', () => {

@@ -428,9 +428,11 @@ export function compactChatMessagesSimple(
     splitIndex = i
   }
   if (splitIndex >= clean.length) splitIndex = clean.length - 1
+  // batch113: 小窗口(≤4096)下 keepRecent 上限可能把全部消息算"近期" →
+  // splitIndex=0 原样返回,超阈值不压缩每轮 API 超限。保证至少压缩一条。
+  if (splitIndex <= 0) splitIndex = 1
   const oldMessages = clean.slice(0, splitIndex)
   const recentMessages = clean.slice(splitIndex)
-  if (oldMessages.length === 0) return clean
   const oldTokens = oldMessages.reduce((s, m) => s + estimateOne(m.content), 0)
   const summary =
     `[对话历史压缩] 之前 ${oldMessages.length} 条消息(约 ${oldTokens} tokens)已被压缩:\n` +

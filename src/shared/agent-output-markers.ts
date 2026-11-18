@@ -41,16 +41,34 @@ export function hasInterruptMarker(text: string | undefined | null): boolean {
  */
 export function extractErrorTail(output: string | undefined | null): string | null {
   if (!output) return null
-  let best = -1
+  // batch113: 收集全部标记出现位置,从后向前取首个「有实质内容」的尾注 —
+  // 原只取最后一个标记,catch 追加的裸 [error] 会吞掉前面真实的
+  // [中断] 429 尾注,配额熔断分类失灵。
+  const hits: Array<{ idx: number; marker: string }> = []
   for (const marker of ERROR_MARKERS) {
-    const idx = output.lastIndexOf(marker)
-    if (idx > best) best = idx
+    let from = 0
+    for (;;) {
+      const idx = output.indexOf(marker, from)
+      if (idx < 0) break
+      hits.push({ idx, marker })
+      from = idx + marker.length
+    }
   }
-  if (best < 0) return null
-  // 标记后须有实质错误内容;仅裸标记(如 `[中断]   `)视为无错误尾注,
-  // 返回 null 而非裸标记 —— 否则退化判定会拿空标记去匹配配额词。
-  const marker = ERROR_MARKERS.find((m) => output.lastIndexOf(m) === best) ?? ''
-  const afterMarker = output.slice(best + marker.length).trim()
-  if (afterMarker.length === 0) return null
-  return output.slice(best).trim()
+  hits.sort((a, b) => b.idx - a.idx)
+  for (const { idx, marker } of hits) {
+    // 标记后须有实质错误内容;仅裸标记(如 `[中断]   `)视为无错误尾注,
+    // 继续向前回退 —— 否则退化判定会拿空标记去匹配配额词。
+    // batch113: 后续出现的其他标记不算实质内容 — '[中断] 429\n[error]'
+    // 回退到 [中断] 时,尾部的裸 [error] 须剥掉,只留真实错误文本。
+    const rest = output.slice(idx + marker.length)
+    let nextIdx = rest.length
+    for (const m of ERROR_MARKERS) {
+      const p = rest.indexOf(m)
+      if (p >= 0 && p < nextIdx) nextIdx = p
+    }
+    const content = rest.slice(0, nextIdx).trim()
+    if (content.length === 0) continue
+    return `${marker} ${content}`
+  }
+  return null
 }

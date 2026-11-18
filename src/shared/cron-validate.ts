@@ -58,6 +58,9 @@ function validateCronField(field: string, range: CronFieldRange): string | null 
       if (start < range.min || start > range.max)
         return `${start} 超出范围 ${range.min}-${range.max}`
       if (end < range.min || end > range.max) return `${end} 超出范围 ${range.min}-${range.max}`
+      // batch113: 倒序区间(50-10)node-cron 展开为空集 → 任务创建"成功"
+      // 却永不执行(静默停摆),必须拒绝。
+      if (start > end) return `区间 "${sub}" 起点大于终点(倒序区间不会触发任何调度)`
       if (stepStr && Number.parseInt(stepStr, 10) < 1) return `步长 ${stepStr} 无效`
       continue
     }
