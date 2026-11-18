@@ -22,7 +22,7 @@ import { toast } from '../../../stores/toastStore'
 export function useAgentAnalysis(
   student: EAAStudent,
   agents: AgentListItem[],
-  // batch67: 保存改走重拉最新档案,入参档案不再消费;保留签名兼容调用方
+  // batch67→112: 保存改走补丁式(主进程锁内合并),入参档案不再消费;保留签名兼容调用方
   _profileData: StudentProfileData,
 ) {
   const { t } = useT()
@@ -111,16 +111,11 @@ export function useAgentAnalysis(
   // 保存 AI 分析结果到学生档案
   const saveAiResult = async () => {
     try {
-      // batch67: 保存前重拉最新档案 — profileData 可能是拉取失败兜底 {}
-      // 或过期快照,直接 {...profileData, aiAnalysis} 全量覆盖会抹掉磁盘上
-      // 电话/家庭/健康等字段。重拉失败拒存(不用不可信数据覆盖)。
-      const fresh = await getAPI().profile.get(student.name)
-      if (!fresh.success || !fresh.data) {
-        toast.error(t('toast.profile.analysisSaveReloadFailed'))
-        return
-      }
+      // batch112: 补丁式保存 — 主进程 profile:set 经 profileService.update
+      // 在按学生串行锁内读-改-写合并(batch87),只发 AI 字段即可保全磁盘
+      // 其余字段。原 batch67"重拉后全量 set"仍是渲染端 get→set 两步,
+      // 两步之间档案页并发保存的字段被旧快照覆盖抹掉。
       const result = await getAPI().profile.set(student.name, {
-        ...fresh.data,
         aiAnalysis: aiOutput,
         aiAnalyzedAt: Date.now(),
       })

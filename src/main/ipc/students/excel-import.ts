@@ -5,7 +5,7 @@
 // 已存在学生仍可导入——用于补写档案（身份证/电话等）
 // =============================================================
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { RosterHeaderIndexes, RosterProfilePatch } from '@shared/roster-profile'
 import {
@@ -35,6 +35,11 @@ export const TEMPLATE_SHEET_NAME = 'students'
 
 /** 数据区最大行数（与 agent 侧 read_excel 的 MAX_EXCEL_ROWS 对齐；导入端复用同一上限） */
 export const MAX_IMPORT_ROWS = 5000
+
+/** batch112: 导入文件体积上限 — 原行数闸在 XLSX.readFile+sheet_to_json
+ *  全量物化之后才拒,超大/恶意 xlsx 在拒绝前已阻塞主进程/OOM。
+ *  与 files/security MAX_FILE_SIZE 同口径(5MB),解析前先 stat 拒绝。 */
+export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
 
 export type HeaderIndexes = RosterHeaderIndexes
 
@@ -228,6 +233,13 @@ export interface ExcelSheetMatrix {
  * 按 cp1252 读 csv,中文(utf8 或 ANSI)会乱码成非法姓名。
  */
 export function readExcelSheets(filePath: string): ExcelSheetMatrix[] {
+  // batch112: 解析前体积闸 — 行数闸在物化后才拒,超大文件先阻塞/OOM
+  const size = statSync(filePath).size
+  if (size > MAX_IMPORT_FILE_BYTES) {
+    throw new Error(
+      `文件过大: ${(size / 1024 / 1024).toFixed(1)} MB，上限 ${MAX_IMPORT_FILE_BYTES / 1024 / 1024} MB`,
+    )
+  }
   const isCsv = path.extname(filePath).toLowerCase() === '.csv'
   const workbook = isCsv
     ? XLSX.read(decodeTextBuffer(readFileSync(filePath)), { type: 'string' })

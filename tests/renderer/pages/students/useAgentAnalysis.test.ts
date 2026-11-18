@@ -288,10 +288,13 @@ describe('useAgentAnalysis', () => {
       await result.current.saveAiResult()
     })
 
+    // batch112: 补丁式保存 — 载荷只含 AI 字段,档案其余字段由主进程
+    // profileService.update 锁内合并保全(原断言展开 profileData 是被修行为)
     expect(apiMocks.profileSet).toHaveBeenCalledWith('甲', expect.objectContaining({
-      comments: '测试档案',
       aiAnalysis: '',
     }))
+    const arg = apiMocks.profileSet.mock.calls[0][1] as Record<string, unknown>
+    expect(arg.comments).toBeUndefined()
     expect(result.current.aiSaved).toBe(true)
     expect(toastMocks.success).toHaveBeenCalledTimes(1)
   })
