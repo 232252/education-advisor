@@ -130,7 +130,10 @@ export function useConductEvents(
         // → 操行对比整列静默消失。ISO 日期串可直接字典序比较。
         const res = await getAPI().eaa.range(start, end, limit)
         const data = res.success && res.data ? res.data.events : null
-        cache.set(rangeKey, data)
+        // batch140: 仅 success:true 才写缓存 — success:false(EAA 瞬时错误)
+        // 与"真无数据"不区分原无条件 cache.set,键往返命中缓存永不重试,
+        // 操行对比整列静默消失(catch 路径反而不缓存,口径不一致)。
+        if (res.success) cache.set(rangeKey, data)
         // batch139: 仅当本键仍是活跃键才呈现 — 切走后晚到响应不覆盖新键,
         // 切回本键后活跃键匹配,数据正常呈现(不依赖闭包 cancelled)。
         if (activeKeyRef.current === rangeKey) setEvents(data)

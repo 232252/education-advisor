@@ -262,7 +262,12 @@ export function layoutOverlayPaper(input: OverlayLayoutInput): OverlayPaperLayou
   }
   const scale = calib.scalePct / 100
   const pages: OverlayPageLayout[] = []
-  const aiMaxPage = paper.ai?.questions.reduce((m, q) => Math.max(m, q.box?.page ?? 0), -1) ?? -1
+  // batch140: 容器+元素守卫 — ai.questions:{}/[null] 时裸 reduce 取
+  // q.box TypeError 打印崩(batch134/139 同族,直调路径漏网)。
+  const aiQuestions = (Array.isArray(paper.ai?.questions) ? paper.ai.questions : []).filter(
+    (q) => q && typeof q === 'object',
+  )
+  const aiMaxPage = aiQuestions.reduce((m, q) => Math.max(m, q.box?.page ?? 0), -1)
   // batch127: 母版盒页码并入 — 原 pageCount 不含 template.boxes 页码,
   // 母版第 2 页有题而学生卷 quads/AI box 仅 1 页时该题循环永远轮不到,
   // 痕迹静默丢失无告警。
@@ -324,7 +329,8 @@ export function layoutOverlayPaper(input: OverlayLayoutInput): OverlayPaperLayou
       const ai = aiById.get(row.questionId)
       const box: GradeAnnotationBox | undefined = templateBoxes?.[row.questionId] ?? ai?.box
       if (!box || (box.page ?? 0) !== page || row.score === null) continue
-      const def = rubric.find((r) => r.id === row.questionId)
+      // batch140: find 守卫 — 原始 rubric 含 null 时 r.id TypeError
+      const def = rubric.find((r) => r && typeof r === 'object' && r.id === row.questionId)
       const kind = questionKind({ title: row.title, type: def?.type })
       const scoreText = `${row.score}/${row.fullMark}`
       let text: string

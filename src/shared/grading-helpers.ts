@@ -367,7 +367,12 @@ export function paperMarkOverlays(
   for (const row of paperMarkScoreRows(paper, rubric)) {
     const box = aiById.get(row.questionId)?.box
     if (!box || row.score === null) continue
-    const kind = questionKind(rubric.find((q) => q.id === row.questionId) ?? { title: row.title })
+    // batch140: find 守卫 — rows 已过滤但原始 rubric 含 null 时 q.id TypeError
+    const kind = questionKind(
+      rubric.find((q) => q && typeof q === 'object' && q.id === row.questionId) ?? {
+        title: row.title,
+      },
+    )
     const scoreText = `${row.score}/${row.fullMark}`
     let verdict: PaperMarkOverlay['verdict']
     let mark: string

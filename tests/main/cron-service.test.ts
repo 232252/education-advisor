@@ -184,7 +184,9 @@ describe('cronService', () => {
   })
 
   it('runNow 不存在的 id 应不抛错', async () => {
-    await expect(cronService.runNow('nonexistent')).resolves.toBeUndefined()
+    // batch129: runNow 返回 'executed'|'skipped' 判别(原 undefined),
+    // 不存在 id 走 executeCronTask 早退返回 'skipped',不抛错意图保留。
+    await expect(cronService.runNow('nonexistent')).resolves.toBe('skipped')
   })
 
   it('shutdown 应清理所有任务', async () => {

@@ -72,6 +72,14 @@ export function createSharedListStore<T>(fetcher: SharedListFetcher<T>) {
       if (!opts?.force && _pending) return _pending
 
       const gen = get()._generation + 1
+      // batch140: 先登记 _pending 占位再启动 — 原 IIFE 内 fetcher 同步 throw
+      // 时 catch/finally 同步执行完(_pending:null),随后外层 set({_pending:p})
+      // 把已落定 promise 写回,lastFetchedAt=0 后续非强制 fetch 命中闩死永不重发。
+      let resolvePending!: (v: T[]) => void
+      const pending = new Promise<T[]>((r) => {
+        resolvePending = r
+      })
+      set({ _pending: pending })
       const p = (async () => {
         set({ loading: true, error: null, _generation: gen })
         try {
@@ -101,7 +109,9 @@ export function createSharedListStore<T>(fetcher: SharedListFetcher<T>) {
           }
         }
       })()
-      set({ _pending: p })
+      // batch140: 落定占位 promise — 并发去重调用方 await 占位须能 resolve;
+      // _pending 已在启动前置为占位,同步 throw 时 finally 已清 null 不会被覆盖。
+      p.then(resolvePending, () => resolvePending(get().items))
       return p
     },
   }))

@@ -151,8 +151,13 @@ export function estimateMessageTokens(m: AgentMessage | undefined | null): numbe
         name?: string
         arguments?: unknown
       }
-      if (b.type === 'text' && b.text) tokens += estimateTokensFromText(b.text)
-      else if (b.type === 'thinking' && b.thinking) tokens += estimateTokensFromText(b.thinking)
+      // batch140: 非字符串文本守卫 — text:123/thinking:{} truthy 放行后
+      // estimateTokensFromText 的 for-of TypeError 穿透 chatStream 热路径
+      // (batch130 只守 null 块,extractText batch114 同型)。
+      if (b.type === 'text' && typeof b.text === 'string' && b.text)
+        tokens += estimateTokensFromText(b.text)
+      else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking)
+        tokens += estimateTokensFromText(b.thinking)
       else if (b.type === 'image')
         tokens += 1200 // 4800 字符 × 0.25
       else if (b.type === 'toolCall')

@@ -205,7 +205,10 @@ class CronService {
       throw new Error(`Task limit reached (max ${CronService.MAX_USER_TASKS} user tasks)`)
     }
     const id = `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const fullTask: CronTask = { ...task, id }
+    // batch140: 缺省 enabled 默认 true — handler 注释承诺"服务层默认 enabled=true"
+    // 且校验放行缺省,但原 {...task,id} 无默认,scheduleCronJob if(!task.enabled)
+    // return → enabled:undefined 任务创建成功却静默停摆(batch76 同后果)。
+    const fullTask: CronTask = { ...task, enabled: task.enabled ?? true, id }
     this.tasks.set(id, fullTask)
     this.schedule(id, fullTask)
     // R87 BUG-1 修复：用户任务落盘

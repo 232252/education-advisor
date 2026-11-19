@@ -5,6 +5,7 @@
 // 仅保留本图语义(科目色渐变柱 + hasData tooltip formatter + 超 6 科目旋转标签)。
 // =============================================================
 
+import { isTotalSubjectId } from '@shared/academic-totals'
 import type { GradeRecord, SubjectDef } from '@shared/types'
 import { useMemo } from 'react'
 import { ChartCard } from '../../../../components/charts/ChartCard'
@@ -30,7 +31,10 @@ export function SubjectAvgChartCard({ subjects, grades }: SubjectAvgChartCardPro
 
   /** 科目柱状图 option — X=科目, Y=平均分 */
   const subjectBarOption = useMemo(() => {
-    const subjectAvgs = subjects.map((sub, idx) => {
+    // batch140: 排除总分科目 — publish 把 TOTAL_SUBJECT_ID 写进 exam.subjects,
+    // 总分柱量级数倍压扁单科柱(batch90 computeExamSubjectAvgs 同型漏网)。
+    const realSubjects = subjects.filter((sub) => !isTotalSubjectId(sub.id))
+    const subjectAvgs = realSubjects.map((sub, idx) => {
       const avg = calcSubjectAvg(grades, sub.id)
       return {
         name: sub.name,
@@ -61,7 +65,7 @@ export function SubjectAvgChartCard({ subjects, grades }: SubjectAvgChartCardPro
       xAxis: categoryAxis(
         subjectAvgs.map((s) => s.name),
         chartTheme,
-        { rotate: subjects.length > 6 ? 30 : 0, hideTick: true },
+        { rotate: realSubjects.length > 6 ? 30 : 0, hideTick: true },
       ),
       yAxis: valueAxis(chartTheme),
       series: [
