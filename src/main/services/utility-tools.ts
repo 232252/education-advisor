@@ -165,6 +165,11 @@ function safeEval(expr: string): number {
     .replace(/，/g, ',')
     .trim()
 
+  // batch131: 剥除数字字面量内千分位逗号 — 白名单放行 ,(为 Math.min 参数),
+  // new Function 把 '1,234' 当逗号运算符求值得 234,教师输入千分位总分
+  // 静默错一个量级。仅剥「数字,三位数字」形态,函数参数逗号不受影响。
+  cleaned = cleaned.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
+
   // 白名单检查：只允许数字、运算符、括号、空格、小数点、百分号
   // 以及 Math.abs, Math.round, Math.ceil, Math.floor, Math.sqrt, Math.pow, Math.min, Math.max
   const allowedPattern = /^[\d+\-*/().,%\s]+$/

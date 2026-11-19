@@ -246,7 +246,9 @@ export function compareStudentGrades(
       ? null
       : realSubjects.reduce((sum, s) => sum + (s.scoreB ?? 0), 0)
 
-  const { improved, declined, unchanged } = summarizeSubjects(subjects)
+  // batch131: 进退步计数排除总分科目 — AI 发布考试必带总分记录,
+  // 原 summarizeSubjects(subjects) 把总分重复计一科(batch83 只修求和侧)。
+  const { improved, declined, unchanged } = summarizeSubjects(realSubjects)
 
   return {
     studentName,
@@ -336,6 +338,9 @@ export function summarizeClassComparison(students: StudentComparison[]): ClassCo
   for (const s of students) {
     for (const sub of s.subjects) {
       if (sub.scoreDelta === null) continue
+      // batch131: 总分不进科目变化图 — 量级数倍的总分柱压扁真实单科
+      // (batch90 在 metrics/dashboard 修过的同型)。
+      if (isTotalSubjectId(sub.subjectId)) continue
       if (!subjectMap.has(sub.subjectId)) {
         subjectMap.set(sub.subjectId, { subjectName: sub.subjectName, deltas: [] })
       }

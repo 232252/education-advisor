@@ -47,7 +47,9 @@ function loadPersisted(): NotificationItem[] {
             n != null &&
             typeof n.id === 'string' &&
             typeof n.title === 'string' &&
-            typeof n.createdAt === 'number',
+            // batch131: NaN 穿过 typeof number 检查,排序/时间显示损坏
+            typeof n.createdAt === 'number' &&
+            Number.isFinite(n.createdAt),
         )
         .slice(0, MAX_ITEMS)
         // batch125: message 非字符串归一 undefined — 脏数据 message:{} 原样
@@ -58,6 +60,9 @@ function loadPersisted(): NotificationItem[] {
           ...n,
           read: n.read === true,
           message: typeof n.message === 'string' ? n.message : undefined,
+          // batch131: target 仅保留 / 开头的站内路由 — 脏数据 target:1
+          // 致 navigate(1) 意外历史前进,target:{}/true 致 router 抛错崩面板。
+          target: typeof n.target === 'string' && n.target.startsWith('/') ? n.target : undefined,
           level: (['info', 'success', 'warning', 'error'] as const).includes(
             n.level as NotificationLevel,
           )

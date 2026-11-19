@@ -109,7 +109,9 @@ export function buildPublishPayload(task: GradingTask, noteOverride?: string): P
         subjectId: subjectIds[i] as string,
         studentName: paper.studentName,
         score,
-        fullMark: q.fullMark,
+        // batch131: 逐题满分同总分侧 finite 守卫 — 历史任务 NaN/null 原样
+        // 落盘序列化 null,渲染端 meanPct 按 fullMark>0 过滤该科静默退出均分。
+        fullMark: Number.isFinite(q.fullMark) ? q.fullMark : 0,
         note,
       })
     }

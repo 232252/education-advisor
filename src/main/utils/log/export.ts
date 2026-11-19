@@ -27,7 +27,16 @@ export async function exportLog(name: string, targetPath: string): Promise<numbe
     if (!path.isAbsolute(targetPath)) return 0
     // 拒绝写入到系统关键目录(防止覆盖系统文件)
     const sysBlockedPrefixes = getSystemBlockedPrefixes()
-    const normalizedTarget = path.normalize(targetPath)
+    // batch131: Windows 设备路径前缀 \\?\ / \\.\ 不被 path.normalize 消除,
+    // '\\?\C:\...\Startup\x.log' 与黑名单前缀比对失配放行写盘(Startup
+    // 无需管理员即持久化执行)。剥前缀后再比对;UNC 管理共享(\\server\C$)
+    // 可远程映射系统盘,一律拒绝。
+    let guardTarget = targetPath
+    if (process.platform === 'win32') {
+      if (/^\\\\[^\\]+\\[A-Za-z]\$/.test(guardTarget)) return 0
+      guardTarget = guardTarget.replace(/^\\\\[?.]\\/, '')
+    }
+    const normalizedTarget = path.normalize(guardTarget)
     // batch90: Windows 路径大小写不敏感,path.normalize 不改大小写 →
     // 'c:\windows\evil.log' / 'C:\WINDOWS\evil.log' 都能绕过 startsWith 比对
     // 被实际写盘(写 Startup 目录即持久化执行)。Windows 侧统一小写化后比较;
