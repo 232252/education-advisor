@@ -237,8 +237,10 @@ export function compareStudentGrades(
   // batch83: 排除总分科目(AI 发布考试带总分记录) — 否则逐科和
   // 再加总分记录 = 2×真实总分;缺考判定也只看真实科目。
   const realSubjects = subjects.filter((s) => !isTotalSubjectId(s.subjectId))
-  const hasNullA = realSubjects.some((s) => s.scoreA === null)
-  const hasNullB = realSubjects.some((s) => s.scoreB === null)
+  // batch139: == null 兼判 undefined — 损坏记录 score undefined 原绕过
+  // hasNull,?? 0 把未录入当 0 计入总分,破坏"缺考→总分 null"契约。
+  const hasNullA = realSubjects.some((s) => s.scoreA == null)
+  const hasNullB = realSubjects.some((s) => s.scoreB == null)
   const totalScoreA =
     realSubjects.length === 0 || hasNullA
       ? null
@@ -308,7 +310,9 @@ export function compareClassGrades(
  * 只基于有效(非 null)的 totalScoreDelta 计算。
  */
 export function summarizeClassComparison(students: StudentComparison[]): ClassComparisonSummary {
-  const validDeltaStudents = students.filter((s) => s.totalScoreDelta !== null)
+  // batch139: == null 兼判 undefined — 损坏缓存/旧持久化 undefined delta
+  // 原计入平均(?? 0 拉低均值、分母虚增)、最值把未录入当 0 分学生选出。
+  const validDeltaStudents = students.filter((s) => s.totalScoreDelta != null)
   const totalStudents = students.length
 
   // 平均分变化
@@ -339,7 +343,9 @@ export function summarizeClassComparison(students: StudentComparison[]): ClassCo
   const subjectMap = new Map<string, { subjectName: string; deltas: number[] }>()
   for (const s of students) {
     for (const sub of s.subjects) {
-      if (sub.scoreDelta === null) continue
+      // batch139: == null 兼判 undefined — undefined delta push 进 deltas
+      // 致 avgDelta NaN(batch138 summarizeSubjects 同口径)。
+      if (sub.scoreDelta == null) continue
       // batch131: 总分不进科目变化图 — 量级数倍的总分柱压扁真实单科
       // (batch90 在 metrics/dashboard 修过的同型)。
       if (isTotalSubjectId(sub.subjectId)) continue

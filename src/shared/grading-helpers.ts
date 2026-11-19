@@ -146,10 +146,22 @@ export function mergeDualResults(
   secondary: AiGradeResult,
   rubric: RubricQuestion[],
 ): { merged: AiGradeResult; disputes: string[] } {
-  const fullById = new Map(rubric.map((q) => [q.id, q.fullMark]))
-  const secondById = new Map(secondary.questions.map((q) => [q.questionId, q]))
+  // batch139: 容器+元素守卫 — rubric:[null]/secondary.questions:{}/
+  // primary.questions:[null] 时裸 map 取 q.id/q.questionId/p.score TypeError
+  // 双评管线崩(batch79 只锁 NaN 分值,与 effectiveTotalScoreForRubric 同口径)。
+  const validRubric = (Array.isArray(rubric) ? rubric : []).filter(
+    (q) => q && typeof q === 'object',
+  )
+  const secondQuestions = (Array.isArray(secondary?.questions) ? secondary.questions : []).filter(
+    (q) => q && typeof q === 'object',
+  )
+  const primaryQuestions = (Array.isArray(primary?.questions) ? primary.questions : []).filter(
+    (q) => q && typeof q === 'object',
+  )
+  const fullById = new Map(validRubric.map((q) => [q.id, q.fullMark]))
+  const secondById = new Map(secondQuestions.map((q) => [q.questionId, q]))
   const disputes: string[] = []
-  const questions: AiQuestionResult[] = primary.questions.map((p) => {
+  const questions: AiQuestionResult[] = primaryQuestions.map((p) => {
     const full = fullById.get(p.questionId)
     const s = secondById.get(p.questionId)
     // batch79: 主评非有限分(NaN/Infinity)须记分歧交教师仲裁 —
@@ -296,7 +308,13 @@ export function paperMarkScoreRows(
       ? paper.review.questions
       : {}
   const asText = (v: unknown): string => (typeof v === 'string' ? v : '')
-  return rubric.map((q) => {
+  // batch139: 量规侧元素守卫 — rubric:[null] 时 q.id TypeError;
+  // presetMarks/deductions 的 null 元素 formatMarkNote/formatDeductionNote
+  // 读 m.points/d.points 崩(batch136/137 只守 ai/review 侧与总分函数)。
+  const validRubric = (Array.isArray(rubric) ? rubric : []).filter(
+    (q) => q && typeof q === 'object',
+  )
+  return validRubric.map((q) => {
     const ai = aiById.get(q.id)
     const rawOverride = (reviewQuestions as Record<string, unknown>)[q.id]
     const override =
@@ -310,9 +328,16 @@ export function paperMarkScoreRows(
       : Array.isArray(ai?.appliedMarks)
         ? ai.appliedMarks
         : []
-    const markNotes = (q.presetMarks ?? [])
-      .filter((_, i) => markIdx.includes(i))
-      .map(formatMarkNote)
+    // batch139: presetMarks 容器+元素守卫 — {} 容器 .filter 崩;
+    // [null] 被点选 formatMarkNote 读 m.points 崩。
+    const presetMarks = (Array.isArray(q.presetMarks) ? q.presetMarks : []).filter(
+      (m) => m && typeof m === 'object',
+    )
+    const markNotes = presetMarks.filter((_, i) => markIdx.includes(i)).map(formatMarkNote)
+    // batch139: deductions 元素守卫 — [null] formatDeductionNote 读 d.points 崩
+    const deductions = (Array.isArray(ai?.deductions) ? ai.deductions : []).filter(
+      (d) => d && typeof d === 'object',
+    )
     return {
       questionId: q.id,
       title: q.title,
@@ -321,7 +346,7 @@ export function paperMarkScoreRows(
       comment: asText(override?.comment ?? ai?.comment).trim(),
       evidence: asText(ai?.evidence).trim(),
       markNotes,
-      deductionNotes: (Array.isArray(ai?.deductions) ? ai.deductions : []).map(formatDeductionNote),
+      deductionNotes: deductions.map(formatDeductionNote),
     }
   })
 }

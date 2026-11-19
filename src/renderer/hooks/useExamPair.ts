@@ -96,8 +96,13 @@ export function useConductEvents(
   // 5000 条查询。缓存命中直接复用,仅未命中键发起拉取。
   const cacheRef = useRef(new Map<string, EAAEventRecord[] | null>())
   const inflightRef = useRef(new Set<string>())
+  // batch139: 当前活跃键 ref — resolve 时按此判定是否 setEvents,而非闭包
+  // cancelled。原闭包 cancelled 在切走时置 true,切回同键 inflight 命中早退
+  // 不重发,原始闭包 resolve 时 cancelled=true 跳过 setEvents → 数据永停 null。
+  const activeKeyRef = useRef(rangeKey)
 
   useEffect(() => {
+    activeKeyRef.current = rangeKey
     if (!rangeKey) {
       prevKeyRef.current = ''
       setEvents(null)
@@ -114,12 +119,11 @@ export function useConductEvents(
       setEvents(cache.get(rangeKey) ?? null)
       return
     }
-    // 同键在途(StrictMode 双挂载)不重复发起
+    // 同键在途(StrictMode 双挂载/切回)不重复发起 — 原始请求 resolve 时
+    // 按 activeKeyRef 判定,切回本键后数据仍会呈现(batch139)。
     if (inflightRef.current.has(rangeKey)) return
     inflightRef.current.add(rangeKey)
     const [start, end] = rangeKey.split('\0')
-    // 代际防护: 切换考试对后,晚到的旧响应不得覆盖新数据
-    let cancelled = false
     void (async () => {
       try {
         // 选择器不限 A/B 先后;区间必须升序,否则 range(start>end) 被拒
@@ -127,17 +131,16 @@ export function useConductEvents(
         const res = await getAPI().eaa.range(start, end, limit)
         const data = res.success && res.data ? res.data.events : null
         cache.set(rangeKey, data)
-        if (!cancelled) setEvents(data)
+        // batch139: 仅当本键仍是活跃键才呈现 — 切走后晚到响应不覆盖新键,
+        // 切回本键后活跃键匹配,数据正常呈现(不依赖闭包 cancelled)。
+        if (activeKeyRef.current === rangeKey) setEvents(data)
       } catch (err) {
         console.warn('[useExamPair] eaa.range failed:', err)
-        if (!cancelled) setEvents(null)
+        if (activeKeyRef.current === rangeKey) setEvents(null)
       } finally {
         inflightRef.current.delete(rangeKey)
       }
     })()
-    return () => {
-      cancelled = true
-    }
   }, [rangeKey, limit])
 
   return events
