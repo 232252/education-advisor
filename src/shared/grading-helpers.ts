@@ -49,7 +49,10 @@ export function effectiveQuestionScore(
   if (override && typeof override.score === 'number' && Number.isFinite(override.score)) {
     return override.score
   }
-  const ai = paper.ai?.questions.find((q) => q.questionId === questionId)
+  // batch134: ai.questions 非数组容器守卫 — 损坏任务 ai:{questions:{}}
+  // truthy 非 null,?? [] 不兜底,.find TypeError(batch132/133 只防 review 侧)。
+  const aiQuestions = Array.isArray(paper.ai?.questions) ? paper.ai.questions : []
+  const ai = aiQuestions.find((q) => q.questionId === questionId)
   return typeof ai?.score === 'number' && Number.isFinite(ai.score) ? ai.score : null
 }
 
@@ -59,6 +62,9 @@ export function effectiveQuestionScore(
  */
 export function effectiveTotalScore(paper: Pick<GradingPaper, 'ai' | 'review'>): number | null {
   if (!paper.ai) return null
+  // batch134: 非数组容器守卫同 effectiveQuestionScore — questions:{}
+  // 时 .length/for-of TypeError。
+  if (!Array.isArray(paper.ai.questions)) return null
   // batch126: 空题目数组(AI 解析退化产物)→ null — 原循环不执行返回 0,
   // 空结果卷伪装"已批 0 分"显示 0/满分并计入均分。
   if (paper.ai.questions.length === 0) return null
@@ -201,7 +207,10 @@ export function cleanPresetMarks(marks: PresetMark[] | undefined): PresetMark[] 
 export function aiResultByQuestion(
   ai: AiGradeResult | undefined,
 ): Map<string, AiGradeResult['questions'][number]> {
-  return new Map((ai?.questions ?? []).map((q) => [q.questionId, q]))
+  // batch134: 非数组容器守卫 — questions:{}/"str" 时 ?? [] 不兜底,
+  // .map TypeError(复核工作台/打印直调路径)。
+  const questions = Array.isArray(ai?.questions) ? ai.questions : []
+  return new Map(questions.map((q) => [q.questionId, q]))
 }
 
 /** 打印/导出用的逐题得分行 */

@@ -34,9 +34,17 @@ export function sanitizeFileName(name: string): string {
   if (!cleaned || cleaned === '.' || cleaned === '..') return 'file'
   // 防呆: 截断可能重新引入尾点/空格(Windows 非法),截断后再清洗一次
   // batch96: 码点安全截断 — 原 slice(0,80) 恰劈 emoji 代理对致文件名损坏
-  const truncated =
-    cleaned.length > 80 ? truncateUtf16Safe(cleaned, 80).replace(/[. ]+$/g, '') : cleaned
-  return truncated || 'file'
+  if (cleaned.length <= 80) return cleaned
+  // batch134: 超长名保留扩展名 — 原整体截断砍掉 .xlsx,下游 read_excel/
+  // 批改按扩展名分派失败(webui/upload batch89 同型)。截断只作用主名,
+  // 扩展名 >16 单元视为无扩展名防吃满预算。
+  const dot = cleaned.lastIndexOf('.')
+  const ext = dot > 0 ? cleaned.slice(dot) : ''
+  if (ext && ext.length <= 16) {
+    const stem = truncateUtf16Safe(cleaned.slice(0, dot), 80 - ext.length)
+    return (stem.replace(/[. ]+$/g, '') || 'file') + ext
+  }
+  return truncateUtf16Safe(cleaned, 80).replace(/[. ]+$/g, '') || 'file'
 }
 
 /**

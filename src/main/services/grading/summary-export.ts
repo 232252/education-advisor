@@ -101,7 +101,12 @@ export function buildSummaryCsv(task: GradingTask): string {
         ...perQuestion,
         fmtScore(total),
         missing,
-        (paper.review?.overallComment ?? '').trim(),
+        // batch134: 非字符串总评防呆 — 历史损坏 JSON overallComment:42
+        // 绕过 saveReview 校验(只拦新写入),.trim() TypeError 导出整体失败。
+        (typeof paper.review?.overallComment === 'string'
+          ? paper.review.overallComment
+          : ''
+        ).trim(),
       ]
         .map(csvCell)
         .join(','),

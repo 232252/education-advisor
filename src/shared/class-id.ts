@@ -58,6 +58,10 @@ export function gradeToNumber(grade: string): string | null {
   // 原 cnMap 扫描命中「二」→2 产出 G2-12 撞真实低年级唯一键。
   // 带年级前缀(高一十二班/四年级三班)不受影响,走上方锚定/别名。
   if (/^[一二三四五六七八九十\d]+\s*班$/.test(grade.trim())) return null
+  // batch134: 学段前缀+纯班号 — 「高中十二班/初中三班」无年级信息,
+  // 原落 cnMap 命中「二/三」→G2-12/G3-3 撞真实低年级唯一键
+  // (batch78 确认大校 11-20 班真实存在)。带年级词的已在上方匹配。
+  if (/^(?:高中|初中|小学)\s*[一二三四五六七八九十\d]+\s*班$/.test(grade.trim())) return null
   for (let i = 0; i < cnMap.length; i++) {
     if (grade.includes(cnMap[i])) return String(i + 1)
   }

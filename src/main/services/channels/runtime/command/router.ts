@@ -134,7 +134,10 @@ function formatEAA(result: EAAResult): string {
   if (typeof result.data === 'string') {
     return truncate(result.data.trim()) || '(无输出)'
   }
-  if (result.data !== null) {
+  // batch134: != null 兼判 undefined — CLI JSON 缺 data 键时
+  // JSON.stringify(undefined) 返回 undefined,truncate(undefined).length
+  // TypeError 被 catch 误报"执行失败"(batch133 == null 同族)。
+  if (result.data != null) {
     return truncate(JSON.stringify(result.data, null, 2))
   }
   return '(执行成功,但无输出数据)'

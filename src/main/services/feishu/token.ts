@@ -28,6 +28,11 @@ let cachedToken: { token: string; expireAt: number; appId: string; domain: Feish
 const tokenFetchInFlight = new Map<string, Promise<{ token: string; expireSec: number }>>()
 const inflightKey = (appId: string, domain: FeishuDomain) => `${appId}\0${domain}`
 
+// batch134: 缓存代际 — clearTokenCache 递增作废所有在途 fetch 的写回资格。
+// 原 A 在途→换密钥 clear→B 新 fetch 先回→A 慢回无条件写回旧密钥 token,
+// 后续命中缓存用已失效凭证直到过期。
+let tokenEpoch = 0
+
 /** 内部:获取 tenant_access_token,自动缓存到过期前 5 分钟 */
 export async function getTenantToken(
   appId: string,
@@ -61,6 +66,7 @@ export async function getTenantToken(
   // M-6 修复: 创建新的 in-flight Promise,仅对同一 appId+domain 去重。
   // batch118: 登记必须在首个 await 之前同步完成 — async IIFE 立即执行,
   // 原「IIFE 后再 set」在 fetch 挂起时槽尚空,后续并发调用各自再发 fetch。
+  const fetchEpoch = tokenEpoch
   const doFetch = async (): Promise<{ token: string; expireSec: number }> => {
     const apiBase = getApiBase(domain)
     const res = await fetch(`${apiBase}/auth/v3/tenant_access_token/internal`, {
@@ -83,11 +89,15 @@ export async function getTenantToken(
     if (data.code !== 0 || !data.tenant_access_token) {
       throw new Error(`Feishu auth failed: code=${data.code} msg=${data.msg}`)
     }
-    cachedToken = {
-      token: data.tenant_access_token,
-      expireAt: Date.now() + (data.expire ?? 7200) * 1000,
-      appId,
-      domain,
+    // batch134: 仅当代际未变(期间无 clearTokenCache)才写回缓存 —
+    // 旧密钥的在途结果不得覆盖新密钥已缓存的 token。
+    if (fetchEpoch === tokenEpoch) {
+      cachedToken = {
+        token: data.tenant_access_token,
+        expireAt: Date.now() + (data.expire ?? 7200) * 1000,
+        appId,
+        domain,
+      }
     }
     return { token: data.tenant_access_token, expireSec: data.expire ?? 7200 }
   }
@@ -106,6 +116,8 @@ export async function getTenantToken(
 export function clearTokenCache(): void {
   cachedToken = null
   tokenFetchInFlight.clear()
+  // batch134: 递增代际 — 在途 fetch 慢回时写回资格作废,不得覆盖新缓存
+  tokenEpoch += 1
 }
 
 /** 内部诊断日志 */
