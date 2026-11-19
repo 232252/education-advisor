@@ -242,7 +242,23 @@ class GradingService {
     assertTaskId(id)
     try {
       const content = await fsp.readFile(this.taskPath(id), 'utf-8')
-      return JSON.parse(content) as GradingTask
+      const task = JSON.parse(content) as GradingTask
+      // batch132: 损坏结构归一 — 历史任务 review:{}(缺 questions)时
+      // effectiveQuestionScore 的 review?.questions[id] TypeError,
+      // 发布/汇总/打印全链崩。块级补全与 listTasks 容错口径一致。
+      if (Array.isArray(task.papers)) {
+        for (const paper of task.papers) {
+          if (paper.ai && !Array.isArray(paper.ai.questions)) {
+            paper.ai.questions = []
+          }
+          if (paper.review) {
+            if (!paper.review.questions || typeof paper.review.questions !== 'object') {
+              paper.review.questions = {}
+            }
+          }
+        }
+      }
+      return task
     } catch {
       throw new Error(`批改任务不存在: ${id}`)
     }
@@ -903,6 +919,11 @@ class GradingService {
       }
       const fullMarkById = new Map(task.rubric.map((q) => [q.id, q.fullMark]))
       for (const [questionId, override] of Object.entries(review.questions ?? {})) {
+        // batch132: 元素级守卫 — IPC 只校验容器 isRecord,questions:{q1:null}
+        // 时 override.comment 对 null 取属性 TypeError,教师看到裸异常。
+        if (!override || typeof override !== 'object' || Array.isArray(override)) {
+          throw new Error(`复核逐题必须是对象: ${questionId}`)
+        }
         if (override.comment !== undefined && typeof override.comment !== 'string') {
           throw new Error(`复核逐题评语 comment 必须是字符串: ${questionId}`)
         }

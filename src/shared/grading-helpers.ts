@@ -42,7 +42,9 @@ export function effectiveQuestionScore(
   paper: Pick<GradingPaper, 'ai' | 'review'>,
   questionId: string,
 ): number | null {
-  const override = paper.review?.questions[questionId]
+  // batch132: 可选链防呆 — 损坏任务 review:{} 缺 questions 时原 [id]
+  // 对 undefined 取属性 TypeError(getTask 已归一,此处兜底直调路径)。
+  const override = paper.review?.questions?.[questionId]
   // 防呆: NaN/Infinity 也是 number,放行会让整卷总分变 NaN 通过发布门槛
   if (override && typeof override.score === 'number' && Number.isFinite(override.score)) {
     return override.score

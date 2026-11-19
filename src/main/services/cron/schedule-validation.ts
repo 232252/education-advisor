@@ -26,6 +26,10 @@ export function isTooAggressiveCron(expr: string, minMinutes = 5): boolean {
     if (!/^\d+$/.test(secondField)) return true
     minuteField = fields[1]
   }
+  // batch132: 归一数字段前导零 — '00-59' 精确比较失配且单项无 / 不进
+  // 展开分支,而 validateCronExpression(parseInt)/node-cron 均接受前导零,
+  // 每分钟跑绕过成本护栏。仅剥数字 token 前导零,*/范围/步进结构不变。
+  minuteField = minuteField.replace(/\d+/g, (d) => String(Number(d)))
   // `*` = 每分钟
   if (minuteField === '*') return true
   // `*/N` = 每 N 分钟;`0-59/N`(全范围步进)语义等价,同样拦截 —
@@ -159,7 +163,10 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
     }
   } else {
     // 视为分钟数，转换为 cron 表达式
-    const minutes = typeof intervalRaw === 'number' ? intervalRaw : Number(intervalRaw) || 360
+    const rawMinutes = typeof intervalRaw === 'number' ? intervalRaw : Number(intervalRaw) || 360
+    // batch132: 非有限输入回退默认 — Infinity 原产出 '0 0 */Infinity * *'
+    // 被调度绑定静默拒绝,同步永久停摆。
+    const minutes = Number.isFinite(rawMinutes) && rawMinutes > 0 ? rawMinutes : 360
     if (minutes < 60) {
       // B6-2: 分钟数模式下也强制不低于 5 分钟
       const safeMinutes = Math.max(5, Math.round(minutes))
@@ -187,8 +194,19 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
       if (hours > 24) {
         // batch130: >24h 设定落每 N 日 — 原一律每日,48h 设定被降频 2 倍
         // 违反不降频契约(batch120)。N=ceil(hours/24) 保证间隔 ≥ 设定。
+        // batch132: 日字段值域 1-31 — */70 非法实际仅每月 1 日触发(≈30天)
+        // 反而降频。超 28 天钳到每月 1 日并告警(月步进无法表达更长间隔)。
         const days = Math.ceil(hours / 24)
-        expr = `0 0 */${days} * *`
+        if (days > 28) {
+          log(
+            'warn',
+            'cron',
+            `bitableSync.syncInterval=${minutes} 分钟(≈${days}天)超出日步进值域,已钳到每月 1 日(最长可表达间隔)`,
+          )
+          expr = '0 0 1 * *'
+        } else {
+          expr = `0 0 */${days} * *`
+        }
       } else {
         expr = fitted === undefined || hours > 12 ? '0 0 * * *' : `0 */${fitted} * * *`
       }

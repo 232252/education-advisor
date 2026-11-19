@@ -49,7 +49,9 @@ export class TtlLruCache<T> {
           oldestKey = k
         }
       }
-      if (oldestKey) this.entries.delete(oldestKey)
+      // batch132: 显式 null 比较 — if(oldestKey) 对空串键 '' 为 falsy,
+      // 缓存含空串键后每次超容逐出被跳过,maxEntries 失效内存无界。
+      if (oldestKey !== null) this.entries.delete(oldestKey)
     }
     this.entries.set(key, { data: value, ts: Date.now() })
   }

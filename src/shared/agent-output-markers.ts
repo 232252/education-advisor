@@ -32,10 +32,15 @@ export function hasInterruptMarker(text: string | undefined | null): boolean {
   // 尾注恒定拼在输出末尾(extractErrorTail 同口径);行首锚定排除行中引用。
   if (!text) return false
   const lines = text.split(/\r?\n/)
+  // batch132: 末行是其他错误标记时向前回退 — '[中断] 429\n[error] xxx'
+  // 叠加尾注是真实形态(extractErrorTail batch113 同口径),原只看末行
+  // 返回 false,消费点去重失效错误文本被二次追加。
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = (lines[i] ?? '').trim()
     if (line.length === 0) continue
-    return line.startsWith(MARKER_INTERRUPTED)
+    if (line.startsWith(MARKER_INTERRUPTED)) return true
+    if (ERROR_MARKERS.some((m) => line.startsWith(m))) continue
+    return false
   }
   return false
 }
