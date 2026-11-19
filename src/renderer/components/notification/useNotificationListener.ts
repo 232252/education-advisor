@@ -12,6 +12,7 @@
 //       · agent 型任务的成功由 agent 事件覆盖,不重复通知
 // =============================================================
 
+import { truncateUtf16Safe } from '@shared/text-truncate'
 import type { AgentStatusPayload, CronTask } from '@shared/types'
 import { useEffect } from 'react'
 import { tr } from '../../i18n'
@@ -51,7 +52,9 @@ async function resolveCronTask(
 function summarize(text: string | undefined, max = 120): string | undefined {
   if (!text) return undefined
   const clean = text.replace(/\s+/g, ' ').trim()
-  return clean.length > max ? `${clean.slice(0, max)}…` : clean
+  // batch135: 码点边界回退 — 原裸 slice(0,max) 第 120 单元恰为高代理时
+  // 产出孤立代理项通知乱码(shared/text-truncate 契约,feishu 同型已修)。
+  return clean.length > max ? `${truncateUtf16Safe(clean, max)}…` : clean
 }
 
 export function useNotificationListener() {

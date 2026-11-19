@@ -116,7 +116,15 @@ function createCardSession(
         .then(async () => {
           // 终稿绕过节流强制发送,保证完整内容落卡
           putOk = await updateCardElement(token, cardId, text, ++sequence)
-          await closeCardStream(token, cardId, ++sequence, summarize(text))
+          // batch135: 关流失败重试一次(sequence 递增) — 原丢弃返回值,
+          // 限流失败时卡片 10 分钟停留流式态且不可转发(api 明示后果)。
+          let closed = await closeCardStream(token, cardId, ++sequence, summarize(text))
+          if (!closed) {
+            closed = await closeCardStream(token, cardId, ++sequence, summarize(text))
+          }
+          if (!closed) {
+            log('warn', 'feishu-bot', 'closeCardStream failed after retry, card may stay streaming')
+          }
         })
       await chain
       // batch118: PUT 失败(限流/权限)卡片停在旧文本 — api 契约"失败返回
@@ -142,7 +150,14 @@ function createCardSession(
         .catch(() => {})
         .then(async () => {
           putOk = await updateCardElement(token, cardId, text, ++sequence)
-          await closeCardStream(token, cardId, ++sequence, summarize(text))
+          // batch135: 关流失败重试一次,与 finalize 同口径
+          let closed = await closeCardStream(token, cardId, ++sequence, summarize(text))
+          if (!closed) {
+            closed = await closeCardStream(token, cardId, ++sequence, summarize(text))
+          }
+          if (!closed) {
+            log('warn', 'feishu-bot', 'closeCardStream failed after retry, card may stay streaming')
+          }
         })
       await chain
       // batch118: 与 finalize 同口径 — 错误提示 PUT 失败也纯文本兜底

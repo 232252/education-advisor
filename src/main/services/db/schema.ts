@@ -39,6 +39,14 @@ export function createTables(db: Database | null): void {
       );
       CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at);
 
+      -- batch135: 删除墓碑 — createSession 占位落库 fire-and-forget,先删后
+      -- 占位 save 晚到会把会话行 upsert 重建("删了又复活")。墓碑跨重启持久,
+      -- 同 id 重新创建时清除(会话 id 含随机后缀,复用极罕见)。
+      CREATE TABLE IF NOT EXISTS chat_sessions_deleted (
+        id TEXT PRIMARY KEY,
+        deleted_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS agent_executions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         agent_id TEXT NOT NULL,

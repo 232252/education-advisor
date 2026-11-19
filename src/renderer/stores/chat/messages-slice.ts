@@ -99,7 +99,10 @@ export function createMessagesSlice(
           // 接在历史快照之后(快照是加载发起时刻的 DB 状态,新消息在其后)。
           const current = get().messages
           const maxLoadedTs = loaded.reduce((mx, m) => Math.max(mx, m.timestamp), 0)
-          const newer = current.filter((m) => m.timestamp > maxLoadedTs)
+          // batch135: >= 兼判同毫秒 — 加载在途用户发消息恰与快照末条同毫秒
+          // (Date.now() 分辨率内常见),原严格大于把新消息从 UI 抹掉。
+          // 快照是加载发起时刻的 DB 状态,不含在途新消息,无重复风险。
+          const newer = current.filter((m) => m.timestamp >= maxLoadedTs)
           set({ messages: [...loaded, ...newer], historyLoaded: true })
         } else {
           set({ historyLoaded: true })

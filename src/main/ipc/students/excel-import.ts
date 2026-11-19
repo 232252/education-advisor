@@ -69,10 +69,22 @@ export function validateExcelFilePath(
 /** 班级列表 → classKey(name/class_id 均可匹配) → class_id 索引 */
 export function buildClassIndex(classes: ClassEntity[]): Map<string, string> {
   const index = new Map<string, string>()
+  // batch135: 同名班消歧 — schema 仅 class_id UNIQUE,跨年级同名"1班"合法;
+  // 原 name 键后者覆盖前者,按班级名导入学生全部静默落到最后一个班。
+  // 冲突 name 键移除(回落 class_not_found 交人工),class_id 键不受影响。
+  const ambiguousNames = new Set<string>()
   for (const c of classes) {
-    if (c.name) index.set(c.name, c.class_id)
+    if (c.name) {
+      const prev = index.get(c.name)
+      if (prev !== undefined && prev !== c.class_id) {
+        ambiguousNames.add(c.name)
+      } else if (!ambiguousNames.has(c.name)) {
+        index.set(c.name, c.class_id)
+      }
+    }
     if (c.class_id) index.set(c.class_id, c.class_id)
   }
+  for (const name of ambiguousNames) index.delete(name)
   return index
 }
 

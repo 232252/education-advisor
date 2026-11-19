@@ -13,6 +13,10 @@ import type { ChatGet, ChatSession, ChatSet, ChatState } from './types'
 /** 竞态修复: loadSessions 请求令牌，防止快速切换时旧响应覆盖新数据 */
 let loadSessionsReqId = 0
 
+/** batch135: 已删会话墓碑 — 在途 listSessions 陈旧快照含已删 id 时,
+ *  合并不得把它复活("删了又复活")。删除失败回滚时移除墓碑。 */
+const deletedSessionIds = new Set<string>()
+
 export function createSessionsSlice(
   set: ChatSet,
   get: ChatGet,
@@ -146,6 +150,8 @@ export function createSessionsSlice(
     deleteSession: (id: string) => {
       const state = get()
       const removed = state.sessions.find((ses) => ses.id === id)
+      // batch135: 登记墓碑,在途快照合并时过滤已删 id
+      deletedSessionIds.add(id)
       // 从列表中移除
       set((s) => ({
         sessions: s.sessions.filter((ses) => ses.id !== id),
@@ -169,6 +175,8 @@ export function createSessionsSlice(
           if (res && typeof res === 'object' && 'success' in res && !res.success) {
             console.warn('[chatStore] deleteSession failed', res)
             toast.error(t('toast.chat.sessionDeleteFailed', '删除会话失败,请查看日志'))
+            // batch135: 删除未生效,清除墓碑允许后续加载恢复
+            deletedSessionIds.delete(id)
             if (removed) {
               set((s) =>
                 s.sessions.some((x) => x.id === id) ? s : { sessions: [...s.sessions, removed] },
@@ -179,6 +187,7 @@ export function createSessionsSlice(
         .catch((err) => {
           console.warn('[chatStore] deleteSession failed', err)
           toast.error(t('toast.chat.sessionDeleteFailed', '删除会话失败,请查看日志'))
+          deletedSessionIds.delete(id)
           if (removed) {
             set((s) =>
               s.sessions.some((x) => x.id === id) ? s : { sessions: [...s.sessions, removed] },
@@ -211,9 +220,17 @@ export function createSessionsSlice(
           // H-2 修复: 不直接覆盖 sessions,而是合并 DB sessions 和本地 sessions
           // 保留本地存在但 DB 不存在的会话(如刚 createSession 但 saveMessage 还在 flight)
           const localSessions = get().sessions
-          const dbIds = new Set(dbSessions.map((s) => s.id))
-          const localOnly = localSessions.filter((s) => !dbIds.has(s.id))
-          const merged = [...dbSessions, ...localOnly]
+          // batch135: 墓碑过滤 — 在途快照可能含删除发起前的已删会话
+          const aliveDb = dbSessions.filter((s) => !deletedSessionIds.has(s.id))
+          const dbIds = new Set(aliveDb.map((s) => s.id))
+          const localOnly = localSessions.filter(
+            (s) => !dbIds.has(s.id) && !deletedSessionIds.has(s.id),
+          )
+          const merged = [...aliveDb, ...localOnly]
+          // DB 已不含的墓碑可清理(删除已持久化生效)
+          for (const id of deletedSessionIds) {
+            if (!dbIds.has(id)) deletedSessionIds.delete(id)
+          }
           if (reqId !== loadSessionsReqId) return
           set({ sessions: merged })
           // 如果没有会话，自动创建一个

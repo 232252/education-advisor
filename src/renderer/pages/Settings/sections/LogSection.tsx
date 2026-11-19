@@ -36,6 +36,11 @@ export function LogSection() {
   // H-9 修复: 300ms 防抖,避免每次按键都触发 IPC 搜索导致卡顿
   const debouncedRunSearch = useDebouncedCallback((q: string, logName: string) => {
     if (!logName) return
+    // batch135: 防抖触发时文件可能已切换(参数是输入时刻的旧文件) —
+    // 与当前选中不一致直接作废,不得用旧文件结果覆盖新内容。
+    if (logName !== selectedLog) return
+    // batch135: 代际守卫同文件点击/级别切换 — 慢搜索晚到不得覆盖新内容
+    const reqId = ++fileReqRef.current
     void (async () => {
       try {
         const content = q.trim()
@@ -43,8 +48,10 @@ export function LogSection() {
           : logLevelFilter === 'all'
             ? await getAPI().log.read(logName, 200)
             : await getAPI().log.filter(logName, [logLevelFilter], 200)
+        if (reqId !== fileReqRef.current) return
         setLogContent(content)
       } catch (err) {
+        if (reqId !== fileReqRef.current) return
         console.warn('[Settings] log search failed:', err)
       }
     })()

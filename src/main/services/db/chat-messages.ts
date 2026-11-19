@@ -10,6 +10,11 @@ import type { DbClient } from './statements'
 export function saveChatMessage(ctx: DbClient, msg: ChatMessageInput): number {
   if (!ctx.ready || !ctx.stmts.insertChatMessage) return -1
   try {
+    const sessionId = msg.sessionId ?? 'default'
+    // batch135: 已删会话的在途 save 晚到不得重建 — 墓碑命中直接丢弃,
+    // 否则 INSERT…ON CONFLICT 把会话行复活,重启后"删了又复活"。
+    // 会话 id 含 Date.now()+随机后缀,复用极罕见,墓碑永久保留可接受。
+    if (ctx.stmts.isSessionDeleted?.get(sessionId)) return -1
     const result = ctx.stmts.insertChatMessage.run({
       session_id: msg.sessionId ?? 'default',
       role: msg.role,
@@ -47,15 +52,24 @@ function syncSessionMeta(
 ): void {
   if (!ctx.ready || !ctx.stmts.upsertSessionMeta) return
   try {
+    const ts = timestamp ?? Date.now()
+    // batch135: 会话已存在 → 仅 UPDATE 元数据 — 原无条件 upsert,
+    // deleteChatSession 后在途占位 save 晚到把会话行重建("删了又复活")。
+    // 不存在 → 走原 upsert INSERT 路径(首条消息/占位创建语义不变)。
+    const exists = ctx.stmts.sessionExists?.get(sessionId)
+    if (exists && ctx.stmts.updateSessionMeta) {
+      ctx.stmts.updateSessionMeta.run(model ?? null, ts, sessionId)
+      return
+    }
     // 使用预编译语句,避免每次 saveChatMessage 都重新 prepare SQL
     ctx.stmts.upsertSessionMeta.run(
       sessionId,
       `对话 ${new Date().toLocaleString()}`,
       model ?? null,
-      timestamp ?? Date.now(),
-      timestamp ?? Date.now(),
+      ts,
+      ts,
       model ?? null,
-      timestamp ?? Date.now(),
+      ts,
     )
   } catch (err) {
     console.error('[DB] syncSessionMeta failed:', err)
@@ -110,6 +124,8 @@ export function deleteChatSession(ctx: DbClient, sessionId: string): boolean {
     ctx.db.transaction(() => {
       delMsgs.run(sessionId)
       delMeta.run(sessionId)
+      // batch135: 登记删除墓碑,拦截在途 save 晚到重建会话行
+      ctx.stmts.insertDeletedSession?.run(sessionId, Date.now())
     })()
     return true
   } catch (err) {

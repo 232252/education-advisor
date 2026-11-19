@@ -25,8 +25,16 @@ export interface DbStatements {
   deleteChatSessionMeta?: Statement
   countChatMessages?: Statement
   getSessionTitle?: Statement
+  /** batch135: 会话存在性查询 — 元数据同步区分 UPDATE 与 INSERT,防删后复活 */
+  sessionExists?: Statement
   upsertChatSession?: Statement
   upsertSessionMeta?: Statement
+  /** batch135: 仅当会话存在才更新元数据(不 INSERT) */
+  updateSessionMeta?: Statement
+  /** batch135: 删除墓碑 — 在途 save 晚到不得重建已删会话 */
+  insertDeletedSession?: Statement
+  isSessionDeleted?: Statement
+  clearDeletedSession?: Statement
   listChatSessions?: Statement
   // 班级管理
   insertClass?: Statement
@@ -116,6 +124,26 @@ export function prepareAllStatements(db: Database | null): DbStatements {
     `)
   stmts.getSessionTitle = db.prepare(`
       SELECT title FROM chat_sessions WHERE id = ?
+    `)
+  // batch135: 会话存在性 + 条件更新 — 删除后在途 save 不得 upsert 复活会话行
+  stmts.sessionExists = db.prepare(`
+      SELECT 1 AS x FROM chat_sessions WHERE id = ?
+    `)
+  stmts.updateSessionMeta = db.prepare(`
+      UPDATE chat_sessions SET
+        model = COALESCE(NULLIF(?, ''), model),
+        updated_at = ?,
+        message_count = message_count + 1
+      WHERE id = ?
+    `)
+  stmts.insertDeletedSession = db.prepare(`
+      INSERT OR REPLACE INTO chat_sessions_deleted (id, deleted_at) VALUES (?, ?)
+    `)
+  stmts.isSessionDeleted = db.prepare(`
+      SELECT 1 AS x FROM chat_sessions_deleted WHERE id = ?
+    `)
+  stmts.clearDeletedSession = db.prepare(`
+      DELETE FROM chat_sessions_deleted WHERE id = ?
     `)
   stmts.upsertChatSession = db.prepare(`
       INSERT INTO chat_sessions (id, title, provider, model, created_at, updated_at, message_count)
