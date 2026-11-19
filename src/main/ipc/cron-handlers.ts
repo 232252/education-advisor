@@ -44,7 +44,9 @@ export function registerCronHandlers(win: BrowserWindow) {
       return { success: false, error: 'task must be a non-null object' }
     }
     const t = task as Record<string, unknown>
-    if (typeof t.name !== 'string' || t.name.length === 0) {
+    // batch129: 纯空白名同拒 — 与 update(batch126)对称,原只查 length===0,
+    // '   ' 落盘后任务列表永久空白名。
+    if (typeof t.name !== 'string' || t.name.trim().length === 0) {
       return { success: false, error: 'task.name must be a non-empty string' }
     }
     if (typeof t.expression !== 'string' || t.expression.length === 0) {
@@ -185,7 +187,12 @@ export function registerCronHandlers(win: BrowserWindow) {
       if (!exists) {
         return { success: false, message: `Task not found: ${id}` }
       }
-      await cronService.runNow(id)
+      const outcome = await cronService.runNow(id)
+      // batch129: 撞 per-task 锁被跳过时不得按上一次 lastStatus 冒充执行结果
+      // (上次成功误报 completed/上次失败误报 failed,实际本次未执行)。
+      if (outcome === 'skipped') {
+        return { success: true, message: 'Task skipped (already running)' }
+      }
       // batch76: 按执行结果映射信封 — executeCronTask 把失败吞为 lastStatus='error'
       // 不抛错,原无条件 success:true 致前端信封检查永真,教师手动跑失败任务无提示。
       const after = cronService.listTasks().find((t) => t.id === id)

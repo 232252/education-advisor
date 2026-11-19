@@ -161,12 +161,14 @@ function createTextFallbackSession(deps: ReplySessionDeps, messageId: string): R
     async finalize(finalText: string): Promise<void> {
       if (finished) return
       finished = true
-      await sendReply(deps.getSdkClient(), messageId, finalText)
+      // batch129: 与卡片会话同口径 — 空终稿原样发空串被飞书拒收,
+      // 用户只见占位无答案。
+      await sendReply(deps.getSdkClient(), messageId, finalText || '(完成)')
     },
     async fail(errorText: string): Promise<void> {
       if (finished) return
       finished = true
-      await sendReply(deps.getSdkClient(), messageId, errorText)
+      await sendReply(deps.getSdkClient(), messageId, errorText || '(执行出错)')
     },
   }
 }

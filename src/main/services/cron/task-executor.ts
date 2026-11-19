@@ -89,15 +89,15 @@ export async function executeCronTask(
   ctx: TaskExecutionCtx,
   taskId: string,
   source: 'cron' | 'manual' = 'cron',
-): Promise<void> {
+): Promise<'executed' | 'skipped'> {
   const task = ctx.tasks.get(taskId)
-  if (!task) return
-  if (!ctx.mainWindow) return
+  if (!task) return 'skipped'
+  if (!ctx.mainWindow) return 'skipped'
 
   // 总开关关闭时跳过定时触发(手动 runNow 仍执行,方便教师试跑)
   if (source === 'cron' && settingsService.getSettings().general?.schedulerEnabled === false) {
     log('info', 'cron', `Task ${taskId} skipped (scheduler master switch off)`)
-    return
+    return 'skipped'
   }
 
   // circuit-breaker: cron 触发时若已熔断,跳过执行(避免配额耗尽后持续空转)
@@ -115,13 +115,15 @@ export async function executeCronTask(
       lastRunAt: task.lastRunAt,
       lastStatus: task.lastStatus,
     })
-    return
+    return 'skipped'
   }
 
   // High 2.3 修复: per-task 锁,避免 runNow + cron 同时触发同一任务
+  // batch129: 返回 skipped — 原静默 return,handler 按上一次 lastStatus
+  // 映射信封,上次成功误报 completed/上次失败误报 failed(实际未执行)。
   if (ctx.runningTasks.has(taskId)) {
     log('info', 'cron', `Task ${taskId} already running, skip this trigger`)
-    return
+    return 'skipped'
   }
   ctx.runningTasks.add(taskId)
 
@@ -202,4 +204,5 @@ export async function executeCronTask(
     // 不管成功失败都发送状态更新（P1-10：被中止的 agent 也算完成了）
     ctx.broadcastStatus(taskId, task)
   }
+  return 'executed'
 }

@@ -28,6 +28,9 @@ export interface ChatState {
   /** 当前模型接受的思考档。null 表示目录还没到，或这是自定义模型。 */
   currentModelReasoningLevels: string[] | null
   thinkingLevel: string
+  /** batch129: 启动窗口内用户是否手选过档位 — initFromSettings 据此跳过恢复,
+   *  显式标记覆盖「手选值恰与初值相同」的值比较盲区;随 setState 可重置。 */
+  _thinkingLevelPicked: boolean
   lastUsage: TokenUsage | null
   lastCost: number
   /** 最近一次 agent 运行实际使用的模型(provider/id) — 降级可见性 */

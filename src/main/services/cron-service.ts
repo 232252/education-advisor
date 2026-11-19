@@ -274,8 +274,8 @@ class CronService {
   }
 
   /** 立即执行任务（手动触发，绕过熔断；成功则重置熔断状态） */
-  async runNow(id: string) {
-    await this.executeTask(id, 'manual')
+  async runNow(id: string): Promise<'executed' | 'skipped'> {
+    return this.executeTask(id, 'manual')
   }
 
   /** 模拟 cron 定时触发执行（供测试与外部调度器使用）。与 cron 回调走同一路径，受熔断器约束。 */
@@ -373,8 +373,11 @@ class CronService {
   /** 执行任务 — 执行流程本体见 ./cron/task-executor.ts(纯重构搬移,this 依赖经 ctx 注入)
    *  Critical 2.2: __feishu__ 路由到 executeBitableSync;High 2.3: per-task 锁;
    *  circuit-breaker: source='cron' 受熔断约束,source='manual' 绕过 */
-  private async executeTask(taskId: string, source: 'cron' | 'manual' = 'cron') {
-    await executeCronTask(
+  private async executeTask(
+    taskId: string,
+    source: 'cron' | 'manual' = 'cron',
+  ): Promise<'executed' | 'skipped'> {
+    return executeCronTask(
       {
         tasks: this.tasks,
         mainWindow: this.mainWindow,

@@ -58,8 +58,10 @@ export function createModelSlice(
           }
         }
         // C-1 修复: 从 settings 恢复 thinkingLevel 到 UI
+        // batch129: 启动窗口内用户已手选档位时不恢复 — 与模型 userPicked
+        // 同语义;显式标记覆盖「手选值恰与初值相同」的值比较盲区。
         const thinkingLevel = s.chat?.thinkingLevel
-        if (thinkingLevel) {
+        if (thinkingLevel && !get()._thinkingLevelPicked) {
           set({ thinkingLevel })
         }
       } catch (err) {
@@ -104,6 +106,8 @@ export function createModelSlice(
         console.warn('[chatStore] fetchModelInfo failed:', err)
       }
     },
-    setThinkingLevel: (level) => set({ thinkingLevel: level }),
+    setThinkingLevel: (level) => {
+      set({ thinkingLevel: level, _thinkingLevelPicked: true })
+    },
   }
 }
