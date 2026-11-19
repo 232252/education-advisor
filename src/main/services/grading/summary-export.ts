@@ -30,7 +30,8 @@ function csvCell(v: string | number | null | undefined): string {
   let s = v === null || v === undefined ? '' : String(v)
   // batch82: 跳过前导 \t\r 再判公式前缀 — Excel 会忽略前导 Tab/CR 仍执行公式
   // (OWASP 0x09/0x0D 绕过),原 /^[=+\-@]/ 只判首字符漏掉 "\t=HYPERLINK(...)"。
-  if (typeof v === 'string' && /^[\t\r]*[=+\-@]/.test(s)) s = `'${s}`
+  // batch136: 字符类补空格 — ' =1+1'(0x20 前导)原不中和,与 csv-tools 同口径。
+  if (typeof v === 'string' && /^[\t\r ]*[=+\-@]/.test(s)) s = `'${s}`
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`
   return s
 }

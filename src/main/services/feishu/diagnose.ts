@@ -113,6 +113,11 @@ export async function diagnoseConnection(
         signal: AbortSignal.timeout(10_000),
       })
       const latency = Date.now() - t0
+      // batch136: 非 2xx 先抛带状态码错误 — 原裸 res.json() 网关 502 HTML
+      // 抛 SyntaxError 落 catch,把服务端故障误诊为本地网络(token/request 同型)。
+      if (!res.ok) {
+        throw new Error(`鉴权接口 HTTP ${res.status}(飞书服务端异常,非本地网络问题)`)
+      }
       const data = (await res.json()) as TenantTokenResponse
       if (data.code === 0 && data.tenant_access_token) {
         steps.push({

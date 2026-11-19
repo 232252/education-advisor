@@ -232,6 +232,10 @@ class ChannelLoginSessionManager {
   private gc(): void {
     const now = Date.now()
     for (const [id, s] of this.sessions) {
+      // batch136: confirmed 终态跳过 TTL 清理 — batch102 让 confirmed 短路
+      // TTL(凭据已落库渠道已启用),gc 按 expiresAt+60s 删会把确认绑定 6 分钟
+      // 后的会话清掉,再 poll 误报 expired"请重新扫码"。
+      if (s.status === 'confirmed') continue
       if (now > s.expiresAt + 60_000 || s.cancelled) this.sessions.delete(id)
     }
   }

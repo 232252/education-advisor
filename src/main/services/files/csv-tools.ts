@@ -56,7 +56,8 @@ export const writeCsvTool: AgentTool<typeof writeCsvParams> = {
       // 与 summary-export csvCell 同口径;本工具字段均为文本。
       let s = field
       // batch82: 跳过前导 \t\r 再判公式前缀(OWASP 0x09/0x0D 绕过,与 csvCell 同口径)
-      if (/^[\t\r]*[=+\-@]/.test(s)) s = `'${s}`
+      // batch136: 字符类补空格 — ' =1+1'(0x20 前导)原不中和直达 Excel。
+      if (/^[\t\r ]*[=+\-@]/.test(s)) s = `'${s}`
       if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
         return `"${s.replace(/"/g, '""')}"`
       }

@@ -39,8 +39,11 @@ export function prefillScoreCacheFromRanking(
         }>
       }
     | undefined
-  if (result?.success && data?.ranking) {
+  // batch136: 容器+元素守卫 — ranking:{} truthy 即 for-of 迭代 TypeError、
+  // [null] 读 item.name TypeError,调用点在 handler 内整个排行查询报错。
+  if (result?.success && Array.isArray(data?.ranking)) {
     for (const item of data.ranking) {
+      if (!item || typeof item !== 'object') continue
       const studentName = item.name ?? item.entity_id
       if (studentName && typeof item.score === 'number') {
         // batch99: 键与读侧(handlers-students)同口径 score:${safeName} —

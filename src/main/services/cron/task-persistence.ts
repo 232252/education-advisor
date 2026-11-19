@@ -93,11 +93,27 @@ export async function restoreUserTasksFile(
         modelTier: task.modelTier,
       })
       // 恢复 lastRunAt/lastStatus（如果存在）
+      // batch136: 类型守卫 — lastRunAt 字符串/NaN 时 compensateMissedExecution
+      // 的 >= 恒 false,已覆盖槽位仍补跑重复消耗额度;lastStatus 非法值污染
+      // 熔断/展示。非有限/非法值丢弃不回填(batch123 守卫独漏这两项)。
+      const validStatuses = new Set([
+        'success',
+        'error',
+        'timeout',
+        'skipped',
+        'skipped_concurrent_limit',
+        'skipped_circuit_breaker',
+        'pending',
+      ])
       if (task.lastRunAt || task.lastStatus) {
         const t = ctx.tasks.get(newId)
         if (t) {
-          if (task.lastRunAt) t.lastRunAt = task.lastRunAt
-          if (task.lastStatus) t.lastStatus = task.lastStatus
+          if (typeof task.lastRunAt === 'number' && Number.isFinite(task.lastRunAt)) {
+            t.lastRunAt = task.lastRunAt
+          }
+          if (typeof task.lastStatus === 'string' && validStatuses.has(task.lastStatus)) {
+            t.lastStatus = task.lastStatus as CronTask['lastStatus']
+          }
         }
       }
       restored++

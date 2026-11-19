@@ -52,7 +52,8 @@ export function effectiveQuestionScore(
   // batch134: ai.questions 非数组容器守卫 — 损坏任务 ai:{questions:{}}
   // truthy 非 null,?? [] 不兜底,.find TypeError(batch132/133 只防 review 侧)。
   const aiQuestions = Array.isArray(paper.ai?.questions) ? paper.ai.questions : []
-  const ai = aiQuestions.find((q) => q.questionId === questionId)
+  // batch136: 元素级守卫 — questions:[null] 时 q.questionId TypeError
+  const ai = aiQuestions.find((q) => q && typeof q === 'object' && q.questionId === questionId)
   return typeof ai?.score === 'number' && Number.isFinite(ai.score) ? ai.score : null
 }
 
@@ -65,11 +66,14 @@ export function effectiveTotalScore(paper: Pick<GradingPaper, 'ai' | 'review'>):
   // batch134: 非数组容器守卫同 effectiveQuestionScore — questions:{}
   // 时 .length/for-of TypeError。
   if (!Array.isArray(paper.ai.questions)) return null
+  // batch136: 元素级守卫 — null/非对象元素过滤,不得取 questionId 崩
+  const validQuestions = paper.ai.questions.filter((q) => q && typeof q === 'object')
   // batch126: 空题目数组(AI 解析退化产物)→ null — 原循环不执行返回 0,
   // 空结果卷伪装"已批 0 分"显示 0/满分并计入均分。
-  if (paper.ai.questions.length === 0) return null
+  // batch136: 全 null 元素过滤后为空同口径返回 null,不得伪装 0 分。
+  if (validQuestions.length === 0) return null
   let total = 0
-  for (const q of paper.ai.questions) {
+  for (const q of validQuestions) {
     const score = effectiveQuestionScore(paper, q.questionId)
     if (score === null) return null
     total += score
@@ -210,7 +214,8 @@ export function aiResultByQuestion(
   // batch134: 非数组容器守卫 — questions:{}/"str" 时 ?? [] 不兜底,
   // .map TypeError(复核工作台/打印直调路径)。
   const questions = Array.isArray(ai?.questions) ? ai.questions : []
-  return new Map(questions.map((q) => [q.questionId, q]))
+  // batch136: 元素级守卫 — null/非对象元素过滤,不得取 questionId 崩
+  return new Map(questions.filter((q) => q && typeof q === 'object').map((q) => [q.questionId, q]))
 }
 
 /** 打印/导出用的逐题得分行 */
@@ -291,7 +296,13 @@ export function paperMarkScoreRows(
       rawOverride && typeof rawOverride === 'object'
         ? (rawOverride as { marks?: number[]; comment?: unknown })
         : undefined
-    const markIdx = Array.isArray(override?.marks) ? override.marks : (ai?.appliedMarks ?? [])
+    // batch136: appliedMarks/deductions 容器守卫 — {} truthy 时 ?? [] 不兜底,
+    // .includes/.map TypeError(与 override.marks 已有 Array.isArray 同口径)。
+    const markIdx = Array.isArray(override?.marks)
+      ? override.marks
+      : Array.isArray(ai?.appliedMarks)
+        ? ai.appliedMarks
+        : []
     const markNotes = (q.presetMarks ?? [])
       .filter((_, i) => markIdx.includes(i))
       .map(formatMarkNote)
@@ -303,7 +314,7 @@ export function paperMarkScoreRows(
       comment: asText(override?.comment ?? ai?.comment).trim(),
       evidence: asText(ai?.evidence).trim(),
       markNotes,
-      deductionNotes: (ai?.deductions ?? []).map(formatDeductionNote),
+      deductionNotes: (Array.isArray(ai?.deductions) ? ai.deductions : []).map(formatDeductionNote),
     }
   })
 }
@@ -435,7 +446,12 @@ export function sortPapersForPrint<T extends GradingPaper>(
  */
 export function reviewPriority(paper: Pick<GradingPaper, 'disputedQuestions' | 'ai'>): number {
   if ((paper.disputedQuestions?.length ?? 0) > 0) return 0
-  const medium = (paper.ai?.questions ?? []).filter((q) => q.confidence === 'medium').length
+  // batch136: 容器+元素守卫 — questions:{} 时 ?? [] 不兜底 .filter TypeError;
+  // questions:[null] 时 q.confidence TypeError(batch134 同族漏网)。
+  const questions = Array.isArray(paper.ai?.questions) ? paper.ai.questions : []
+  const medium = questions.filter(
+    (q) => q && typeof q === 'object' && q.confidence === 'medium',
+  ).length
   return medium > 0 ? 1 : 2
 }
 
