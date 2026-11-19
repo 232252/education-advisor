@@ -227,9 +227,13 @@ export function createSessionsSlice(
             (s) => !dbIds.has(s.id) && !deletedSessionIds.has(s.id),
           )
           const merged = [...aliveDb, ...localOnly]
-          // DB 已不含的墓碑可清理(删除已持久化生效)
+          // batch141: 清理循环查原始 dbSessions 而非过滤后 aliveDb —
+          // 原 dbIds 取自 aliveDb(已被墓碑过滤),!dbIds.has(id) 对任何墓碑
+          // 恒真,首次合并即清光墓碑;DB 删除在途时第二次陈旧快照复活已删会话。
+          // 仅当原始快照确实不含该 id(删除已持久化)才清墓碑。
+          const rawDbIds = new Set(dbSessions.map((s) => s.id))
           for (const id of deletedSessionIds) {
-            if (!dbIds.has(id)) deletedSessionIds.delete(id)
+            if (!rawDbIds.has(id)) deletedSessionIds.delete(id)
           }
           if (reqId !== loadSessionsReqId) return
           set({ sessions: merged })

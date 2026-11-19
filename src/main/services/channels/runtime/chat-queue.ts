@@ -130,7 +130,18 @@ export class ChatMessageQueue {
     if (st.buffer.length === 1 && !st.placeholderPromise) {
       // 首条:立即秒回占位 + 开合并窗口
       const queuePos = st.queuedBatches
-      st.placeholderPromise = this.hooks.onPlaceholder(item, queuePos).catch((err) => {
+      // batch141: 占位钩子同步 throw 兜底 — 原 .catch 只兜 rejection,
+      // 同步 throw 穿透 submit(调用方已 dedup.remember),bufferTimer 未设
+      // pending 不减 → 该消息永挂且队列容量被蚕食。同步异常按占位失败
+      // 处理(null 会话),消息仍入缓冲照常成批,不丢不泄漏。
+      let placeholder: Promise<ReplySession | null>
+      try {
+        placeholder = this.hooks.onPlaceholder(item, queuePos)
+      } catch (err) {
+        log('warn', 'channel-queue', `placeholder failed: ${err}`)
+        placeholder = Promise.resolve(null)
+      }
+      st.placeholderPromise = placeholder.catch((err) => {
         log('warn', 'channel-queue', `placeholder failed: ${err}`)
         return null
       })

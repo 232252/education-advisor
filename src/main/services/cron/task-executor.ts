@@ -191,7 +191,11 @@ export async function executeCronTask(
         releaseAgentRunSlot()
       }
     } else {
+      // batch141: 无 agentRunner 返回 skipped — 原仅 console.warn 仍返回
+      // 'executed',handler 按旧 lastStatus 映射冒充 completed/failed
+      // (batch129 撞锁路径已确立 skipped 语义,此分支同型漏网)。
       console.warn(`[CronService] Agent runner not set, skipping task ${taskId}`)
+      return 'skipped'
     }
   } catch (err: unknown) {
     const errMsg = errText(err)

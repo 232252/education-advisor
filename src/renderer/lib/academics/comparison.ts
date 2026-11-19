@@ -151,10 +151,15 @@ export function summarizeSubjects(subjects: SubjectComparison[]): {
  * @returns 净变化值(正=加分多,负=扣分多);无匹配事件返回 0
  */
 export function aggregateConductDelta(events: EAAEventRecord[], studentName: string): number {
-  if (!events || events.length === 0 || !studentName) return 0
+  // batch141: 容器+元素守卫 — events={} 时 !events/length===0 均不拦
+  // .filter TypeError;[null] 时 e.name TypeError。数据源直接缓存 EAA CLI
+  // JSON(损坏形状现实存在),异常在 useMemo 渲染期 → 对比页崩。
+  if (!Array.isArray(events) || events.length === 0 || !studentName) return 0
   return events
     .filter(
       (e) =>
+        e &&
+        typeof e === 'object' &&
         e.name === studentName &&
         e.is_valid === true &&
         (e.reverted_by === null || e.reverted_by === undefined || e.reverted_by === '') &&

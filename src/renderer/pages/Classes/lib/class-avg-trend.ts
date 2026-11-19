@@ -27,7 +27,10 @@ export function pickTrendExams(exams: ExamDef[], anchorExamId: string): ExamDef[
   const semester = anchor?.semester?.trim()
   let pool = exams
   if (semester) {
-    const same = exams.filter((e) => e.semester === semester)
+    // batch141: 比较两侧统一 trim — 原 anchor 取 trim 但过滤用未 trim 的
+    // e.semester,anchor 学期带空白时 same 集不含自身 → 趋势图静默排除
+    // 当前选中考试;反向则 same 只剩 anchor 退化跨学期混排。
+    const same = exams.filter((e) => (e.semester ?? '').trim() === semester)
     if (same.length >= 2) pool = same
   }
   const asc = sortByDateAsc(pool)

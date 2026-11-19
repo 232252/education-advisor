@@ -86,7 +86,13 @@ export function buildSummaryCsv(task: GradingTask): string {
   const rows: string[] = []
   const totals: number[] = []
   const seen = new Set<string>()
-  for (const paper of task.papers) {
+  // batch141: papers 容器+元素守卫 — papers:{}/缺键/[null] 时 for-of/
+  // paper.studentName TypeError 导出整体崩(getTask 仅 Array.isArray 时归一,
+  // 与 rubric/questions 容器守卫 batch134/137/138 同族)。
+  const papers = (Array.isArray(task.papers) ? task.papers : []).filter(
+    (p) => p && typeof p === 'object',
+  )
+  for (const paper of papers) {
     // batch133: == null 兼判 undefined — 损坏卷缺 studentName 键时
     // undefined!==null 放行,汇总出无名行计入均分(publish 同口径)。
     if (paper.studentName == null || !paper.ai || seen.has(paper.studentName)) continue
