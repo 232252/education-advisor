@@ -134,17 +134,20 @@ function createCardSession(
         clearTimeout(timer)
         timer = null
       }
+      // batch130: 与降级会话/finalize 同口径 — 空串 PUT 空内容被拒,
+      // 兜底 sendReply('') 同样被拒,用户永远停在占位卡。
+      const text = errorText || '(执行出错)'
       let putOk = false
       chain = chain
         .catch(() => {})
         .then(async () => {
-          putOk = await updateCardElement(token, cardId, errorText, ++sequence)
-          await closeCardStream(token, cardId, ++sequence, summarize(errorText))
+          putOk = await updateCardElement(token, cardId, text, ++sequence)
+          await closeCardStream(token, cardId, ++sequence, summarize(text))
         })
       await chain
       // batch118: 与 finalize 同口径 — 错误提示 PUT 失败也纯文本兜底
       if (!putOk) {
-        await sendReply(deps.getSdkClient(), messageId, errorText)
+        await sendReply(deps.getSdkClient(), messageId, text)
       }
     },
   }

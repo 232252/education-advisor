@@ -36,6 +36,12 @@ export function registerAcademicExamHandlers(): void {
       if (!exam.name || typeof exam.name !== 'string') {
         throw new Error('exam.name is required')
       }
+      // batch130: 空白名拒绝+归一 — '   ' 原样落盘学业页无名考试
+      // (date/subjects 已有 trim 校验 batch121,name 漏网)。
+      if (exam.name.trim().length === 0) {
+        throw new Error('exam.name must not be blank')
+      }
+      exam.name = exam.name.trim()
       // date 必须是非空字符串: number 等非法值落盘后,渲染端
       // sortByDateDesc 对 number 调 .localeCompare 抛 TypeError
       if (typeof exam.date !== 'string' || exam.date.trim().length === 0) {

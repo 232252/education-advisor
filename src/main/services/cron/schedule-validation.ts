@@ -184,7 +184,14 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
       const fitted = hourDivisors.includes(hours)
         ? hours
         : [...hourDivisors].reverse().find((d) => d <= hours)
-      expr = fitted === undefined || hours > 12 ? '0 0 * * *' : `0 */${fitted} * * *`
+      if (hours > 24) {
+        // batch130: >24h 设定落每 N 日 — 原一律每日,48h 设定被降频 2 倍
+        // 违反不降频契约(batch120)。N=ceil(hours/24) 保证间隔 ≥ 设定。
+        const days = Math.ceil(hours / 24)
+        expr = `0 0 */${days} * *`
+      } else {
+        expr = fitted === undefined || hours > 12 ? '0 0 * * *' : `0 */${fitted} * * *`
+      }
     }
   }
   return expr

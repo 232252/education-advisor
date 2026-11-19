@@ -54,6 +54,8 @@ function serializeConversation(messages: AgentMessage[]): string {
         text = content
       } else if (Array.isArray(content)) {
         text = content
+          // batch130: 块级空值守卫同 estimateMessageTokens — null 块跳过
+          .filter((b: unknown) => b && typeof b === 'object')
           .map((b: { type?: string; text?: string }) =>
             b.type === 'text' ? (b.text ?? '') : `[${b.type ?? 'unknown'}]`,
           )
@@ -139,6 +141,9 @@ export function estimateMessageTokens(m: AgentMessage | undefined | null): numbe
   if (Array.isArray(content)) {
     let tokens = 0
     for (const raw of content) {
+      // batch130: 块级空值守卫 — R132 只过滤消息级 null,content:[null]
+      // 时 b.type TypeError 穿透 chatStream 热路径。
+      if (!raw || typeof raw !== 'object') continue
       const b = raw as {
         type?: string
         text?: string

@@ -133,6 +133,14 @@ export function sanitizeClassId(classId: unknown): string {
   if (!/^[A-Za-z0-9.-]+$/.test(trimmed)) {
     throw new Error('classId must be alphanumeric, dot or hyphen only')
   }
+  // batch130: 与 sanitizeName/FreeText 安全契约对齐 — 纯点/.. 序列有路径
+  // 语义,-- 开头被 CLI 解析器误认 flag(参数注入防线),classId 独漏。
+  if (trimmed.includes('..') || /^\.+$/.test(trimmed)) {
+    throw new Error('classId must not contain dot sequences')
+  }
+  if (trimmed.startsWith('--')) {
+    throw new Error('classId cannot start with --')
+  }
   return trimmed
 }
 

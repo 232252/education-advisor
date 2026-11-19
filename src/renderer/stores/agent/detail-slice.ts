@@ -20,12 +20,17 @@ export function createDetailSlice(
   const saveAgentDoc = async (
     id: string,
     content: string,
-    setDoc: (id: string, content: string) => Promise<unknown>,
+    setDoc: (id: string, content: string) => Promise<{ success?: boolean; error?: string }>,
     docLabel: string,
     failToast: string,
   ): Promise<void> => {
     try {
-      await setDoc(id, content)
+      // batch130: 主进程失败 resolve {success:false}(非法 id/磁盘满),
+      // 原不查信封仍刷新详情无提示,教师以为已保存。
+      const res = await setDoc(id, content)
+      if (res && res.success === false) {
+        throw new Error(res.error || `${docLabel} save failed`)
+      }
       const detail = await getAPI().agent.get(id)
       // 竞态守卫: 保存期间用户可能已切到其他 Agent,
       // 迟到的旧详情不得覆盖当前选中(与 selectAgent 令牌同语义)
