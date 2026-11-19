@@ -91,6 +91,11 @@ export function useConductEvents(
         : `${dateB}\0${dateA}\0${limit}`
       : ''
   const prevKeyRef = useRef(rangeKey)
+  // batch138: 按键缓存 — 原 prevKeyRef 只控制 setEvents(null),eaa.range
+  // 在 effect 体内无条件发起,StrictMode 双挂载/键 A→B→A 往返每次重发
+  // 5000 条查询。缓存命中直接复用,仅未命中键发起拉取。
+  const cacheRef = useRef(new Map<string, EAAEventRecord[] | null>())
+  const inflightRef = useRef(new Set<string>())
 
   useEffect(() => {
     if (!rangeKey) {
@@ -98,13 +103,20 @@ export function useConductEvents(
       setEvents(null)
       return
     }
-    // batch120: 切换先清旧 — 代际守卫只防晚到覆盖,不防在途展示:
-    // 新请求挂起期间上一对考试的事件仍被 metrics 消费(瞬态串台)。
-    // 仅区间真正变化时清,同键重渲染不重复拉取。
+    // batch120: 切换先清旧 — 代际守卫只防晚到覆盖,不防在途展示。
     if (prevKeyRef.current !== rangeKey) {
       prevKeyRef.current = rangeKey
       setEvents(null)
     }
+    // batch138: 缓存命中直接复用,不重发查询
+    const cache = cacheRef.current
+    if (cache.has(rangeKey)) {
+      setEvents(cache.get(rangeKey) ?? null)
+      return
+    }
+    // 同键在途(StrictMode 双挂载)不重复发起
+    if (inflightRef.current.has(rangeKey)) return
+    inflightRef.current.add(rangeKey)
     const [start, end] = rangeKey.split('\0')
     // 代际防护: 切换考试对后,晚到的旧响应不得覆盖新数据
     let cancelled = false
@@ -113,10 +125,14 @@ export function useConductEvents(
         // 选择器不限 A/B 先后;区间必须升序,否则 range(start>end) 被拒
         // → 操行对比整列静默消失。ISO 日期串可直接字典序比较。
         const res = await getAPI().eaa.range(start, end, limit)
-        if (!cancelled) setEvents(res.success && res.data ? res.data.events : null)
+        const data = res.success && res.data ? res.data.events : null
+        cache.set(rangeKey, data)
+        if (!cancelled) setEvents(data)
       } catch (err) {
         console.warn('[useExamPair] eaa.range failed:', err)
         if (!cancelled) setEvents(null)
+      } finally {
+        inflightRef.current.delete(rangeKey)
       }
     })()
     return () => {

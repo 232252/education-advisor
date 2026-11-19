@@ -275,7 +275,10 @@ export function buildTrendData(
 /** 计算单场考试平均分（与原内联算法逐位一致,含全 null 时除零语义） */
 export function computeExamAverage(examGrades: GradeRecord[]): number {
   if (examGrades.length === 0) return 0
-  const scored = examGrades.filter((g) => g.score != null)
+  // batch138: 排除总分科目 — AI 发布考试必带总分记录,原混入拉高均分
+  // (语文80+数学60+总分140 → 93.3 而非 70,batch90 兄弟函数同口径漏网)。
+  // 保留全 null 时除零返回 NaN 的既有语义(调用方 UI 有 some(score!=null) 守卫)。
+  const scored = examGrades.filter((g) => g.score != null && !isTotalSubjectId(g.subjectId))
   return scored.reduce((sum, g) => sum + (g.score ?? 0), 0) / scored.length
 }
 

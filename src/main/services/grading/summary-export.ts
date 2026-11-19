@@ -68,7 +68,11 @@ const SCORE_BANDS: Array<{ label: string; min: number }> = [
  * 纯函数: 同一 task 输出确定。
  */
 export function buildSummaryCsv(task: GradingTask): string {
-  const rubric = task.rubric
+  // batch138: 量规元素归一 — null/非对象元素过滤,builder 自身 map 取
+  // q.title/q.id 无守卫会 TypeError(batch137 publish 入口同口径,索引对齐)。
+  const rubric = (Array.isArray(task.rubric) ? task.rubric : []).filter(
+    (q) => q && typeof q === 'object',
+  )
   const fullMarkTotal = rubricFullMark(rubric)
   const header = [
     '序号',

@@ -128,7 +128,9 @@ export function summarizeSubjects(subjects: SubjectComparison[]): {
   let declined = 0
   let unchanged = 0
   for (const s of subjects) {
-    if (s.scoreDelta === null) continue
+    // batch138: == null 兼判 undefined — 损坏缓存/旧持久化形状的 undefined
+    // delta 原落 else unchanged++,"未录入"被计为持平(grade-movement 同口径)。
+    if (s.scoreDelta == null) continue
     if (s.scoreDelta > 0) improved++
     else if (s.scoreDelta < 0) declined++
     else unchanged++
