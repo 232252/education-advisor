@@ -40,11 +40,18 @@ interface CommunicationContext {
   profileData: StudentProfileData
 }
 
+/** batch137: 事件元素守卫 — EAA CLI 外部 JSON 可能含 null/缺 timestamp,
+ *  原 e.reverted/b.timestamp.localeCompare TypeError,buildCommunicationPrompt
+ *  在 try 之外调用成未处理 rejection 按钮无反馈。 */
+function isValidEvent(e: unknown): e is EAAHistoryEvent {
+  return !!e && typeof e === 'object' && typeof (e as EAAHistoryEvent).timestamp === 'string'
+}
+
 /** 近期事件格式化为 prompt 片段(默认最近 10 条,倒序;撤销事件与 REVERT 补偿不参与) */
 function formatEventsForPrompt(events: EAAHistoryEvent[], limit = 10): string {
   // 防呆: REVERT 补偿事件 is_valid=true/reverted_by=None,仅按 reverted 过滤
   // 漏排 → 撤销扣分被当亮点喂 AI(与 overview-stats isCountedEvent 同口径)。
-  const valid = events.filter((e) => !e.reverted && e.reason_code !== 'REVERT')
+  const valid = events.filter((e) => isValidEvent(e) && !e.reverted && e.reason_code !== 'REVERT')
   if (valid.length === 0) return '(暂无事件记录)'
   const recent = [...valid].sort((a, b) => b.timestamp.localeCompare(a.timestamp)).slice(0, limit)
   return recent
@@ -106,7 +113,8 @@ export function splitEventsForParent(
   limitPerGroup = 5,
 ): ParentEventGroups {
   // 防呆: 排除 REVERT 补偿(同 formatEventsForPrompt 口径)
-  const valid = events.filter((e) => !e.reverted && e.reason_code !== 'REVERT')
+  // batch137: 元素守卫同口径 — null/缺 timestamp 事件过滤不崩
+  const valid = events.filter((e) => isValidEvent(e) && !e.reverted && e.reason_code !== 'REVERT')
   const sorted = [...valid].sort((a, b) => b.timestamp.localeCompare(a.timestamp))
   return {
     highlights: sorted.filter((e) => e.event_type === 'ConductBonus').slice(0, limitPerGroup),

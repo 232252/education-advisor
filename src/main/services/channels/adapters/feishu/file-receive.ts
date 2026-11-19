@@ -4,6 +4,7 @@
 //  channels/runtime/attachment-store,此处保留飞书下载环节)
 // =============================================================
 
+import { errText } from '../../../../utils/err-text'
 import {
   cleanExpiredFiles as cleanExpiredFilesGeneric,
   type SavedAttachment,
@@ -32,25 +33,31 @@ export async function saveAttachment(opts: {
   dir: string
 }): Promise<{ ok: true; saved: SavedAttachment } | { ok: false; error: string }> {
   const displayName = opts.fileName ?? (opts.kind === 'image' ? '图片' : '文件')
-  const token = await opts.getAccessToken()
-  if (!token) {
-    return { ok: false, error: `《${displayName}》无法获取访问令牌` }
-  }
-  const downloadKind = opts.kind === 'image' ? 'image' : 'file'
-  const bytes = await downloadResource(token, opts.messageId, opts.fileKey, downloadKind)
-  if (!bytes) {
-    return {
-      ok: false,
-      error: `《${displayName}》下载失败(可能缺少「获取消息中的资源文件」权限,或文件已过期)`,
+  // batch137: 整体 try/catch 兑现"永不抛错"契约 — 原 getAccessToken/
+  // downloadResource 在 try 外,rejection 穿透中止 pipeline 整批附件。
+  try {
+    const token = await opts.getAccessToken()
+    if (!token) {
+      return { ok: false, error: `《${displayName}》无法获取访问令牌` }
     }
+    const downloadKind = opts.kind === 'image' ? 'image' : 'file'
+    const bytes = await downloadResource(token, opts.messageId, opts.fileKey, downloadKind)
+    if (!bytes) {
+      return {
+        ok: false,
+        error: `《${displayName}》下载失败(可能缺少「获取消息中的资源文件」权限,或文件已过期)`,
+      }
+    }
+    return await writeAttachmentBytes({
+      bytes,
+      fileName: opts.fileName,
+      kind: opts.kind,
+      dir: opts.dir,
+      logScope: 'feishu-bot',
+    })
+  } catch (err) {
+    return { ok: false, error: `《${displayName}》保存失败: ${errText(err)}` }
   }
-  return writeAttachmentBytes({
-    bytes,
-    fileName: opts.fileName,
-    kind: opts.kind,
-    dir: opts.dir,
-    logScope: 'feishu-bot',
-  })
 }
 
 /** 清理过期接收文件(保留 RECEIVED_FILE_RETENTION_DAYS 天);失败静默 */

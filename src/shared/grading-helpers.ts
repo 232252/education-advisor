@@ -92,10 +92,14 @@ export function effectiveTotalScoreForRubric(
   rubric: RubricQuestion[],
 ): number | null {
   if (!paper.ai) return null
+  // batch137: 元素守卫 — 量规含 null 元素时 q.id TypeError,过滤后求和
+  const validRubric = (Array.isArray(rubric) ? rubric : []).filter(
+    (q) => q && typeof q === 'object',
+  )
   // batch126: 空量规无题目可合成 → null(与 effectiveTotalScore 同口径)
-  if (rubric.length === 0) return null
+  if (validRubric.length === 0) return null
   let total = 0
-  for (const q of rubric) {
+  for (const q of validRubric) {
     const score = effectiveQuestionScore(paper, q.id)
     if (score === null) return null
     total += score
@@ -105,7 +109,10 @@ export function effectiveTotalScoreForRubric(
 
 /** 量规满分合计 */
 export function rubricFullMark(rubric: RubricQuestion[]): number {
-  return rubric.reduce((sum, q) => sum + (Number.isFinite(q.fullMark) ? q.fullMark : 0), 0)
+  // batch137: 元素守卫 — null 元素 q.fullMark TypeError,过滤后归约
+  return (Array.isArray(rubric) ? rubric : [])
+    .filter((q) => q && typeof q === 'object')
+    .reduce((sum, q) => sum + (Number.isFinite(q.fullMark) ? q.fullMark : 0), 0)
 }
 
 // ===== 批改模式(流程档位)与双评合并 =====

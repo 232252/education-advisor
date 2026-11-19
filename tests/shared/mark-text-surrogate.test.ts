@@ -56,9 +56,22 @@ describe('批语截断 — 码点安全', () => {
 })
 
 describe('附件名截断 — 码点安全', () => {
-  it('80 单元截断点恰劈 emoji 时不留孤立代理', () => {
-    // 79 个字母 + emoji + 扩展名: slice(0,80) 劈开 emoji
+  it('截断点恰劈 emoji 时不留孤立代理且保留扩展名', () => {
+    // batch134: 截断只作用主名、保留 ≤16 单元扩展名(下游 read_excel/批改
+    // 按扩展名分派)。原 batch96 整体截断丢扩展名,契约更新为保留 .xlsx。
+    // 79 个字母 + emoji + 报告 + .xlsx:主名预算 75,emoji 高代理落在边界
+    // 被 truncateUtf16Safe 整对丢弃,扩展名保留。
     const name = `${'a'.repeat(79)}😀报告.xlsx`
+    const out = sanitizeFileName(name)
+    expect(out.length).toBeLessThanOrEqual(80)
+    expect(LONE_HIGH.test(out)).toBe(false)
+    expect(LONE_LOW.test(out)).toBe(false)
+    expect(out.endsWith('.xlsx')).toBe(true)
+  })
+
+  it('无扩展名长名截断仍码点安全(回归锚)', () => {
+    // 79 个字母 + emoji(无扩展名):整体截断,emoji 高代理在边界整对丢弃
+    const name = `${'a'.repeat(79)}😀`
     const out = sanitizeFileName(name)
     expect(out.length).toBeLessThanOrEqual(80)
     expect(LONE_HIGH.test(out)).toBe(false)

@@ -32,12 +32,16 @@ export interface PublishPayload {
 /** 题目 → 科目 id: 顺序前缀保证唯一,"1.选择题" 形式可直接显示 */
 export function questionSubjectIds(rubric: GradingTask['rubric']): string[] {
   const used = new Set<string>([TOTAL_SUBJECT_ID])
-  return rubric.map((q, i) => {
-    let candidate = `${i + 1}.${q.title}`
-    while (used.has(candidate)) candidate = `${candidate}′`
-    used.add(candidate)
-    return candidate
-  })
+  // batch137: 元素守卫 — 历史任务量规含 null 元素时 q.title TypeError,
+  // getTask 只归一 papers 不归一 rubric(batch122/131 同族漏网)。
+  return rubric
+    .filter((q) => q && typeof q === 'object')
+    .map((q, i) => {
+      let candidate = `${i + 1}.${q.title}`
+      while (used.has(candidate)) candidate = `${candidate}′`
+      used.add(candidate)
+      return candidate
+    })
 }
 
 /**
@@ -47,10 +51,15 @@ export function questionSubjectIds(rubric: GradingTask['rubric']): string[] {
  * - 总分记录与逐题记录同批写入;note 标注 AI 批改溯源
  */
 export function buildPublishPayload(task: GradingTask, noteOverride?: string): PublishPayload {
-  const subjectIds = questionSubjectIds(task.rubric)
+  // batch137: 量规元素归一 — null/非对象元素过滤,保证 subjectIds 与逐题
+  // 循环索引对齐(原 questionSubjectIds 过滤后循环仍按原 rubric 索引会错位)。
+  const rubric = (Array.isArray(task.rubric) ? task.rubric : []).filter(
+    (q) => q && typeof q === 'object',
+  )
+  const subjectIds = questionSubjectIds(rubric)
   // batch122: 收口 rubricFullMark( finite 守卫) — 历史任务 fullMark=null/NaN
   // 原裸加落盘 NaN→序列化 null,学业页满分损坏且与 CSV 汇总口径背离。
-  const fullMarkTotal = rubricFullMark(task.rubric)
+  const fullMarkTotal = rubricFullMark(rubric)
   // batch105: 重发布沿用首次发布锚定的 note — 任务改名后新 note 与旧记录
   // 失配,对账清理不到旧生成绩(幽灵成绩)。锚定值由服务层传入。
   const note = noteOverride ?? `AI批改·${task.name}`
@@ -95,12 +104,12 @@ export function buildPublishPayload(task: GradingTask, noteOverride?: string): P
       })
       continue
     }
-    const total = effectiveTotalScoreForRubric(paper, task.rubric)
+    const total = effectiveTotalScoreForRubric(paper, rubric)
     if (total === null) {
       skipped.push({ paperId: paper.id, studentName: paper.studentName, reason: '分数不完整' })
       continue
     }
-    for (const [i, q] of task.rubric.entries()) {
+    for (const [i, q] of rubric.entries()) {
       const score = effectiveQuestionScore(paper, q.id)
       if (score === null) {
         // 理论不可达(量规口径总分非 null 已保证逐题有分),防御性跳过

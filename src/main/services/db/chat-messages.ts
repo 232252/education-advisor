@@ -23,7 +23,10 @@ export function saveChatMessage(ctx: DbClient, msg: ChatMessageInput): number {
       // tool_calls 列存 JSON 文本。渲染层传进来的是 ToolCall[]，
       // 必须序列化后再绑定(better-sqlite3 不能直接绑数组)。
       tool_calls: msg.toolCalls?.length ? JSON.stringify(msg.toolCalls) : null,
-      timestamp: msg.timestamp,
+      // batch137: 缺 timestamp 兜底 Date.now() — 原裸绑定 undefined 被
+      // better-sqlite3 拒绝 catch 返回 -1 静默丢消息,而 syncSessionMeta
+      // 却 ?? Date.now() 兜底,口径自相矛盾。
+      timestamp: msg.timestamp ?? Date.now(),
       provider: msg.provider ?? null,
       model: msg.model ?? null,
       token_input: msg.tokenInput ?? null,

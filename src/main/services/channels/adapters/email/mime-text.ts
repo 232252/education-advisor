@@ -6,6 +6,8 @@
 // 深度上限防畸形嵌套;解码失败回落原文,绝不抛错打断入站链路。
 // =============================================================
 
+import { truncateUtf16Safe } from '@shared/text-truncate'
+
 const MAX_DEPTH = 5
 const MAX_BODY_CHARS = 8000
 
@@ -156,8 +158,10 @@ export function extractMimeText(raw: string): string {
   try {
     const part = splitHeadersBody(raw)
     const text = extractFromPart(part, 0)
-    return text.slice(0, MAX_BODY_CHARS)
+    // batch137: 码点边界回退 — 原裸 slice(0,8000) 截断点恰为高代理时
+    // 产出孤立代理项进入 Agent prompt/JSON 乱码(text-truncate 契约)。
+    return truncateUtf16Safe(text, MAX_BODY_CHARS)
   } catch {
-    return raw.slice(0, MAX_BODY_CHARS)
+    return truncateUtf16Safe(raw, MAX_BODY_CHARS)
   }
 }
