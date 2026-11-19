@@ -137,14 +137,25 @@ export async function sendCardReply(
 const CARD_TEXT_BYTE_LIMIT = 28 * 1024 // 预留 2KB 给 JSON 结构/转义
 const CARD_TRUNCATE_NOTICE = '\n\n…(内容过长,已截断)'
 
+/**
+ * batch127: 按「JSON 转义后」字节预算 — 原按原始 UTF-8 截到 28KB,
+ * 双层 stringify 后换行/引号/控制符膨胀 2-6 倍(2 万换行 20KB→40KB+),
+ * 流式帧超 30KB 全被官方拒收卡片停占位。逐码点累计转义后体积。
+ */
+function escapedJsonBytes(ch: string): number {
+  // JSON.stringify 单码点产物去掉首尾引号即转义后内容
+  return Buffer.byteLength(JSON.stringify(ch).slice(1, -1), 'utf-8')
+}
+
 function clampCardText(text: string): string {
-  if (Buffer.byteLength(text, 'utf-8') <= CARD_TEXT_BYTE_LIMIT) return text
-  const budget = CARD_TEXT_BYTE_LIMIT - Buffer.byteLength(CARD_TRUNCATE_NOTICE, 'utf-8')
-  // 逐码点累计字节,保证不切出半个多字节字符(含代理对)
+  const noticeBytes = escapedJsonBytes(CARD_TRUNCATE_NOTICE)
+  // 快速路径: 原始字节+最坏转义估算仍安全则原样(避免短文本逐码点开销)
+  if (Buffer.byteLength(text, 'utf-8') * 6 + noticeBytes <= CARD_TEXT_BYTE_LIMIT) return text
+  const budget = CARD_TEXT_BYTE_LIMIT - noticeBytes
   let bytes = 0
   let end = 0
   for (const ch of text) {
-    const chBytes = Buffer.byteLength(ch, 'utf-8')
+    const chBytes = escapedJsonBytes(ch)
     if (bytes + chBytes > budget) break
     bytes += chBytes
     end += ch.length

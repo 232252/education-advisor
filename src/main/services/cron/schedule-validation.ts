@@ -3,7 +3,7 @@
 // 从 cron-service.ts 抽出,逻辑零修改(逐行对照搬迁)
 // =============================================================
 
-import { validateCronExpression } from '@shared/cron-validate'
+import { CRON_MACROS, validateCronExpression } from '@shared/cron-validate'
 import cron from 'node-cron'
 import { log } from '../../utils/logger'
 
@@ -124,6 +124,12 @@ function expandMinuteParts(parts: string[]): Set<number> | null {
  */
 export function resolveBitableSyncExpression(intervalRaw: string | number): string {
   let expr: string
+  // batch127: 宏先展开 — 原 '@daily' split 后 1 段<5 走分钟分支,
+  // Number('@daily')||360 → 每 6 小时,比设定频繁 4 倍(@weekly 28 倍),
+  // 违反不降频契约(batch91 已定宏为合法 cron)。
+  if (typeof intervalRaw === 'string' && intervalRaw.trim() in CRON_MACROS) {
+    intervalRaw = CRON_MACROS[intervalRaw.trim()]
+  }
   if (typeof intervalRaw === 'string' && intervalRaw.trim().split(/\s+/).length >= 5) {
     // 已经是完整的 cron 表达式（5 字段）。B6-2 修复: 必须通过 node-cron 校验,
     // 否则任意 "a b c d e" 或 "* * * * *" 都会被当作合法 cron,导致无限/错误调度。

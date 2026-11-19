@@ -52,10 +52,20 @@ function loadPersisted(): NotificationItem[] {
         .slice(0, MAX_ITEMS)
         // batch125: message 非字符串归一 undefined — 脏数据 message:{} 原样
         // 通过,NotificationPanel {n.message} 渲染对象 React 抛错通知中心崩。
+        // batch127: level/source 同口径归一 — 脏值使 LEVEL_ICON[n.level]
+        // 取到 undefined 渲染 undefined 组件整面板崩。
         .map((n) => ({
           ...n,
           read: n.read === true,
           message: typeof n.message === 'string' ? n.message : undefined,
+          level: (['info', 'success', 'warning', 'error'] as const).includes(
+            n.level as NotificationLevel,
+          )
+            ? n.level
+            : 'info',
+          source: (['agent', 'cron', 'system'] as const).includes(n.source as NotificationSource)
+            ? n.source
+            : 'system',
         }))
     )
   } catch {

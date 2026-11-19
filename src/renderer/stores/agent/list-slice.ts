@@ -52,10 +52,14 @@ export function createListSlice(
     },
 
     updateAgent: async (id, patch) => {
+      // batch127: 业务失败已提示具体原因,catch 不得再追加通用文案覆盖 —
+      // 教师看到的最终提示丢失真实原因(如"名字重复")。
+      let businessToasted = false
       try {
         const result = await getAPI().agent.update(id, patch)
         if (!result.success) {
           toast.error(result.error || t('toast.agent.updateFailed'))
+          businessToasted = true
           // batch48: surface failure to callers (ConfigTab keeps dirty state);
           // returning silently made the form show "saved" on failure.
           throw new Error(result.error || 'agent update failed')
@@ -75,7 +79,7 @@ export function createListSlice(
         toast.success(t('toast.agent.updated'))
       } catch (err) {
         console.error('[AgentStore] Failed to update agent:', err)
-        toast.error(t('toast.agent.updateFailed'))
+        if (!businessToasted) toast.error(t('toast.agent.updateFailed'))
         throw err
       }
     },

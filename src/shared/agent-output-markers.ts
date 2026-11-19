@@ -79,8 +79,19 @@ export function extractErrorTail(output: string | undefined | null): string | nu
     const rest = output.slice(idx + marker.length)
     let nextIdx = rest.length
     for (const m of ERROR_MARKERS) {
-      const p = rest.indexOf(m)
-      if (p >= 0 && p < nextIdx) nextIdx = p
+      // batch127: 行首锚定同检测路径 — 尾注内行中引用其他标记
+      // ('[中断] 详见 [error] 日志 429')不得截断,否则 429 丢失熔断分类失灵。
+      let from = 0
+      for (;;) {
+        const p = rest.indexOf(m, from)
+        if (p < 0) break
+        const lineStart = rest.lastIndexOf('\n', p - 1) + 1
+        if (rest.slice(lineStart, p).trim().length === 0) {
+          if (p < nextIdx) nextIdx = p
+          break
+        }
+        from = p + m.length
+      }
     }
     const content = rest.slice(0, nextIdx).trim()
     if (content.length === 0) continue

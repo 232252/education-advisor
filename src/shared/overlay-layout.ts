@@ -253,7 +253,19 @@ export function layoutOverlayPaper(input: OverlayLayoutInput): OverlayPaperLayou
   const warnings: string[] = []
   const pages: OverlayPageLayout[] = []
   const aiMaxPage = paper.ai?.questions.reduce((m, q) => Math.max(m, q.box?.page ?? 0), -1) ?? -1
-  const pageCount = Math.max(input.quads.length, input.imageSizes.length, aiMaxPage + 1)
+  // batch127: 母版盒页码并入 — 原 pageCount 不含 template.boxes 页码,
+  // 母版第 2 页有题而学生卷 quads/AI box 仅 1 页时该题循环永远轮不到,
+  // 痕迹静默丢失无告警。
+  const templateMaxPage = Object.values(input.template?.boxes ?? {}).reduce(
+    (m, b) => Math.max(m, b?.page ?? 0),
+    -1,
+  )
+  const pageCount = Math.max(
+    input.quads.length,
+    input.imageSizes.length,
+    aiMaxPage + 1,
+    templateMaxPage + 1,
+  )
 
   const rows = paperMarkScoreRows(paper, rubric)
   const aiById = aiResultByQuestion(paper.ai)
