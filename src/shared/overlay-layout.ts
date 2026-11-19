@@ -247,10 +247,20 @@ interface NoteDraft {
 
 export function layoutOverlayPaper(input: OverlayLayoutInput): OverlayPaperLayout {
   const typo = { ...DEFAULT_OVERLAY_TYPOGRAPHY, ...input.typography }
-  const calib = { ...DEFAULT_OVERLAY_CALIBRATION, ...input.calibration }
-  const scale = calib.scalePct / 100
+  const rawCalib = { ...DEFAULT_OVERLAY_CALIBRATION, ...input.calibration }
   const { paper, rubric, spec } = input
   const warnings: string[] = []
+  // batch133: 校准参数非有限守卫 — 损坏任务 scalePct:NaN 原进入校准分支
+  // 全部坐标 NaN,clamp 透传且越界判定恒 false 零告警静默落打印件;
+  // scalePct:null→scale 0 全痕迹叠一点。逐字段回退默认并告警。
+  const calib = { ...rawCalib }
+  for (const key of ['dxMm', 'dyMm', 'scalePct'] as const) {
+    if (!Number.isFinite(calib[key])) {
+      warnings.push(`校准参数 ${key} 非法(${String(rawCalib[key])}),已回退默认值`)
+      calib[key] = DEFAULT_OVERLAY_CALIBRATION[key]
+    }
+  }
+  const scale = calib.scalePct / 100
   const pages: OverlayPageLayout[] = []
   const aiMaxPage = paper.ai?.questions.reduce((m, q) => Math.max(m, q.box?.page ?? 0), -1) ?? -1
   // batch127: 母版盒页码并入 — 原 pageCount 不含 template.boxes 页码,

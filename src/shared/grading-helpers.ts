@@ -268,10 +268,21 @@ export function paperMarkScoreRows(
   rubric: RubricQuestion[],
 ): PaperMarkScoreRow[] {
   const aiById = aiResultByQuestion(paper.ai)
+  // batch133: 损坏复核结构防呆 — review:{} 缺 questions 时 [q.id] TypeError;
+  // comment:123 非字符串 .trim() TypeError(batch132 只修了 effectiveQuestionScore)。
+  const reviewQuestions =
+    paper.review?.questions && typeof paper.review.questions === 'object'
+      ? paper.review.questions
+      : {}
+  const asText = (v: unknown): string => (typeof v === 'string' ? v : '')
   return rubric.map((q) => {
     const ai = aiById.get(q.id)
-    const override = paper.review?.questions[q.id]
-    const markIdx = override?.marks ?? ai?.appliedMarks ?? []
+    const rawOverride = (reviewQuestions as Record<string, unknown>)[q.id]
+    const override =
+      rawOverride && typeof rawOverride === 'object'
+        ? (rawOverride as { marks?: number[]; comment?: unknown })
+        : undefined
+    const markIdx = Array.isArray(override?.marks) ? override.marks : (ai?.appliedMarks ?? [])
     const markNotes = (q.presetMarks ?? [])
       .filter((_, i) => markIdx.includes(i))
       .map(formatMarkNote)
@@ -280,8 +291,8 @@ export function paperMarkScoreRows(
       title: q.title,
       fullMark: q.fullMark,
       score: effectiveQuestionScore(paper, q.id),
-      comment: (override?.comment ?? ai?.comment ?? '').trim(),
-      evidence: (ai?.evidence ?? '').trim(),
+      comment: asText(override?.comment ?? ai?.comment).trim(),
+      evidence: asText(ai?.evidence).trim(),
       markNotes,
       deductionNotes: (ai?.deductions ?? []).map(formatDeductionNote),
     }

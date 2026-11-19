@@ -36,9 +36,22 @@ export function gradeToNumber(grade: string): string | null {
   // 会被班号里的汉字抢先命中: "五年级三班" 先中「三」→ G3-3(应 G5-3),
   // 与真实"三年级3班"(G3-3)撞唯一键(class_id 是班级主键),建班冲突或
   // 两班学生/成绩/名单互相串显。含「X年级」字样时以年级为准。
-  const cnGrade = grade.match(/([一二三四五六七八九])\s*年\s*级/)
+  // batch133: 锚定支持复合汉字数字 — 原单字捕获 '十二年级' 命中内部
+  // 「二年级」→2,G2-3 与真实二年级3班撞唯一键(batch90 撞键族)。
+  const cnGrade = grade.match(/([一二三四五六七八九十]+)\s*年\s*级/)
   if (cnGrade) {
-    const idx = cnMap.indexOf(cnGrade[1] as string)
+    const token = cnGrade[1] as string
+    if (token === '十') return '10'
+    const tenIdx = token.indexOf('十')
+    if (tenIdx >= 0) {
+      const before = token.slice(0, tenIdx)
+      const after = token.slice(tenIdx + 1)
+      const tens = before.length === 0 ? 1 : cnMap.indexOf(before) + 1
+      const ones = after.length === 0 ? 0 : cnMap.indexOf(after) + 1
+      if (tens > 0 && ones >= 0 && after.length <= 1) return String(tens * 10 + ones)
+      return null // 无法可靠解析交人工
+    }
+    const idx = cnMap.indexOf(token)
     if (idx >= 0) return String(idx + 1)
   }
   // batch122: 纯班号标签先排除 — 「十二班」「三班」整体是班号不是年级,

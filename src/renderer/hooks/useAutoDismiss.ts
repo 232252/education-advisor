@@ -21,7 +21,9 @@ export function useAutoDismiss<T>(
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const delayRef = useRef(delayMs)
   const clearToRef = useRef(clearTo)
-  delayRef.current = delayMs
+  // batch133: 默认时长同 override 口径守卫 — NaN/负数/0 裸传 setTimeout
+  // 提示瞬间消失(useInterval batch131 同型)。
+  delayRef.current = Number.isFinite(delayMs) && delayMs > 0 ? delayMs : 3000
   clearToRef.current = clearTo
 
   // 清理上次的 timer

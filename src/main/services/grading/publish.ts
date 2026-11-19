@@ -77,7 +77,9 @@ export function buildPublishPayload(task: GradingTask, noteOverride?: string): P
   const skipped: PublishPayload['skipped'] = []
   const publishedStudents = new Set<string>()
   for (const paper of task.papers) {
-    if (paper.studentName === null) {
+    // batch133: == null 兼判 undefined — 损坏卷缺 studentName 键时
+    // undefined!==null 放行,产物经 grade-handlers typeof 校验整批抛错。
+    if (paper.studentName == null) {
       skipped.push({ paperId: paper.id, studentName: null, reason: '未归组' })
       continue
     }

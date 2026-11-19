@@ -42,6 +42,12 @@ export function registerAcademicExamHandlers(): void {
         throw new Error('exam.name must not be blank')
       }
       exam.name = exam.name.trim()
+      // batch133: semester 同口径校验 — 原直接透传,semester:42/缺省落盘后
+      // listExams(semester) 严格 === 永远筛不到该考试,静默消失。
+      if (typeof exam.semester !== 'string' || exam.semester.trim().length === 0) {
+        throw new Error('exam.semester must be a non-empty string')
+      }
+      exam.semester = exam.semester.trim()
       // date 必须是非空字符串: number 等非法值落盘后,渲染端
       // sortByDateDesc 对 number 调 .localeCompare 抛 TypeError
       if (typeof exam.date !== 'string' || exam.date.trim().length === 0) {

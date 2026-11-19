@@ -82,7 +82,9 @@ export function buildSummaryCsv(task: GradingTask): string {
   const totals: number[] = []
   const seen = new Set<string>()
   for (const paper of task.papers) {
-    if (paper.studentName === null || !paper.ai || seen.has(paper.studentName)) continue
+    // batch133: == null 兼判 undefined — 损坏卷缺 studentName 键时
+    // undefined!==null 放行,汇总出无名行计入均分(publish 同口径)。
+    if (paper.studentName == null || !paper.ai || seen.has(paper.studentName)) continue
     const total = effectiveTotalScoreForRubric(paper, rubric)
     if (total === null) continue // 分数不完整(缺题未补覆盖) → 与发布同门径跳过
     seen.add(paper.studentName)

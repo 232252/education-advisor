@@ -31,10 +31,13 @@ export function useDebouncedCallback<TArgs extends unknown[]>(
   return useCallback(
     (...args: TArgs) => {
       if (timerRef.current !== null) clearTimeout(timerRef.current)
+      // batch133: 非法 ms 回退默认窗口 — NaN/0/负数裸传 setTimeout 按最小
+      // 间隔触发,防抖完全失效(useAutoDismiss/useInterval 同口径)。
+      const usedMs = Number.isFinite(ms) && ms > 0 ? ms : 300
       timerRef.current = setTimeout(() => {
         timerRef.current = null
         fnRef.current(...args)
-      }, ms)
+      }, usedMs)
     },
     [ms],
   )
