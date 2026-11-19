@@ -127,8 +127,9 @@ export function resolveBitableSyncExpression(intervalRaw: string | number): stri
   // batch127: 宏先展开 — 原 '@daily' split 后 1 段<5 走分钟分支,
   // Number('@daily')||360 → 每 6 小时,比设定频繁 4 倍(@weekly 28 倍),
   // 违反不降频契约(batch91 已定宏为合法 cron)。
-  if (typeof intervalRaw === 'string' && intervalRaw.trim() in CRON_MACROS) {
-    intervalRaw = CRON_MACROS[intervalRaw.trim()]
+  // batch128: 大小写不敏感 — 共享契约宏 '@DAILY' 合法,原查表敏感未展开。
+  if (typeof intervalRaw === 'string' && intervalRaw.trim().toLowerCase() in CRON_MACROS) {
+    intervalRaw = CRON_MACROS[intervalRaw.trim().toLowerCase()]
   }
   if (typeof intervalRaw === 'string' && intervalRaw.trim().split(/\s+/).length >= 5) {
     // 已经是完整的 cron 表达式（5 字段）。B6-2 修复: 必须通过 node-cron 校验,

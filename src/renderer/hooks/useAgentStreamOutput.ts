@@ -17,8 +17,10 @@ const SETTLE_TIMEOUT_MS = 120_000
 export interface AgentStreamSession {
   /** 追加一段文本到输出(如每个 agent 的标题行) */
   append: (chunk: string) => void
-  /** runManual resolve 后,等 agent 进入终态再放行 */
-  settle: () => Promise<void>
+  /** runManual resolve 后,等 agent 进入终态再放行。
+   * batch128: 串行多 agent 须传本轮 targetAgentId — 只认该 id 的
+   * 本轮事件与终态,否则上一个 agent 的陈旧 idle 会提前放行截断输出。 */
+  settle: (targetAgentId?: string) => Promise<void>
   /** 结束收集并退订 */
   finish: () => void
 }
@@ -38,10 +40,13 @@ export function useAgentStreamOutput() {
   const startSession = ({ filter, onResult }: StartSessionOptions): AgentStreamSession => {
     // batch122: 收集期是否已见过本轮命中事件 — settle 快照兜底只在此时
     // 生效;否则 store 里可能是上一轮的陈旧 idle,立即放行会截断本轮输出。
-    let sawEvent = false
+    // batch128: 按代理跟踪 — 串行多 agent 共用会话时,会话级 sawEvent
+    // 在第二个 agent  settle 时已被第一个置真,快照查「任一命中」会拿到
+    // 第一个的陈旧 idle 提前放行。改为每代理独立标记。
+    const sawEventByAgent = new Set<string>()
     const unsub = useAgentStore.getState().subscribeStatus((data) => {
       if (!filter(data.agentId)) return
-      sawEvent = true
+      sawEventByAgent.add(data.agentId)
       if (data.output) {
         setOutput((prev) => prev + data.output)
       }
@@ -55,7 +60,7 @@ export function useAgentStreamOutput() {
     })
     return {
       append: (chunk: string) => setOutput((prev) => prev + chunk),
-      settle: () =>
+      settle: (targetAgentId?: string) =>
         new Promise<void>((resolve) => {
           let done = false
           const finish = () => {
@@ -66,8 +71,12 @@ export function useAgentStreamOutput() {
             resolve()
           }
           const cap = setTimeout(finish, SETTLE_TIMEOUT_MS)
+          // batch128: 传了目标 id 时只认该 id 的事件/终态(串行多 agent);
+          // 未传时保持 filter 语义(单 agent 消费方不变)。
+          const matches = (id: string) =>
+            targetAgentId !== undefined ? id === targetAgentId : filter(id)
           const watchUnsub = useAgentStore.getState().subscribeStatus((data) => {
-            if (!filter(data.agentId)) return
+            if (!matches(data.agentId)) return
             if (data.status === 'idle' || data.status === 'error') finish()
           })
           // 防呆: agent 极快完成时终态事件先于 settle 订阅到达,查当前状态
@@ -75,8 +84,13 @@ export function useAgentStreamOutput() {
           // batch122: 仅收集期已见本轮事件时才承认快照 — runManual 已启动
           // 即 resolve,新一轮 running 未到达时 store 仍是上一轮 idle,
           // 无条件查快照会提前放行截断本轮输出(UI 假报已生成)。
-          if (sawEvent) {
-            const current = useAgentStore.getState().agents.find((a) => filter(a.id))
+          // batch128: 快照只查目标代理且须该代理本轮已见事件。
+          const sawTarget =
+            targetAgentId !== undefined
+              ? sawEventByAgent.has(targetAgentId)
+              : sawEventByAgent.size > 0
+          if (sawTarget) {
+            const current = useAgentStore.getState().agents.find((a) => matches(a.id))
             if (current && (current.status === 'idle' || current.status === 'error')) {
               finish()
             }

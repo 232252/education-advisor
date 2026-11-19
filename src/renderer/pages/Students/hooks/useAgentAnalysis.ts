@@ -75,8 +75,10 @@ export function useAgentAnalysis(
         if (res && typeof res === 'object' && 'success' in res && !res.success) {
           throw new Error(res.message || t('page.students.ai.runFailed', 'Agent 启动失败'))
         }
-        // 等待一段时间让流式输出到达
-        await session.settle()
+        // 等待一段时间让流式输出到达。
+        // batch128: 传本轮目标 id — 串行多 agent 共用会话,不传时上一个
+        // agent 的陈旧 idle 会让快照提前放行截断后续输出。
+        await session.settle(agentId)
       }
       if (mountedRef.current) setAiMessageAuto(t('page.students.ai.done', 'AI 分析完成'))
     } catch (err) {

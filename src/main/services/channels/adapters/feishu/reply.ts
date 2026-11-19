@@ -29,9 +29,12 @@ export async function sendReply(
   }
   // 防呆: 按码点截断而非 UTF-16 单元 — slice 恰劈开 emoji 代理对时
   // 产生 lone surrogate,JSON 转义后飞书拒收/乱码。
+  // batch128: 判长同按码点 — 原 text.length(UTF-16 单元)>4000 触发,
+  // 2001 个 emoji(4002 单元、2001 码点)全量保留却误报"已截断"。
+  const codePoints = [...text]
   const truncated =
-    text.length > REPLY_CHAR_LIMIT
-      ? `${[...text].slice(0, REPLY_CHAR_LIMIT).join('')}\n…(已截断)`
+    codePoints.length > REPLY_CHAR_LIMIT
+      ? `${codePoints.slice(0, REPLY_CHAR_LIMIT).join('')}\n…(已截断)`
       : text
 
   for (let attempt = 1; attempt <= 2; attempt++) {

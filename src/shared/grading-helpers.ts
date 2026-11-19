@@ -482,7 +482,10 @@ export interface PaperIdentity {
  * 防止「考号 01」被 ent_xxx01 之类的尾巴误命中(2026-09-13 实测案例)。
  */
 function normalizeNumberForMatch(s: string): string | null {
-  const t = s.replace(/[\s.]/g, '')
+  // batch128: 仅剥「整数+.0+」尾缀 — 原全局去点把 Excel 格式化考号
+  // '7.0' 拼成 '70' 误命中考号 70 的学生(grade-sheet compactId batch119
+  // 同型)。小数非整数形态(7.5)不猜测,保持原样交 unmatched。
+  const t = s.trim().replace(/\.0+$/, '').replace(/\s+/g, '')
   if (!/^\d+$/.test(t)) return null
   return t.replace(/^0+(?=\d)/, '')
 }
