@@ -22,6 +22,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- **参考答案/转写纯函数拆出（batch184）**：`staged-pipeline.ts` 继续瘦身——「参考答答案逐小题解析（区段/逐题对/裸序列三形态）」与「客观题转写 prompt/解析」两段纯解析（178 行）拆到 `staged/transcribe.ts`，`staged-pipeline.ts` 767→**615 行**，只剩批改编排；`staged-pipeline` 仍 `re-export` 原名与 `TranscribedItem` 类型，既有 import 与测试零改动（staged 相关 7 文件 74 例全绿）。
 - **批改纯函数从巨石拆出（batch183）**：`staged-pipeline.ts` 里混着两类东西——无 IO 的纯函数（定位 prompt/解析、四边外扩、裁剪坐标回映、多样本取中位、批注框解析）与有状态的批改编排。现拆到 `staging/locate.ts`（101 行，定位与裁剪几何）与 `grading/annotation.ts`（23 行，批注框解析，从 `grading-pipeline` 抽出以避免 `staged → pipeline` 的 import 环），`staged-pipeline.ts` 841→767 行且只剩编排；两处均 `re-export` 原名，既有 import 与测试零改动（68 例相关测试全绿）。后续可继续按此粒度拆 transcribe/rule-score 两组纯函数。
 - **试卷导入从 `grading-service` 抽出（batch173）**：最后一个「文件摄入」巨石（批次展开 → 数量/类型/大小校验 → 拷贝落盘 → 登记 → 落库）抽到 `grading/paper-intake.ts`（依赖注入 `getTask/saveTask/withTaskLock/taskFilesDir`，可用临时目录直接测），`grading-service.ts` 712→620 行。历史 batch51（同批同名静默覆盖串卷）/batch106（跨次批次序号）/batch169（失败回收孤儿）的语义在此集中；补 6 例边界测试：空批次与空文件列表、不支持类型/非文件/超 25MB、单任务 300 份上限（超限不拷贝）、状态闸、同名净化碰撞两份文件指向不同物理文件、成功导入的 mime/字节数登记。
 - **试卷级写入从 `grading-service` 抽出（batch168）**：复核落库 / 快照回滚 / 身份留痕三块「校验 + 改单份试卷字段 + 落盘」抽到 `grading/paper-store.ts`（依赖注入，可纯内存测试），`grading-service.ts` 806→712 行。其中复核校验最密（batch103 评语类型、batch132 元素级守卫、未知题目 / 分数越界 / 评分点下标越界）却此前没有直接测试；现补 15 例：9 类非法复核输入逐一拒绝且不落盘、正常复核写入 `reviewedAt`、无 AI 结果 / 任务状态不对 / 试卷不存在拒绝、快照状态枚举与任务状态闸 + 正常回滚、身份形状校验 + `readAt` 兜底 + `matched` 有值才写。

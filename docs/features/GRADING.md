@@ -101,7 +101,10 @@
 | `paper-store.ts` | **公共件**：试卷级字段写入（教师复核校验、快照回滚、身份留痕）；依赖注入，可纯内存测试。batch103/132 的复核校验锚点已在此固化 |
 | `paper-intake.ts` | **公共件**：试卷扫描件导入（批次展开 → 数量/类型/大小校验 → 拷贝 → 登记 → 落库）；依赖注入，可用临时目录测边界。batch51/106/169 的串卷与孤儿清理语义在此 |
 | `grading-pipeline.ts` | 执行编排：模型解析、单份批改（fast）、策略分派（standard/dual/extreme）、中止与进度 |
-| `staged-pipeline.ts` | 标准/双评档引擎：版面定位 → 按题裁剪 → 分批（客观题转写+规则判分 / 主观题逐题聚焦）→ 条件复验 |
+| `staged-pipeline.ts` | 标准/双评档引擎编排：版面定位 → 按题裁剪 → 分批（客观题转写+规则判分 / 主观题逐题聚焦）→ 条件复验；纯函数拆到 `staged/locate.ts`（定位与裁剪几何）与 `staged/transcribe.ts`（参考答案解析/转写），本文件只留编排 |
+| `staged/locate.ts` | **公共件**：定位 prompt/解析、四边外扩、裁剪坐标回映、多样本取中位（纯函数，无 IO） |
+| `staged/transcribe.ts` | **公共件**：参考答答案逐小题解析（区段/逐题对/裸序列三形态）、客观题转写 prompt/解析（纯函数，无 IO） |
+| `annotation.ts` | **公共件**：卷面批注框解析 `parseAnnotationBox`（page 0..32 整数、w/h>0、其余钳 0–1）；从 `grading-pipeline` 抽出以避免 `staged → pipeline` import 环 |
 | `extreme-pipeline.ts` | 极致档引擎：初评 → 双独立核验 → 重裁 → 仲裁 |
 | `llm-call.ts` | 批改链路唯一的模型调用出口（DSH 会话复用、路由指纹、成本记账） |
 | `llm-json.ts` | **公共件**：模型输出 JSON 容错解析阶梯（锚定剥围栏 → `JSON.parse` → 大括号候选 → 修复解析） |
