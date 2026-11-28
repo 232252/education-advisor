@@ -26,6 +26,7 @@ import { app } from 'electron'
 import { atomicWrite } from '../utils/atomic-write'
 import { formatTimestampFileSafe } from '../utils/format-timestamp'
 import { createZip, isSafeEntryName, readZipFile } from '../utils/zip'
+import { resumeCronWrites, suspendCronWrites } from './cron/write-gate'
 import { dbService } from './db-service'
 import { eaaBridge } from './eaa-bridge'
 import { getAppPaths } from './paths'
@@ -332,38 +333,48 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
   eaaBridge.shutdown()
 
   // 4. 替换文件
-  for (const t of targets) {
-    await fsp.mkdir(path.dirname(t.target), { recursive: true })
-    await atomicWrite(t.target, t.data)
-  }
-
-  // 5. 清理恢复目录中多余的旧 eaa-data 文件?不做——保守策略:
-  //    zip 覆盖同名文件,zip 中不存在的旧文件保留(避免误删用户数据)。
-  //    恢复语义是"覆盖式合并",与整目录清空相比更安全。
-
-  // batch60: 恢复含 settings.json 时重载内存缓存 — 否则用户即使不重启,
-  // 自动备份 update('backup.lastAutoAt') 的节流写盘也会用旧内存覆盖恢复值。
-  if (targets.some((t) => t.name === 'settings.json')) {
-    settingsService.reloadFromDisk()
-  }
-
-  // batch96: 恢复含 cron.user.json 时重载定时服务 — 否则旧内存任务在
-  // 任何 toggle/add 或退出 flush 时写回覆盖恢复值,旧定时器还继续触发。
-  // 惰性导入: cron-service → auto-backup-task → backup-service 存在环,
-  // 静态导入会把定时链拖进每个备份调用方。失败不阻断恢复(文件已落盘,
-  // 重启后自然一致),记警告供排查。
-  // batch142: 仅含 cron.schedule-overrides.json 的包也要重载 — 源机器
-  // 无用户任务时 cron.user.json 不存在,恢复后内存 overrides 仍是旧值,
-  // 退出 flush / 任何 toggle 把旧值写回覆盖恢复文件(batch98 事故复发)。
-  if (
-    targets.some((t) => t.name === 'cron.user.json' || t.name === 'cron.schedule-overrides.json')
-  ) {
-    try {
-      const { cronService } = await import('./cron-service')
-      await cronService.reloadUserTasksFromDisk()
-    } catch (err) {
-      console.warn('[Backup] cron reload after restore failed:', err)
+  // batch160: 替换→重建这段窗口里暂停 cron 的节流写盘。教师在恢复前的操作
+  // (toggle/add)会挂一个 500ms 写盘,若恰好在"文件已替换、内存未重建"之间落地,
+  // 就把恢复进来的任务覆盖回旧内存(batch96 同型窗口;高负载/慢机器下偶发,
+  // 全量并行跑测时表现为 cron-reload-after-restore 偶发红灯)。重建完成后
+  // reloadUserTasksFromDisk 以磁盘为准重建内存,被丢弃的写盘无副作用。
+  suspendCronWrites()
+  try {
+    for (const t of targets) {
+      await fsp.mkdir(path.dirname(t.target), { recursive: true })
+      await atomicWrite(t.target, t.data)
     }
+
+    // 5. 清理恢复目录中多余的旧 eaa-data 文件?不做——保守策略:
+    //    zip 覆盖同名文件,zip 中不存在的旧文件保留(避免误删用户数据)。
+    //    恢复语义是"覆盖式合并",与整目录清空相比更安全。
+
+    // batch60: 恢复含 settings.json 时重载内存缓存 — 否则用户即使不重启,
+    // 自动备份 update('backup.lastAutoAt') 的节流写盘也会用旧内存覆盖恢复值。
+    if (targets.some((t) => t.name === 'settings.json')) {
+      settingsService.reloadFromDisk()
+    }
+
+    // batch96: 恢复含 cron.user.json 时重载定时服务 — 否则旧内存任务在
+    // 任何 toggle/add 或退出 flush 时写回覆盖恢复值,旧定时器还继续触发。
+    // 惰性导入: cron-service → auto-backup-task → backup-service 存在环,
+    // 静态导入会把定时链拖进每个备份调用方。失败不阻断恢复(文件已落盘,
+    // 重启后自然一致),记警告供排查。
+    // batch142: 仅含 cron.schedule-overrides.json 的包也要重载 — 源机器
+    // 无用户任务时 cron.user.json 不存在,恢复后内存 overrides 仍是旧值,
+    // 退出 flush / 任何 toggle 把旧值写回覆盖恢复文件(batch98 事故复发)。
+    if (
+      targets.some((t) => t.name === 'cron.user.json' || t.name === 'cron.schedule-overrides.json')
+    ) {
+      try {
+        const { cronService } = await import('./cron-service')
+        await cronService.reloadUserTasksFromDisk()
+      } catch (err) {
+        console.warn('[Backup] cron reload after restore failed:', err)
+      }
+    }
+  } finally {
+    resumeCronWrites()
   }
 
   return { restoredFiles: entries.length - 1, safetyBackupPath }

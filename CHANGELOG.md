@@ -14,7 +14,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
-- **跨渠道出站一致性契约测试（batch156）**：14 个渠道适配器各自实现 `push`/`sendReply`，历史上反复出现「未连接仍返回成功」（MQTT batch109、Slack batch155、飞书流式卡片）——教师以为消息发出去了，实际丢在死连接上。新增表驱动契约测试（`outbound-contract-all-adapters.test.ts`，56 例）：未连接时 `push`/`sendReply` 必须 **reject 且不发任何网络请求**、初始状态不得为 connected、`adapter.id` 必须与 manifest 一致。单渠道各写测试防不住新渠道回归，这条契约对新渠道自动生效。
+- **manifest 必填声明与 validateConfig 一致性契约（batch159）**：连接中心的「必填」标记来自 manifest 的 `configSchema.required`，而保存/连接前的校验来自各渠道 `validateConfig`——两者不一致时会「显示必填却放行保存」或「显示凭证有效、连接时才炸」。新增表驱动契约（14 渠道，84 例累计）：manifest 标记 required 的字段，`validateConfig` 在其为空时必须判失败且能定位到该字段；带 `default` 的字段不算必填（默认值兜底）。测试当场发现 3 处矛盾：`email.imapPort` / `email.smtpPort` / `mqtt.port` 标了必填却有默认值、校验器也从不检查——已从 manifest 去掉 required（与默认值语义一致，避免 UI 误导）。
+- **跨渠道出站一致性契约测试（batch156）**：14 个渠道适配器各自实现 `push`/`sendReply`，历史上反复出现「未连接仍返回成功」（MQTT batch109、Slack batch155、飞书流式卡片）——教师以为消息发出去了，实际丢在死连接上。新增表驱动契约测试（`outbound-contract-all-adapters.test.ts`）：未连接时 `push`/`sendReply` 必须 **reject 且不发任何网络请求**、初始状态不得为 connected、`adapter.id` 必须与 manifest 一致。单渠道各写测试防不住新渠道回归，这条契约对新渠道自动生效。
 - **测试契约漂移巡检脚本（batch155）**：`npm run test:drift`（`scripts/test-contract-drift.mjs`）用 git 历史找出「测试停更之后、被测源码又被改过多次」的测试并排序，专治本仓库反复出现的「源码契约已演进、测试断言仍停在旧行为」（batch143 一次性收回三处，长期红灯）。与单纯文件年龄差不同，它统计**测试停更后被触碰的提交次数**，并把 `en.json`/`ipc-channels.ts` 这类中枢热点文件排除（否则全是噪音）。纯巡检默认退出 0，`--check` 供发布前人工巡检。落成当天即用它发现 Slack 适配器 18 次改动无对应运行时测试，据此补测并修出下文两个缺陷。
 - **测试期 console 违规门禁（batch152–153）**：`tests/setup.ts` 原本把 `console.error`/`console.warn` 全量静默（只为压噪音），React 的高危告警——列表 key 重复、列表缺 key、更新死循环（Maximum update depth）、渲染期更新其他组件、非法 DOM 嵌套（`validateDOMNesting`）——就此隐身，出现“全量绿但页面在报警”。现在被静默的消息会按违规清单检查，命中即让对应测试失败；`CONSOLE_VIOLATIONS=warn` 可临时降级为只打印。开启当日即抓出 2 个真实缺陷（见下），修完全量在严格模式绿。
 
@@ -25,6 +26,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- **备份恢复窗口内的 cron 挂起写盘会覆盖恢复值（batch160）**：`restoreFromZip` 的流程是「替换 `cron.user.json` → 让 cronService 从盘重建」，而 cronService 的用户任务写盘是 500ms 节流。教师在恢复前刚点过开关的话，那次挂起的写盘可能落在「文件已替换、内存未重建」的窗口里，把恢复进来的任务覆盖回旧内存（batch96 事故的同型窗口，触发条件更隐蔽：恢复越快越难复现，慢机器/高负载下偶发——全量并行跑测时表现为 `cron-reload-after-restore` 偶发红灯）。现新增 `cron/write-gate.ts` 闸门：恢复进入文件替换前 `suspendCronWrites()`，替换与重建完成后 `resumeCronWrites()`；期间到点的节流写盘直接丢弃（重建会以磁盘为准重建内存，丢弃无副作用），`cron.schedule-overrides.json` 的节流写盘同样受闸门保护。补机制级测试（挂起期写盘不落地 / 恢复后正常）+ 端到端恢复窗口测试。
 - **QQ 扫码绑定对网关异常与脏响应的处理（batch158）**：门户偶发返回 HTML/空体（网关 502、维护页）时，`beginQqQrBind`/`pollQqQrBind` 直接 `res.json()` 抛原生 `SyntaxError`，教师侧看到 “Unexpected token '<'” 无从下手；`poll` 侧 `data.data ?? {}` 遇到脏形状（字符串/数组）时 `status` 得 `undefined` → 一律 `pending`，二维码已过期也不提示，界面永远等。现在非 JSON / 结构异常统一归一为带 HTTP 状态或明确文案的可读错误，脏 `data` 按终态错误返回。`qq/onboard.ts` 原覆盖率 0%，补 15 例测试（begin 成功/HTTP 错误/非 JSON/结构异常/业务码/缺 task_id；poll 无效 token/三态映射/确认态 AES-GCM 解密回填/半套凭据/解密失败/HTTP 错误/非 JSON/脏形状/业务码）。
 - **飞书 `sendReply` 未连接时假成功（batch156）**：适配器把可能为 `null` 的 SDK client 交给 `reply.sendReply()`，后者「client 缺失只 warn 后 return」，适配器随即返回 `{}` —— 调用方（渠道队列、agent 的“发消息给某渠道”工具）以为已送达，消息实际丢失；同位置的 `push` 一直抛「飞书未连接」，两条出站路径口径不一致。现 `sendReply` 在未连接时抛错（文案与 `push` 同源），并补 2 例回归测试。
 - **Slack 适配器握手期状态与停止响应（batch155）**：① 握手阶段失败（hello 前 close/error、超时、token 无效后的 WS 建连失败）只 reject 不改状态——`getStatus()` 停在 `connecting`，渠道管理与连接中心徽标永远显示“连接中”（mattermost/telegram/discord 同位置都上报 error，口径不一致）；现握手失败统一上报 `error` 并带文案，主动停用则不算错误（状态落 `disabled`）。② 握手期间调用 `disconnect()` 只关 ws 不落定 Promise，调用方（设置页保存即重连、渠道停止）要等满 20s 超时才拿到 reject，期间停不干净；现 disconnect 主动中断握手并立即拒绝。补 14 例运行时测试（成功/失败/中断/入站过滤/envelope ack/运行期断线/push），原测试仅覆盖 validateConfig。

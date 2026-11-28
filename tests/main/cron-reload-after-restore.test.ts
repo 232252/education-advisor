@@ -73,6 +73,11 @@ vi.mock('../../src/main/services/paths', () => ({
 }))
 
 import { cronService } from '../../src/main/services/cron-service'
+import {
+  resetCronWriteGateForTests,
+  resumeCronWrites,
+  suspendCronWrites,
+} from '../../src/main/services/cron/write-gate'
 
 const tasksFile = () => path.join(mocks.userDataDir, 'cron.user.json')
 
@@ -179,6 +184,109 @@ describe('cronService.reloadUserTasksFromDisk — 恢复备份后一致性', () 
     const onDisk = await readDiskTasks()
     expect(onDisk.map((t) => t.name)).toEqual(['恢复任务B'])
   })
+})
+
+describe('restoreFromZip — batch160 恢复窗口内暂停 cron 节流写盘', () => {
+  it('恢复前挂起的 toggle 写盘不会在替换窗口落地覆盖恢复值', async () => {
+    resetCronWriteGateForTests()
+    // 旧任务 + 一次挂起写盘(toggle 触发 500ms 节流)
+    const oldId = cronService.addTask({
+      name: '旧任务C',
+      agentId: 'main',
+      expression: '0 9 * * *',
+      prompt: '旧',
+      enabled: true,
+      modelTier: 'low_cost',
+    })
+    await cronService.persistUserTasksNow()
+    cronService.toggleTask(oldId, false) // 挂起写盘(尚未落盘)
+
+    // 恢复包:只有任务 C-restored
+    const { restoreFromZip } = await import('../../src/main/services/backup-service')
+    const { createZip } = await import('../../src/main/utils/zip')
+    const cronData = Buffer.from(
+      JSON.stringify({
+        tasks: [
+          {
+            id: 'task-restored-3',
+            name: '恢复任务C',
+            agentId: 'main',
+            expression: '30 7 * * *',
+            prompt: '恢复',
+            enabled: true,
+            modelTier: 'low_cost',
+          },
+        ],
+      }),
+      'utf-8',
+    )
+    const zipBuf = createZip([
+      { name: 'cron.user.json', data: cronData },
+      {
+        name: 'manifest.json',
+        data: Buffer.from(
+          JSON.stringify({
+            app: 'education-advisor',
+            appVersion: '0.1.0-test',
+            formatVersion: 1,
+            createdAt: new Date().toISOString(),
+            files: [{ name: 'cron.user.json', size: cronData.length }],
+          }),
+          'utf-8',
+        ),
+      },
+    ])
+    const zipPath = path.join(mocks.tmpDir, 'restore-cron-race.zip')
+    await fsp.writeFile(zipPath, zipBuf)
+
+    await restoreFromZip(zipPath)
+    // 恢复完成时磁盘必须是恢复值
+    expect((await readDiskTasks()).map((t) => t.name)).toEqual(['恢复任务C'])
+
+    // 再等过节流窗口:挂起的旧写盘即使到点也不得把恢复值覆盖回去
+    await new Promise((r) => setTimeout(r, 700))
+    expect((await readDiskTasks()).map((t) => t.name)).toEqual(['恢复任务C'])
+    resetCronWriteGateForTests()
+  })
+})
+
+describe('cron write-gate — 暂停期间节流写盘被丢弃(机制级)', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  it('suspend 期间的 toggle 写盘不落地;resume 之后恢复正常写盘', async () => {
+    resetCronWriteGateForTests()
+    const id = cronService.addTask({
+      name: '闸门任务',
+      agentId: 'main',
+      expression: '0 9 * * *',
+      prompt: 'p',
+      enabled: true,
+      modelTier: 'low_cost',
+    })
+    await cronService.persistUserTasksNow()
+    expect((await readDiskTasks()).map((t) => t.name)).toEqual(['闸门任务'])
+
+    // 挂起:此时 toggle 产生的节流写盘必须在到点后被丢弃
+    suspendCronWrites()
+    cronService.toggleTask(id, false)
+    await sleep(650)
+    const duringSuspend = JSON.parse(await fsp.readFile(tasksFile(), 'utf-8')) as {
+      tasks: Array<{ name: string; enabled: boolean }>
+    }
+    // 磁盘仍是挂起前那次 persist 的内容(未被 toggle 覆盖)
+    expect(duringSuspend.tasks).toHaveLength(1)
+    expect(duringSuspend.tasks[0]?.enabled).toBe(true)
+
+    // 恢复:再次 toggle 的写盘必须正常落盘
+    resumeCronWrites()
+    cronService.toggleTask(id, true)
+    await sleep(650)
+    const afterResume = JSON.parse(await fsp.readFile(tasksFile(), 'utf-8')) as {
+      tasks: Array<{ name: string; enabled: boolean }>
+    }
+    expect(afterResume.tasks[0]?.enabled).toBe(true)
+    resetCronWriteGateForTests()
+  }, 10_000)
 })
 
 describe('restoreFromZip — 恢复含 cron.user.json 时重载定时服务', () => {

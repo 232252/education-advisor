@@ -65,7 +65,9 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 155 | 契约漂移巡检脚本 + Slack 运行时补测 | 新增 `scripts/test-contract-drift.mjs`（`npm run test:drift`）：按「测试停更后被触碰的提交次数」排序，排除中枢热点文件，纯巡检默认 0、`--check` 供发布前巡检；用它定位 Slack 适配器 18 次改动无运行时测试 → 补 14 例并修出两个真缺陷：握手失败后状态卡在 `connecting`（徽标永显示连接中）、握手期间 `disconnect()` 要等满 20s 才 reject | 已提交 `2b39acec` |
 | batch 156 | 跨渠道出站一致性契约 | 14 个适配器的 `push`/`sendReply` 用表驱动钉死：未连接必须 reject 且不发网络请求、初始状态非 connected、id 与 manifest 一致（56 例）；测试当场抓出飞书 `sendReply` 未连接返回 `{}` 假成功（消息静默丢失，`push` 却抛错）→ 修为抛「飞书未连接」并补 2 例回归 | 已提交 `7ed7d9e5` |
 | batch 157 | 历史待办 5/6 闭环 | R20b-S1（设置页按钮）按「16 份设置域渲染测试 + 各分区守卫」证据化闭环，旧 CDP 点击计数口径作废；仅剩 R21-M1 内存需真机 profiling；`DEVELOPMENT.md` 补漂移巡检用法 | 已提交 `6b2186e3` |
-| batch 158 | QQ 扫码绑定边界 | `qq/onboard.ts`（0% 覆盖）：网关返回 HTML/空体时抛原生 `SyntaxError`（教师见 “Unexpected token '<'”）、`data` 脏形状导致 status=undefined 永远 pending（过期不提示）。现统一归一可读错误；补 15 例（含 AES-GCM 确认态解密回填） | 已提交（见 git log） |
+| batch 158 | QQ 扫码绑定边界 | `qq/onboard.ts`（0% 覆盖）：网关返回 HTML/空体时抛原生 `SyntaxError`（教师见 “Unexpected token '<'”）、`data` 脏形状导致 status=undefined 永远 pending（过期不提示）。现统一归一可读错误；补 15 例（含 AES-GCM 确认态解密回填） | 已提交 `f57a4efa` |
+| batch 159 | manifest 必填 ⟺ validateConfig 契约 | 表驱动扩展：manifest `required` 字段在空值时 validateConfig 必须失败并定位（14 渠道，累计 84 例）；发现 3 处矛盾——`email.imapPort`/`smtpPort`、`mqtt.port` 标必填却有默认值且校验器从不检查 → 从 manifest 去掉 required，与默认值语义对齐 | 已提交 `4203b81d` |
+| batch 160 | 恢复窗口的 cron 挂起写盘 | 全量跑测暴露 `cron-reload-after-restore` 偶发红灯：恢复流程"替换文件→重建内存"窗口内,恢复前挂起的 500ms 节流写盘可能落地覆盖恢复值（batch96 同型窗口）。新增 `cron/write-gate.ts` 闸门:恢复替换前 suspend、重建后 resume,期间到点的节流写盘丢弃;`cron.schedule-overrides.json` 同受保护。补机制级测试（挂起期不落地/恢复后正常）+ 端到端恢复窗口测试 | 已提交（见 git log） |
 
 ---
 

@@ -37,6 +37,7 @@ import {
   restoreUserTasksFile,
   syncAgentScheduleTasks,
 } from './cron/task-persistence'
+import { cronWritesSuspended } from './cron/write-gate'
 
 // isTooAggressiveCron 已拆到 ./cron/schedule-validation,此处 re-export 保持既有导入契约
 export { isTooAggressiveCron } from './cron/schedule-validation'
@@ -137,6 +138,10 @@ class CronService {
     if (this.userTasksWriteTimer) return
     this.userTasksWriteTimer = setTimeout(() => {
       this.userTasksWriteTimer = null
+      // batch160: 备份恢复正在替换 cron.user.json 时丢弃这次挂起写盘 ——
+      // 否则会把恢复进来的任务覆盖回旧内存(batch96 同型窗口)。重建完成后
+      // reloadUserTasksFromDisk 会以磁盘为准重建内存,丢这次写盘无副作用。
+      if (cronWritesSuspended()) return
       void this.persistUserTasksNow()
     }, 500)
   }
@@ -161,6 +166,9 @@ class CronService {
     if (this.scheduleOverridesWriteTimer) return
     this.scheduleOverridesWriteTimer = setTimeout(() => {
       this.scheduleOverridesWriteTimer = null
+      // batch160: 恢复替换期间同样丢弃挂起写盘(恢复后由 reloadUserTasksFromDisk
+      // 从盘重建 overrides;batch142 已覆盖"只有 overrides 的包"也要重载)。
+      if (cronWritesSuspended()) return
       void persistScheduleOverridesFile(
         this.scheduleOverridesFilePath,
         this.scheduleOverrides,
