@@ -12,8 +12,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- **批改链路围栏剥离会吃掉评语里的代码块（batch81 同型漏网）**：批改解析、样卷量规识别、量规扣分点细化三处各自先用全局 `replace(/```(?:json)?/gi,'')` 剥 markdown 围栏——批改评语谈代码/markdown 时，字符串值里的 ``` 被一起删掉，合法 JSON 被静默改坏（同样的卷子偶尔解析失败、评语被吃掉一段）。改为**锚定剥离**：只有整段被围栏包裹时才剥，字符串内部的 ``` 原样保留（与 `utils/json-repair` 的 batch81 修缮同口径）。
+
 ### Changed
 
+- **批改域公共件收口（去重 + 单一来源）**：新增
+  `src/main/services/grading/llm-json.ts`（模型输出 JSON 容错解析阶梯：剥围栏 → `JSON.parse` → 大括号候选 → 修复解析，错误文案按功能传入）、
+  `prompt-shared.ts`（三档口径常量/中文名/`MODE_RULES`/评分点格式化/单位钳制）、
+  `llm-message.ts`（`AssistantMessage` 文本与 usage 抽取）。
+  此前这些件在 `grading-pipeline` / `staged-pipeline` / `extreme-pipeline` / `rubric-extract` / `rubric-refine` / `quad-cv` 里各复制一份（`extractResult` 与 `formatMarks` 逐字重复、口径名两份实现、20 行解析阶梯五处复制），改一处漏一处时表现为「同一模型输出在不同批改策略下行为不一致」且无报错。现由 3 个模块统一承担，新增直接单测 `tests/main/grading-shared-modules.test.ts`（14 例）锁住契约。
 - **依赖升级（2026-11-28，逐项验证兼容）**：vite 8.3.8→8.4.0、vitest 5.1.1→5.1.2、@vitest/coverage-v8 5.1.1→5.1.2、@biomejs/biome 2.6.8→2.6.9（`biome.json` schema 同步 2.6.9）、electron 45.3.4→45.5.0、electron-builder 26.15.3→26.18.0、electron-updater 6.8.9→6.8.11、postcss 8.5.33→8.5.34、node-abi 4.38→4.43、@types/node 26.6.6→26.6.11、@types/react 19.3.0→19.3.3、react-router-dom 7.18.5→7.18.7、typebox 1.4.2→1.4.7、ws 8.23.0→8.23.1、lucide-react 1.75.0→1.82.0、@napi-rs/canvas 1.1.1→1.2.1（含 `@napi-rs/canvas-win32-x64-msvc` 预编译包）、imapflow 2.12.1→2.12.2、nodemailer 10.6.0→10.6.1、@larksuiteoapi/node-sdk 1.76.0→1.77.0、pnpm 12.21.0→12.23.0。验证口径：`typecheck` / `biome check` / 933 个测试文件 7125 用例 / `build` / `check:bundle` / `ipc:contract` / `prompt:lint` / `verify:vendor` 全绿；electron 45.3→45.5 属同一 major，原生模块走 N-API 预编译包，无需重编。
 - **本轮刻意不升的四组（有硬约束，非疏漏）**：`@anthropic-ai/sdk` 1.3.0、`@google/genai` 2.31.0、`@aws-sdk/client-bedrock-runtime` 3.1157.0、`@smithy/node-http-handler` 4.13.0 由 vendored `@earendil-works/pi-ai` 1.4.0 的 `dependencies` 逐字钉死，根 package.json 与之一一对应；`@deepseek-ai/dsh-*` 0.2.2-rc.1 必须与随包 dsh 运行时同版本。升级这两组须连同 vendor 快照/运行时闭包一起升并重跑门禁，见 `docs/DEVELOPMENT.md`「依赖升级策略」。
 

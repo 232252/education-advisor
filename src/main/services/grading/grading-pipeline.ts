@@ -1,4 +1,4 @@
-import type { Api, AssistantMessage, Message, Model } from '@main/services/llm-contracts'
+import type { Api, Message, Model } from '@main/services/llm-contracts'
 // =============================================================
 // Grading Pipeline — AI 批改执行管线
 // 每份试卷一次视觉模型调用: 量规(题目/满分/评分标准)进 system prompt,
@@ -33,7 +33,6 @@ import type { BrowserWindow } from 'electron'
 import { invalidateOnExamsWrite, invalidateOnGradesWrite } from '../../ipc/academic/cache'
 import { sendToRenderer } from '../../ipc/broadcast'
 import { errText } from '../../utils/err-text'
-import { parseJsonWithRepair } from '../../utils/json-repair'
 import { log } from '../../utils/logger'
 import { keystoreService } from '../keystore-service'
 import { KEYLESS_PROVIDERS } from '../ollama/constants'
@@ -42,6 +41,15 @@ import { settingsService } from '../settings-service'
 import { gradePaperExtreme } from './extreme-pipeline'
 import { gradingService } from './grading-service'
 import { completeGradingCall } from './llm-call'
+import { parseLlmJson } from './llm-json'
+import { extractAssistantResult } from './llm-message'
+import {
+  clampUnit,
+  formatPresetMarks,
+  gradingModeLabel,
+  MODE_RULES,
+  normalizeGradingMode,
+} from './prompt-shared'
 import { gradePaperStaged, type StagedSharedContext, type StagedStageInfo } from './staged-pipeline'
 
 /** 单份试卷批改的输出 token 上限(逐题 JSON+box+批注;每题都出 box 后上调) */
@@ -142,52 +150,13 @@ export function resolveSecondaryGradingModelIds(
   return null
 }
 
-function formatPresetMarks(q: RubricQuestion): string {
-  const marks = q.presetMarks ?? []
-  if (marks.length === 0) return ''
-  const items = marks
-    .map((m, i) => {
-      const pts = m.points > 0 ? `+${m.points}` : String(m.points)
-      return `[${i}] ${m.note.replace(/\s+/g, ' ').trim()} (${pts})`
-    })
-    .join('；')
-  return ` | 评分点: ${items}`
-}
-
-/** 合法批改口径 */
-const GRADING_MODES: GradingStrictness[] = ['strict', 'normal', 'lenient']
-
-/** 口径名(日志/错误信息用) */
-export function gradingModeLabel(mode: GradingStrictness): string {
-  return mode === 'strict' ? '严格' : mode === 'lenient' ? '宽松' : '正常'
-}
-
-/** 三档批改口径的给分松紧规则(注入 prompt;normal 为基线,不另加松紧条目) */
-export const MODE_RULES: Record<GradingStrictness, string[]> = {
-  strict: [
-    '按评分标准逐点从严核对: 步骤缺失/跳步、符号或单位错误、表述不严谨、未化简到要求形式,每处都按评分点扣分',
-    '结果正确但过程不完整的,只给结果对应的部分分,过程分不给',
-    '字迹或表述不清的按未达标处理,保守给分,不做善意解读',
-    '同一处错误在本题与后续题中重复传导的,后续题同样扣分(不重复豁免)',
-  ],
-  normal: [
-    '按评分标准常规给分: 对给分、错扣分,过程分与结果分按标准划分,字迹不清时保守给分并在 comment 说明',
-  ],
-  lenient: [
-    '思路和方法正确、结果正确即给该题绝大部分分数: 笔误、漏写单位、誊抄错误等小瑕疵每处最多扣 1 分',
-    '结果错误但公式与思路正确的,给过程分为主,不因结果错全扣',
-    '字迹不清时按最合理解读给分,不因卷面潦草减分',
-    '给分处于两档之间时,向有利于学生的方向裁量,并在 comment 点出可改进处',
-  ],
-}
-
 /** 构造批改 system prompt: 量规 + 批改口径 + 严格 JSON 契约(红笔痕迹口径) */
 export function buildGradingPrompt(
   rubric: RubricQuestion[],
   mode: GradingStrictness = 'normal',
 ): string {
   // 历史任务/手改 JSON 可能缺字段或带非法值 — 一律回落正常口径
-  const m: GradingStrictness = GRADING_MODES.includes(mode) ? mode : 'normal'
+  const m = normalizeGradingMode(mode)
   const rubricLines = rubric
     .map(
       (q) =>
@@ -241,33 +210,9 @@ export function parseGradeResponse(
   rubric: RubricQuestion[],
 ): { questions: AiQuestionResult[]; totalScore: number } {
   const rubricById = new Map(rubric.map((q) => [q.id, q]))
-  const stripped = text.replace(/```(?:json)?/gi, '').trim()
-  // 模型偶尔在 JSON 前后加说明文字 — 截取首个 { 到最后一个 } 之间的片段
-  const braceStart = stripped.indexOf('{')
-  const braceEnd = stripped.lastIndexOf('}')
-  const candidates =
-    braceStart >= 0 && braceEnd > braceStart
-      ? [stripped, stripped.slice(braceStart, braceEnd + 1)]
-      : [stripped]
-  let parsed: unknown
-  let parsedOk = false
-  for (const candidate of candidates) {
-    try {
-      parsed = JSON.parse(candidate)
-      parsedOk = true
-      break
-    } catch {
-      // 继续尝试下一个候选
-    }
-  }
-  if (!parsedOk) {
-    // 最后手段: 修复解析(截断/尾逗号等);仍失败按无有效输出处理
-    try {
-      parsed = parseJsonWithRepair(candidates[candidates.length - 1])
-    } catch {
-      throw new Error('批改输出不是有效 JSON')
-    }
-  }
+  // batch144: 容错解析阶梯(剥围栏→JSON→大括号截取→修复解析)统一到 llm-json,
+  // 与卷面识别/量规细化共用同一份;错误文案按功能语义传入(教师可见)。
+  const parsed = parseLlmJson(text, '批改输出')
   const rawQuestions = (parsed as { questions?: unknown })?.questions
   if (!Array.isArray(rawQuestions)) {
     throw new Error('批改输出缺少 questions 数组')
@@ -322,10 +267,6 @@ export function parseGradeResponse(
   }
 }
 
-function clamp01(n: number): number {
-  return Math.min(1, Math.max(0, n))
-}
-
 /**
  * 解析扣分说明: points 取绝对值(模型偶给负数)、钳到 (0, 满分],
  * reason 非空裁 60 字,最多 8 项;满分题不保留(无扣分可述)。
@@ -366,30 +307,7 @@ export function parseAnnotationBox(raw: unknown): GradeAnnotationBox | undefined
   if (![page, x, y, w, h].every(Number.isFinite)) return undefined
   if (!Number.isInteger(page) || page < 0 || page > 32) return undefined
   if (w <= 0 || h <= 0) return undefined
-  return { page, x: clamp01(x), y: clamp01(y), w: clamp01(w), h: clamp01(h) }
-}
-
-/** 从 AssistantMessage 抽取文本与用量 */
-function extractResult(message: AssistantMessage): {
-  text: string
-  usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number }
-} {
-  const text = (message.content ?? [])
-    .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-    .map((p) => p.text)
-    .join('\n')
-  const u = message.usage
-  return {
-    text,
-    usage: u
-      ? {
-          input: u.input,
-          output: u.output,
-          cacheRead: u.cacheRead || undefined,
-          cacheWrite: u.cacheWrite || undefined,
-        }
-      : undefined,
-  }
+  return { page, x: clampUnit(x), y: clampUnit(y), w: clampUnit(w), h: clampUnit(h) }
 }
 
 /** 读取试卷扫描件为 ImageContent parts */
@@ -451,7 +369,7 @@ async function gradePaperOnce(
     },
   )
   if (assistant.stopReason === 'aborted') throw new Error('已中止')
-  const { text, usage } = extractResult(assistant)
+  const { text, usage } = extractAssistantResult(assistant)
   const { questions, totalScore } = parseGradeResponse(text, task.rubric)
   return {
     questions,

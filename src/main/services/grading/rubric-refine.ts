@@ -1,4 +1,4 @@
-import type { Api, AssistantMessage, Message, Model } from '@main/services/llm-contracts'
+import type { Api, Message, Model } from '@main/services/llm-contracts'
 
 // =============================================================
 // Rubric Refine — 评分标准「自动细化」: 参考答案 → 逐题扣分点
@@ -11,12 +11,13 @@ import type { Api, AssistantMessage, Message, Model } from '@main/services/llm-c
 
 import { truncateUtf16Safe } from '@shared/text-truncate'
 import type { PresetMark, RubricQuestion } from '@shared/types'
-import { parseJsonWithRepair } from '../../utils/json-repair'
 import { log } from '../../utils/logger'
 import { resolveModel } from '../pi-ai/model-utils'
 import { settingsService } from '../settings-service'
 import { apiKeyFor, resolveGradingModelIds } from './grading-pipeline'
 import { completeGradingCall } from './llm-call'
+import { parseLlmJson } from './llm-json'
+import { extractAssistantText } from './llm-message'
 
 /** 细化输出上限: 逐题扣分点 JSON,与样卷识别同档;实际按模型上限钳制 */
 const REFINE_MAX_TOKENS = 8192
@@ -99,31 +100,8 @@ export function cleanRefinedMarks(raw: PresetMark[], fullMark: number): PresetMa
  * 未知题目丢弃、单题清洗(cleanRefinedMarks);无任何有效题则抛错。
  */
 export function parseRefineResponse(text: string, targets: RubricQuestion[]): RefinedRubricMarks[] {
-  const stripped = text.replace(/```(?:json)?/gi, '').trim()
-  const braceStart = stripped.indexOf('{')
-  const braceEnd = stripped.lastIndexOf('}')
-  const candidates =
-    braceStart >= 0 && braceEnd > braceStart
-      ? [stripped, stripped.slice(braceStart, braceEnd + 1)]
-      : [stripped]
-  let parsed: unknown
-  let parsedOk = false
-  for (const candidate of candidates) {
-    try {
-      parsed = JSON.parse(candidate)
-      parsedOk = true
-      break
-    } catch {
-      // 继续尝试下一个候选
-    }
-  }
-  if (!parsedOk) {
-    try {
-      parsed = parseJsonWithRepair(candidates[candidates.length - 1] ?? stripped)
-    } catch {
-      throw new Error('细化输出不是有效 JSON')
-    }
-  }
+  // batch144: 容错解析阶梯与批改/识别共用 llm-json 单一实现
+  const parsed = parseLlmJson(text, '细化输出')
   const rawItems = (parsed as { items?: unknown })?.items
   if (!Array.isArray(rawItems)) {
     throw new Error('细化输出缺少 items 数组')
@@ -149,13 +127,6 @@ export function parseRefineResponse(text: string, targets: RubricQuestion[]): Re
 }
 
 // ===== 编排(有状态) =====
-
-function extractText(message: AssistantMessage): string {
-  return (message.content ?? [])
-    .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-    .map((p) => p.text)
-    .join('\n')
-}
 
 /**
  * 量规 → 逐题扣分点(一次文本模型调用):
@@ -200,7 +171,7 @@ export async function refineRubricStandards(
       sessionId: 'rubric-refine',
     },
   )
-  const result = parseRefineResponse(extractText(assistant), targets)
+  const result = parseRefineResponse(extractAssistantText(assistant), targets)
   log(
     'info',
     'grading',

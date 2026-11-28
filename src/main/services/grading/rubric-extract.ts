@@ -1,4 +1,4 @@
-import type { Api, AssistantMessage, Message, Model } from '@main/services/llm-contracts'
+import type { Api, Message, Model } from '@main/services/llm-contracts'
 
 // =============================================================
 // Rubric Extract — 量规「从样卷识别」: 视觉模型抽取题目结构
@@ -10,12 +10,13 @@ import type { Api, AssistantMessage, Message, Model } from '@main/services/llm-c
 // =============================================================
 
 import type { ExtractedRubricQuestion } from '@shared/api/grading'
-import { parseJsonWithRepair } from '../../utils/json-repair'
 import { log } from '../../utils/logger'
 import { resolveModel } from '../pi-ai/model-utils'
 import { settingsService } from '../settings-service'
 import { apiKeyFor, isVisionModel, resolveGradingModelIds } from './grading-pipeline'
 import { completeGradingCall } from './llm-call'
+import { parseLlmJson } from './llm-json'
+import { extractAssistantText } from './llm-message'
 import { ingestSampleFiles } from './sample-ingest'
 
 /** 题目+参考答案草稿的输出比单份批改长,上限放大一倍;实际按模型上限钳制 */
@@ -57,33 +58,8 @@ export function buildRubricExtractPrompt(): string {
  * 至少需一个有效题目,否则抛错。
  */
 export function parseRubricExtractResponse(text: string): ExtractedRubricQuestion[] {
-  const stripped = text.replace(/```(?:json)?/gi, '').trim()
-  // 模型偶尔在 JSON 前后加说明文字 — 截取首个 { 到最后一个 } 之间的片段
-  const braceStart = stripped.indexOf('{')
-  const braceEnd = stripped.lastIndexOf('}')
-  const candidates =
-    braceStart >= 0 && braceEnd > braceStart
-      ? [stripped, stripped.slice(braceStart, braceEnd + 1)]
-      : [stripped]
-  let parsed: unknown
-  let parsedOk = false
-  for (const candidate of candidates) {
-    try {
-      parsed = JSON.parse(candidate)
-      parsedOk = true
-      break
-    } catch {
-      // 继续尝试下一个候选
-    }
-  }
-  if (!parsedOk) {
-    // 最后手段: 修复解析(截断/尾逗号等);仍失败按无有效输出处理
-    try {
-      parsed = parseJsonWithRepair(candidates[candidates.length - 1])
-    } catch {
-      throw new Error('识别输出不是有效 JSON')
-    }
-  }
+  // batch144: 容错解析阶梯与批改/细化共用 llm-json 单一实现
+  const parsed = parseLlmJson(text, '识别输出')
   const rawQuestions = (parsed as { questions?: unknown })?.questions
   if (!Array.isArray(rawQuestions)) {
     throw new Error('识别输出缺少 questions 数组')
@@ -116,14 +92,6 @@ export function parseRubricExtractResponse(text: string): ExtractedRubricQuestio
 }
 
 // ===== 编排(有状态) =====
-
-/** 从 AssistantMessage 抽取文本(与 grading-pipeline.extractResult 同逻辑的精简版) */
-function extractText(message: AssistantMessage): string {
-  return (message.content ?? [])
-    .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-    .map((p) => p.text)
-    .join('\n')
-}
 
 /**
  * 样卷文件(图片/PDF/docx/md/txt) → 量规题草稿(一次模型调用):
@@ -180,7 +148,7 @@ export async function extractRubricFromSamples(
     { systemPrompt: buildRubricExtractPrompt(), messages },
     { apiKey, maxTokens: Math.min(EXTRACT_MAX_TOKENS, model.maxTokens || EXTRACT_MAX_TOKENS) },
   )
-  const questions = parseRubricExtractResponse(extractText(assistant))
+  const questions = parseRubricExtractResponse(extractAssistantText(assistant))
   log(
     'info',
     'grading',

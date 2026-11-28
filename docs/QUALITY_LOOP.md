@@ -1,0 +1,92 @@
+# 质量优化循环（Quality Loop）
+
+> 本文件是**自主/持续质量优化循环**的现场记录与作业协议。
+> 目的：让每一轮优化都可追溯、可复现、可交接 —— 新会话或新同学
+> 读这一页就能接着干，不必从零摸索。
+>
+> 维护规则：每轮结束（一次提交）后追加一行到「轮次日志」；
+> 新的待办加到「下一批候选」；做完的划掉或删除。
+
+---
+
+## 循环协议（每轮怎么干）
+
+1. **取证，不猜**：先跑门禁与检索（测试、`TODO`/`FIXME`、契约漂移、日志、
+   文档版本声明），拿到**确定性证据**再改代码。禁止"觉得不好就重构"。
+2. **TDD 红→绿**：先写能复现缺陷的测试（红灯），再改实现到绿灯；
+   测试文件名与注释写清缺陷形态与用户可见后果（仓库既有风格）。
+3. **最小面**：一次提交只做一类事（缺陷修复 / 去重收口 / 依赖升级 / 文档校准），
+   便于回滚与定位。
+4. **全量门禁**：见下节。任何一项红就不提交。
+5. **提交信息写三件事**：缺陷是什么（含用户可见后果）、怎么修、验证口径。
+6. **更新本文件**：轮次日志 + 下一批候选。
+
+### 门禁清单（提交前全绿）
+
+```bash
+npm run typecheck        # tsc --noEmit
+npm run lint             # biome check src/
+npm run test             # 全量 vitest（当前 934 文件 / 7139 用例）
+npm run build            # 三进程产物
+npm run check:bundle     # 懒加载分割 + entry 体积
+npm run ipc:contract     # preload ↔ ipcMain 对账
+npm run prompt:lint      # agent prompt 规则
+node scripts/doc-stats.mjs --check   # 架构文档自动统计漂移
+npm run verify:vendor    # vendored 包与 API
+npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
+```
+
+### 红线
+
+- 不改 `vendor/` 内第三方代码（要改走 vendor 更新流程 + 重跑 `verify:vendor`）。
+- 不把真实学生姓名/成绩写进仓库；提交前 `privacy-gate` 会自动拦（`.githooks`）。
+- 不为了"绿灯"放宽守卫常量；要么修实现，要么更新守卫并在提交信息里说明理由。
+
+---
+
+## 轮次日志
+
+| 轮次 | 主题 | 关键内容 | 状态 |
+| --- | --- | --- | --- |
+| batch 142 | 渲染端 IPC reject 收口 + 成绩撞名清洗 + 套打/技能/模型表单防呆 + 花名册 PII 扩充 | `useGradingData`/`useModelsData`/`useSkillsData` 全链 try/catch/finally；撞名同文件按 `studentName` 过滤；生日/宿舍床位纳入遮蔽与脱敏登记 | 已提交 `dcaa7d8c` |
+| batch 143 | 陈旧测试契约收回 + MQTT 发布永挂 | weixin 解析（msg_id 去重）、空密钥附件、`useExamGradeSheet` 失败信封三处测试断言停在旧行为；`publishChecked` 补 10s 超时闸（离线排队/无 PUBACK 会永挂） | 已提交 `3fd3c1e8` |
+| deps 2026-11-28 | 依赖升级 20 个包 | vite 8.4 / vitest 5.1.2 / electron 45.5 / biome 2.6.9 等；验证口径与"四组不可单独升"写入 `docs/DEVELOPMENT.md` | 已提交 `3cd64e14` |
+| batch 144 | 批改域公共件收口 + 围栏剥离缺陷 | 新增 `llm-json` / `prompt-shared` / `llm-message` 三个公共模块，消除 5 处解析阶梯与 2 处逐字重复函数；修掉「评语含 ``` 被全局 replace 剥坏」（batch81 同型漏网）；文档补模块地图、校准 Electron/Vite/React/TS 版本声明 | 已提交（见 git log） |
+
+---
+
+## 下一批候选（按优先级）
+
+1. **主进程健壮性 TDD 批次**：继续在 `src/main/services/**` 扫确定性缺陷
+   （静默 catch、信封与异常混用、超时缺失、脏值穿透）。方法：对每个 service
+   的 IPC 入口做「脏输入/断连/超时」三态审计，先写测试。
+2. **渲染端健壮性 TDD 批次**：`src/renderer/pages/**` 的 hook 在 IPC reject /
+   组件卸载 / 快切竞态下的表现（batch142 只覆盖了 grading/models/skills 三处）。
+3. **巨石拆分（第二批）**：`grading-service.ts`（1083 行）按「任务 CRUD /
+   试卷文件与套打存储 / 发布落库」再拆；`OverlayPrintDocument.tsx`（1091 行）
+   把布局数学与渲染分离。要求：纯搬运 + 测试全绿，行为零变化。
+4. **资源泄漏排查**：测试运行期出现 `MaxListenersExceededWarning: 11 error
+   listeners added to [Socket]`，疑似长连接/HTTP agent 复用缺陷，需定位到具体
+   模块（邮件/IMAP、飞书长连接、WebUI bridge 之一）。
+5. **契约漂移自动化**：把「源码契约演进、老测试断言未同步」这类长期红灯
+   变成可发现的信号（当前靠全量跑测试才暴露）。可做一个脚本：对每个测试文件
+   记录最近修改时间 vs 其被测源文件修改时间，差异过大时输出待复核清单。
+6. **依赖第二批**：评估 vendored pi-ai 的四个钉死 SDK（anthropic/genai/aws-sdk/
+   smithy）与 dsh 运行时成组升级；需要重建 vendor 快照并在有 API Key 的环境做
+   真实 provider 冒烟，条件不具备时保持现状（已在 CHANGELOG 说明）。
+7. **文档收尾**：`docs/PROBLEMS.md`（约 2600 行历史问题日志）归档到
+   `docs/archive/` 并在索引中标注；`ROADMAP.md` / `BACKLOG.md` 的状态列与
+   实际发布版本对齐。
+
+---
+
+## 已知环境注意事项
+
+- **Electron 二进制**：`npm install` 后若 `node_modules/electron/dist` 缺失，
+  用 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 跑
+  `node node_modules/electron/install.js`，再跑 `node scripts/patch-electron-icon.mjs`。
+- **`npm update` 全树重解析**很慢（dsh 依赖树巨大，个别包 `FETCH_ERROR` 重试）；
+  改依赖时优先「显式写目标版本 + `npm install`」，`--prefer-offline` 可能拿到
+  过期 packument 报 `ETARGET`，那时换 `--prefer-online`。
+- **全量测试**约 80 秒 / 668 个 worker；单次改动先用 `npx vitest run <路径>`
+  收敛，最后再跑全量。

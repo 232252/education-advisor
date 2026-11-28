@@ -20,7 +20,7 @@ hand-edit these numbers; run `node scripts/doc-stats.mjs --write`.
 | 页面数 | 14 |
 | 路由数 | 16 |
 | IPC 通道数 | 196 |
-| Service 文件数 | 295 |
+| Service 文件数 | 300 |
 | IPC handler 文件数 | 54 |
 | Zustand store 模块数 | 7 |
 | Preload API 文件数 | 29 |
@@ -115,9 +115,10 @@ binary is the **writer of record**.
 
 ### Process 1: Renderer (Chromium tab)
 
-- **Runtime**: Chromium 150 (bundled with Electron 43)
+- **Runtime**: Chromium 156 (bundled with Electron 45; the renderer build
+  targets `chrome150` as a conservative baseline — see `vite.config.renderer.ts`)
 - **Language**: TypeScript + React 19
-- **Build tool**: Vite 6
+- **Build tool**: Vite 8
 - **Entry**: `src/renderer/main.tsx` → `src/renderer/App.tsx`
 - **Sandbox**: `contextIsolation: true`, `nodeIntegration: false`,
   `sandbox: false` (we need the preload bridge)
@@ -151,11 +152,11 @@ Chat streaming deltas and agent live output go through module-level
 50 ms batchers (`stores/chat/delta-batch.ts`,
 `stores/agent/live-output.ts`) instead of per-event `set()` calls.
 
-### Process 2: Main (Node 22 + Electron 43)
+### Process 2: Main (Node 24 + Electron 45)
 
-- **Runtime**: Node 22 with Electron 43's hardened main process
+- **Runtime**: Node 24 with Electron 45's hardened main process
 - **Language**: TypeScript (compiled to CJS for Electron)
-- **Build tool**: Vite 6 (with `ssr: true` and `lib.entry` config)
+- **Build tool**: Vite 8 (with `ssr: true` and `lib.entry` config)
 - **Entry**: `src/main/index.ts` (246 lines, reads end-to-end in 10 minutes)
 - **Privileges**: full Node.js + Electron privileges, but the renderer
   doesn't share this space
@@ -389,9 +390,12 @@ conversation lives in `src/main/services/dsh/`:
   imported at compile time or bundled. One subprocess is pinned to one
   provider/model route (routing is fixed at `initialize`); changing the
   route retires and respawns it.
-- **Why the app ships its own `node.exe`.** dsh 0.2.1's native module
-  rejects Electron 43.2.0's runtime fingerprint — launching dsh with
-  Electron's own exe yields a subprocess that exits immediately. So
+- **Why the app ships its own `node.exe`.** dsh's native module
+  (`node-addon-require-builtin`) accepts only a fixed set of Electron
+  runtime fingerprints, and Electron's own exe is not one of them —
+  launching dsh with Electron's exe yields a subprocess that exits
+  immediately (verified again on Electron 45; see
+  `docs/INSTALLER_PACKING.md`). So
   `dsh-node.ts` hooks `child_process.spawn` to run dsh with a stock
   Node binary: on dev machines whatever `node` is on PATH, in the
   packaged app the copy staged into `vendor/dsh-node/` by

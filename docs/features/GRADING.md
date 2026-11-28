@@ -86,6 +86,33 @@
 - 试卷扫描件：`<appData>/grading/files/<taskId>/`
 - 状态机：草稿 → 已就绪 → 批改中 → 待复核 → 已发布（已发布可回流复核改分再发布；详情页「重新发布」直接覆盖）
 
+## 代码结构（批改域模块地图）
+
+批改是本项目最大的子系统，按「存储 / 编排 / 纯函数策略 / 公共件」分层，
+新改动请落到对应层，不要在编排层复制纯函数：
+
+| 文件（`src/main/services/grading/`） | 职责 |
+| --- | --- |
+| `grading-service.ts` | 任务与试卷的持久化（CRUD、文件路径、快照、复核、发布落库） |
+| `grading-pipeline.ts` | 执行编排：模型解析、单份批改（fast）、策略分派（standard/dual/extreme）、中止与进度 |
+| `staged-pipeline.ts` | 标准/双评档引擎：版面定位 → 按题裁剪 → 分批（客观题转写+规则判分 / 主观题逐题聚焦）→ 条件复验 |
+| `extreme-pipeline.ts` | 极致档引擎：初评 → 双独立核验 → 重裁 → 仲裁 |
+| `llm-call.ts` | 批改链路唯一的模型调用出口（DSH 会话复用、路由指纹、成本记账） |
+| `llm-json.ts` | **公共件**：模型输出 JSON 容错解析阶梯（锚定剥围栏 → `JSON.parse` → 大括号候选 → 修复解析） |
+| `prompt-shared.ts` | **公共件**：三档口径常量/中文名/`MODE_RULES`、评分点格式化、单位钳制 |
+| `llm-message.ts` | **公共件**：`AssistantMessage` 文本与 usage 抽取 |
+| `identify-papers.ts` / `page-quad-detect.ts` / `quad-cv.ts` | 卷面归属识别与四点定位（CV 纯函数） |
+| `rubric-extract.ts` / `rubric-refine.ts` | 量规「从样卷识别」与「扣分点细化」（无状态旁路，复用同一批改模型配置） |
+| `sample-ingest.ts` / `media-prep.ts` / `pdf-rasterize.ts` | 样卷/试卷摄取：图片、PDF 出图、docx/md/txt 取文本 |
+| `archive-import.ts` / `batch-from-files.ts` / `roster-file.ts` | 批量导入：压缩包、成批文件、花名册 |
+| `publish.ts` / `summary-export.ts` / `template-calibrate.ts` | 发布、汇总导出、母版标定 |
+
+**复用红线**：解析阶梯、口径措辞、评分点格式化、usage 抽取只允许存在于
+`llm-json.ts` / `prompt-shared.ts` / `llm-message.ts`。历史教训是同一段逻辑
+在三个 pipeline 里各复制一份，改一处漏两处时表现为「同一份卷子在标准档和
+极致档给分口径不一致、且没有任何报错」。`tests/main/grading-shared-modules.test.ts`
+锁住这三个模块的契约。
+
 ## 常见问题
 
 - **AI 批改失败**：看试卷行的错误提示（悬停）；常见为模型不支持图像、API Key

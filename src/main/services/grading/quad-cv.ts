@@ -8,6 +8,7 @@
 // =============================================================
 
 import { type PageQuad, type QuadPoint, quadIsUsable } from '@shared/grading-geometry'
+import { stripAnchoredCodeFence } from './llm-json'
 
 export interface GrayImage {
   gray: Uint8Array
@@ -304,7 +305,9 @@ export function parseQuadResponse(
   imageWidth: number,
   imageHeight: number,
 ): PageQuad | null {
-  const stripped = text.replace(/```(?:json)?/gi, '').trim()
+  // batch144: 围栏剥离与批改/识别共用同一实现(本函数刻意不走修复解析阶梯:
+  // 坐标错一点就让套打整页偏移,宁可返回 null 让教师手调四点)
+  const stripped = stripAnchoredCodeFence(text)
   const braceStart = stripped.indexOf('{')
   const braceEnd = stripped.lastIndexOf('}')
   if (braceStart < 0 || braceEnd <= braceStart) return null

@@ -10,9 +10,9 @@
 **Q: What is Education Advisor?**
 
 A: Education Advisor is a **cross-platform desktop application**
-(Electron 33 + React 18 + TypeScript 5.7) that is the **desktop
+(Electron 45 + React 19 + TypeScript 7) that is the **desktop
 upgrade** of the [education-advisor](https://github.com/232252/education-advisor)
-project. The v3.x release was a CLI-only Rust project; this v0.1.0
+project. The v3.x release was a CLI-only Rust project; the desktop
 release is the same multi-agent system, ported to a desktop GUI.
 The Rust `eaa-cli` is the data engine that powers it under the hood.
 

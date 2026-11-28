@@ -35,6 +35,9 @@ import { log } from '../../utils/logger'
 import { buildGradingPrompt, fastGradeMaxTokens, parseGradeResponse } from './grading-pipeline'
 import { gradingService } from './grading-service'
 import { completeGradingCall, type GradingCallOptions } from './llm-call'
+import { extractFirstCodeFence } from './llm-json'
+import { extractAssistantResult } from './llm-message'
+import { gradingModeLabel } from './prompt-shared'
 import type { StagedStageInfo } from './staged-pipeline'
 
 /** 极致 AI 模式上下文上限:200K tokens,不使用更大窗口 */
@@ -193,12 +196,6 @@ function formatRubric(rubric: RubricQuestion[]): string {
     .join('\n')
 }
 
-function modeLabel(mode: GradingStrictness): string {
-  if (mode === 'strict') return '严格'
-  if (mode === 'lenient') return '宽松'
-  return '正常'
-}
-
 /** 初评 / 重裁:纯视觉批改 + 打印痕迹契约 */
 export function buildExtremeGradePrompt(
   rubric: RubricQuestion[],
@@ -268,7 +265,7 @@ export function buildExtremeArbitratePrompt(
     '量规:',
     formatRubric(rubric),
     '',
-    `批改口径: ${modeLabel(mode)}模式。最终给分以你的仲裁为准;核验意见与重裁供参考,卷面事实优先。`,
+    `批改口径: ${gradingModeLabel(mode)}模式。最终给分以你的仲裁为准;核验意见与重裁供参考,卷面事实优先。`,
     '输出格式与红笔打印契约:',
     '{"questions":[{"questionId":"q-1","score":25,"evidence":"…","comment":"…","deductions":[{"points":2,"reason":"…"}],"box":{"page":0,"x":0.1,"y":0.4,"w":0.35,"h":0.12}}]}',
     '- score 取值 [0, 该题满分];每题都给 box;主观题 comment 30 字以内;未得满分给 deductions。',
@@ -279,7 +276,7 @@ export function buildExtremeArbitratePrompt(
 export function parseVerificationResponse(text: string): ExtremeVerification {
   let raw: unknown
   try {
-    raw = parseJsonWithRepair(stripFence(text))
+    raw = parseJsonWithRepair(extractFirstCodeFence(text))
   } catch {
     return {
       passed: false,
@@ -311,37 +308,9 @@ export function parseVerificationResponse(text: string): ExtremeVerification {
   return { passed, summary, issues }
 }
 
-function stripFence(text: string): string {
-  const trimmed = text.trim()
-  const m = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
-  return m ? m[1].trim() : trimmed
-}
-
 /** 两个核验都明确通过才算完全通过 */
 export function bothVerificationsPassed(a: ExtremeVerification, b: ExtremeVerification): boolean {
   return a.passed && b.passed
-}
-
-function extractResult(message: AssistantMessage): {
-  text: string
-  usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number }
-} {
-  const text = (message.content ?? [])
-    .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-    .map((p) => p.text)
-    .join('\n')
-  const u = message.usage
-  return {
-    text,
-    usage: u
-      ? {
-          input: u.input,
-          output: u.output,
-          cacheRead: u.cacheRead || undefined,
-          cacheWrite: u.cacheWrite || undefined,
-        }
-      : undefined,
-  }
 }
 
 function mergeUsage(
@@ -421,7 +390,7 @@ async function runChildSession(opts: {
     },
   )
   if (assistant.stopReason === 'aborted') throw new Error('已中止')
-  const extracted = extractResult(assistant)
+  const extracted = extractAssistantResult(assistant)
   if (!extracted.text.trim()) {
     throw new Error(`${opts.label}未返回内容`)
   }

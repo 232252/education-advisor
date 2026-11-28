@@ -26,15 +26,15 @@ import type {
 import { errText } from '../../utils/err-text'
 import { parseJsonObject } from '../../utils/json-repair'
 import { log } from '../../utils/logger'
-import {
-  gradingModeLabel,
-  isGradingParseError,
-  MODE_RULES,
-  parseAnnotationBox,
-  parseDeductions,
-} from './grading-pipeline'
+import { isGradingParseError, parseAnnotationBox, parseDeductions } from './grading-pipeline'
 import { gradingService } from './grading-service'
 import { completeGradingCall } from './llm-call'
+import {
+  formatPresetMarks,
+  gradingModeLabel,
+  MODE_RULES,
+  normalizeGradingMode,
+} from './prompt-shared'
 
 // ===== 纯函数: 批次规划 =====
 
@@ -373,29 +373,15 @@ export function ruleScoreQuestion(
 
 // ===== 纯函数: 逐题聚焦批改 =====
 
-function formatMarks(q: RubricQuestion): string {
-  const marks: PresetMark[] = q.presetMarks ?? []
-  if (marks.length === 0) return ''
-  const items = marks
-    .map((m, i) => {
-      const pts = m.points > 0 ? `+${m.points}` : String(m.points)
-      return `[${i}] ${m.note.replace(/\s+/g, ' ').trim()} (${pts})`
-    })
-    .join('；')
-  return ` | 评分点: ${items}`
-}
-
-const GRADING_MODES: GradingStrictness[] = ['strict', 'normal', 'lenient']
-
 /** 单题聚焦批改 prompt: 该题量规 + 口径规则 + 单对象 JSON 契约 */
 export function buildStagedGradePrompt(q: RubricQuestion, mode: GradingStrictness): string {
-  const m: GradingStrictness = GRADING_MODES.includes(mode) ? mode : 'normal'
+  const m = normalizeGradingMode(mode)
   const hasMarks = (q.presetMarks?.length ?? 0) > 0
   return [
     '你是严格且公正的阅卷教师。图片只包含这一道题(若是整卷,请只批改题目清单指定的这一题)。',
     `题目: ${q.title} | 满分: ${q.fullMark}${
       q.referenceAnswer ? ` | 评分标准: ${q.referenceAnswer.replace(/\s+/g, ' ').trim()}` : ''
-    }${formatMarks(q)}`,
+    }${formatPresetMarks(q)}`,
     '',
     `批改口径: ${gradingModeLabel(m)}模式`,
     ...MODE_RULES[m],
