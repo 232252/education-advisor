@@ -340,9 +340,22 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
   // reloadUserTasksFromDisk 以磁盘为准重建内存,被丢弃的写盘无副作用。
   suspendCronWrites()
   try {
-    for (const t of targets) {
-      await fsp.mkdir(path.dirname(t.target), { recursive: true })
-      await atomicWrite(t.target, t.data)
+    try {
+      for (const t of targets) {
+        await fsp.mkdir(path.dirname(t.target), { recursive: true })
+        await atomicWrite(t.target, t.data)
+      }
+    } catch (err) {
+      // batch171: 中途替换失败会留下"新旧混合"的磁盘状态,而恢复流程后续
+      // (settings/cron 重建)都被跳过 —— 教师只看到一句泛化失败,不知道数据现在
+      // 是什么状态、也不知道恢复前的安全备份在哪里。这里把安全备份绝对路径与
+      // "需要重启"一起写进错误文案,教师/运维可直接用安全备份回退。
+      const reason = err instanceof Error ? err.message : String(err)
+      throw new Error(
+        `恢复中途失败,数据可能处于新旧混合状态: ${reason}\n` +
+          `恢复前的安全备份已保存到: ${safetyBackupPath}\n` +
+          `请重启应用后,再用该备份执行恢复。`,
+      )
     }
 
     // 5. 清理恢复目录中多余的旧 eaa-data 文件?不做——保守策略:
