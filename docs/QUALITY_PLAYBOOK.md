@@ -264,6 +264,20 @@
 - **实例**：batch206（`extractNodeBinary` 真实解压用例、`downloadToFile` 回环下载用例、
   `tests/main/helpers/zip-fixture.ts` 能拼 DEFLATE / zip64 夹具）。
 
+### 1.23 测试在系统临时目录留垃圾（各写各的清理 / 压根不删）
+
+- **症状**：每跑一轮全量，系统临时目录就多出一批 `ea-*` / `wx-*` / `im-host-test-*` 目录，
+  只等系统清理；CI runner 上无所谓，开发机上日积月累（本机 6,138 个）。看源码判不准：
+  有的文件写了清理却只删了一部分，有的在失败路径上才漏。
+- **成因**：63 个测试文件各自 `mkdtemp`，清理钩子各写一套（`const dirs = []` + `afterEach`），
+  新写的测试要么照抄一份、要么忘写；没有任何门禁知道「谁没清」。
+- **模板**：① 一个共享助手（`tests/main/helpers/temp-dir.ts`：建了就登记，用例结束统一删，
+  逐个都试完再报错）；② 名单棘轮——还直接建目录的测试文件列在名单里，新增就红，
+  迁完必须从名单删掉（名单只许变短）；③ **实测**优先级——逐个运行名单里的文件、数临时目录
+  多出的目录（`npm run test:leaks`），先迁真漏的，不为「看起来没清」的文件白忙。
+- **实例**：batch208（助手 + 门禁 + 报告工具；迁 11 个文件，其中 6 个实测在漏；
+  清空临时目录后跑一轮全量，已迁移的 7 类前缀零新增）。
+
 ---
 
 ## 2. 巡检命令清单
@@ -305,6 +319,10 @@ node -e "import('./scripts/lib/pack-budget.mjs').then(m=>console.log(m.strayAppR
 # 随包 Node:钉点 = CI node-version = engines,且暂存的就是钉点版本并能拉起 dsh(见 1.21)
 npx vitest run tests/main/node-runtime.test.ts && node scripts/stage-dsh-node.mjs
 npm run verify:dsh -- --dist release-v11/win-unpacked      # 再查一遍,含用包里的 Node 加载全部原生插件
+
+# 测试临时目录:还在直接建目录的测试文件只许在名单里(见 1.23)
+npx vitest run tests/main/test-temp-dir-hygiene.test.ts
+npm run test:leaks -- weixin        # 逐个运行名单里的文件(可按路径关键词筛),报告谁还留目录;约 3 分钟
 
 # 门禁全跑（提交前）
 npm run typecheck && npm run lint && npm run test && npm run build \
@@ -354,6 +372,9 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 测试夹具比真实数据小几个量级 | `extract-zip` 在 Node 26 上对压缩数据超过 32 KiB 的条目必挂，既有夹具只有几十字节 → 服务层测试全绿（batch207） | 夹具按真实产物的形态与量级造（真实 kit 全是几十 KiB 以上的二进制）；修缺陷时先把夹具改成能复现的、确认红，再改实现 |
 | 拿 Electron 的可执行文件当 Node 跑脚本却没设 `ELECTRON_RUN_AS_NODE=1` | Electron 当成启动应用，弹出默认窗口直到被杀（batch207 的探针踩到） | 一律 `ELECTRON_RUN_AS_NODE=1 electron.exe -e …`，调用处写注释 |
 | 一个脚本里连做多次字符串替换再一并落盘 | 某一处断言失败时，前面已写的文件回不去；靠拼接挪括号层级容易错位（batch206 改测试时弄乱过一次，靠重读文件手工改回） | 一份脚本只改一个文件；失败后先 `git diff` 看已落盘的改动；结构性增删用编辑工具做 |
+| 按文本查源码的门禁连注释一起查 | 「测试里不许直接 `mkdtemp`」的门禁把只在注释里提到它的文件也数了进去（`log-handler-utils.test.ts`），这种文件永远「迁移」不了；门禁自己写了那个正则也得把自己排除掉 | 查之前先去注释（`scripts/lib/test-temp-hygiene.mjs` 的 `stripComments`），扫描逻辑放进库里让门禁自己也不用排除自己；给这种门禁写测试时，夹具里别直接写出被查的文本（用 `['mkd', 'temp'].join('')` 拼），否则测试文件自己先红 |
+| 在共用的系统临时目录上做「前后差集」测量 | 量「哪个测试文件留了目录」时数的是跑前跑后的差集——本机另一个项目的测试同时在跑（每秒建 3 个目录），一个只漏 1 个的文件被算成 15 个 | 只数以该测试文件自己的前缀开头的目录（前缀从它传给 `mkdtemp` 的字面量取）；前缀认不出的文件单独标明、退回数全部新目录（`scripts/lib/temp-leak-report.mjs`） |
+| 判「测试有没有清理临时目录」靠看源码 | 有 `rm` 调用不等于都删了：`atomic-write` 的测试有删除调用却漏了 321 个目录；反过来静态判「没清理」的 5 个文件实测是 0 | 静态判断只用来选候选，结论以实测为准（`npm run test:leaks`）；文档里的数字写明是哪个口径量出来的 |
 
 ---
 
@@ -374,6 +395,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
+| 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm run test:leaks` 按需实测谁还漏 | ✅（门禁在 `npm run test` 内） |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |
 
 > 新增门禁时两侧必须同时接入，否则"本地绿、CI 红"或反之。

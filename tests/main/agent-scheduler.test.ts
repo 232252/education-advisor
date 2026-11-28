@@ -6,12 +6,12 @@
 //       getNextRunAt 多任务取最早/跳过无效/未知 agent
 // =============================================================
 
-import { mkdtempSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify as yamlStringify } from 'yaml'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentScheduler } from '../../src/main/services/agent-scheduler'
+import { tempDir } from './helpers/temp-dir'
 
 const cronMocks = vi.hoisted(() => ({
   syncAgentSchedules: vi.fn(),
@@ -26,7 +26,7 @@ let dir: string
 let filePath: string
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'ea-scheduler-'))
+  dir = tempDir('ea-scheduler-')
   filePath = join(dir, 'agents.user.yaml')
   cronMocks.syncAgentSchedules.mockReset().mockImplementation(() => new Map())
   cronMocks.getNextRunAt.mockReset().mockImplementation(() => undefined)

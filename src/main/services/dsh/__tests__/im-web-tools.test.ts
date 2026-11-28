@@ -1,9 +1,9 @@
 import { ok } from 'node:assert'
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { tempDir } from '../../../../../tests/main/helpers/temp-dir'
 import { startEaaMcpServer } from '../eaa-mcp-server'
 import { EAA_MCP_TOKEN_ENV, EAA_MCP_URL_ENV, EAA_PLUGINS } from '../eaa-tools-contract'
 import { ensureEaaHardeningPatch } from '../hardening'
@@ -81,7 +81,7 @@ describe('eaa-tools 插件', () => {
   })
 
   it('装进 web profile 后能连上教育工具，没有地址时也不会把启动拖死', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'eaa-dsh-plugin-'))
+    const home = tempDir('eaa-dsh-plugin-')
     const patchDir = join(home, 'patches')
     mkdirSync(patchDir, { recursive: true })
     const hardening = ensureEaaHardeningPatch(patchDir)

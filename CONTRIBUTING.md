@@ -491,6 +491,11 @@ without spawning a real Electron process.
 - One `describe` per exported function, one `it` per behavior.
 - Test names read as sentences: `it('returns null when the student does not exist')`.
 - Use real SQLite (in-memory or `node:os.tmpdir()`) for DB tests, not mocks.
+- Temp dirs in tests come from `tests/main/helpers/temp-dir.ts` (`tempDir` /
+  `tempDirAsync`); they are removed after each test. Do not call `mkdtemp`
+  directly — `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and the
+  files still on its allowlist must only shrink. `npm run test:leaks` reports
+  which of them still leave directories behind.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC boundary,
   not deep in the service layer.
 

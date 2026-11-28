@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1004 文件 / 7721 用例；退出码必须为 0——
+npm run test             # 全量 vitest（当前 1008 文件 / 7743 用例；退出码必须为 0——
                          # "用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积 + dist/main 残留产物
@@ -127,6 +127,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 205 | Linux / macOS 的 CI 质量门禁是红的（推 `main` 前在分支上跑三平台 CI 才发现） | `main` 最后一次推送（11-13）CI 三平台全红，之后的两百多个提交都在开发分支上；分支上 Windows 转绿、Linux / macOS 仍红而没人看见（CI 的 `pull_request` 只对 `main` 开，分支没有 PR 就不跑）。三处：① 试卷存储名按 120 个 UTF-16 单元尾截 = 360 字节，Linux 上 `copyFile` 直接 `ENAMETOOLONG`、整批导入失败——**真实缺陷**；`safeStoredName` 增加字节预算，入库处按「255 − 前缀 − 撞名后缀预留」封顶，共享截断层新增 `truncateUtf8Safe` / `utf8ByteLength`（渲染进程也用，不依赖 `Buffer`）。② dsh profile 的链接就位判断只 `realpath` 一侧，符号链接祖先下恒为 false → 每次启动重建 `node_modules` 链接——**真实缺陷**；新增 `sameRealDir` 两侧都取真实路径。③ 测试手拼 `file:///` 在 POSIX 上多一个斜杠——测试缺陷，改 `pathToFileURL`。补 12 例；存储名回归测试改为断言 `Buffer.byteLength ≤ 255` 这种平台无关的不变量。手册 1.10 扩充 + 新增避坑「只在 Windows 跑绿就推 main」 | 本轮提交 |
 | batch 206 | 随包的 Node 与 CI 的 Node 没有版本口径：本机随包的是 09-30 暂存的 v22.23.2、CI 是 runner 的 Node 22，都低于 dsh 声明的 `engines.node >=24.9.0`，且没有任何校验（用户要求升到最新稳定版） | `scripts/stage-dsh-node.mjs` 只要 `vendor/dsh-node` 里已有文件就「already staged」复用，不看版本；`verify-dsh-package.mjs` 头注释写着「随包 node 能离线跑 dsh --version」，实际没有对应代码。修法：`scripts/lib/node-runtime.mjs` 做单一钉点 `DSH_NODE_VERSION`（26.13.1，26 LTS；按官方发行索引核对为最新稳定版，27 线只有 alpha）——钉点不满足已装 dsh 的 `engines.node` 就失败；已暂存版本 ≠ 钉点就替换（打包机的 Node 恰为钉点 → 复制，CI 不依赖网络；否则下载官方归档并按 `SHASUMS256.txt` 校验，缓存命中不重下，坏归档不留在缓存）；落位后必须报出钉点并能离线拉起 `dsh --version`。三份 workflow 的 `node-version`、`package.json` 的 `engines`（`>=24.9.0`）与钉点由测试对齐；`verify:dsh --dist` 对产物里的 Node 再查一遍，并新增一道门禁：解出 `dsh-runtime.zip`，用包里的 Node 逐个加载本平台的 `.node` 预编译件（原生插件是升随包 Node 时最先断的部分，`dsh --version` 不加载它们；闭包里 5 个 Windows x64 预编译件全部通过）。这道门禁的第一版按包名 `require`，在真实产物上直接失败——`@img/sharp-win32-x64` 的 `exports` 不暴露包根——改为直接加载 `.node` 文件。**升级路上暴露并修掉的真问题**：① `extract-zip@2.0.1`（已是最新版）底下的 yauzl 在 Node 26 上解 DEFLATE 条目挂死，而构建脚本原本靠它解归档——改给 `store-zip.mjs` 补读取器（`readZipDirectory` / `readZipEntry`：STORE + DEFLATE、zip64、CRC-32 核对，加密或未知压缩法直接失败）；② 官方 Windows 包名是 `win-x64` 而不是 `win32-x64`；③ zip64 扩展字段的取值顺序写反（测试抓到）；④ GNU tar 把 `C:...` 当成远程主机名，改为「所在目录 + 文件名」传归档；⑤ 官方源直连 5 分钟超时只抛一行 `TimeoutError`，改为带 `NODE_MIRROR` 提示。**验证**：本机经镜像下载 41,166,246 字节，SHA-256 与官方清单逐位一致；暂存 2.1s 完成，`vendor/dsh-node/node.exe` 报 v26.13.1、拉起 dsh 得 0.2.2-rc.1；用钉住的 26.13.1 跑全量 1003 文件 / 7705 例全过。完整打包 `Setup.exe` 292,507,111 字节（升前 287,948,424：`node.exe` 大 13 MB，压缩后净增 4.4 MB；预算 310,000,000），`verify:dsh --dist` 73/73，启动冒烟 4.9s 进入 `#/dashboard` 且无错误输出。补 46 例（node-runtime 26、zip 读取器 11、原生插件门禁 9）；运行时仍用 extract-zip 的两处当天列为候选 10，batch207 闭环 | 本轮提交 |
 | batch 207 | 首启解 dsh 运行时、首次转 PDF 解 office 组件在 Node 26 上会卡死（batch206 的后续；应用今天跑在 Electron 内置的 Node 24 上所以还没爆发） | 两处整包解压都靠 `extract-zip@2.0.1`。用探针量出确切触发条件：单个 DEFLATE 条目的压缩数据超过 32 KiB 就必挂（26.3.0 / 26.13.1 上 1 字节正常、33,000 字节每次都挂；Node 22 / 24 正常），而原有测试的夹具只有几十字节。把夹具换成真实形态（DEFLATE + 目录条目 + 64 KiB 的「主程序」）后，旧代码下首启解压与 4 条 office 组件端到端用例全部超时——确认是测试盖不住，不是「小概率竞态」。新增 `src/main/utils/zip-extract.ts`：先校验整份目录再动目标目录（条目名越界 / 符号链接 / 加密 / 未知压缩法整体拒绝）；不超过 32 MiB 的条目一次读入、同步解压、原生 CRC-32、整文件写出，更大的走「按偏移读 → InflateRaw → 边写边算 CRC-32」；每条目核对大小与 CRC-32，归档只打开一次、用完关闭。目录解析（`parseCentralEntry`，含 zip64）与流式 CRC-32（`createCrc32`）从备份用的 `utils/zip.ts` 抽出共用，内存读取改走同一份解析（既有 25 例保持绿）。`extract-zip` 依赖移除，`verify:dsh --dist` 新增「它不在 app.asar」。**验证**：真实的 office 组件包（735 文件）与 dsh 运行时包（16,054 文件）在纯 Node 26 与 Electron 内置 Node 上解出的每个文件都与 bsdtar 结果哈希一致；Electron 内置 Node 上首启解压 27.7s → 约 20s，office 组件 2.4s → 约 3.4s（多出的是旧实现没有的 CRC-32 校验，一次性首用）；完整打包 `Setup.exe` 292493853 字节，`verify:dsh --dist` 74/74，启动冒烟首屏 1.8s、无错误输出。补 17 例（解压器 12、共享解析 4、服务层 1）；两处变异验证（关掉 CRC 校验、流式读取差一字节）各让 2 例变红 | 本轮提交 |
+| batch 208 | 测试在系统临时目录留垃圾（每跑一轮全量都留下新目录，只等系统清理） | 取证：全仓 63 个测试文件直接 `mkdtemp`，清理各写各的；本机系统临时目录里本仓库测试留下的目录有 **6,138 个**（`im-host-test-` 1,199、`ea-scheduler-` 963、`wx-engine-` 889、`wx-media-` 824、`ea-app-protocol-*` 321、`ea-atomic-` 321……，抽样确认都是测试造的假数据，已清）。静态看「有没有 rm 调用」判不准（有的文件有删除调用却只删了一部分），改为实测：逐个运行测试文件、数临时目录多出的目录。修法三层：① 共享助手 `tests/main/helpers/temp-dir.ts`（`tempDir` / `tempDirAsync`：建了就登记，当前测试文件的每个用例结束后统一删除，逐个都试完再报错）；② 棘轮门禁 `tests/main/test-temp-dir-hygiene.test.ts`——先去注释再查（`scripts/lib/test-temp-hygiene.mjs`；`log-handler-utils.test.ts` 曾只因一句注释被数进去），注释之外直接建目录的测试文件只许在 `NOT_YET_MIGRATED` 名单里，迁完必须同步从名单删掉；③ `npm run test:leaks`（`scripts/temp-leak-report.mjs`）——逐个运行名单里的文件并报告谁还留目录，**只数以该文件传给 mkdtemp 的前缀开头的目录**：临时目录是全机器共用的，本机实测另一个项目的测试同时在跑时会把一个文件「多算 14 个目录」。本批迁移 11 个文件（6 个实测在漏：`agent-scheduler` / `atomic-write` / `image-tools` / `grading-archive-import` / `app-protocol` / `im-web-tools`；5 个是 206 / 207 新写的，去掉各自一份样板）。**验证**：清空临时目录后跑一轮全量（1006 文件 / 7725 例全过），只剩未迁移的 8 个文件留下的 38 个目录，已迁移的 7 类前缀零新增；`test:leaks` 实测名单剩 51 个，其中仍会留目录的 8 个（每轮 35–38 个：`dsh-im-host` 11、`weixin-connection-engine` 8–9、`weixin-media-size-guard` 8、`weixin-cursor-order` 3–4、`mcp-spawn-env` 2、`agent-privacy-file-tools` 1–2、`dingtalk-reply-session` 1、`weixin-parsing-persist` 1），其余 43 个自己会清。门禁两个方向各用探针验证会红（新增直接调用的文件被点名；名单残留已迁移文件被要求删掉）。补 22 例（助手 3、源码扫描 7、泄漏报告 11、门禁 1）。另查明不走 mkdtemp、用「时间戳 + 随机数」拼路径的另一类测试目录每轮约 22 个（`cron-guard-test-…`、`settings-proto-…` 等），列为候选 12 | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -182,6 +183,21 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     警告逐条消失，每条配「启动后未触达的功能不加载」的产物级断言。同时清掉
     `vite.config.main.ts` 里已无引用的 `noExternal`（`http-proxy-agent` / `https-proxy-agent` /
     `agent-base`，产物里已不再出现）。
+11. **测试临时目录名单收缩（batch208 的后续，按实测排优先级）**：`npm run test:leaks` 实测
+    `NOT_YET_MIGRATED` 剩 51 个文件，其中每跑一轮仍会留目录的 8 个先迁（`dsh-im-host` 11、
+    `weixin-connection-engine` 8–9、`weixin-media-size-guard` 8、`weixin-cursor-order` 3–4、
+    `mcp-spawn-env` 2、`agent-privacy-file-tools` 1–2、`dingtalk-reply-session` 1、
+    `weixin-parsing-persist` 1），每迁一个就从名单删一个；其余 43 个自己会清，迁移只为去掉
+    各写一套的样板（失败路径上仍可能漏）。
+12. **不走 mkdtemp 的另一类测试临时目录（batch208 盘点时查明，未动）**：用
+    「`os.tmpdir()` + 时间戳 + `Math.random()`」拼路径再 `mkdirSync`、从不清理的测试
+    （`cron-service-bitable-guard` / `keystore-service` / `staged-pipeline` /
+    `mcp-args-path-array` / `paths-resolver` / `skill-service-edge` /
+    `academic-service` / `cron-update-expression-type` / `cron-service-expressions` 等），
+    一轮全量约留下 22 个目录。现在的门禁只查 `mkdtemp`，查不到它们。做法：先迁到
+    `tests/main/helpers/temp-dir.ts`，再把门禁扩成「测试文件引用了 `tmpdir()` 却没用助手」的
+    名单棘轮（误报多的文件列进名单，只许减少）。顺带去掉 `Math.random()` 拼目录名
+    （手册 1.9：撞名靠运气）。
 
 ---
 
@@ -204,3 +220,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
   过期 packument 报 `ETARGET`，那时换 `--prefer-online`。
 - **全量测试**约 80 秒 / 668 个 worker；单次改动先用 `npx vitest run <路径>`
   收敛，最后再跑全量。
+- **系统临时目录是全机器共用的**：量「测试留了多少目录」时（`npm run test:leaks`），
+  别的程序（IDE、另一个项目的测试）可能同时在里面建目录，所以报告只数以该测试文件
+  传给 `mkdtemp` 的前缀开头的目录；本机 2026-11-29 就撞上另一个项目的测试每秒建 3 个目录，
+  不按前缀归因时一个文件会被多算 14 个。

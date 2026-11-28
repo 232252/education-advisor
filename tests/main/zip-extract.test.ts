@@ -13,24 +13,20 @@
 // =============================================================
 
 import fsp from 'node:fs/promises'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { extractZipTo } from '../../src/main/utils/zip-extract'
+import { tempDir } from './helpers/temp-dir'
 import { buildZip, noise, type ZipSpec } from './helpers/zip-fixture'
 
-const dirs: string[] = []
 afterEach(() => {
   vi.restoreAllMocks()
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
-  dirs.length = 0
 })
 
 /** 写好归档并给出同目录下的目标路径 out/。 */
 async function fixture(specs: ZipSpec[], options: Parameters<typeof buildZip>[1] = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'ea-zip-extract-'))
-  dirs.push(dir)
+  const dir = tempDir('ea-zip-extract-')
   const zipPath = join(dir, 'archive.zip')
   writeFileSync(zipPath, buildZip(specs, options))
   return { zipPath, dest: join(dir, 'out'), dir }

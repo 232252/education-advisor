@@ -12,11 +12,10 @@
 //   - CRC-32 对不上、条目加密、未知压缩方法、目录损坏 → 抛错,不返回半份数据。
 // =============================================================
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { crc32 } from 'node:zlib'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   extractZipSync,
   listZipEntries,
@@ -24,16 +23,11 @@ import {
   readZipEntry,
   writeStoreZip,
 } from '../../scripts/lib/store-zip.mjs'
+import { tempDir } from './helpers/temp-dir'
 import { buildZip, noise } from './helpers/zip-fixture'
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
-  dirs.length = 0
-})
 function zipFile(bytes: Buffer, name = 'fixture.zip') {
-  const dir = mkdtempSync(join(tmpdir(), 'ea-store-zip-'))
-  dirs.push(dir)
+  const dir = tempDir('ea-store-zip-')
   const path = join(dir, name)
   writeFileSync(path, bytes)
   return path
@@ -55,9 +49,8 @@ const TEXT = Buffer.from('console.log("hello")\n'.repeat(400))
 
 describe('readZipDirectory', () => {
   it('round-trips a zip written by writeStoreZip', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ea-store-zip-'))
-    dirs.push(dir)
-    const path = join(dir, 'store.zip')
+    const dir = tempDir('ea-store-zip-')
+      const path = join(dir, 'store.zip')
     writeStoreZip(path, [
       { name: 'node_modules/a/package.json', data: Buffer.from('{"name":"a"}'), mode: 0o644 },
       { name: 'bin/tool', data: BINARY, mode: 0o755 },
@@ -206,9 +199,8 @@ describe('extractZipSync', () => {
         { name: 'root/说明.md', data: TEXT, method: 8 },
       ]),
     )
-    const dir = mkdtempSync(join(tmpdir(), 'ea-store-zip-'))
-    dirs.push(dir)
-    const dest = join(dir, 'out')
+    const dir = tempDir('ea-store-zip-')
+      const dest = join(dir, 'out')
     const result = extractZipSync(path, dest)
     expect(result).toEqual({ files: 4, bytes: SOURCE.length + TEXT.length * 2 })
     expect(readFileSync(join(dest, 'root', 'bin', 'tool.exe')).equals(SOURCE)).toBe(true)
@@ -224,9 +216,8 @@ describe('extractZipSync', () => {
         { name: '../outside.txt', data: TEXT },
       ]),
     )
-    const dir = mkdtempSync(join(tmpdir(), 'ea-store-zip-'))
-    dirs.push(dir)
-    const dest = join(dir, 'out')
+    const dir = tempDir('ea-store-zip-')
+      const dest = join(dir, 'out')
     expect(() => extractZipSync(path, dest)).toThrow(/unsafe entry name.*outside\.txt/)
     expect(existsSync(dest)).toBe(false)
     expect(existsSync(join(dir, 'outside.txt'))).toBe(false)
@@ -237,9 +228,8 @@ describe('extractZipSync', () => {
     const link = buildZip([{ name: 'root/link', data: Buffer.from('../../etc/passwd') }])
     link.writeUInt32LE((0o120777 << 16) >>> 0, link.length - 22 - 46 - 'root/link'.length + 38)
     const encrypted = buildZip([{ name: 'root/secret', data: TEXT, flags: 0x0801 }])
-    const dir = mkdtempSync(join(tmpdir(), 'ea-store-zip-'))
-    dirs.push(dir)
-    const linkPath = join(dir, 'link.zip')
+    const dir = tempDir('ea-store-zip-')
+      const linkPath = join(dir, 'link.zip')
     const encryptedPath = join(dir, 'enc.zip')
     writeFileSync(linkPath, link)
     writeFileSync(encryptedPath, encrypted)

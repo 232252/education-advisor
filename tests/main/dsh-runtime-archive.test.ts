@@ -1,7 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { ensureExtractedArchive } from '../../src/main/services/dsh/bundled-archive'
 import {
   LIVE_MISSING_PEERS,
@@ -13,18 +12,13 @@ import {
   walkPackages,
 } from '../../scripts/lib/install-layout.mjs'
 import { listZipEntries, writeStoreZip } from '../../scripts/lib/store-zip.mjs'
+import { tempDir } from './helpers/temp-dir'
 import { buildZip, noise } from './helpers/zip-fixture'
 
 const root = join(import.meta.dirname, '../..')
 const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')) as {
   packages: Record<string, unknown>
 }
-const dirs: string[] = []
-afterEach(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
-  dirs.length = 0
-})
-
 describe('dsh runtime closure', () => {
   it('15 个线上缺失的 peer 在闭包里，但不在 electron-builder 的 dependencies 遍历里', () => {
     const archive = runtimeArchivePackages(lock)
@@ -81,9 +75,8 @@ describe('dsh runtime closure', () => {
 
 describe('store zip and first-launch extract', () => {
   it('STORE zip 能解出来，sha 没变时第二次不重写', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'eaa-zip-'))
-    dirs.push(dir)
-    const zipPath = join(dir, 'bundle.zip')
+    const dir = tempDir('eaa-zip-')
+      const zipPath = join(dir, 'bundle.zip')
     writeStoreZip(zipPath, [
       { name: 'node_modules/@deepseek-ai/dsh-scope/package.json', data: Buffer.from('{"name":"x"}\n'), mode: 0o644 },
       { name: 'node_modules/@deepseek-ai/dsh/lib/bin.js', data: Buffer.from('#!/usr/bin/env node\n'), mode: 0o755 },
@@ -124,9 +117,8 @@ describe('store zip and first-launch extract', () => {
   it('DEFLATE zip（office 组件的形态，带目录条目）同样首启解出来', async () => {
     // 同一条解压路径要处理两种包:自产的 STORE 与 bsdtar 打的 DEFLATE。
     // 只有 STORE 夹具时,「DEFLATE 条目解不出来」这类缺陷盖不住。
-    const dir = mkdtempSync(join(tmpdir(), 'eaa-zip-'))
-    dirs.push(dir)
-    const zipPath = join(dir, 'bundle.zip')
+    const dir = tempDir('eaa-zip-')
+      const zipPath = join(dir, 'bundle.zip')
     const bin = '#!/usr/bin/env node\n'.repeat(50)
     // 一个超过 32 KiB 的不可压缩条目:压缩数据超过 32 KiB 正是旧解压依赖在 Node 26 上挂死的条件
     const native = noise(64 * 1024)

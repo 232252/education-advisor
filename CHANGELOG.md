@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **测试临时目录统一走 `tests/main/helpers/temp-dir.ts`,并加了只减不增的门禁(batch208)**:此前全仓 63 个测试文件各自直接建临时目录,清理各写各的——每跑一轮全量都会往系统临时目录留下新目录,只等系统清理(本机 2026-11-29 盘点,本仓库测试留下的有 **6,138 个**:`im-host-test-` 1,199、`ea-scheduler-` 963、`wx-engine-` 889、`wx-media-` 824……)。新增共享助手 `tempDir` / `tempDirAsync`:建了就登记,当前测试文件的每个用例结束后统一删除(逐个都试完再报错,一个删不掉不连累其余)。本批迁了 11 个文件,其中 6 个是实测在漏的(`agent-scheduler` / `atomic-write` / `image-tools` / `grading-archive-import` / `app-protocol` / `im-web-tools`),另 5 个是 batch206 / 207 新写、自带清理样板的一并收口。配套两样:① 棘轮门禁 `tests/main/test-temp-dir-hygiene.test.ts`——注释之外再直接 `mkdtemp` 就红,还没迁移的文件列在名单里、迁完必须同步删掉(名单只许变短);② `npm run test:leaks`——逐个运行名单里的文件、数系统临时目录多出的目录,给出「先迁谁」的实测依据。它只数以该文件传给 `mkdtemp` 的前缀开头的目录:临时目录是全机器共用的,别的程序同时在里面建目录不会被算进来(本机实测会被多算十几倍);前缀认不出的文件在报告里单列。**验证**:清空临时目录后跑一轮全量,只剩未迁移的 8 个文件留下的 38 个目录,已迁移的 7 类前缀零新增;`npm run test:leaks` 实测名单里剩的 51 个文件中仍会留目录的是 8 个(`dsh-im-host` 11、`weixin-connection-engine` 8–9、`weixin-media-size-guard` 8、`weixin-cursor-order` 3–4、`mcp-spawn-env` 2、`agent-privacy-file-tools` 1–2、`dingtalk-reply-session` 1、`weixin-parsing-persist` 1),其余 43 个自己会清,排在后续批次迁移;门禁的两个方向(新增直接调用 / 名单残留已迁移文件)都用探针验证过会红。补 22 例(助手 3、源码扫描 7、泄漏报告 11、门禁 1)。
+
 ## [3.3.7-beta.8] — 2026-11-28
 
 > 预发布版。`v3.3.7-beta.7` 的 tag 指向 11-13 的提交但 GitHub 上没有对应 Release，

@@ -12,23 +12,13 @@
 //   - 临时目录用完即删;「用哪个 Node 加载」可注入。
 // =============================================================
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { checkNativeAddons, nativeFiles, runProbe } from '../../scripts/lib/dsh-native-check.mjs'
 import { writeStoreZip } from '../../scripts/lib/store-zip.mjs'
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
-  dirs.length = 0
-})
-function tempDir(prefix: string) {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  dirs.push(dir)
-  return dir
-}
+import { tempDir } from './helpers/temp-dir'
 
 function fakeRuntime(entries: Record<string, string>) {
   const dir = tempDir('ea-native-check-')

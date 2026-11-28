@@ -6,7 +6,6 @@
 // =============================================================
 
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { deflateSync, deflateRawSync } from 'node:zlib'
 import { createCanvas } from '@napi-rs/canvas'
@@ -19,6 +18,7 @@ import {
   unzipEntries,
   withTempDir,
 } from '../../src/main/services/grading/archive-import'
+import { tempDirAsync } from './helpers/temp-dir'
 
 function crc32(buf: Buffer): number {
   let c = 0xffffffff
@@ -309,7 +309,7 @@ describe('pdfToPageJpegs', () => {
 
 describe('materializePaperBatches — PDF 路径(每页一批)', () => {
   it('多学生合并 PDF(3 页)拆成 3 批,每批 1 页', async () => {
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-pdf-fixture-'))
+    const dir = await tempDirAsync('ea-pdf-fixture-')
     const src = path.join(dir, 'fixture.pdf')
     await fsp.writeFile(src, buildTextPdfPages(3))
     await withTempDir(async (tmp) => {
@@ -330,7 +330,7 @@ describe('materializePaperBatches — PDF 路径(每页一批)', () => {
 
   it('zip 内多页 PDF 同样每页一批', async () => {
     const zip = buildZip('张四/paper.pdf', buildTextPdfPages(2))
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-zip-fixture-'))
+    const dir = await tempDirAsync('ea-zip-fixture-')
     const src = path.join(dir, 'fixture.zip')
     await fsp.writeFile(src, zip)
     await withTempDir(async (tmp) => {
@@ -348,7 +348,7 @@ describe('materializePaperBatches — PDF 路径(每页一批)', () => {
   it('zip 内 PDF(扫描件)同样出图', async () => {
     const jpeg = makeNoiseJpeg(1240, 1754)
     const zip = buildZip('张四/paper.pdf', buildImagePdf(jpeg, 1240, 1754))
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-zip-fixture-'))
+    const dir = await tempDirAsync('ea-zip-fixture-')
     const src = path.join(dir, 'fixture.zip')
     await fsp.writeFile(src, zip)
     await withTempDir(async (tmp) => {

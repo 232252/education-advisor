@@ -16,11 +16,10 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer, type RequestListener } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   DSH_NODE_VERSION,
   downloadToFile,
@@ -35,19 +34,10 @@ import {
   sha256File,
   stageNodeRuntime,
 } from '../../scripts/lib/node-runtime.mjs'
+import { tempDir } from './helpers/temp-dir'
 import { buildZip, noise } from './helpers/zip-fixture'
 
 const root = join(import.meta.dirname, '../..')
-const dirs: string[] = []
-afterEach(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
-  dirs.length = 0
-})
-function tempDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'ea-node-runtime-'))
-  dirs.push(dir)
-  return dir
-}
 const execFileAsync = promisify(execFile)
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 
@@ -136,7 +126,7 @@ describe('engines range', () => {
 
 describe('sha256File', () => {
   it('matches createHash over the whole file', async () => {
-    const dir = tempDir()
+    const dir = tempDir('ea-node-runtime-')
     const file = join(dir, 'bin')
     const data = Buffer.alloc(300_000)
     for (let i = 0; i < data.length; i++) data[i] = (i * 7 + 3) & 0xff
@@ -167,7 +157,7 @@ describe('downloadToFile', () => {
       res.end(body)
     })
     try {
-      const dest = join(tempDir(), 'node-v26.13.1-win-x64.zip')
+      const dest = join(tempDir('ea-node-runtime-'), 'node-v26.13.1-win-x64.zip')
       await downloadToFile(s.url('/archive'), dest)
       expect(readFileSync(dest).equals(body)).toBe(true)
       expect(existsSync(`${dest}.part`)).toBe(false)
@@ -182,7 +172,7 @@ describe('downloadToFile', () => {
       res.end('later')
     })
     try {
-      const dir = tempDir()
+      const dir = tempDir('ea-node-runtime-')
       const dest = join(dir, 'SHASUMS256.txt')
       await expect(downloadToFile(s.url('/missing'), dest)).rejects.toThrow(/503/)
       expect(readdirSync(dir)).toEqual([])
@@ -199,7 +189,7 @@ describe('downloadToFile', () => {
       // 不结束响应:连接一直挂着
     })
     try {
-      const dir = tempDir()
+      const dir = tempDir('ea-node-runtime-')
       const dest = join(dir, 'node-v26.13.1-win-x64.zip')
       await expect(downloadToFile(s.url('/slow'), dest, { timeoutMs: 500 })).rejects.toThrow(
         /没下完.*NODE_MIRROR=https:\/\/npmmirror\.com\/mirrors\/node/s,
@@ -220,7 +210,7 @@ describe('stageNodeRuntime', () => {
   function harness(
     opts: { running?: string; archiveBytes?: Buffer; shasumsBytes?: Buffer; extracted?: string } = {},
   ) {
-    const dir = tempDir()
+    const dir = tempDir('ea-node-runtime-')
     const destDir = join(dir, 'dest')
     const cacheDir = join(dir, 'cache')
     const archiveBytes = opts.archiveBytes ?? Buffer.from(`official archive ${DSH_NODE_VERSION}`)
@@ -355,7 +345,7 @@ describe('extractNodeBinary (the real one, on the Node running the tests)', () =
   it('win32: inflates only node.exe out of the official zip layout', async () => {
     // 回归:此前这里用 extract-zip,它在 Node 26 上解 DEFLATE 条目时挂死;
     // 再之前的一版测试里解压是替身,所以没抓到 —— 这一例必须走真实解压。
-    const dir = tempDir()
+    const dir = tempDir('ea-node-runtime-')
     const member = nodeArchiveBinaryPath(DSH_NODE_VERSION, 'win32', 'x64')
     const root = dirname(member)
     const archivePath = join(dir, nodeArchiveName(DSH_NODE_VERSION, 'win32', 'x64'))
@@ -382,7 +372,7 @@ describe('extractNodeBinary (the real one, on the Node running the tests)', () =
   })
 
   it('darwin / linux: takes bin/node out of the official tarball layout and nothing else', async () => {
-    const dir = tempDir()
+    const dir = tempDir('ea-node-runtime-')
     const root = `node-v${DSH_NODE_VERSION}-linux-x64`
     mkdirSync(join(dir, 'src', root, 'bin'), { recursive: true })
     mkdirSync(join(dir, 'src', root, 'lib', 'node_modules'), { recursive: true })
@@ -405,7 +395,7 @@ describe('extractNodeBinary (the real one, on the Node running the tests)', () =
   })
 
   it('rejects when the archive does not hold the binary', async () => {
-    const dir = tempDir()
+    const dir = tempDir('ea-node-runtime-')
     const archivePath = join(dir, nodeArchiveName(DSH_NODE_VERSION, 'win32', 'x64'))
     writeFileSync(archivePath, buildZip([{ name: 'node-v26.13.1-win-x64/README.md', data: EXE }]))
     await expect(

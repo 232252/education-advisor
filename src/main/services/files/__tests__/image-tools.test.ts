@@ -4,13 +4,13 @@
 // =============================================================
 
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { tempDirAsync } from '../../../../../tests/main/helpers/temp-dir'
 import { readImageTool } from '../image-tools'
 
 async function tmpPng(bytes = 64): Promise<string> {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-img-'))
+  const dir = await tempDirAsync('ea-img-')
   const p = path.join(dir, 'sample.png')
   await fsp.writeFile(p, Buffer.alloc(bytes, 0x89))
   return p
@@ -55,7 +55,7 @@ describe('readImageTool — P2-8', () => {
   })
 
   it('非图片扩展名 → 拒绝并列出支持格式', async () => {
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-img-'))
+    const dir = await tempDirAsync('ea-img-')
     const p = path.join(dir, 'notes.txt')
     await fsp.writeFile(p, 'hello')
     await expect(

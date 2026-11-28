@@ -696,6 +696,13 @@ real Electron process. It's a good integration check.
   student does not exist')`.
 - Use real SQLite (in-memory or `node:os.tmpdir()`) for DB
   tests, not mocks.
+- Temp dirs in tests come from `tests/main/helpers/temp-dir.ts`
+  (`tempDir` / `tempDirAsync`); they are removed after each test.
+  Do not call `mkdtemp` directly —
+  `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and
+  its allowlist may only shrink. `npm run test:leaks` (optionally
+  with a path keyword) runs the allowlisted files one by one and
+  reports which still leave directories in the system temp dir.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC
   boundary, not deep in the service layer.
 

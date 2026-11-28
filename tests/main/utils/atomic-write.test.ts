@@ -7,13 +7,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { atomicWrite, sweepAtomicTmpResidue } from '../../../src/main/utils/atomic-write'
+import { tempDirAsync } from '../helpers/temp-dir'
 
 // 在任何 spy 安装前捕获原始函数值: vi.spyOn(fsp,…) 改写的是属性,
 // 已捕获的函数引用不受影响,桩内调用它不会自递归。
 const realMkdir = fsp.mkdir
 
 async function makeDir(): Promise<string> {
-  return fsp.mkdtemp(path.join(os.tmpdir(), 'ea-atomic-'))
+  return tempDirAsync('ea-atomic-')
 }
 
 describe('sweepAtomicTmpResidue', () => {

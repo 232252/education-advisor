@@ -7,8 +7,7 @@
 // net.fetch(file://),后者读 asar 会失败并变成 Chromium Error 页。
 // =============================================================
 
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import os from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { protocol } from 'electron'
@@ -18,6 +17,7 @@ import {
   registerAppProtocol,
   resolveWithinRoot,
 } from '../../src/main/bootstrap/app-protocol'
+import { tempDirAsync } from './helpers/temp-dir'
 
 vi.mock('electron', () => ({
   protocol: { handle: vi.fn() },
@@ -60,7 +60,7 @@ describe('mimeForPath', () => {
 
 describe('createAppProtocolHandler', () => {
   it('用 fs 读域内文件并带上 Content-Type,不走 net.fetch', async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'ea-app-protocol-'))
+    const root = await tempDirAsync('ea-app-protocol-')
     await writeFile(path.join(root, 'index.html'), '<!doctype html><title>ok</title>', 'utf8')
     const handler = createAppProtocolHandler(root)
     const res = await handler(new Request('app://index/index.html'))
@@ -70,7 +70,7 @@ describe('createAppProtocolHandler', () => {
   })
 
   it('pathname=/ 时回落到目录内 index.html', async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'ea-app-protocol-root-'))
+    const root = await tempDirAsync('ea-app-protocol-root-')
     await writeFile(path.join(root, 'index.html'), 'root-index', 'utf8')
     const handler = createAppProtocolHandler(root)
     const res = await handler(new Request('app://index/'))
@@ -79,7 +79,7 @@ describe('createAppProtocolHandler', () => {
   })
 
   it('缺失文件回 404', async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'ea-app-protocol-miss-'))
+    const root = await tempDirAsync('ea-app-protocol-miss-')
     const handler = createAppProtocolHandler(root)
     const res = await handler(new Request('app://index/missing.js'))
     expect(res.status).toBe(404)

@@ -77,6 +77,7 @@
     "doc:stats": "node scripts/doc-stats.mjs --write",
     "test:drift": "node scripts/test-contract-drift.mjs",
     "test:drift:check": "node scripts/test-contract-drift.mjs --check",
+    "test:leaks": "node scripts/temp-leak-report.mjs",
     "clean": "rimraf dist release"
   },
   "dependencies": {
