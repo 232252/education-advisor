@@ -53,7 +53,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | deps 2026-11-28 | 依赖升级 20 个包 | vite 8.4 / vitest 5.1.2 / electron 45.5 / biome 2.6.9 等；验证口径与"四组不可单独升"写入 `docs/DEVELOPMENT.md` | 已提交 `3cd64e14` |
 | batch 144 | 批改域公共件收口 + 围栏剥离缺陷 | 新增 `llm-json` / `prompt-shared` / `llm-message` 三个公共模块，消除 5 处解析阶梯与 2 处逐字重复函数；修掉「评语含 ``` 被全局 replace 剥坏」（batch81 同型漏网）；文档补模块地图、校准 Electron/Vite/React/TS 版本声明 | 已提交 `f7b4356b` |
 | batch 145 | 日志监听泄漏 + 微信媒体无字节上限 | ①`initLogger` EPIPE 护栏补幂等标记（原重复 init 叠加监听 → `MaxListenersExceededWarning`，全量跑测成片刷屏）；②`weixin/media` 下载/上传补 `WEIXIN_MAX_MEDIA_BYTES`(100MB) 双检（原整体读入内存无上限，可打满主进程）；两模块原覆盖率 0%，新增 11 例测试 | 已提交 `08f860a5` |
-| batch 146 | 关闭窗口「最小化到托盘」收口 | `close-behavior` 在托盘不可用时谎报已启用（只写设置不走 `updateTray` 联动）、反而退出应用、还持久化成 `tray` 让教师每轮多弹一次询问；改为"就地补建托盘 + 以实际结果为准"（建成→隐藏并记 tray；失败→如实告知、保持窗口、记 ask）；补 11 例测试（原覆盖率 0%） | 已提交（见 git log） |
+| batch 146 | 关闭窗口「最小化到托盘」收口 | `close-behavior` 在托盘不可用时谎报已启用（只写设置不走 `updateTray` 联动）、反而退出应用、还持久化成 `tray` 让教师每轮多弹一次询问；改为"就地补建托盘 + 以实际结果为准"（建成→隐藏并记 tray；失败→如实告知、保持窗口、记 ask）；补 11 例测试（原覆盖率 0%） | 已提交 `cda2cf0c` |
+| batch 147 | MCP spawn env 脏值 + PATH 变体 | `server.env` 里的对象会变成 `[object Object]` 传给 MCP 子进程、非法键名不可用；Windows 上 `Path`/`PATH` 双变体只追加到其中一个，子进程可能拿到没有新路径的那份（"加了 PATH 还 ENOENT"）。现归一标量、丢弃非标量并 warn、合并 PATH 变体去重；补 11 例跨平台测试（含 `process.platform` 桩） | 已提交（见 git log） |
 
 ---
 

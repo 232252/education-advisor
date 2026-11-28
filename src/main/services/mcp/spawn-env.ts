@@ -2,11 +2,99 @@
 // MCP — spawn 辅助: env 构建(PATH 合并) + Windows 命令解析
 // 从 mcp-client-pool.ts 拆出。逻辑零修改(逐行对照搬迁)。
 // 历史修复标记全部保留: R52(npx ENOENT)。
+//
+// batch147 加固(env 脏值与 PATH 变体):
+//   1) server.env 来自用户可编辑的 MCP 配置(UI 表单/JSON 导入),运行时可能是
+//      数字/布尔/对象。原实现直接展开进 spawn env —— 对象会变成
+//      `[object Object]` 传给 MCP server,子进程拿到垃圾值后报错信息与配置
+//      完全对不上;含 '=' 或 NUL 的键会让 Node 的 env 归一化行为不可预期。
+//      现统一归一:数字/布尔转字符串、非标量丢弃并 warn、非法键名丢弃。
+//   2) Windows 的 process.env 可能同时存在 'Path' 与 'PATH'(大小写不敏感但
+//      JS 对象敏感)。原实现只往"第一个找到的键"追加,另一个变体保持旧值 ——
+//      子进程归一化时谁生效取决于顺序,可能拿到没有新路径的那份。现先合并
+//      所有大小写变体为一个键,再追加缺失路径(去重),保证只有一份 PATH。
 // =============================================================
 
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+
+/** 环境变量名合法性(Windows 允许 `ProgramFiles(x86)` 这类括号;拒绝空/含 '='/NUL) */
+function isValidEnvKey(key: string): boolean {
+  return key.length > 0 && !key.includes('=') && !key.includes('\0')
+}
+
+/**
+ * 归一 server 级 env:只保留标量并把数字/布尔转成字符串。
+ * 非法键与非标量值丢弃(丢弃清单进 warn,便于教师对照配置排查)。
+ */
+export function sanitizeServerEnv(serverEnv?: Record<string, unknown>): {
+  env: Record<string, string>
+  dropped: string[]
+} {
+  const env: Record<string, string> = {}
+  const dropped: string[] = []
+  if (!serverEnv || typeof serverEnv !== 'object') return { env, dropped }
+  for (const [key, raw] of Object.entries(serverEnv)) {
+    if (!isValidEnvKey(key)) {
+      dropped.push(key)
+      continue
+    }
+    if (typeof raw === 'string') {
+      env[key] = raw
+      continue
+    }
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      env[key] = String(raw)
+      continue
+    }
+    if (typeof raw === 'boolean') {
+      env[key] = String(raw)
+      continue
+    }
+    // null/undefined/数组/对象/函数等:丢弃,绝不 String() 成 '[object Object]'
+    dropped.push(key)
+  }
+  return { env, dropped }
+}
+
+/** 找到 env 中的 PATH 键(大小写不敏感) */
+function findPathKey(env: Record<string, string>): string | null {
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === 'path') return key
+  }
+  return null
+}
+
+/**
+ * 合并 PATH 的所有大小写变体为一个键(Windows 上 process.env 可能同时有
+ * 'Path' 与 'PATH')。返回合并后的键名与分段数组(已去重、保序)。
+ */
+function mergePathVariants(
+  env: Record<string, string>,
+  separator: string,
+): { key: string; segments: string[] } {
+  const variants = Object.keys(env).filter((k) => k.toLowerCase() === 'path')
+  const fallbackKey = process.platform === 'win32' ? 'Path' : 'PATH'
+  const key = variants[0] ?? fallbackKey
+  const seen = new Set<string>()
+  const segments: string[] = []
+  for (const variant of variants) {
+    for (const raw of (env[variant] ?? '').split(separator)) {
+      const seg = raw.trim()
+      if (!seg) continue
+      const norm = process.platform === 'win32' ? seg.toLowerCase() : seg
+      if (seen.has(norm)) continue
+      seen.add(norm)
+      segments.push(seg)
+    }
+  }
+  // 清掉多余的大小写变体,只留合并后的键
+  for (const variant of variants) {
+    if (variant !== key) delete env[variant]
+  }
+  return { key, segments }
+}
 
 /**
  * 构建 spawn 子进程的 env,合并常见 Node.js 安装路径到 PATH。
@@ -20,8 +108,17 @@ import path from 'node:path'
  * 合并失败时 graceful:log warn 后返回原始 env,不阻塞 spawn。
  */
 export function buildSpawnEnv(serverEnv?: Record<string, string>): Record<string, string> {
-  // 从 process.env 浅拷贝(避免全局副作用),再叠加 server 级 env
-  const env: Record<string, string> = { ...(process.env as Record<string, string>), ...serverEnv }
+  // 从 process.env 浅拷贝(避免全局副作用),再叠加 server 级 env(已归一)
+  const { env: cleanServerEnv, dropped } = sanitizeServerEnv(serverEnv)
+  if (dropped.length > 0) {
+    console.warn(
+      `[McpService] buildSpawnEnv: dropped ${dropped.length} non-scalar/illegal env entries: ${dropped.join(', ')}`,
+    )
+  }
+  const env: Record<string, string> = {
+    ...(process.env as Record<string, string>),
+    ...cleanServerEnv,
+  }
 
   try {
     const extraPaths: string[] = []
@@ -87,20 +184,20 @@ export function buildSpawnEnv(serverEnv?: Record<string, string>): Record<string
       }
     })
 
-    if (validPaths.length > 0) {
-      const pathKey = platform === 'win32' ? 'Path' : 'PATH'
-      // Windows env 大小写不敏感,但 process.env 中 key 可能是 'Path' 或 'PATH'
-      // 优先用已有 key,不存在则用平台默认
-      const existingKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || pathKey
-      const existingPath = env[existingKey] || ''
-      // 追加新路径(放在末尾,不覆盖系统已有路径)
-      const separator = platform === 'win32' ? ';' : ':'
-      env[existingKey] = existingPath
-        ? existingPath + separator + validPaths.join(separator)
-        : validPaths.join(separator)
-      console.log(
-        `[McpService] buildSpawnEnv: appended ${validPaths.length} PATH entries for spawn`,
-      )
+    const separator = platform === 'win32' ? ';' : ':'
+    // batch147: 先合并 PATH 大小写变体(Windows process.env 可能同时有
+    // 'Path' 与 'PATH'),再追加缺失条目 —— 保证子进程只看到一份权威 PATH。
+    const { key: pathKey, segments } = mergePathVariants(env, separator)
+    const existing = new Set(segments.map((s) => (platform === 'win32' ? s.toLowerCase() : s)))
+    const toAppend = validPaths.filter(
+      (p) => !existing.has(platform === 'win32' ? p.toLowerCase() : p),
+    )
+    if (toAppend.length > 0) {
+      env[pathKey] = [...segments, ...toAppend].join(separator)
+      console.log(`[McpService] buildSpawnEnv: appended ${toAppend.length} PATH entries for spawn`)
+    } else if (segments.length > 0) {
+      // 没有任何新路径也要落回合并后的单键形态
+      env[pathKey] = segments.join(separator)
     }
   } catch (err) {
     // graceful:合并 PATH 失败不阻塞 spawn,log warn 后继续用原始 env
@@ -129,7 +226,7 @@ export function resolveSpawnCommand(command: string, spawnEnv: Record<string, st
   if (!needsResolve.includes(command.toLowerCase())) return command
 
   // 从 spawnEnv 中提取 PATH(已经过 buildSpawnEnv 合并)
-  const pathKey = Object.keys(spawnEnv).find((k) => k.toLowerCase() === 'path') || 'Path'
+  const pathKey = findPathKey(spawnEnv) ?? 'Path'
   const pathEnv = spawnEnv[pathKey] || ''
   const separator = ';'
   const extensions = ['.cmd', '.ps1']
