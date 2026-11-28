@@ -1,34 +1,48 @@
-// Copy the Node binary that successfully boots dsh into vendor/dsh-node.
-// dsh 0.2.1 rejects Electron's runtime fingerprint, so the packaged
-// app ships this executable and the main process launches dsh with it.
-import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+// scripts/stage-dsh-node.mjs
+// =============================================================
+// 暂存随包的独立 Node:打包后 dsh 子进程用它启动(dsh 拒绝 Electron 内置运行时的指纹)。
+// 版本口径、下载与校验都在 scripts/lib/node-runtime.mjs,这里只做三件事:
+//   1. 钉住的 Node 必须满足已安装 dsh 的 engines.node —— 不满足直接失败,不带病打包;
+//   2. 暂存到 vendor/dsh-node(已暂存且版本一致则不动;版本不同则替换);
+//   3. 暂存好的 Node 必须能离线拉起 dsh --version(此前没有任何地方真正验证过这一点)。
+// 此前只要 vendor/dsh-node 里已有 node 就「already staged」:本机那份是 09-30 暂存的
+// v22.23.2,之后一直被原样打进每个本地包。
+// =============================================================
+
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  DSH_NODE_VERSION,
+  bootsDsh,
+  probeNodeVersion,
+  satisfiesNodeRange,
+  stageNodeRuntime,
+} from './lib/node-runtime.mjs'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const fileName = process.platform === 'win32' ? 'node.exe' : 'node'
-const destDir = join(root, 'vendor', 'dsh-node')
-const dest = join(destDir, fileName)
-
-if (existsSync(dest) && statSync(dest).size > 1_000_000) {
-  console.log(`dsh node already staged: ${dest}`)
-  process.exit(0)
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const dshDir = join(root, 'node_modules', '@deepseek-ai', 'dsh')
+const dsh = JSON.parse(readFileSync(join(dshDir, 'package.json'), 'utf8'))
+const engines = dsh.engines?.node
+if (typeof engines !== 'string') {
+  console.error(`[node-runtime] @deepseek-ai/dsh@${dsh.version} 没有声明 engines.node,无法校验随包 Node`)
+  process.exit(1)
+}
+if (!satisfiesNodeRange(`v${DSH_NODE_VERSION}`, engines)) {
+  console.error(
+    `[node-runtime] 随包 Node ${DSH_NODE_VERSION} 不满足 dsh ${dsh.version} 的 engines.node ${engines}。` +
+      '升 scripts/lib/node-runtime.mjs 里的 DSH_NODE_VERSION(与 .github/workflows 的 node-version 同步)。',
+  )
+  process.exit(1)
 }
 
-const source = resolveNodeBinary()
-mkdirSync(destDir, { recursive: true })
-copyFileSync(source, dest)
-console.log(`staged dsh node: ${source} -> ${dest}`)
+const result = await stageNodeRuntime({
+  destDir: join(root, 'vendor', 'dsh-node'),
+  cacheDir: join(root, 'build', 'node-runtime'),
+})
 
-function resolveNodeBinary() {
-  if (!process.versions.electron && existsSync(process.execPath)) return process.execPath
-  const finder = process.platform === 'win32' ? 'where.exe' : 'which'
-  const listed = execFileSync(finder, ['node'], { encoding: 'utf8' })
-  const hit = listed
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line && existsSync(line) && !line.toLowerCase().includes('electron'))
-  if (!hit) throw new Error('找不到可随包分发的 node，dsh 无法在 Electron 内置运行时里启动')
-  return hit
-}
+const binRel = typeof dsh.bin === 'object' && dsh.bin ? dsh.bin.dsh : dsh.bin
+const dshReported = bootsDsh(result.binary, join(dshDir, binRel))
+console.log(
+  `[node-runtime] dsh ${dsh.version} 要求 node ${engines};随包 node ${probeNodeVersion(result.binary)}(${result.source})可离线拉起 dsh --version → ${dshReported}`,
+)

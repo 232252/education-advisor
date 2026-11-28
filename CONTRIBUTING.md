@@ -199,8 +199,8 @@ days. You can expect:
 
 ### Prerequisites
 
-- Node.js **22** or later (`node -v` should print `v22.x.x`)
-- npm **10** or later (`npm -v` should print `10.x.x`)
+- Node.js **26 LTS** (`node -v` should print `v26.x.x`; 24.9 is the floor — CI and the bundled runtime are pinned to 26.13.1)
+- npm **11** or later (`npm -v` should print `11.x.x`)
 - A working C++ toolchain (so `better-sqlite3` can compile its native binding)
   - Windows: `npm install --global windows-build-tools` (or use Visual Studio Build Tools)
   - macOS: `xcode-select --install`
@@ -252,7 +252,7 @@ This section covers the parts you'll touch as a contributor.
 
 ```
 src/
-├── main/                # Electron main process (Node 22)
+├── main/                # Electron main process (Electron's embedded Node)
 │   ├── ipc/             # IPC handler modules — one entry file per domain
 │   ├── services/        # Service modules — incl. dsh/ (agent runtime), pi-ai/, channels/
 │   ├── preload/         # contextBridge bridge

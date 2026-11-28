@@ -116,7 +116,7 @@ flowchart LR
 
 ## 快速开始
 
-需要 **Node.js ≥ 22**，以及能编译原生模块的 C++ 工具链。排错见 [快速上手](./docs/QUICK_START.md)。
+需要 **Node.js ≥ 24.9**（开发与 CI 用 26 LTS），以及能编译原生模块的 C++ 工具链。排错见 [快速上手](./docs/QUICK_START.md)。
 
 ```bash
 git clone https://github.com/232252/education-advisor.git

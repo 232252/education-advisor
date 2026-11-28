@@ -71,7 +71,7 @@ body:
     attributes:
       label: Node version
       description: Output of `node -v`
-      placeholder: "v22.3.0"
+      placeholder: "v26.13.1"
   - type: input
     id: llm
     attributes:

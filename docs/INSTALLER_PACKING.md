@@ -20,7 +20,7 @@ uncompressed payload.
 
 | Piece | What ships | Why |
 | --- | --- | --- |
-| dsh closure | One STORE zip, `resources/dsh-runtime/dsh-runtime.zip` | The dsh child is stock `node` (`vendor/dsh-node`). It cannot read `app.asar`. A zip is one file for NSIS to write. First launch extracts it under userData and skips the extract when the sha256 is unchanged. |
+| dsh closure | One STORE zip, `resources/dsh-runtime/dsh-runtime.zip` | The dsh child is stock `node` (`vendor/dsh-node`, pinned 26.13.1). It cannot read `app.asar`. A zip is one file for NSIS to write. First launch extracts it under userData and skips the extract when the sha256 is unchanged. |
 | Connection center | One STORE zip, `resources/dsh-im/dsh-im.zip` | `link:` needs a real directory, so the tree cannot stay inside `app.asar`. Same first-launch extract. |
 | Office PDF | One deflate zip, copied by `afterPack` into `resources/office-kit/` | The kit is already a compressed binary blob (~66 MB). Deflating it once is enough. Do not pre-extract the ~735 files. The copy on the GitHub Release is the repair channel, not a reason to drop it from the installer. |
 | `app.asar` | Main, preload, renderer, and the JS the main process requires | asar is an uncompressed concatenation. The NSIS 7z is what compresses it. |
@@ -60,8 +60,14 @@ script named `package`. `package:installer` does not get that hook, so
 it calls `npm run prepackage` itself. The chain is:
 
 1. `scripts/prebuild-check.mjs` — EAA binary, `agents/`, `config/`.
-2. `scripts/stage-dsh-node.mjs` — stock `node` into `vendor/dsh-node/`.
-   Skipped when a copy is already staged.
+2. `scripts/stage-dsh-node.mjs` — stock `node` into `vendor/dsh-node/`
+   at the pinned version (`DSH_NODE_VERSION` in
+   `scripts/lib/node-runtime.mjs`; 26.13.1). Skipped only when the staged
+   copy already reports that version; any other version is replaced —
+   copied from the running Node when it is the pin (the CI path, no
+   network), else downloaded from the official dist and checked against
+   `SHASUMS256.txt` (`NODE_MIRROR` selects a mirror). Fails when the pin
+   does not satisfy dsh's `engines.node`.
 3. `scripts/build-office-kit-asset.mjs` — one deflate zip under
    `build/office-kit/`. Non-Windows hosts skip. The zip and its manifest
    are cached when unchanged. Do not write this zip under `dist/`;
@@ -361,6 +367,7 @@ never opens the 7z.
 | build outputs in `dist/main` that no entry references | none | `npm run build` collects them; the wrapper refuses to pack; `check:bundle` re-checks |
 | backup/temp files or a second Electron executable at the app root | none | `afterPack` removes them (`strayAppRootFiles` in `scripts/lib/pack-budget.mjs`) |
 | `app.asar.unpacked` file count | 800 | `afterPack` |
+| bundled Node | reports `DSH_NODE_VERSION` (26.13.1), satisfies dsh's `engines.node`, boots `dsh --version`, loads every `.node` of the runtime closure | `stage-dsh-node.mjs` (prepackage) and `verify-dsh-package.mjs --dist` |
 | 7z left uncompressed | forbidden | `verify-dsh-package.mjs` reads `electron-builder.yml`; the wrapper refuses the override |
 
 Bytes are decimal (287,550,146 bytes is ~287.6 MB). Windows Explorer
@@ -374,6 +381,11 @@ runtime zip, the same commit's macOS zip was 209,001,585 bytes. The
 350,167,753 byte macOS zip that still contained the darwin kit stays
 over the ceiling. A pnpm path fails even when the byte count is under
 the ceiling.
+
+The bundled Node is part of the Setup budget. The v26.13.1 `node.exe` is
+100,089,160 bytes against 86,997,320 for the v22.23.2 it replaced; the
+local clean pack measured 292,507,111 bytes on 2026-11-28
+(287,948,424 before the upgrade), 17.5 MB under the ceiling.
 
 To raise a ceiling because a feature legitimately grew the pack:
 

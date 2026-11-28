@@ -33,7 +33,7 @@
     "openclaw"
   ],
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.9.0"
   },
   "scripts": {
     "dev": "concurrently -n MAIN,PRELOAD,RENDERER -c blue,yellow,green \"npm run dev:main\" \"npm run dev:preload\" \"npm run dev:renderer\"",

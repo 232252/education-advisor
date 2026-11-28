@@ -8,8 +8,8 @@
 
 | What | Version | How to check |
 | --- | --- | --- |
-| **Node.js** | 22 LTS or later | `node -v` should print `v22.x.x` |
-| **npm** | 10 or later (bundled with Node 22) | `npm -v` should print `10.x.x` |
+| **Node.js** | 26 LTS (24.9 is the floor; CI pins 26.13.1) | `node -v` should print `v26.x.x` |
+| **npm** | 11 or later (bundled with Node 26) | `npm -v` should print `11.x.x` |
 | **Git** | any recent version | `git --version` |
 | **C++ toolchain** | platform-specific | see below |
 | **(Optional) Rust** | 1.78+ with `cargo` | only if you want to build the EAA CLI from source |

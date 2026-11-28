@@ -179,8 +179,9 @@ contains `pnpm` / `@pnpm/exe`.
 `npm run prepackage` runs, in order:
 
 1. `scripts/prebuild-check.mjs` — EAA binary, `agents/`, `config/`.
-2. `scripts/stage-dsh-node.mjs` — copies a stock `node` into
-   `vendor/dsh-node/`. dsh rejects Electron's runtime fingerprint, so
+2. `scripts/stage-dsh-node.mjs` — stages a stock `node` into
+   `vendor/dsh-node/` at the pinned version (26.13.1: copied from the
+   running Node, or downloaded and checksum-verified). dsh rejects Electron's runtime fingerprint, so
    the packaged app launches dsh with that binary.
 3. `scripts/build-office-kit-asset.mjs` — one deflate zip of the
    Windows LibreOffice kit (skipped on non-Windows hosts).

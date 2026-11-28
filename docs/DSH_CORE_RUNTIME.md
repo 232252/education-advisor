@@ -182,6 +182,8 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 | office-kit | 约 69 MB | 留下（转 PDF） |
 | pi-ai（模型目录） | 约 9 MB | 留下，不当驱动 |
 
+随包 Node 自 batch206（2026-11-28）起钉在 v26.13.1，`node.exe` 约 100 MB（上表的 87 MB 是 v22.23.2）。
+
 ---
 
 ## 6. 落地顺序

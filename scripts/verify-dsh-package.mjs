@@ -23,7 +23,9 @@
 //     兼作损坏修复通道的资产定位）
 //  8. 可选 --dist <win-unpacked>：核对 runtime zip / dsh-im zip / office-kit
 //     落位，教师包不含 pnpm，瘦身负向过滤生效，app.asar 里有主进程包，
-//     staged node.exe 能离线跑 dsh --version。
+//     随包 Node 的版本等于钉点、满足 dsh 的 engines.node，并能离线跑 dsh --version
+//     （这一条此前只是注释，没有代码；batch206 补上）；还能加载解压后的运行时
+//     闭包里本平台的全部 .node 预编译件（升随包 Node 时最先断的是原生插件）。
 //
 // 用法: npm run verify:dsh [-- --dist release/win-unpacked]
 // 退出码: 0 全部通过 / 1 有失败项
@@ -31,6 +33,8 @@
 
 import { listZipEntries } from './lib/store-zip.mjs'
 import { LIVE_MISSING_PEERS, dependencyShipSet, filesToExclude, runtimeArchivePackages } from './lib/install-layout.mjs'
+import { DSH_NODE_VERSION, bootsDsh, probeNodeVersion, satisfiesNodeRange } from './lib/node-runtime.mjs'
+import { checkNativeAddons } from './lib/dsh-native-check.mjs'
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -241,6 +245,57 @@ function verifyBundleClosure() {
   )
 }
 
+/**
+ * 随包 Node（resources/dsh-node）：在位、`--version` 等于钉点、满足已装 dsh 的
+ * engines.node、能用它拉起 dsh --version、能加载运行时闭包里的原生插件。此前这里没有任何
+ * 检查：打包机上放着哪个版本的 node 就随包哪个（本机曾是 09-30 暂存的 v22.23.2，低于 dsh 的
+ * engines 下限）。dsh 入口用 node_modules 里已装的那份（runtime zip 的内容另由下面的清单核对；
+ * 原生插件那道则直接在解压后的 runtime zip 上做）。
+ */
+function verifyBundledNode(dist, dshEntry) {
+  const bundled = join(dist, 'resources', 'dsh-node', process.platform === 'win32' ? 'node.exe' : 'node')
+  const wanted = `v${DSH_NODE_VERSION}`
+  if (!existsSync(bundled)) {
+    check(false, `随包 Node 在位 (resources/dsh-node, ${wanted})`, bundled)
+    return
+  }
+  let reported = ''
+  try {
+    reported = probeNodeVersion(bundled)
+  } catch (err) {
+    check(false, `随包 Node 能运行并报告 ${wanted}`, `--version 失败：${err instanceof Error ? err.message : String(err)}`)
+    return
+  }
+  check(reported === wanted, `随包 Node 报告 ${wanted}`, `实际 ${reported}`)
+  const engines = readJson(join(ROOT, 'node_modules', RUNTIME, 'package.json')).engines?.node
+  try {
+    check(
+      typeof engines === 'string' && satisfiesNodeRange(reported, engines),
+      `随包 Node 满足 ${RUNTIME} 的 engines.node`,
+      typeof engines === 'string' ? `${reported} vs ${engines}` : 'dsh 没有声明 engines.node',
+    )
+  } catch (err) {
+    check(false, `随包 Node 满足 ${RUNTIME} 的 engines.node`, err instanceof Error ? err.message : String(err))
+  }
+  if (reported !== wanted) return
+  try {
+    const dshVersion = bootsDsh(bundled, dshEntry)
+    check(true, '随包 Node 能离线拉起 dsh --version', dshVersion)
+  } catch (err) {
+    const detail = err instanceof Error ? `${err.message}${err.stderr ? ` ${err.stderr}` : ''}` : String(err)
+    check(false, '随包 Node 能离线拉起 dsh --version', detail.slice(0, 400))
+    return
+  }
+  // 升随包 Node 的最大风险在原生插件（.node 是预编译件，跨大版本能不能加载只有真加载才知道）：
+  // 用包里的 Node 在解压后的运行时闭包上逐个加载一次。
+  const native = checkNativeAddons({ runtimeZip: join(dist, 'resources', 'dsh-runtime', 'dsh-runtime.zip'), node: bundled })
+  check(
+    native.ok,
+    `随包 Node 能加载运行时闭包里的原生插件（${native.files.length} 个 .node 预编译件）`,
+    native.detail.slice(0, 400),
+  )
+}
+
 function verifyDist(entry, binRel) {
   const at = process.argv.indexOf('--dist')
   if (at < 0) return
@@ -250,6 +305,7 @@ function verifyDist(entry, binRel) {
     !existsSync(join(unpackedRoot, 'node_modules', '@deepseek-ai', 'dsh-scope')),
     'dsh-scope 没有散落在 app.asar.unpacked（peer 包在 runtime zip 里）',
   )
+  verifyBundledNode(dist, entry)
   const runtimeZip = join(dist, 'resources', 'dsh-runtime', 'dsh-runtime.zip')
   const imZip = join(dist, 'resources', 'dsh-im', 'dsh-im.zip')
   let runtimeNames = []

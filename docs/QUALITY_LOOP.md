@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1000 文件 / 7647 用例；退出码必须为 0——
+npm run test             # 全量 vitest（当前 1003 文件 / 7705 用例；退出码必须为 0——
                          # "用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积 + dist/main 残留产物
@@ -125,6 +125,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 203 | 旧构建产物被原样打进安装包（`app.asar` +44 MiB；本地打包超预算的**次要**因素，主因见下一行） | 根因不是依赖：`vite.config.main.ts` 与 preload 共用 `dist/main`，只能 `emptyOutDir:false`，带哈希的 chunk 每构建一次新增一批、无人回收——本机累积到 275 个文件（244 个残留 / 44.2 MiB，最早 10-09），CI 全新检出所以看不到。用 asar 头部按包对比定位：`node_modules` 仅 +5.5 MiB，`dist/main` 13.6 → 47.4 MiB。修法三层：`scripts/lib/dist-orphans.mjs`（入口可达闭包 = live；无入口 / 读不出 = 无法判定，一律不删；比最新 live 产物还新的不动）；主进程 vite 插件 `ea:gc-main-outdir` 在 `writeBundle` 回收（`--watch` 重建同效，构建失败不动旧产物）；`run-electron-builder.mjs` 打包前拦截 + `check:bundle` 第三道。实测：污染目录一次构建 275 → 31、剩余 111 处 chunk 引用全部可解析、两道门禁都拦得住、watch 重建回收生效。但 `Setup.exe` 只从 373.4 降到 370.1 MB——说明还有更大的来源，继续查即 batch204。顺带查明当天上午 vite 8.4.0 升级只改了分包边界（见候选 11）。补 16 例；手册新增 1.20 与 4 条工具避坑 | 本轮提交（与 batch204 同一提交） |
 | batch 204 | postinstall 图标补丁遗留的 250 MB 备份被打进安装包（本地打包超预算的**主因**） | `patch-electron-icon.mjs` 把原文件改名成 `electron.exe.orig` 后从不清理——没有任何脚本读它，第二次运行后连「原始文件」都不是。而 `node_modules/electron/dist` 正是 `EA_ELECTRON_DIST`（文档推荐的 Electron 下载超时兜底）整目录抄进 `win-unpacked` 的目录：`win-unpacked` 根目录并排两份约 250 MB 的可执行文件，备份被原样 7z，`Setup.exe` 多出约 80 MB。CI 自己下载干净的 Electron 所以一直正常；此前没有任何守卫，文档里只有一句「检查没有第二个 electron.exe」靠人眼。修法两层：① 补丁脚本重构为可测的 `patchElectronExe`——替换成功即删备份、删不掉明确告警、写回失败把原文件放回去（原实现在「改名成功但写回失败」时会让 `electron.exe` 直接消失）；② afterPack 用共享规则 `strayAppRootFiles` 剔除应用根目录上的 `*.orig/.bak/.old/.tmp/~` 与没改名的 `electron.exe`，存量机器上的遗留文件也打不进包。本机实测：脚本跑一次即清掉 250 MB 遗留备份，Electron 仍正常启动。**收口验证**：本地完整打包 `Setup.exe` 373,405,254 → 370,057,166（只修 203）→ **287,948,424** 字节（两处都修，预算 310,000,000；CI beta.6 为 287,236,873）；`verify:dsh --dist` 69/69；打好的应用用临时配置启动 12.4s 进入 `#/dashboard`，输出无 `Cannot find module`，QwenPaw 归属许可随包。补 12 例；手册 1.20 扩成「上一步留下的文件被下一步原样打包」一类 | 本轮提交（203 / 204 同一提交：同一症状的两次归因） |
 | batch 205 | Linux / macOS 的 CI 质量门禁是红的（推 `main` 前在分支上跑三平台 CI 才发现） | `main` 最后一次推送（11-13）CI 三平台全红，之后的两百多个提交都在开发分支上；分支上 Windows 转绿、Linux / macOS 仍红而没人看见（CI 的 `pull_request` 只对 `main` 开，分支没有 PR 就不跑）。三处：① 试卷存储名按 120 个 UTF-16 单元尾截 = 360 字节，Linux 上 `copyFile` 直接 `ENAMETOOLONG`、整批导入失败——**真实缺陷**；`safeStoredName` 增加字节预算，入库处按「255 − 前缀 − 撞名后缀预留」封顶，共享截断层新增 `truncateUtf8Safe` / `utf8ByteLength`（渲染进程也用，不依赖 `Buffer`）。② dsh profile 的链接就位判断只 `realpath` 一侧，符号链接祖先下恒为 false → 每次启动重建 `node_modules` 链接——**真实缺陷**；新增 `sameRealDir` 两侧都取真实路径。③ 测试手拼 `file:///` 在 POSIX 上多一个斜杠——测试缺陷，改 `pathToFileURL`。补 12 例；存储名回归测试改为断言 `Buffer.byteLength ≤ 255` 这种平台无关的不变量。手册 1.10 扩充 + 新增避坑「只在 Windows 跑绿就推 main」 | 本轮提交 |
+| batch 206 | 随包的 Node 与 CI 的 Node 没有版本口径：本机随包的是 09-30 暂存的 v22.23.2、CI 是 runner 的 Node 22，都低于 dsh 声明的 `engines.node >=24.9.0`，且没有任何校验（用户要求升到最新稳定版） | `scripts/stage-dsh-node.mjs` 只要 `vendor/dsh-node` 里已有文件就「already staged」复用，不看版本；`verify-dsh-package.mjs` 头注释写着「随包 node 能离线跑 dsh --version」，实际没有对应代码。修法：`scripts/lib/node-runtime.mjs` 做单一钉点 `DSH_NODE_VERSION`（26.13.1，26 LTS；按官方发行索引核对为最新稳定版，27 线只有 alpha）——钉点不满足已装 dsh 的 `engines.node` 就失败；已暂存版本 ≠ 钉点就替换（打包机的 Node 恰为钉点 → 复制，CI 不依赖网络；否则下载官方归档并按 `SHASUMS256.txt` 校验，缓存命中不重下，坏归档不留在缓存）；落位后必须报出钉点并能离线拉起 `dsh --version`。三份 workflow 的 `node-version`、`package.json` 的 `engines`（`>=24.9.0`）与钉点由测试对齐；`verify:dsh --dist` 对产物里的 Node 再查一遍，并新增一道门禁：解出 `dsh-runtime.zip`，用包里的 Node 逐个加载本平台的 `.node` 预编译件（原生插件是升随包 Node 时最先断的部分，`dsh --version` 不加载它们；闭包里 5 个 Windows x64 预编译件全部通过）。这道门禁的第一版按包名 `require`，在真实产物上直接失败——`@img/sharp-win32-x64` 的 `exports` 不暴露包根——改为直接加载 `.node` 文件。**升级路上暴露并修掉的真问题**：① `extract-zip@2.0.1`（已是最新版）底下的 yauzl 在 Node 26 上解 DEFLATE 条目挂死，而构建脚本原本靠它解归档——改给 `store-zip.mjs` 补读取器（`readZipDirectory` / `readZipEntry`：STORE + DEFLATE、zip64、CRC-32 核对，加密或未知压缩法直接失败）；② 官方 Windows 包名是 `win-x64` 而不是 `win32-x64`；③ zip64 扩展字段的取值顺序写反（测试抓到）；④ GNU tar 把 `C:...` 当成远程主机名，改为「所在目录 + 文件名」传归档；⑤ 官方源直连 5 分钟超时只抛一行 `TimeoutError`，改为带 `NODE_MIRROR` 提示。**验证**：本机经镜像下载 41,166,246 字节，SHA-256 与官方清单逐位一致；暂存 2.1s 完成，`vendor/dsh-node/node.exe` 报 v26.13.1、拉起 dsh 得 0.2.2-rc.1；用钉住的 26.13.1 跑全量 1003 文件 / 7705 例全过。完整打包 `Setup.exe` 292,507,111 字节（升前 287,948,424：`node.exe` 大 13 MB，压缩后净增 4.4 MB；预算 310,000,000），`verify:dsh --dist` 73/73，启动冒烟 4.9s 进入 `#/dashboard` 且无错误输出。补 46 例（node-runtime 26、zip 读取器 11、原生插件门禁 9）；运行时仍用 extract-zip 的两处列为候选 10 | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -169,11 +170,15 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
    web 宿主（目前 `verify:dsh --dist` 只跑 `dsh --version`）——再逐包判断面板真正依赖
    哪些 `client-ui-*`，把确定不需要的进 `NOT_SHIPPED`。有这道门禁后才能安全地裁，
    也才能让后续 dsh 小升级回到「改 pin 跑 CI」。
-10. **CI 随包 Node 版本与 dsh 引擎要求对齐**：`release.yml` 用 Node 22 跑 `prepackage`，
-    `stage-dsh-node.mjs` 随包的是当前 node，而 dsh 声明 `engines.node >= 24.9`（本机
-    Node 26，本地包看不出）。dsh 入口暂不强制校验，但 CI 与本地产物跑在不同 Node 上；
-    应让 CI 打包 job 用满足引擎要求的 Node，并在 `stage-dsh-node.mjs` 里按 dsh 的
-    `engines` 校验随包 node（不满足即打包失败）。
+10. **运行时的 zip 解压脱离 extract-zip**（batch206 升 Node 时发现：构建侧已闭环，运行时未动）：
+    `bundled-archive.ts`（首启解 `dsh-runtime.zip`）与 `office-kit-service.ts`（首次转 PDF 解
+    office 组件，bsdtar 打的 DEFLATE 包）仍用 `extract-zip@2.0.1`。它底下的 yauzl 2.10.0 在
+    Node 26 上解 DEFLATE 条目时不出数据，事件循环耗尽后进程以「unsettled top-level await」
+    退出（26.3.0 / 26.13.1 实测；Node 22 / 24 正常；同一台机器上「fs 读流 → inflateRaw → 写流」
+    链正常，问题只在 yauzl 自己的流拼接）。应用跑在 Electron 内置的 Node 24 上所以今天没事；
+    Electron 换到 Node 26 线的那次升级会在教师机上变成「首次转 PDF 卡在正在解压组件」，
+    而现有测试用的都是 STORE 夹具、盖不住。做法：运行时改成标准流式链的整包解压（防 zip-slip、
+    CRC-32 核对、拒绝符号链接与加密条目），补 DEFLATE 夹具的真实解压测试，再移除 `extract-zip` 依赖。
 11. **主进程启动闭包瘦身**（2026-11-28 排查 batch203 时查明，未动）：`index.ts` 静态引用
     `agent-service → agent/execution → agent-model-selector → pi-ai-service → providers/all`，
     整条 agent / 批改 / 渠道栈在启动时全部加载，`index.cjs` 2.95 MB。构建日志有 9 条
@@ -190,6 +195,13 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 
 ## 已知环境注意事项
 
+- **Node 官方源直连慢**：`prepackage` 下载随包 Node 时若报「没下完」，设
+  `NODE_MIRROR=https://npmmirror.com/mirrors/node`（镜像给的归档照样按 SHASUMS256 校验）。
+  打包机的 Node 恰好是钉点版本时根本不下载（CI 即如此）。
+- **`extract-zip@2.0.1` 在 Node 26 上解 DEFLATE 挂死**（yauzl 2.10.0 的流拼接；Node 22 / 24
+  正常，STORE 条目不受影响）：构建脚本已改用 `scripts/lib/store-zip.mjs` 的读取器；
+  应用运行时那两处见候选 10。给解压写测试时夹具必须是 DEFLATE 包——STORE 夹具在哪个
+  Node 上都是绿的。
 - **Electron 二进制**：`npm install` 后若 `node_modules/electron/dist` 缺失，
   用 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 跑
   `node node_modules/electron/install.js`，再跑 `node scripts/patch-electron-icon.mjs`

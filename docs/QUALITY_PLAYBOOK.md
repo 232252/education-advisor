@@ -238,6 +238,30 @@
   `check:bundle` 第三道）；batch204（`patch-electron-icon.mjs` 不留备份、
   `pack-budget.strayAppRootFiles` + afterPack 剔除）。
 
+### 1.21 随包的工具链版本没有口径（「已暂存就复用」）
+
+- **症状**：CI 产物与本地产物跑在**不同版本**的随包 Node 上，两边都低于 dsh 声明的
+  `engines.node`；校验脚本的头注释写着「随包 node 能离线跑 dsh --version」，实际没有对应代码。
+- **成因**：暂存脚本用「文件存在」代替「版本正确」；版本是「打包机上现成的那个」，没有钉点。
+- **模板**：① 单一钉点（`scripts/lib/node-runtime.mjs` 的 `DSH_NODE_VERSION`）；
+  ② 测试把钉点、每个 workflow 的 `node-version`、`package.json` 的 `engines` 三方对齐；
+  ③ 版本不等于钉点就替换，落位后真跑 `--version` 并拉起被运行的程序；
+  ④ 产物级复查（`verify:dsh --dist` 再查一遍包里的 Node）。
+- **实例**：batch206（本机随包的是 09-30 暂存的 v22.23.2，CI 是 Node 22；现在都是 26.13.1）。
+
+### 1.22 测试替身把真实路径挡在外面
+
+- **症状**：新代码的测试全绿，真实一跑就挂——解压在 Node 26 上不报错而是挂死；官方包名
+  拼错（`win32-x64`，实际是 `win-x64`），真实下载会 404。
+- **成因**：测试里 `extract` / `download` 全部注入替身，真实实现一行没跑过；夹具只有 STORE
+  形态，盖不住官方归档的 DEFLATE；负向用例里校验清单是从「被篡改的那份字节」算出来的，等于没篡改。
+- **模板**：每个可注入的 IO 依赖至少留一例走真实实现（真解压、回环 http 真下载、真
+  `node --version`）；夹具覆盖真实产物的形态；版本名 / 包名 / 校验值对着官方清单取
+  （`nodejs.org/dist/index.json`、`SHASUMS256.txt`），不手拼；负向用例让「下载物」与
+  「清单声称的内容」各自独立给出。
+- **实例**：batch206（`extractNodeBinary` 真实解压用例、`downloadToFile` 回环下载用例、
+  `tests/main/helpers/zip-fixture.ts` 能拼 DEFLATE / zip64 夹具）。
+
 ---
 
 ## 2. 巡检命令清单
@@ -275,6 +299,10 @@ npm run build && node scripts/dist-orphans-check.mjs
 
 # 打好的应用根目录上有没有备份/临时文件与没改名的 electron.exe(见 1.20)
 node -e "import('./scripts/lib/pack-budget.mjs').then(m=>console.log(m.strayAppRootFiles(require('fs').readdirSync('release-v11/win-unpacked'))))"
+
+# 随包 Node:钉点 = CI node-version = engines,且暂存的就是钉点版本并能拉起 dsh(见 1.21)
+npx vitest run tests/main/node-runtime.test.ts && node scripts/stage-dsh-node.mjs
+npm run verify:dsh -- --dist release-v11/win-unpacked      # 再查一遍,含用包里的 Node 加载全部原生插件
 
 # 门禁全跑（提交前）
 npm run typecheck && npm run lint && npm run test && npm run build \
@@ -316,6 +344,12 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 在复用的工作区上比较两次构建的产物 | `dist/main` 里混着十几次构建的 chunk，比出来全是噪音（batch203 排查时入口「涨了 2.3 MB」其实只是换了分包边界） | 先 `npm run build`（自动回收）再比；比 bundler 升级前后要比**模块集合**（产物里的 `// <模块路径>` 横幅），不是比文件数或入口大小 |
 | 装包体积异常只查一个部件就下结论 | batch203 修完 `Setup.exe` 只从 373.4 降到 370.1 MB——真正的大头是 `win-unpacked` 根目录多出的一份 250 MB `electron.exe.orig`（batch204），`app.asar` 根本不是主角 | 归因前先把 `win-unpacked/*` 与 `resources/*` 逐个量一遍，列出「压缩前 / 压缩后」两列再下结论；一个修法落地后重新量，不达预期就继续查 |
 | 只在本机（Windows）跑绿就推 `main` | 推 `main` 即自动发版，而 CI 的 `pull_request` 只对 `main` 开；分支上的提交没有 PR 时 CI 不会跑——`main` 最后一次推送（11-13）CI 三平台全红，开发分支上 Windows 转绿后 Linux / macOS 的红没人看见（batch205） | 推 `main` 前先 `gh workflow run ci.yml --ref <分支>` 等三平台全绿再快进 |
+| 升了运行时，旧依赖的真实路径却没跑过 | `extract-zip@2.0.1`（已是最新版）在 Node 26 上解 DEFLATE 不报错而是挂死：事件循环耗尽，进程以 exit 13「unsettled top-level await」退出；测试里解压是替身，所以全绿 | 升运行时后每个 IO 依赖都用真实路径跑一遍。「挂死不报错」用带超时的探针复现，再到旧运行时上对照（22 / 24 正常 ⇒ 是依赖与新运行时的兼容问题，不是自己的代码） |
+| GNU tar 遇到带盘符的路径 | `tar -xzf C:...` 报 `Cannot connect to C: resolve failed`——`host:path` 被当成远程主机 | 归档按「所在目录 + 文件名」传（`cwd` + `basename`），测试夹具同理 |
+| 照 `process.platform` 拼官方包名 | Node 官方 Windows 包是 `node-v26.13.1-win-x64.zip`，拼成 `win32-x64` 真实下载 404，替身测试照样绿 | 包名与校验值对着官方清单取，断言里写真实文件名 |
+| 一份字节既当「下载物」又当「清单来源」 | 篡改归档的用例里校验值是从同一份字节算的，该 reject 的地方 resolve 了 | 负向用例让两者独立给出（夹具分别提供归档与清单声称的内容） |
+| 把「加载原生插件」写成 require 所在的包 | `@img/sharp-win32-x64` 这类二进制包的 `exports` 不暴露包根，按包名 require 直接 `ERR_PACKAGE_PATH_NOT_EXPORTED`；注入替身的测试全绿，直到在真实产物上跑才暴露（batch206 门禁第一版） | 加载 `.node` 文件本身；新门禁先在真实产物上跑一次再提交 |
+| 一个脚本里连做多次字符串替换再一并落盘 | 某一处断言失败时，前面已写的文件回不去；靠拼接挪括号层级容易错位（batch206 改测试时弄乱过一次，靠重读文件手工改回） | 一份脚本只改一个文件；失败后先 `git diff` 看已落盘的改动；结构性增删用编辑工具做 |
 
 ---
 
@@ -333,6 +367,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 安装包残留产物 | `node scripts/run-electron-builder.mjs` 启动前自检 | ✅（release.yml 同一包装脚本） |
 | vendor 补丁 | `npm run verify:vendor` | ✅ |
 | dsh 装配 | `npm run verify:dsh` | ✅ |
+| 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
+| 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |
 
 > 新增门禁时两侧必须同时接入，否则"本地绿、CI 红"或反之。

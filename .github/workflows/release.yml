@@ -139,10 +139,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node 22
+      - name: Setup Node 26.13.1
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26.13.1
           cache: npm
 
       - name: Install dependencies
@@ -179,10 +179,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node 22
+      - name: Setup Node 26.13.1
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26.13.1
           cache: npm
 
       - name: Install dependencies

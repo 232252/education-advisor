@@ -27,7 +27,8 @@
 
 ## Prerequisites
 
-- **Node.js 22.x or later** (we use the latest LTS). Check with
+- **Node.js 26 LTS** (the version CI and the bundled runtime are pinned to;
+  the floor in `package.json` is 24.9, what dsh requires). Check with
   `node -v`.
 - **npm 11.x** (`npm -v`). The vendored `file:./vendor/pi-ai`
   dependency tree (its devDeps carry a `canvas` optional peer)
@@ -68,7 +69,7 @@ to build and run the project end-to-end:
 | `core/eaa-cli/` | Rust data engine — the EAA CLI (4 sub-crates: `eaa`, `eaa-core`, `eaa-crypto`, `eaa-sqlite`) |
 | `vendor/pi-ai/` | Vendored `@earendil-works/pi-ai` 1.3.0 — the provider/model catalog and LLM API surface, from the published npm tarball plus one local patch (see below) |
 | `vendor/dsh-im/` | Official DeepSeek connection-center plugin (`@xmanrui/dsh-im` 5.9.1) — linked into the `dsh web` profile |
-| `vendor/dsh-node/` | Gitignored; a stock Node binary staged at package time by `scripts/stage-dsh-node.mjs` — the dsh subprocess cannot run under Electron's own exe |
+| `vendor/dsh-node/` | Gitignored; a stock Node binary at the pinned version (`DSH_NODE_VERSION`), staged at package time by `scripts/stage-dsh-node.mjs` — the dsh subprocess cannot run under Electron's own exe |
 | `vendor/eaa-tools/`, `vendor/eaa-roster/`, `vendor/eaa-grades/`, `vendor/eaa-grading/` | The education cordis plugins (conduct events / roster / grades / AI grading) mounted into the dsh profiles |
 | `vendor/submitty/` | Pinned Submitty PostgreSQL schema dumps — the blueprint + drift guard for the built-in AI grading subsystem (see below) |
 | `resources/` | Bundled assets (icon, eaa binary, locale data) |
@@ -210,10 +211,26 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
   拉起 sdk + IM web 宿主」做成门禁（目前归档只跑 `dsh --version`）；
 - (b) 重新核定运行时预算，并在 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) 写明理由。
 
-升级 dsh 时另外留意一个与版本无关的隐患：CI 的 `release.yml` 用 **Node 22** 跑
-`prepackage`，`scripts/stage-dsh-node.mjs` 随包的是「当前跑 npm 的那个 node」，而 dsh
-声明 `engines.node >= 24.9`（本机是 Node 26，所以本地出的包看不出来）。dsh 入口目前不强制
-校验版本，但 CI 产物与本地产物跑在不同版本的 Node 上。
+#### 随包的 Node 与 CI 的 Node
+
+两者由同一个钉点决定（batch206）：`scripts/lib/node-runtime.mjs` 的 `DSH_NODE_VERSION`
+（当前 26.13.1）必须与 `.github/workflows/*.yml` 里的每个 `node-version` 相等，
+`tests/main/node-runtime.test.ts` 守着这一点。`prepackage` 里的 `scripts/stage-dsh-node.mjs`
+做三件事：
+
+1. 钉点必须满足已装 dsh 的 `engines.node`，不满足直接失败（dsh 的 `engines` 变了就会拦住）；
+2. `vendor/dsh-node` 里的 Node 版本不等于钉点就替换——打包机的 Node 恰好是钉点就复制
+   （CI 走这条，不依赖网络），否则从官方发行目录下载并按 `SHASUMS256.txt` 校验；
+3. 落位后必须真的能离线拉起 `dsh --version`。
+
+`npm run verify:dsh -- --dist <win-unpacked>` 对打包产物里的 Node 再查一遍同样的内容，
+并用包里的 Node 在解压后的运行时闭包上加载本平台全部 `.node` 预编译件（原生插件是
+升随包 Node 时最先断的部分，`dsh --version` 不会加载它们）。
+官方源直连慢（国内实测 5 分钟下不完 40 MB）时设
+`NODE_MIRROR=https://npmmirror.com/mirrors/node`。
+
+升级随包的 Node 只改两处——`DSH_NODE_VERSION` 与 workflows 里的 `node-version`——然后
+`node scripts/stage-dsh-node.mjs`、全量测试、完整打包各跑一遍。
 
 ### 线格式类依赖升级用金样本把关
 
@@ -371,7 +388,7 @@ Electron shell loads the renderer from `http://localhost:5173`
 
 ```
 src/
-├── main/                # Electron main process (Node 22)
+├── main/                # Electron main process (Electron's embedded Node)
 │   ├── ipc/             # IPC handler modules — one entry file per domain, handleIpc skeleton by default
 │   ├── services/        # Service modules — incl. dsh/ (agent runtime), pi-ai/ (provider catalog), channels/
 │   ├── preload/         # contextBridge bridge
@@ -596,10 +613,15 @@ automatically only before the script named `package`.
 ship pnpm. Budgets, the retry rule, and the full pipeline are in
 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md).
 
-`stage-dsh-node` and `stage-dsh-im-deps` skip when their output is
-already present. The runtime zip is rewritten every time. Re-stage
-node or the connection-center dependencies by deleting
-`vendor/dsh-node/` or `vendor/dsh-im/node_modules/`.
+`stage-dsh-node` skips only when `vendor/dsh-node/` already holds the
+pinned Node version; any other version is replaced — copied from the
+running Node when that is the pin (the CI path, no network), else
+downloaded from the official dist and checked against
+`SHASUMS256.txt` (`NODE_MIRROR` selects a mirror). `stage-dsh-im-deps`
+skips when its output is already present. The runtime zip is rewritten
+every time. Re-stage the connection-center dependencies by deleting
+`vendor/dsh-im/node_modules/`. Deleting `vendor/dsh-node/` is no longer
+needed: bump the pin and the next `prepackage` replaces the binary.
 
 ---
 

@@ -243,8 +243,9 @@ The first build is slow (1–3 minutes) because of the
 `better-sqlite3` native compilation. Subsequent builds are
 fast (5–15 seconds). If subsequent builds are slow, check:
 
-1. **Node version**: are you on Node 22? Older versions are
-   slower.
+1. **Node version**: `package.json` requires Node ≥ 24.9 (dsh's `engines`;
+   CI pins 26.13.1). On Node 22 `npm ci` warns `EBADENGINE` and every test
+   that launches dsh fails.
 2. **Vite cache**: the cache is in `node_modules/.vite/`. If
    it's stale, `rm -rf node_modules/.vite`.
 3. **File watcher**: if `node_modules/` is being watched, it

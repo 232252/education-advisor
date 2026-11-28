@@ -68,7 +68,7 @@ Education Advisor is a **three-process** desktop application:
    │                  window.api  (contextBridge)                 │
    │                            │                                 │
    │   ┌────────────────────────▼────────────────────────────┐    │
-   │   │              Main process (Node 22)                 │    │
+   │   │          Main process (Electron's Node 24)          │    │
    │   │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────┐  │    │
    │   │  │ IPC      │→│ service  │→│ SQLite   │ │ Tray / │  │    │
    │   │  │ handlers │  │ modules  │  │ db       │ │ Update │  │    │
@@ -436,7 +436,10 @@ conversation lives in `src/main/services/dsh/`:
   `dsh-node.ts` hooks `child_process.spawn` to run dsh with a stock
   Node binary: on dev machines whatever `node` is on PATH, in the
   packaged app the copy staged into `vendor/dsh-node/` by
-  `scripts/stage-dsh-node.mjs`.
+  `scripts/stage-dsh-node.mjs` — pinned to `DSH_NODE_VERSION` in
+  `scripts/lib/node-runtime.mjs` (26.13.1), the version every workflow
+  runs on; `verify:dsh --dist` re-checks the copy in the packaged tree and
+  loads every `.node` of the runtime closure with it.
 - **SDK profile vs web profile.** Teacher chat uses the `sdk` profile
   (`dsh --profile sdk`); the connection center uses the `web` profile
   (see the next section). Both get the same hardening patch and the
