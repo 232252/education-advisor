@@ -62,7 +62,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 152 | console 违规门禁 + 两处撞 key | 测试 setup 原把 `console.error/warn` 全吞，React 四类高危告警（key 重复/缺 key/更新死循环/渲染期更新他组件）隐身；改为收集+命中即失败（`CONSOLE_VIOLATIONS=warn` 可降级）。开启当天抓出并修掉两处真实撞 key：学生档案事件页「类型全部/时间全部」共用 `key={val}`、套打母版两页同内容 `key=master-截尾`；各补行为/回归测试，全量在严格模式绿 | 已提交 `a8ca85a1` |
 | batch 153 | Ollama 模型名边界 + 门禁扩到 DOM 嵌套 | `ollama:pull-model`/`delete-model` 的 modelName 零校验直写 HTTP body（`undefined` 会被 JSON.stringify 丢掉→"无名字"请求；非法名还会先占唯一 pull 槽再失败）；新增 `ollama/validation.ts` 归一校验，pull/delete 在联网与占槽前拒绝并回可读文案；console 违规清单增补 `validateDOMNesting`（当前全量 0 命中，作为未来守卫）；补 11 例测试 | 已提交 `7a45b1f9` |
 | batch 154 | 历史待办复核之一 | 用仓库内可验证证据给 6 条历史待办中 4 条定性：R24-S1/S2/S3（注入/穿越/`--`）由 sanitize 层闭环、R23-W1（并发写）由 eaa-bridge 写队列+写命令不重试闭环（附三份用例）、R20b-A1（React key）由 console 门禁闭环；剩 R21-M1（内存，部分闭环）与 R20b-S1（设置页按钮）进队列 | 已提交 `07d3b088` |
-| batch 155 | 契约漂移巡检脚本 + Slack 运行时补测 | 新增 `scripts/test-contract-drift.mjs`（`npm run test:drift`）：按「测试停更后被触碰的提交次数」排序，排除中枢热点文件，纯巡检默认 0、`--check` 供发布前巡检；用它定位 Slack 适配器 18 次改动无运行时测试 → 补 14 例并修出两个真缺陷：握手失败后状态卡在 `connecting`（徽标永显示连接中）、握手期间 `disconnect()` 要等满 20s 才 reject | 已提交（见 git log） |
+| batch 155 | 契约漂移巡检脚本 + Slack 运行时补测 | 新增 `scripts/test-contract-drift.mjs`（`npm run test:drift`）：按「测试停更后被触碰的提交次数」排序，排除中枢热点文件，纯巡检默认 0、`--check` 供发布前巡检；用它定位 Slack 适配器 18 次改动无运行时测试 → 补 14 例并修出两个真缺陷：握手失败后状态卡在 `connecting`（徽标永显示连接中）、握手期间 `disconnect()` 要等满 20s 才 reject | 已提交 `2b39acec` |
+| batch 156 | 跨渠道出站一致性契约 | 14 个适配器的 `push`/`sendReply` 用表驱动钉死：未连接必须 reject 且不发网络请求、初始状态非 connected、id 与 manifest 一致（56 例）；测试当场抓出飞书 `sendReply` 未连接返回 `{}` 假成功（消息静默丢失，`push` 却抛错）→ 修为抛「飞书未连接」并补 2 例回归 | 已提交（见 git log） |
 
 ---
 

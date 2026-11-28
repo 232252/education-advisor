@@ -110,7 +110,13 @@ export class FeishuAdapter implements ChannelAdapter {
   }
 
   async sendReply(msg: InboundMessage, content: OutboundContent): Promise<{ messageId?: string }> {
-    await sendReply(feishuBotService.getSdkClient(), msg.providerMessageId, content.text)
+    // batch156: 未连接必须抛错 — 原直接把可能为 null 的 sdkClient 交给
+    // reply.sendReply(),后者"client 缺失只 warn 后 return",适配器返回 {} 假成功;
+    // 调用方(渠道队列/工具"发消息给某渠道")以为已送达,消息实际丢失。
+    // push 同位置一直抛错,两条出站路径口径不一致。
+    const client = feishuBotService.getSdkClient()
+    if (!client) throw new Error('飞书未连接,无法发送回复')
+    await sendReply(client, msg.providerMessageId, content.text)
     return {}
   }
 
