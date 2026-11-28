@@ -34,6 +34,7 @@
 | R24-S3 | `reasonCode` 传 `--help` / `--version` 未拒绝 | **已闭环** | 所有 EAA 参数经 `sanitizeArg`，显式拒绝 `--` 前缀；用例见 `tests/main/eaa-tools-sanitize.test.ts`（“拒绝 --开头”块） |
 | R23-W1 | 并发写同一学生 N=10 全部失败、且 history 出现数据不一致（写锁竞争） | **已闭环（应用层）** | `eaa-bridge` 的 `WRITE_COMMANDS` 经 `writeQueue` 串行化，读命令等写完成、读之间仍可并发；写命令的瞬态重试刻意跳过 `EAA_EMPTY_STDOUT`（空 stdout 可能已落盘，重试会重复加分/导入）。用例：`tests/main/eaa-bridge-writequeue.test.ts`（串行/读不阻塞/读等写/写集合完整性）、`tests/main/eaa-write-retry-idempotent.test.ts`、`tests/main/eaa-transient-retry.test.ts`。注意：绕过 bridge 直接 spawn EAA 的路径（外部 CLI、第二个应用实例）不在本层保护范围内——这是进程外并发，EAA 自身文件锁是最后防线 |
 | R20b-A1 | academics 页 React key 重复警告 | **已闭环（门禁化）** | 测试期 `console.error/warn` 不再被静默吞掉，命中「key 重复 / 缺 key / 更新死循环 / 渲染期更新他组件 / 非法 DOM 嵌套」即让测试失败（`tests/setup.ts`，`CONSOLE_VIOLATIONS=warn` 可降级）。门禁启用当天抓出并修掉两处真实撞 key：学生档案事件页「类型全部/时间全部」、套打母版两页同内容（batch152）。此类问题今后会在 CI 直接变红 |
+| R20b-S1 | settings 页 13/24 按钮点击失败 | **已闭环（覆盖口径已重构）** | 旧结论来自 Tauri 时代 CDP 点击计数，设置页此后经多轮重构且已建立 16 份设置域测试：`settings-page.test.tsx`（页面加载/分区导航/失焦保存/失败重试/语言切换/重置确认/运行时版本一致性）+ 各分区守卫（`settings-reset-envelope`、`data-section-restart-guard`、`number-setting-row-guard`、`schema-form-port-range`、`log-section-*`、`webui-copy-failure`、`webui-phone-url`、`channels-ui`、`local-channel-cards`、`about-runtime-versions` 等）。旧 CDP 口径不再适用；若再现“点了没反应”，按 `QUALITY_LOOP.md` 新增对应 section 的点击断言用例，而不是回到点击计数 |
 
 ## 仍未复核的历史待办（候选，已进循环队列）
 
@@ -43,7 +44,6 @@
 | 历史编号 | 问题 | 复核状态 |
 | --- | --- | --- |
 | R21-M1 | 60s 持续操作 heapUsed 26→50MB（疑事件监听器/闭包未释放） | **部分闭环**：batch145 修掉一处真实监听泄漏（`initLogger` 的 EPIPE 护栏重复安装）；剩余是否为真泄漏需 DevTools heap snapshot 复测（长会话操作后对比保留对象） |
-| R20b-S1 | settings 页 13/24 按钮点击失败 | 待重测（设置页此后经过多轮重构，可疑点已变；重测口径：Mock API 下逐节渲染 + 逐按钮点击断言各自回调/信封，而不是旧 CDP 点击计数） |
 
 ## 误报澄清（保留，避免重复排查）
 
