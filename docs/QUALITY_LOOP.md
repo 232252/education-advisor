@@ -86,7 +86,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 176 | 三种作业互斥(运行槽) | 「识别归属」无在途保护、三作业间无互斥（双击识别并跑、识别与批改/重改交错 → 同卷两次钱、assignPaper 覆盖）。新增 `grading/run-guard.ts` 统一运行槽（同步占位+所有权释放），批改/重改/识别都走它，冲突文案按作业类型，批改内部识别用 allowKinds 放行；补 6 例 | 已提交 `9d709469` |
 | batch 177 | 渠道连接/断开在途竞态 | `ChannelManager.start` 无在途保护（双击连接 → 双长连接、重复收消息/回复）；`stop` 不等在途 connect（点连接立刻点断开 → 界面已断开、长连接仍活着）。Manager 层统一：重复 start 明确拒绝，stop 先等 start 落定再 disconnect，失败不留残影；补 4 例 | 已提交 `17d72d3f` |
 | batch 178 | dsh 子进程泄漏(dispose 竞态) | `DshRuntime.start` 握手异步，`dispose` 在窗口期看不到 client 直接返回 → 握手成功后 client 赋给已关闭实例、进程无人 close（切模型路由累积孤儿 dsh 进程）。dispose 置标志并等在途 start；start 握手后见 disposed 立即 close 并拒绝；disposed 后 start 明确拒绝；补 3 例 | 已提交 `d4353255` |
-| batch 179 | ollama serve 停止名存实亡 | `stopServe` 只 kill 当前进程、不通知在途 start：spawn 前停止 → 进程随后拉起成孤儿占 11434；健康等待期停止 → `doStartServe` 仍返回 true（界面"已启动"、实际已停）。加 `stopRequested` 标记，spawn 前与等待后都检查并自杀进程；新一轮启动清除意图；补 3 例 | 已提交（见 git log） |
+| batch 179 | ollama serve 停止名存实亡 | `stopServe` 只 kill 当前进程、不通知在途 start：spawn 前停止 → 进程随后拉起成孤儿占 11434；健康等待期停止 → `doStartServe` 仍返回 true（界面"已启动"、实际已停）。加 `stopRequested` 标记，spawn 前与等待后都检查并自杀进程；新一轮启动清除意图；补 3 例 | 已提交 `dbe83b6e` |
+| batch 180 | 备份产出 × 恢复 未互斥 | 恢复中仍可"立即备份"（读到新旧混合文件、产出可疑包还参与保留策略），自动备份任务同样会到点；反向：备份在途时恢复读到半份数据。加 `backupInFlight` 与 `restoring` 双向互斥，安全备份走内部实现绕闸；补 3 例 | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---

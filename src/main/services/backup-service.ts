@@ -118,6 +118,21 @@ async function collectBackupFiles(): Promise<LogicalFile[]> {
 
 /** 打包当前核心数据为 zip 写到 destPath(原子写入) */
 export async function createBackup(destPath: string): Promise<CreateBackupResult> {
+  // batch180: 与恢复互斥 —— 恢复是逐文件替换,窗口里读到的文件集合是"新旧混合",
+  // 打出来的包自己都不敢用,还会进 backups/ 参与保留策略(挤掉健康旧备份);
+  // 自动备份定时任务只受 suspendCronWrites 暂停写盘,任务本身仍会到点,
+  // 所以这层闸门必须在这里。
+  if (restoring) throw new Error('正在恢复备份,暂不能创建备份')
+  if (backupInFlight) throw new Error('已有备份正在创建,请稍后再试')
+  backupInFlight = true
+  try {
+    return await createBackupInner(destPath)
+  } finally {
+    backupInFlight = false
+  }
+}
+
+async function createBackupInner(destPath: string): Promise<CreateBackupResult> {
   // settings 节流写盘 → 备份前 flush,确保 zip 里是最新设置
   await settingsService.flush().catch((err) => {
     console.warn('[Backup] settings flush before backup failed:', err)
@@ -293,10 +308,14 @@ interface RestoreResult {
  * 恢复期间 runAutoBackupOnce 跳过(与 autoRunning 自重叠防护互补)。
  */
 let restoring = false
+/** batch180: 是否有备份产出在途(与 restoring 互斥,见 createBackup 注释) */
+let backupInFlight = false
 
 /** 从 zip 恢复:校验 → 安全备份 → 关闭 db/EAA → 替换文件。成功后必须重启。 */
 export async function restoreFromZip(zipPath: string): Promise<RestoreResult> {
   if (restoring) throw new Error('已有恢复正在进行,请等待完成后再试')
+  // batch180: 备份在途时恢复会读到写了一半的 zip / 半份数据
+  if (backupInFlight) throw new Error('正在创建备份,请稍后再试恢复')
   restoring = true
   try {
     return await restoreFromZipInner(zipPath)
@@ -318,7 +337,8 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
   // 1. 恢复前安全备份(即使 zip 本身有问题,当前数据已有兜底)
   await fsp.mkdir(backupsDir(), { recursive: true })
   const safetyBackupPath = path.join(backupsDir(), `pre-restore-${formatTimestampFileSafe()}.zip`)
-  await createBackup(safetyBackupPath)
+  // 恢复自己的安全备份属于恢复流程内部动作,直接走 inner 绕过互斥闸门
+  await createBackupInner(safetyBackupPath)
 
   // 2. 逐条目校验映射 + 对应数据(替换任何文件之前先全部校验,失败则零改动)
   const dataEntries = entries.filter((e) => e.name !== 'manifest.json')
