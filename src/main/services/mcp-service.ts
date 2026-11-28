@@ -17,7 +17,7 @@
 //   - websocket: ws 库双向通信
 //
 // 安全屏障复用:
-//   - 路径参数走 validateFilePath()(14 个敏感路径黑名单)
+//   - 路径参数走 validateFilePath()(只挡 `..` 段;凭据/应用私有数据的读保护见 `files/security.ts` 的 `assertReadableTarget`)
 //   - 字符串参数走 sanitizeArg()(shell 元字符过滤)
 //   详见 mcp-management/tools/(M19: services/mcp-tools.ts 已删除)
 // =============================================================

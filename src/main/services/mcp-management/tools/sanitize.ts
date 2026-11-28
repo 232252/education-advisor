@@ -2,7 +2,7 @@
 // MCP 工具参数安全校验
 //
 // 安全屏障复用:
-//   - 路径参数(名称含 path/file/dir)强制走 validateFilePath(14 个敏感路径黑名单)
+//   - 路径参数(名称含 path/file/dir)强制走 validateFilePath(只挡 `..` 段;凭据/应用私有数据的读保护见 `files/security.ts` 的 `assertReadableTarget`)
 //   - 所有字符串参数走 sanitizeArg(控制字符/shell 元字符/-- 前缀过滤)
 //   - 递归处理嵌套对象和数组
 // =============================================================

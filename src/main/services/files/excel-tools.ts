@@ -12,7 +12,13 @@ import { findRosterHeaderRow, isPiiRosterHeader } from '@shared/roster-profile'
 import { Type } from 'typebox'
 import * as XLSX from 'xlsx'
 import { atomicWrite } from '../../utils/atomic-write'
-import { assertWritableTarget, checkFileSize, MAX_EXCEL_ROWS, validateFilePath } from './security'
+import {
+  assertReadableTarget,
+  assertWritableTarget,
+  checkFileSize,
+  MAX_EXCEL_ROWS,
+  validateFilePath,
+} from './security'
 import { textResult, truncateForResult } from './shared'
 
 // =============================================================
@@ -60,6 +66,8 @@ export const readExcelTool: AgentTool<typeof readExcelParams> = {
     if (!fs.existsSync(resolvedPath)) {
       throw new Error(`文件不存在: ${resolvedPath}`)
     }
+    // batch196: 读到的内容会发给模型 —— 应用私有数据/凭据文件不得读取
+    assertReadableTarget(resolvedPath)
 
     await checkFileSize(resolvedPath)
 

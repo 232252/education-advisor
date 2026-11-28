@@ -8,7 +8,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
-import { checkFileSize, validateFilePath } from './security'
+import { assertReadableTarget, checkFileSize, validateFilePath } from './security'
 import { MAX_TOOL_RESULT_CHARS, textResult, truncateForResult } from './shared'
 
 /**
@@ -83,6 +83,7 @@ export const readFileTool: AgentTool<typeof readFileParams> = {
     // F1 修复: pi-agent-core 以 execute(id, args, signal) 传入 AbortSignal,入口协作式中止
     if (signal?.aborted) return textResult('已取消')
     validateFilePath(params.path)
+    assertReadableTarget(path.resolve(params.path))
     const resolvedPath = path.resolve(params.path)
 
     if (!fs.existsSync(resolvedPath)) {
@@ -126,6 +127,7 @@ export const listDirTool: AgentTool<typeof listDirParams> = {
     // F1 修复: 入口协作式中止(见 readFileTool 注释)
     if (signal?.aborted) return textResult('已取消')
     validateFilePath(params.path)
+    assertReadableTarget(path.resolve(params.path))
     const resolvedPath = path.resolve(params.path)
 
     if (!fs.existsSync(resolvedPath)) {

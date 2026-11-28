@@ -98,3 +98,68 @@ export function assertWritableTarget(resolvedPath: string): void {
     }
   }
 }
+/** home 目录(测试可通过环境变量覆盖;解析失败返回空串) */
+function homeDir(): string {
+  return process.env.HOME || process.env.USERPROFILE || ''
+}
+
+/**
+ * batch196: 读取路径防呆 —— 拒绝把「凭据/应用私有数据」读给模型。
+ *
+ * 背景:`read_file`/`read_list`/`read_excel`/`read_image` 的路径来自模型,读到
+ * 的内容会**发往模型服务商**。历史注释一直声称 validateFilePath 有「14 个敏感
+ * 路径黑名单」,但当前实现只挡 `..` —— 注释与实现漂移,实际没有任何凭据保护:
+ * 模型(或被注入的提示词)可以读 `<userData>/keystore.enc`、渠道 state、
+ * `~/.ssh/id_rsa`、`~/.aws/credentials` 等并原样上传。
+ *
+ * 契约:应用数据目录(agent_outputs 除外)与常见凭据文件一律拒绝读取,文案说明
+ * 原因;教师文档目录/项目目录等正常路径不受影响。
+ */
+const SENSITIVE_HOME_PATHS: ReadonlyArray<{ rel: string; isDir?: boolean; why: string }> = [
+  { rel: '.ssh', isDir: true, why: 'SSH 私钥/配置' },
+  { rel: path.join('.aws', 'credentials'), why: 'AWS 访问密钥' },
+  { rel: path.join('.config', 'gcloud'), isDir: true, why: 'GCP 凭据' },
+  { rel: '.netrc', why: '机器登录凭据' },
+  { rel: '.pgpass', why: '数据库密码' },
+  { rel: '.git-credentials', why: 'Git 凭据' },
+]
+
+export function assertReadableTarget(resolvedPath: string): void {
+  const target = path.resolve(resolvedPath)
+  let outputsDir: string | null = null
+  try {
+    const dir = resolveAgentOutputsDir()
+    if (typeof dir === 'string' && dir.length > 0) outputsDir = dir
+  } catch {
+    /* 无 app 环境:按未知处理 */
+  }
+  if (outputsDir && isWithin(outputsDir, target)) return
+
+  try {
+    const appData = resolveAppDataDir()
+    if (appData && isWithin(appData, target)) {
+      throw new Error(
+        `路径受保护,不能读取应用内部数据: ${target}` +
+          `(设置/密钥/渠道状态属于应用私有数据,不应发给模型)`,
+      )
+    }
+  } catch (err) {
+    // 无 app 环境导致的解析失败不能当成"命中保护";真实命中以上面 throw 抛出的
+    // 受保护错误为准(用 message 前缀区分,避免把保护错误吞掉)。
+    if (err instanceof Error && err.message.includes('路径受保护')) throw err
+  }
+
+  const home = homeDir()
+  if (home) {
+    for (const item of SENSITIVE_HOME_PATHS) {
+      const full = path.join(home, item.rel)
+      const hit = item.isDir ? isWithin(full, target) : path.resolve(full) === target
+      if (hit) {
+        throw new Error(
+          `路径受保护,不能读取凭据文件(${item.why}): ${target}` +
+            `(凭据不应发送给模型;如确需处理请教师先复制到普通目录)`,
+        )
+      }
+    }
+  }
+}

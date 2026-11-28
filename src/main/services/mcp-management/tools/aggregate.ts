@@ -12,7 +12,7 @@
 //   - aggregate.ts 按 Agent 聚合工具(三层配置合并,本文件)
 //
 // 安全设计:
-//   - 路径参数(名称含 path/file/dir)强制走 validateFilePath(14 个敏感路径黑名单)
+//   - 路径参数(名称含 path/file/dir)强制走 validateFilePath(只挡 `..` 段;凭据/应用私有数据的读保护见 `files/security.ts` 的 `assertReadableTarget`)
 //   - 所有字符串参数走 sanitizeArg(控制字符/shell 元字符/ -- 前缀过滤)
 //   - 工具名前缀 mcp_<serverId>_,与 EAA 工具(eaa_*)和内置工具(read_file 等)区分
 //   - 调用结果大小限制由 mcp-service.ts 的 callTool 保证(5MB)

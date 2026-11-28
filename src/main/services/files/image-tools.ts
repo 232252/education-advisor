@@ -19,7 +19,7 @@ import path from 'node:path'
 import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
 import { downscaleToAiJpeg } from '../grading/media-prep'
-import { validateFilePath } from './security'
+import { assertReadableTarget, validateFilePath } from './security'
 import { textResult } from './shared'
 
 /** 支持的图片格式(与 pi-ai 各 provider 的 image 输入格式取交集) */
@@ -50,6 +50,8 @@ function assertSafeAbsolutePath(inputPath: string): string {
       throw new Error(`路径不安全,包含 ".." 段(疑似 path traversal): ${inputPath}`)
     }
   }
+  // batch196: 图片同样会发给模型 —— 应用私有数据/凭据文件不得读取
+  assertReadableTarget(normalized)
   return normalized
 }
 
