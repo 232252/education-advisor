@@ -96,3 +96,28 @@ describe('runIpcMutation 扩展选项', () => {
     expect(toastSpy).not.toHaveBeenCalled()
   })
 })
+
+// batch192: 失败提示不得为空 —— 信封失败但 error 缺失(或 failMsg 函数返回空串)时,
+// 原实现 toast.error('') 弹出一个没有文字的红色提示,教师不知道发生了什么。
+describe('runIpcMutation 失败提示兜底', () => {
+  it('信封失败且无 error 文案: 回落"操作失败"(缺陷形态: 空 toast)', async () => {
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const ok = await runIpcMutation(() => Promise.resolve(envelope(false)))
+    expect(ok).toBe(false)
+    const text = String(spy.mock.calls[0]?.[0] ?? '')
+    expect(text.trim().length).toBeGreaterThan(0)
+    expect(text).toContain('操作失败')
+  })
+
+  it('failMsg 函数返回空白串: 同样回落默认文案', async () => {
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    await runIpcMutation(() => Promise.resolve(envelope(false, 'x')), { failMsg: () => '   ' })
+    expect(String(spy.mock.calls[0]?.[0] ?? '')).toContain('操作失败')
+  })
+
+  it('有 error 文案时不被默认文案覆盖(回归锚)', async () => {
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    await runIpcMutation(() => Promise.resolve(envelope(false, '磁盘已满')))
+    expect(spy).toHaveBeenCalledWith('磁盘已满')
+  })
+})

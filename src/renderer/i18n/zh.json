@@ -5,6 +5,7 @@
   "common.cancel": "取消",
   "common.save": "保存",
   "common.retry": "重试",
+  "common.operationFailed": "操作失败,请稍后重试",
   "common.delete": "删除",
   "common.action": "维护工具",
   "common.selectExamA": "选择考试 A",

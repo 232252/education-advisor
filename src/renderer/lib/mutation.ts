@@ -12,6 +12,7 @@
 // 仍不适配的形态(多段业务校验/局部控制流)保持手写。
 // =============================================================
 
+import { t } from '../i18n'
 import { toast } from '../stores/toastStore'
 import { errText } from './ipc-client'
 
@@ -60,7 +61,10 @@ export async function runIpcMutation<T extends IpcResult>(
       return true
     }
     if (failLog) console.error(failLog, result.error)
-    toast.error(typeof failMsg === 'function' ? failMsg(result) : result.error || failMsg || '')
+    // batch192: 空文案兜底 —— 信封失败但 error 缺失(或 failMsg 函数返回空串)时,
+    // 原实现 toast.error('') 弹出一个没有文字的红色提示,教师完全不知道发生了什么。
+    const failText = typeof failMsg === 'function' ? failMsg(result) : result.error || failMsg || ''
+    toast.error(failText.trim().length > 0 ? failText : t('common.operationFailed', '操作失败'))
     return false
   } catch (err) {
     if (catchLog) console.error(catchLog, err)
