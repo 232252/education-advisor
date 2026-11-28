@@ -58,7 +58,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 148 | `grading-service` 巨石首拆 | 10 个入参/落盘名守卫抽到 `grading/task-guards.ts`（纯函数，1135→1002 行），守卫可单独测试；批改口径枚举两处定义收成一处（service 私有 `GRADING_STRICTNESS` → 复用 `prompt-shared.GRADING_MODES`），新增 `coerceGradingMode` 区分"写库拒绝"与"读库兜底"；补 16 例守卫测试 | 已提交 `19e0d67d` |
 | batch 149 | PROBLEMS.md 去重归档 | `docs/PROBLEMS.md` 与 `docs/archive/PROBLEMS-round-log.md` 是同一份 2766 行流水账（仅页首 4 行不同）；索引页收成 3.9KB（-2704 行重复），归档原件保留；逐条复核历史「待修复」表：R24-S1/S2/S3 三项已由 sanitizeName/sanitizeArg 闭环（附测试证据），R23-W1/R21-M1/R20b-A1/R20b-S1 标注"未复核"并进候选队列 | 已提交 `3720479b` |
 | batch 150 | 计划文档状态索引 | `docs/plans/` 5 份 2026-09 设计与实施计划全部已落地但无状态标记，读者容易把当时的 `file:line` 当成现状；新增 `docs/plans/README.md` 状态表（现状 + 可验证证据），并给每份计划加一行状态横幅（已落地 / 目录级），正文一字未改以保追溯性 | 已提交 `3b87667d` |
-| batch 151 | 批改存储布局抽出 | 路径拼接与「落盘名安全/MIME」抽到 `grading/storage-layout.ts`（纯函数、不触碰 FS）；落盘名判定从内联三条 `includes` 收成 `isSafeStoredName` 单点（拒绝空名/分隔符/`..`/控制字符/超长/非字符串）；预览 MIME 由拼字符串改为统一 `mimeFromExt`（未知回落 `image/jpeg`，不再糊 `image/heic`）；补 13 例测试 | 已提交（见 git log） |
+| batch 151 | 批改存储布局抽出 | 路径拼接与「落盘名安全/MIME」抽到 `grading/storage-layout.ts`（纯函数、不触碰 FS）；落盘名判定从内联三条 `includes` 收成 `isSafeStoredName` 单点（拒绝空名/分隔符/`..`/控制字符/超长/非字符串）；预览 MIME 由拼字符串改为统一 `mimeFromExt`（未知回落 `image/jpeg`，不再糊 `image/heic`）；补 13 例测试 | 已提交 `33dca487` |
+| batch 152 | console 违规门禁 + 两处撞 key | 测试 setup 原把 `console.error/warn` 全吞，React 四类高危告警（key 重复/缺 key/更新死循环/渲染期更新他组件）隐身；改为收集+命中即失败（`CONSOLE_VIOLATIONS=warn` 可降级）。开启当天抓出并修掉两处真实撞 key：学生档案事件页「类型全部/时间全部」共用 `key={val}`、套打母版两页同内容 `key=master-截尾`；各补行为/回归测试，全量在严格模式绿 | 已提交（见 git log） |
 
 ---
 

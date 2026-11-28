@@ -133,6 +133,19 @@ npm run test
 npm run build
 ```
 
+### 测试里的 console 违规门禁（batch152）
+
+`tests/setup.ts` 会把测试期间的 `console.error` / `console.warn` 静默掉（避免噪音），
+但**不是丢掉**：被静默的消息会按违规清单检查，命中即让对应测试失败。清单目前包含
+React 的四类高危告警——列表 key 重复、列表缺 key、更新死循环（Maximum update
+depth）、渲染期更新其他组件。这些告警以前被全局静默，导致"全量绿但页面在报警"
+（历史问题就是这样漏掉的）。
+
+- 新增要拦截的告警：在 `tests/setup.ts` 的 `VIOLATION_PATTERNS` 加一条正则 + 中文标签；
+- 临时排查大批历史告警：`CONSOLE_VIOLATIONS=warn npx vitest run <路径>`，降级为只打印不失败；
+- 确实属于预期行为的告警（如 ErrorBoundary 用例主动触发错误）：改用
+  `console.error('SUPPRESS: …')` 或对该用例局部 mock，别把清单改宽。
+
 If all four pass, you're good to go. Four more gates cover the
 vendored / subprocess layers — run them when you touch those areas:
 

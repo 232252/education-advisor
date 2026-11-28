@@ -175,10 +175,19 @@ export function EventsTab({
     }
   }
 
-  const filterBtn = (val: string, label: string, active: boolean, onClick: () => void) => (
+  // batch152: key 必须带上分组 —— 类型筛选与时间筛选各有自己的「全部(all)」,
+  // 原实现 key={val} 让同一父节点下的两个 'all' 撞 key(React 会重复/漏渲染
+  // 子节点,教师看到筛选按钮错位或状态高亮到错的按钮)。
+  const filterBtn = (
+    group: 'type' | 'time',
+    val: string,
+    label: string,
+    active: boolean,
+    onClick: () => void,
+  ) => (
     <button
       type="button"
-      key={val}
+      key={`${group}-${val}`}
       onClick={onClick}
       className={
         'px-3 py-1 rounded-lg text-xs transition-colors ' +
@@ -247,16 +256,18 @@ export function EventsTab({
         <span className="text-xs text-gray-500 dark:text-gray-400">
           {t('page.students.events.type', '类型')}:
         </span>
-        {filterBtn('all', t('common.all', '全部'), eventFilter === 'all', () =>
+        {filterBtn('type', 'all', t('common.all', '全部'), eventFilter === 'all', () =>
           onFilterChange('all'),
         )}
         {filterBtn(
+          'type',
           'bonus',
           t('page.students.events.filter.bonus', '加分'),
           eventFilter === 'bonus',
           () => onFilterChange('bonus'),
         )}
         {filterBtn(
+          'type',
           'deduct',
           t('page.students.events.filter.deduct', '扣分'),
           eventFilter === 'deduct',
@@ -266,22 +277,25 @@ export function EventsTab({
         <span className="text-xs text-gray-500 dark:text-gray-400">
           {t('page.students.events.time', '时间')}:
         </span>
-        {filterBtn('all', t('common.all', '全部'), timeRange === 'all', () =>
+        {filterBtn('time', 'all', t('common.all', '全部'), timeRange === 'all', () =>
           onTimeRangeChange('all'),
         )}
         {filterBtn(
+          'time',
           'week',
           t('page.students.events.filter.week', '本周'),
           timeRange === 'week',
           () => onTimeRangeChange('week'),
         )}
         {filterBtn(
+          'time',
           'month',
           t('page.students.events.filter.month', '本月'),
           timeRange === 'month',
           () => onTimeRangeChange('month'),
         )}
         {filterBtn(
+          'time',
           'semester',
           t('page.students.events.filter.semester', '本学期'),
           timeRange === 'semester',

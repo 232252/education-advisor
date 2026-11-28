@@ -746,7 +746,12 @@ export function OverlayPrintDocument({
         <div className="overlay-paper mb-6">
           {masterUrls.map((url, i) => (
             <div
-              key={`master-${url.slice(-16)}`}
+              // batch152: key 必须含序号 —— 母版两页内容完全相同时(如第二页空白)
+              // data URL 尾段一样,原 key 只取 url 尾 16 字符 → 同父下撞 key,
+              // React 会复用/漏渲染页面,打印件缺页或多出重复页。
+              // 该列表是静态页序(渲染期不会重排),序号参与 key 是安全的。
+              // biome-ignore lint/suspicious/noArrayIndexKey: 静态页序,内容可完全相同,只能靠序号区分
+              key={`master-${i}-${url.slice(-16)}`}
               className="overlay-page relative mx-auto overflow-hidden bg-white"
               style={{ width: `${spec.widthMm}mm`, height: `${spec.heightMm}mm` }}
             >

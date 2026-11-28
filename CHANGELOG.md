@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- **测试期 console 违规门禁（batch152）**：`tests/setup.ts` 原本把 `console.error`/`console.warn` 全量静默（只为压噪音），React 的高危告警——列表 key 重复、列表缺 key、更新死循环（Maximum update depth）、渲染期更新其他组件——就此隐身，出现“全量绿但页面在报警”。现在被静默的消息会按违规清单检查，命中即让对应测试失败；`CONSOLE_VIOLATIONS=warn` 可临时降级为只打印。开启当日即抓出 2 个真实缺陷（见下）。
+
 ### Changed
 
 - **批改任务守卫抽出为纯函数模块（batch148）**：`grading-service.ts`（1135 行）里的 10 个入参/落盘名守卫（`assertTaskId`/`assertPaperId`/`assertGradingMode`/`assertGradingStrategy`/`assertExamDate`/`validateRubric`/`safeStoredName`/`mimeFromExt`/`isRecordLike`/id 生成）抽到 `grading/task-guards.ts`（纯函数、无副作用），service 降到 1002 行且职责更单一——原来给守卫补测试得起整套任务存储。同时把批改口径枚举从两处定义收成一处：service 内私有的 `GRADING_STRICTNESS` 与 `prompt-shared` 的 `GRADING_MODES` 同值重复，漂移时会出现“一侧合法、另一侧抛错”，现统一复用后者；新增 `coerceGradingMode` 明确区分“写库前拒绝非法（assert）”与“读历史数据兜底归一（coerce）”。补 16 例单元测试（`grading-task-guards.test.ts`），含路径拼接、码点安全截断、历法日期与量规结构的边界用例。
@@ -19,6 +23,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- **学生档案事件页筛选按钮撞 key（batch152）**：类型筛选与时间筛选共用同一渲染器且都用 `key={val}`，两个「全部(all)」落在同一父节点——React 判定 key 重复，会复用/漏渲染子节点（按钮错位，或点「时间:全部」时高亮到「类型:全部」）。改为 `key{group}-{val}` 形式的分组键，并补行为测试（两个「全部」各自回调各自分组）。
+- **套打母版重复内容撞 key（batch152）**：母版页 key 取 `master-${url.slice(-16)}`，两页内容完全相同（典型：第二页空白页）时 data URL 一致 → 同父下重复 key，React 复用/漏渲染页面，打印件缺页或多出重复页。改为 key 带页序号（静态页序，渲染期不会重排）；补两页同内容的回归测试。
 - **MCP 子进程 env 的脏值与非权威 PATH（batch147）**：① `server.env` 来自用户可编辑的 MCP 配置（UI 表单 / JSON 导入），运行时可能是数字/布尔/对象——原实现整段展开进 spawn env，对象会变成 `[object Object]` 传给 MCP server（子进程报错与教师填的配置完全对不上），含 `=`/NUL 的键名不可用。现统一归一：数字/布尔转字符串、非标量丢弃并 warn、非法键名丢弃。② Windows 上 `process.env` 与 `server.env` 可能各写一种大小写变体（`Path` / `PATH`），原实现只往“第一个找到的键”追加新路径，另一个变体保持旧值——子进程归一化后拿到哪一份取决于顺序，可能恰好是没新路径的那份，表现为“明明加了 PATH 还 ENOENT”。现先合并所有变体为单一权威键并去重，再追加缺失路径。`spawn-env.ts` 原覆盖率 0%，补 11 例测试（含跨平台 `process.platform` 桩）。
 - **关闭窗口选「最小化到托盘」时的三连问题（batch146）**：托盘不可用（未启用 / 图标缺失）时，询问框选「最小化到托盘」会 ① 谎报"已在设置中为您启用最小化到托盘"——实际只是写了 `general.minimizeToTray`，绕过了 IPC 处理器里的 `updateTray` 联动，托盘没建、下次启动前都不会生效；② 直接把应用退出（教师想要的是"后台继续跑"，却丢了窗口）；③ 勾了「记住选择」还会把 `closeBehavior` 落成 `tray`，之后每次关窗都先走 tray 分支失败、再弹一次询问。现在统一走"就地补建托盘 + 以实际结果为准"：能建 → 隐藏窗口并记 `tray`；建不成 → 如实告知、保持窗口运行、把 `closeBehavior` 落回 `ask`（不再每轮多弹一次）。飞书机器人退出确认里的同一分支同步修正。`close-behavior.ts` 此前覆盖率 0%，本次补 11 例测试（三种 closeBehavior + 托盘联动 + 记住选择）。
 - **日志 EPIPE 护栏监听泄漏（batch145）**：`initLogger` 每次调用都往 `process.stdout`/`process.stderr` 装一个 no-op `'error'` 监听，且没有幂等判断——重复初始化（改设置后重新 init、热重载、测试）会在同一个 Socket 上叠加监听，累计 11 个即触发 `MaxListenersExceededWarning: 11 error listeners added to [Socket]`，全量跑测时成片刷屏掩盖真实告警。改为在流对象上打幂等标记（与 console 包裹的 double-wrap 防护同思路），只装一次。
