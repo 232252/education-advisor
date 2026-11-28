@@ -85,7 +85,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 175 | 重改竞态 + 重置后失败丢分 | `regradePapers` 同型 TOCTOU（双击重改/与批量批改并发 → 两作业并跑，第二份快照可能拍到已重置空 ai，回滚抹掉旧分）；且 batch64 只回滚 reset 循环内失败，`setStatus('grading')` 抛错时旧分/复核已被清空不恢复。现检查+占位原子化，"重置→setStatus"整段同回滚范围；补 3 例（并发被拒/两卷回滚恢复旧分/快照失败不重置且占位释放） | 已提交 `7a9896d8` |
 | batch 176 | 三种作业互斥(运行槽) | 「识别归属」无在途保护、三作业间无互斥（双击识别并跑、识别与批改/重改交错 → 同卷两次钱、assignPaper 覆盖）。新增 `grading/run-guard.ts` 统一运行槽（同步占位+所有权释放），批改/重改/识别都走它，冲突文案按作业类型，批改内部识别用 allowKinds 放行；补 6 例 | 已提交 `9d709469` |
 | batch 177 | 渠道连接/断开在途竞态 | `ChannelManager.start` 无在途保护（双击连接 → 双长连接、重复收消息/回复）；`stop` 不等在途 connect（点连接立刻点断开 → 界面已断开、长连接仍活着）。Manager 层统一：重复 start 明确拒绝，stop 先等 start 落定再 disconnect，失败不留残影；补 4 例 | 已提交 `17d72d3f` |
-| batch 178 | dsh 子进程泄漏(dispose 竞态) | `DshRuntime.start` 握手异步，`dispose` 在窗口期看不到 client 直接返回 → 握手成功后 client 赋给已关闭实例、进程无人 close（切模型路由累积孤儿 dsh 进程）。dispose 置标志并等在途 start；start 握手后见 disposed 立即 close 并拒绝；disposed 后 start 明确拒绝；补 3 例 | 已提交（见 git log） |
+| batch 178 | dsh 子进程泄漏(dispose 竞态) | `DshRuntime.start` 握手异步，`dispose` 在窗口期看不到 client 直接返回 → 握手成功后 client 赋给已关闭实例、进程无人 close（切模型路由累积孤儿 dsh 进程）。dispose 置标志并等在途 start；start 握手后见 disposed 立即 close 并拒绝；disposed 后 start 明确拒绝；补 3 例 | 已提交 `d4353255` |
+| batch 179 | ollama serve 停止名存实亡 | `stopServe` 只 kill 当前进程、不通知在途 start：spawn 前停止 → 进程随后拉起成孤儿占 11434；健康等待期停止 → `doStartServe` 仍返回 true（界面"已启动"、实际已停）。加 `stopRequested` 标记，spawn 前与等待后都检查并自杀进程；新一轮启动清除意图；补 3 例 | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---

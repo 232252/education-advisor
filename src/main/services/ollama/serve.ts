@@ -19,6 +19,14 @@ export interface ServeState {
 /** in-flight 启动锁: 检查-启动间无锁时并发调用各自 spawn,首个进程成孤儿。
  *  并发 startServe 共享同一次启动。 */
 let startingPromise: Promise<boolean> | null = null
+/**
+ * batch179: 在途启动期间的"用户已点停止"标记。
+ * 原实现 stop 只 kill 当前 state.process 就返回:若停止发生在 spawn 之前(还在
+ * await isServeRunning()),进程随后才被拉起且没人 kill(孤儿占 11434);若发生
+ * 在健康等待期,doStartServe 仍会返回 true —— 界面显示"已启动"、实际已停。
+ * doStartServe 在 spawn 前与健康等待后都检查该标记,命中则自杀进程并返回 false。
+ */
+let stopRequested = false
 
 /**
  * 启动 ollama serve(后台子进程)。
@@ -28,6 +36,8 @@ let startingPromise: Promise<boolean> | null = null
 export async function startServe(state: ServeState): Promise<boolean> {
   // 防呆: 已有启动在途 → 共享同一次启动,不重复 spawn
   if (startingPromise) return startingPromise
+  // batch179: 新一轮启动清除上一轮的停止意图
+  stopRequested = false
   startingPromise = doStartServe(state).finally(() => {
     startingPromise = null
   })
@@ -44,6 +54,11 @@ async function doStartServe(state: ServeState): Promise<boolean> {
   const binPath = resolveBinaryPath()
   if (!binPath) {
     log('warn', 'ollama', 'no ollama binary found, cannot start serve')
+    return false
+  }
+  // batch179: 在 await isServeRunning() 期间用户已点停止 → 不拉起进程
+  if (stopRequested) {
+    log('info', 'ollama', 'serve start cancelled before spawn')
     return false
   }
 
@@ -76,6 +91,19 @@ async function doStartServe(state: ServeState): Promise<boolean> {
     })
     // 等待 serve 就绪
     await new Promise((r) => setTimeout(r, SERVE_WAIT_MS))
+    // batch179: 等待期间用户点了停止 → 立刻杀掉刚拉起的进程,不谎报"已启动"
+    if (stopRequested) {
+      try {
+        serveProcess.kill()
+      } catch {
+        // 已经退出/kill 失败都不影响"本次启动已取消"的结论
+      }
+      serveProcess.stdout?.destroy()
+      serveProcess.stderr?.destroy()
+      if (state.process === serveProcess) state.process = null
+      log('info', 'ollama', 'serve start cancelled during wait')
+      return false
+    }
     const ready = await isServeRunning()
     if (ready) {
       log('info', 'ollama', 'serve started successfully')
@@ -91,6 +119,8 @@ async function doStartServe(state: ServeState): Promise<boolean> {
 
 /** 停止 ollama serve(仅停止我们启动的子进程) */
 export function stopServe(state: ServeState): void {
+  // batch179: 让在途 doStartServe 感知停止(它可能在 spawn 前或健康等待中)
+  stopRequested = true
   if (state.process && !state.process.killed) {
     // L-2 修复: 检查 kill() 返回值,失败时记录警告(可能权限不足或进程已退出)
     const killed = state.process.kill()
