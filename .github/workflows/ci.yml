@@ -104,6 +104,12 @@ jobs:
         shell: bash
         run: npm run check:bundle
 
+      # vendor/pi-ai 是「上游 npm 包 + 两处本地补丁(共 6 个 dist 文件)」；
+      # 补丁丢了单测发现不了(类型未变、逻辑还在跑只是慢/打包后才炸)，只能逐字校验
+      - name: vendor check (pi-ai 本地补丁 + submitty 哈希)
+        shell: bash
+        run: npm run verify:vendor
+
       # dsh 是缺省后端而测试全打桩，SDK 装错位置/没随包解出这类问题只有这道门禁能抓
       - name: dsh assembly check (子进程可启动性守卫)
         shell: bash

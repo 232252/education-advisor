@@ -68,7 +68,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 158 | QQ 扫码绑定边界 | `qq/onboard.ts`（0% 覆盖）：网关返回 HTML/空体时抛原生 `SyntaxError`（教师见 “Unexpected token '<'”）、`data` 脏形状导致 status=undefined 永远 pending（过期不提示）。现统一归一可读错误；补 15 例（含 AES-GCM 确认态解密回填） | 已提交 `f57a4efa` |
 | batch 159 | manifest 必填 ⟺ validateConfig 契约 | 表驱动扩展：manifest `required` 字段在空值时 validateConfig 必须失败并定位（14 渠道，累计 84 例）；发现 3 处矛盾——`email.imapPort`/`smtpPort`、`mqtt.port` 标必填却有默认值且校验器从不检查 → 从 manifest 去掉 required，与默认值语义对齐 | 已提交 `4203b81d` |
 | batch 160 | 恢复窗口的 cron 挂起写盘 | 全量跑测暴露 `cron-reload-after-restore` 偶发红灯：恢复流程"替换文件→重建内存"窗口内,恢复前挂起的 500ms 节流写盘可能落地覆盖恢复值（batch96 同型窗口）。新增 `cron/write-gate.ts` 闸门:恢复替换前 suspend、重建后 resume,期间到点的节流写盘丢弃;`cron.schedule-overrides.json` 同受保护。补机制级测试（挂起期不落地/恢复后正常）+ 端到端恢复窗口测试 | 已提交 `b64610af` |
-| batch 161 | 套打落库抽出 + 空白标定时间 | `sanitizeQuad`/打印设置校准/母版模板校验抽到 `grading/overlay-store.ts`（依赖注入，可纯内存测试），service 1011→852 行；补 12 例。抽模块时发现 `calibratedAt` 纯空白被当"已标定"落库（渲染层据此显示已校准、跳过标定入口）→ 先 trim 再判空 | 已提交（见 git log） |
+| batch 161 | 套打落库抽出 + 空白标定时间 | `sanitizeQuad`/打印设置校准/母版模板校验抽到 `grading/overlay-store.ts`（依赖注入，可纯内存测试），service 1011→852 行；补 12 例。抽模块时发现 `calibratedAt` 纯空白被当"已标定"落库（渲染层据此显示已校准、跳过标定入口）→ 先 trim 再判空 | 已提交 `ab18fc25` |
+| batch 162 | vendor/pi-ai 补丁门禁 + 升级手册 | 用 `npm pack` 对比上游 1.4.0 与 vendor dist，**首次查明本地补丁实为两处共 6 文件**（流式 tool call delta 不做 O(n²) 重解析 ×5；Bedrock chunk 静态 import ×1）；把补丁逐字校验并入 `verify:vendor`（26 项）并接入 CI 质量门禁；`DEVELOPMENT.md` 固化升级手册（1.7.0 依赖 delta、补丁点复核清单、必须真机 provider 冒烟）。当前刻意停在 1.4.0（无真实 key 无法验证不破坏功能） | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -89,9 +90,11 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 5. **契约漂移自动化**：把「源码契约演进、老测试断言未同步」这类长期红灯
    变成可发现的信号（当前靠全量跑测试才暴露）。可做一个脚本：对每个测试文件
    记录最近修改时间 vs 其被测源文件修改时间，差异过大时输出待复核清单。
-6. **依赖第二批**：评估 vendored pi-ai 的四个钉死 SDK（anthropic/genai/aws-sdk/
-   smithy）与 dsh 运行时成组升级；需要重建 vendor 快照并在有 API Key 的环境做
-   真实 provider 冒烟，条件不具备时保持现状（已在 CHANGELOG 说明）。
+6. **依赖第二批（已备好手册，待真机冒烟）**：vendored pi-ai 上游 1.4.0 → 最新 1.7.0
+   的补丁点与依赖 delta 已查明并写入 `docs/DEVELOPMENT.md`「vendor/pi-ai 的本地补丁
+   清单与升级手册」；升级涉及 `@google/genai` major，**必须先有真实 provider 流式
+   冒烟环境**（Anthropic/OpenAI/Google/Bedrock 各跑一次工具调用），否则单测全打桩
+   无法证明不破坏功能。dsh 运行时 0.2.2-rc.1 → rc.5 同理需随包重建 + `verify:dsh`。
 7. **历史待办复核（进展：5/6 已闭环）**：`docs/PROBLEMS.md` 索引页已给出证据化结论——
    R24-S1/S2/S3（注入/穿越/`--` 前缀）由 sanitize 层闭环；R23-W1（并发写）由
    `eaa-bridge` 写队列 + 写命令不重试闭环（用例 `eaa-bridge-writequeue` 等）；

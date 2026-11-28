@@ -116,6 +116,65 @@ console.log('\n--- Submitty schema 参照 (vendor/submitty) ---')
   }
 }
 
+console.log('\n--- pi-ai 本地补丁完整性 (batch162) ---')
+// 5. vendor/pi-ai 不是纯上游快照:在 npm 1.4.0 的基础上有**两处本地补丁**,
+//    共触及 6 个 dist 文件。升级 vendor(或 rollback/vendor 还原)时必须重新
+//    打补丁,否则打包后会出现:
+//      a) Bedrock 流式 chunk 未产出 → 运行时报"模块不存在"(静态 import 补丁丢失);
+//      b) 流式 tool call 每个 delta 都重解析整段 partial JSON(O(n²))→ 长工具调用卡顿。
+//    这两条都难以被单测发现(上游类型未变、逻辑仍在跑只是慢/在打包后才炸),
+//    所以在此门禁里逐字校验。
+{
+  const piDist = join(ROOT, 'vendor', 'pi-ai', 'dist', 'api')
+  const readOr = (name) => {
+    try {
+      return readFileSync(join(piDist, name), 'utf-8')
+    } catch {
+      return null
+    }
+  }
+
+  // a) 静态 import 补丁:上游用变量说明符隐藏模块,bundler 无法 emit 该 chunk
+  const lazySrc = readOr('bedrock-converse-stream.lazy.js')
+  check('pi-ai 补丁: bedrock lazy 脚本存在', lazySrc !== null)
+  if (lazySrc !== null) {
+    check(
+      'pi-ai 补丁: bedrock 静态 import(打包后可 emit chunk)',
+      lazySrc.includes('await import("./bedrock-converse-stream.js")'),
+      '上游变量说明符会让 Electron 打包后 import 不存在的文件',
+    )
+    check(
+      'pi-ai 补丁: 未退回 importNodeOnlyApi 变量说明符',
+      !lazySrc.includes('importNodeOnlyApi("./bedrock-converse-stream.ts")'),
+    )
+  }
+
+  // b) 流式 tool call arguments 补丁:5 个 provider 的 **delta 帧**里不再逐帧
+  //    重解析整段 partial JSON(上游形态 O(n²))。注意:完成帧(done/最终事件)
+  //    里的解析是必要的,必须保留 —— 所以判定用"累积行(含 +)紧跟 parse"的
+  //    相邻形态,而不是简单的"出现 parseStreamingJson"。
+  const streamingFiles = [
+    'anthropic-messages.js',
+    'bedrock-converse-stream.js',
+    'mistral-conversations.js',
+    'openai-completions.js',
+    'openai-responses-shared.js',
+  ]
+  const eagerParseRe =
+    /(?:partialJson|partialArgs)[^\n]*\+[^\n]*\n\s*[^\n]*\.arguments\s*=\s*parseStreamingJson\(/
+  for (const file of streamingFiles) {
+    const src = readOr(file)
+    check(`pi-ai 补丁: ${file} 存在`, src !== null)
+    if (src === null) continue
+    const eager = eagerParseRe.test(src)
+    check(
+      `pi-ai 补丁: ${file} 不在 delta 帧内重解析 partial JSON`,
+      !eager,
+      eager ? '发现"累积后立刻 parseStreamingJson"—— 本地补丁丢失,长工具调用会 O(n²)' : '',
+    )
+  }
+}
+
 console.log('\n==============================================')
 console.log(`  结果: ${pass} 通过, ${fail} 失败`)
 if (fail > 0) {

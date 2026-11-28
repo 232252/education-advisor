@@ -222,6 +222,36 @@ import 的源码被提交了多少次**，按次数排序，并排除 `en.json` 
 - 调参：`--min-commits 8`（提高阈值）、`--top 50`（多看几条）、
   `--hub-threshold 40`（放宽热点文件判定）。
 
+### vendor/pi-ai 的本地补丁清单与升级手册（batch162）
+
+`vendor/pi-ai` **不是纯上游快照**：它是 npm 上 `@earendil-works/pi-ai@1.4.0` 的
+`dist/` 加上两处本地补丁（共 6 个文件），此外 `package.json` 的依赖版本也按当时
+最新重钉过。`npm run verify:vendor` 会逐字校验这两处补丁（CI 也跑），**丢了会红**。
+
+| 补丁 | 触及文件 | 为什么必须有 |
+| --- | --- | --- |
+| 流式 tool call 参数不再逐帧重解析 | `dist/api/anthropic-messages.js`、`bedrock-converse-stream.js`、`mistral-conversations.js`、`openai-completions.js`、`openai-responses-shared.js`（各删 1 行 delta 帧里的 `x.arguments = parseStreamingJson(x.partialJson)`） | 上游在**每个 delta** 都把不断变长的 partial JSON 整段重解析，长工具调用是 O(n²)，教师端表现为工具调用越长越卡；完成帧（done）里的解析必须保留 |
+| Bedrock 流式 chunk 静态导入 | `dist/api/bedrock-converse-stream.lazy.js` | 上游用变量说明符（`importNodeOnlyApi("./bedrock-converse-stream.ts")`）隐藏模块，Electron 打包时 bundler 无法 emit 该 chunk，打包版 import 一个不存在的文件 → Bedrock 渠道直接不可用。改成静态 `import("./bedrock-converse-stream.js")` 让桌面构建把 chunk 落在主包旁边 |
+
+**升级步骤（未验证真实 provider 前不要盲跳）**
+
+1. 取目标版本 tarball 并解开：`npm pack @earendil-works/pi-ai@<ver>`。
+2. 用 `diff -r` 对照当前 `vendor/pi-ai/dist` 与旧版上游 `dist`，确认补丁点仍然
+   存在（上游可能已自行修复，也可能挪位置）；逐条重新打上面两处补丁。
+3. 同步 `vendor/pi-ai/package.json` 的 `version` 与 `dependencies`（上游会变：
+   1.4.0→1.7.0 就新增了 `@earendil-works/pi-schema`、`@aws-sdk/credential-provider-node`，
+   删掉了 `typebox`，并把 `@google/genai` 2→**3**(major)、`openai` 7.19→7.59、
+   `pi-telemetry` 1.4→1.7），再同步根 `package.json` 里一一对应的钉死版本。
+4. `npm install` → `npm run verify:vendor` → `npm run typecheck` → `npm run test`
+   → `npm run build` → `npm run check:bundle` → `npm run verify:dsh`。
+5. **必须补一步真机冒烟**（否则不要合入）：至少对 Anthropic / OpenAI / Google /
+   Bedrock 各跑一次真实流式对话 + 工具调用，确认 tool call 参数与增量输出正常。
+   1.4.0→1.7.0 涉及 `@google/genai` major 升级，单测全打桩，覆盖不到真实流式解码。
+
+> 当前状态（2026-11-28 复核）：上游最新 1.7.0，仓库停在 1.4.0。**刻意不升级** ——
+> 升级需要上表第 5 步的真实 provider 冒烟，本机没有可用 key/额度，无法证明"升级不
+> 破坏现有功能"。补丁清单与依赖 delta 已在此固化，具备条件时按手册执行即可。
+
 ---
 
 ## Daily development loop
