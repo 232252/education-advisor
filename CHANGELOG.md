@@ -12,6 +12,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.10] — 2026-11-29
+
+> 预发布版。四个收尾批次：跑测试不再往系统临时目录写东西（私有临时目录 + 残留预算）；修掉发布
+> 流程里两个问题——两个 mac 构建任务的同名 `latest-mac.yml` 互相覆盖、自 11-12 起漏发 mac 的 zip
+> （mac 应用内更新因此一直是断的）；给「dsh 家族的 pin 必须同版本」补上门禁。对教师可见的行为
+> 没有变化；mac 应用内更新要装的 zip 从这一版起重新随 Release 发布。
+
 ### Fixed
 
 - **dependabot 对成组钉死的 dsh 家族逐个开 PR，每个都在安装依赖时失败（batch214）**：`@deepseek-ai/dsh-*` 彼此用精确的 peer 版本互相钉死（锁文件里约 330 个包同版本）。dependabot 给四个直接依赖各开一个 PR（#65–#68），每个都在 `npm ci` 因 peer 冲突倒下——永远合不进去，只是每周重开一次。而此前没有任何检查守着「四个 pin、`allowScripts` 的版本键、`dsh-version.ts` 的兜底值是同一个版本」（升级规程里写着要一起改，全靠人记）。修法：① 四个直接依赖列进 `.github/dependabot.yml` 的 ignore 并写明升级规程；② 新增 `tests/main/dsh-pins.test.ts`（8 例）——范围写法一律算不一致、没声明也算、`allowScripts` 版本键与兜底值必须跟 pin 走、ignore 必须覆盖全部四个。rc.5 的升级本身仍卡在运行时归档体积预算（见 `docs/DEVELOPMENT.md`「dsh 小升级实操」），没有变。
@@ -435,7 +442,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.9...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.10...HEAD
+[3.3.7-beta.10]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.9...v3.3.7-beta.10
 [3.3.7-beta.9]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.8...v3.3.7-beta.9
 [3.3.7-beta.8]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.7...v3.3.7-beta.8
 [3.3.7-beta.7]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.5...v3.3.7-beta.7
