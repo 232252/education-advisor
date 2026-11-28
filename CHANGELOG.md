@@ -20,6 +20,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > ——mac 应用内更新自 beta.6 以来第一次重新完整。Release 成功后 Gitee 同步自动触发并成功：tag 与
 > `main` 两边都指向 `44ab3af1`（batch210 的 tag 镜像第一次在新 tag 上自动跑通）。
 
+### Fixed
+
+- **一个渲染层测试在 macOS 的 CI 上偶发失败（batch217）**：`useClassGradesAnalytics` 的「目录就绪 + 自动选考试」用例只等 `catalogReady` 就同步读 `examId`，读到的是 `''`。自动选考试发生在「目录就绪」之后的一次 effect 里，目录那次提交之后、effect 跑完之前有一个窗口（React 把两者排成前后两个调度器任务，中间能插进 `waitFor` 的定时检查）；机器空闲时窗口只有几十微秒，CI 上偶尔撞上。修法：把要断言的状态并进同一个 `waitFor`。**验证**：写了一个探针——在加载 React 之前把调度器的任务（`setImmediate`）统一推迟 40 ms——原写法 6 次全红（`expected '' to be 'e2'`，与 CI 上的报错一字不差），修后 6 次全绿。同一个探针还照出同一文件里另外两处同类写法（对比对只等 A 就读 B 与进退统计；趋势只等「有 3 个点」就读均值，而均值是成绩回来后才填的），一并修掉。把它跑遍整个渲染层（推迟 15 ms）：1399 例里还有 4 例同类问题，在别的文件里，下一批处理。
+
 ### Changed
 
 - **37 个测试文件把 userData 指到系统临时目录的根，收成一个共享的 electron mock 助手（batch216）**：这些文件的写法都是 `getPath: () => os.tmpdir()`——被测代码写出的 `settings.json` / `logs` / `profiles` / `.r2-path-migrated` 落在所有人的临时目录里，没人清理；并行跑的两个测试文件还会写到同一个 `settings.json`。新增 `tests/main/helpers/electron-mock.ts`（`electronMock({ prefix, extra })`：userData 是助手建的私有目录，整个文件跑完再删；`ipcMain` / `protocol` / `dialog` 这些成员用 `extra` 合进来）。37 个文件迁完——31 个与原样完全匹配的用脚本换，6 个带其它成员的手改。**验证**：37 个文件逐个单独跑在私有临时目录里，残留全部为 0（此前其中 18 个共留 21 个条目；逐文件口径 64 个文件 / 80 个条目 → 46 / 59）；全量 1015 文件 / 7806 例全过，整轮私有目录残留 50（此前 51）；`LEAK_BUDGET` 80 → 70（三平台实测 Windows 50、macOS 42、Linux 38，留约四成余量；测试里同时钉住下限与上限，再迁一批就把两个数一起往下调）。踩到一处：助手必须在「收集阶段」被加载，它登记的 `afterAll` 才算数——文件里只在某个用例内部才第一次 import electron 的，要在文件顶部再写一行静态 import，否则目录不会被删（助手的头注释里写了，用 `npm run test:leaks -- --all <文件名片段>` 能量出来）。

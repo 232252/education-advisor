@@ -74,8 +74,13 @@ describe('useClassGradesAnalytics 组合层', () => {
 
   it('catalog 就绪 + 班内优先自动选考试(不落别班最近一场)', async () => {
     const { result } = setup()
-    await waitFor(() => expect(result.current.catalogReady).toBe(true))
-    expect(result.current.examId).toBe('e2')
+    // 自动选考试发生在「目录就绪」之后的一次 effect 里,两件事要在同一个 waitFor 里等。
+    // 只等 catalogReady 就同步读 examId,会落在「目录那次提交之后、effect 跑完之前」的窗口里:
+    // macOS 的 CI 上偶发读到 ''(batch217)。
+    await waitFor(() => {
+      expect(result.current.catalogReady).toBe(true)
+      expect(result.current.examId).toBe('e2')
+    })
     expect(result.current.selectedExam?.name).toBe('N-e2')
     expect(result.current.subjects).toEqual([{ id: 'math', name: '数学' }])
     expect(result.current.exams.map((e) => e.id)).toEqual(['o1', 'e2', 'e1'])
@@ -105,19 +110,24 @@ describe('useClassGradesAnalytics 组合层', () => {
 
   it('对比对默认 A=倒数第二/B=最后(升序),进退统计落位', async () => {
     const { result } = setup()
-    await waitFor(() => expect(result.current.examAId).toBe('e2'))
     // 升序 [e1,e2,o1] → A=e2,B=o1;甲 90→85 降,乙 60→65 升
-    expect(result.current.examAId).toBe('e2')
-    expect(result.current.examBId).toBe('o1')
-    expect(result.current.movement).toEqual({ improved: 1, declined: 1, flat: 0 })
+    // A、B 与进退统计不是同一步落位的:都要等,不能只等 A(batch217)
+    await waitFor(() => {
+      expect(result.current.examAId).toBe('e2')
+      expect(result.current.examBId).toBe('o1')
+      expect(result.current.movement).toEqual({ improved: 1, declined: 1, flat: 0 })
+    })
   })
 
   it('趋势: 同学期池 3 场按日期升序出点', async () => {
     const { result } = setup()
-    await waitFor(() => expect(result.current.trendPoints).toHaveLength(3))
-    expect(result.current.trendPoints.map((p) => p.examId)).toEqual(['e1', 'e2', 'o1'])
-    // e1: 甲 80 乙 70 → 均值 75
-    expect(result.current.trendPoints[0].average).toBe(75)
+    // 点先出(均值先是 null),各场成绩回来后才填均值:只等「有 3 个点」会读到 null
+    await waitFor(() => {
+      expect(result.current.trendPoints).toHaveLength(3)
+      expect(result.current.trendPoints.map((p) => p.examId)).toEqual(['e1', 'e2', 'o1'])
+      // e1: 甲 80 乙 70 → 均值 75
+      expect(result.current.trendPoints[0].average).toBe(75)
+    })
   })
 
   it('enabled=false: 零 API 调用', () => {
