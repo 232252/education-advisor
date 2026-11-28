@@ -92,9 +92,36 @@ describe('importPapers — 存储名码点安全', () => {
       { files: [{ path: p1, name: `${'名'.repeat(200)}.jpg` }] },
     ])
     const paper = updated.papers[updated.papers.length - 1]
-    // storedName = `${paper.id}-${净化名尾截120}`;前缀不在预算内
+    // storedName = `${paper.id}-${净化名尾截120}`;前缀不在 120 单元预算内
     const sanitized = paper.files[0].storedName.slice(`${paper.id}-`.length)
     expect(sanitized.length).toBeLessThanOrEqual(120)
     expect(paper.files[0].storedName.endsWith('.jpg')).toBe(true)
+    // batch205: 整个文件名分量不超过 255 字节 —— Linux 的硬上限。此前净化名按 120 单元
+    // 尾截,120 个汉字是 360 字节,加上前缀在 Linux 上 copyFile 直接 ENAMETOOLONG
+    // (CI 的 ubuntu job 在这里红了),Windows 数 UTF-16 单元所以一直看不出来。
+    expect(Buffer.byteLength(paper.files[0].storedName, 'utf8')).toBeLessThanOrEqual(255)
+  })
+
+  it('长中文名撞名加序号后,整个文件名仍在 255 字节内', async () => {
+    const task = await gradingService.createTask({ name: '撞名卷', semester: 's' })
+    const p1 = await makeSource('d', 3)
+    const p2 = await makeSource('e', 4)
+    // 净化后同名(空白种类不同 → 都折叠成 _)→ 第二份加 -2 后缀;后缀不得把名字顶出文件系统上限
+    const updated = await gradingService.importPapers(task.id, [
+      {
+        files: [
+          { path: p1, name: `${'名'.repeat(200)} a.jpg` },
+          { path: p2, name: `${'名'.repeat(200)}\ta.jpg` },
+        ],
+      },
+    ])
+    const paper = updated.papers[updated.papers.length - 1]
+    expect(paper.files).toHaveLength(2)
+    expect(paper.files[0].storedName).not.toBe(paper.files[1].storedName)
+    for (const f of paper.files) {
+      expect(Buffer.byteLength(f.storedName, 'utf8')).toBeLessThanOrEqual(255)
+      expect(f.storedName.endsWith('.jpg')).toBe(true)
+    }
+    expect(paper.files[1].storedName).toMatch(/-2\.jpg$/)
   })
 })

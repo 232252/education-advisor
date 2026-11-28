@@ -91,6 +91,24 @@ function normalizeDir(path: string): string {
     .join('/')
 }
 
+/** 真实路径(解析全部符号链接祖先);路径不存在时原样返回。 */
+function realPathOrSelf(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * 两边都取真实路径再比。比较「链接解析到哪」与「应该指向哪」必须用这个:
+ * 只规范化一侧时,插件目录的任一祖先是符号链接(macOS 的 /var → /private/var、
+ * Windows 的 subst 盘 / junction)两边就永远不等(batch205)。
+ */
+export function sameRealDir(a: string, b: string): boolean {
+  return sameDir(realPathOrSelf(a), realPathOrSelf(b))
+}
+
 /** profile 清单里的 link: 与 node_modules 链接都指向当前目录时为 true。 */
 export function profileLinksCurrent(opts: ProfileLinkOptions): boolean {
   const profileDir = resolveDshProfileDir(opts.home, opts.profile)
@@ -211,11 +229,10 @@ export function packageModuleDir(profileDir: string, packageName: string): strin
 
 function moduleLinkPointsTo(moduleDir: string, expected: string): boolean {
   if (!existsSync(join(moduleDir, 'package.json'))) return false
-  try {
-    return sameDir(realpathSync(moduleDir), expected)
-  } catch {
-    return false
-  }
+  // batch205: 两侧都取真实路径。此前只规范化 moduleDir,expected 用 resolve 的结果 ——
+  // 插件目录经由符号链接祖先寻址时恒为 false → profileLinksCurrent 恒 false、
+  // ensureModuleLink 每次都拆掉重建链接。
+  return sameRealDir(moduleDir, expected)
 }
 
 function ensureModuleLink(profileDir: string, packageName: string, targetDir: string): void {

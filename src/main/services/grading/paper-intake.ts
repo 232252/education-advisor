@@ -6,7 +6,8 @@
 // 历史上修过:
 //   batch51  同批同名文件净化折叠 → 第二次 copyFile 静默覆盖第一页(串卷);
 //   batch106 跨次补录批次序号接续(逻辑名 bN- 不碰撞);
-//   batch169 失败路径回收已拷贝文件(否则任务未落库 → 永久孤儿)。
+//   batch169 失败路径回收已拷贝文件(否则任务未落库 → 永久孤儿);
+//   batch205 存储名按 255 字节封顶(长中文名在 Linux 上 ENAMETOOLONG,整批导入失败)。
 // 抽出后依赖注入 getTask/saveTask/withTaskLock/taskFilesDir,可直接用临时目录测
 // 边界(数量上限/类型/空批/同名),不必起整个 service。
 // =============================================================
@@ -16,7 +17,13 @@ import path from 'node:path'
 import type { GradingPaper, GradingTask, PaperFile } from '@shared/types'
 import { log } from '../../utils/logger'
 import { expandImportBatches, withTempDir } from './archive-import'
-import { mimeFromExt, newGradingId, safeStoredName } from './task-guards'
+import {
+  MAX_FILENAME_BYTES,
+  mimeFromExt,
+  newGradingId,
+  safeStoredName,
+  utf8ByteLength,
+} from './task-guards'
 
 /** 允许的扫描件扩展名(pdf/zip 已在 expandImportBatches 展开为图片) */
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp'])
@@ -24,6 +31,8 @@ const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp'])
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 /** 单任务试卷份数上限 */
 const MAX_PAPERS_PER_TASK = 300
+/** 同批撞名时追加的 `-<序号>` 后缀预留的 UTF-8 字节数(序号最多 3 位,留到 7 位) */
+const COLLISION_SUFFIX_RESERVE_BYTES = 8
 
 export interface PaperIntakeDeps {
   getTask(taskId: string): Promise<GradingTask>
@@ -105,7 +114,13 @@ export function createPaperIntake(deps: PaperIntakeDeps) {
                   )
                 }
                 const original = f.name?.trim() || path.basename(f.path)
-                let storedName = `${paper.id}-${safeStoredName(original)}`
+                // batch205: 整个文件名分量不超过 255 字节(Linux 的硬上限;Windows 数 UTF-16 单元
+                // 更宽)。前缀 `${paper.id}-` 与下面的撞名后缀 `-<序号>` 不在 safeStoredName
+                // 的预算里,先扣掉再传——此前净化名按 120 单元尾截,120 个汉字是 360 字节。
+                const prefix = `${paper.id}-`
+                const nameBytes =
+                  MAX_FILENAME_BYTES - utf8ByteLength(prefix) - COLLISION_SUFFIX_RESERVE_BYTES
+                let storedName = `${prefix}${safeStoredName(original, { maxBytes: nameBytes })}`
                 // batch51: 净化折叠空白/截断尾部可致同批同名 — 第二次 copyFile
                 // 会静默覆盖第一页(两条记录指向同一物理文件)。碰撞加序号后缀。
                 if (paper.files.some((pf) => pf.storedName === storedName)) {

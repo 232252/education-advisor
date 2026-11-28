@@ -3,8 +3,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,6 +21,7 @@ import {
   resolveDshProfileDir,
   resolvedModuleDir,
   sameDir,
+  sameRealDir,
 } from '../plugin-links'
 
 const dirs: string[] = []
@@ -74,11 +75,45 @@ describe('plugin-links', () => {
     ])
     expect(existsSync(join(profileDir, 'cordis.patch.yml'))).toBe(true)
     expect(existsSync(join(profileDir, 'pnpm-workspace.yaml'))).toBe(false)
-    expect(sameDir(resolvedModuleDir(profileDir, '@xmanrui/dsh-im') ?? '', imDir)).toBe(true)
-    expect(sameDir(resolvedModuleDir(profileDir, 'eaa-dsh-im-panel') ?? '', panelDir)).toBe(true)
+    expect(sameRealDir(resolvedModuleDir(profileDir, '@xmanrui/dsh-im') ?? '', imDir)).toBe(true)
+    expect(sameRealDir(resolvedModuleDir(profileDir, 'eaa-dsh-im-panel') ?? '', panelDir)).toBe(
+      true,
+    )
     expect(
       profileLinksCurrent({ home, profile: 'web', plugins: [{ dir: imDir }, { dir: panelDir }] }),
     ).toBe(true)
+  })
+
+  // batch205 — moduleLinkPointsTo 拿 realpathSync(链接) 的规范化路径去比 resolve(plugin.dir)
+  // 的未规范化路径:插件目录的任一祖先是符号链接时(macOS 的 /var → /private/var、
+  // Windows 的 subst 盘 / junction),两边永远不相等 → profileLinksCurrent 恒为 false,
+  // 每次启动都认为 profile 过期、拆掉重建 node_modules 链接(注释写的是「已就位的条目
+  // 保持不动」)。CI 的 macOS job 在上面那条用例上就是因此红的。
+  it('插件目录经由符号链接祖先寻址时仍判定为已就位', () => {
+    const root = tempDir('eaa-links-via-link-')
+    const imDir = writePlugin(join(root, 'real-plugins'), 'dsh-im', '@xmanrui/dsh-im')
+    // junction:Windows 上不需要管理员权限的目录链接;POSIX 上就是普通目录符号链接
+    const linkedRoot = join(root, 'linked-plugins')
+    symlinkSync(join(root, 'real-plugins'), linkedRoot, 'junction')
+    const viaLink = join(linkedRoot, 'dsh-im')
+    // 前提:两条路径字符串确实不同,而且解析后的真实路径相同
+    expect(sameDir(viaLink, imDir)).toBe(false)
+    expect(sameRealDir(viaLink, imDir)).toBe(true)
+
+    const home = join(root, 'home')
+    const plugins = [{ dir: viaLink }]
+    materializeProfileLinks({ home, profile: 'web', plugins })
+    const profileDir = resolveDshProfileDir(home, 'web')
+    expect(sameRealDir(resolvedModuleDir(profileDir, '@xmanrui/dsh-im') ?? '', viaLink)).toBe(true)
+    expect(profileLinksCurrent({ home, profile: 'web', plugins })).toBe(true)
+  })
+
+  it('sameRealDir 对不存在的路径退回字符串比较,不抛错', () => {
+    const root = tempDir('eaa-links-same-real-')
+    const missing = join(root, 'not-there')
+    expect(sameRealDir(missing, join(root, 'not-there'))).toBe(true)
+    expect(sameRealDir(missing, join(root, 'other'))).toBe(false)
+    expect(sameRealDir(root, join(root, '.'))).toBe(true)
   })
 
   it('stamp 目标缺失或链到旧路径时改写链接，不删官方层', () => {
@@ -112,10 +147,10 @@ describe('plugin-links', () => {
     expect(manifest.dependencies['@xmanrui/dsh-im']).toBe(dshPluginLinkSpec(newIm))
     expect(manifest.dependencies['@education-advisor/eaa-tools']).toBe(dshPluginLinkSpec(tools))
     expect(manifest.dsh.profile.bundles[0]).toBe('@deepseek-ai/dsh-base')
-    expect(sameDir(realpathSync(packageModuleDir(profileDir, '@xmanrui/dsh-im')), newIm)).toBe(true)
-    expect(
-      sameDir(realpathSync(packageModuleDir(profileDir, '@education-advisor/eaa-tools')), tools),
-    ).toBe(true)
+    expect(sameRealDir(packageModuleDir(profileDir, '@xmanrui/dsh-im'), newIm)).toBe(true)
+    expect(sameRealDir(packageModuleDir(profileDir, '@education-advisor/eaa-tools'), tools)).toBe(
+      true,
+    )
     expect(
       profileLinksCurrent({ home, profile: 'web', plugins: [{ dir: newIm }, { dir: tools }] }),
     ).toBe(true)
@@ -153,7 +188,7 @@ describe('plugin-links', () => {
     expect(manifest.dsh.profile.bundles).toContain('@education-advisor/eaa-tools')
     expect(resolvedModuleDir(profileDir, '@education-advisor/eaa-llm-providers')).toBeNull()
     expect(
-      sameDir(resolvedModuleDir(profileDir, '@education-advisor/eaa-tools') ?? '', tools),
+      sameRealDir(resolvedModuleDir(profileDir, '@education-advisor/eaa-tools') ?? '', tools),
     ).toBe(true)
     const found = resolveEaaPluginDirs(tools)
     expect(found.some((dir) => dir.includes('eaa-llm-providers'))).toBe(false)

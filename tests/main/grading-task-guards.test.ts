@@ -23,7 +23,11 @@ import {
   safeStoredName,
   validateRubric,
 } from '../../src/main/services/grading/task-guards'
+import { utf8ByteLength } from '../../src/shared/text-truncate'
 import type { RubricQuestion } from '../../src/shared/types'
+
+const LONE_HIGH = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/
+const LONE_LOW = /(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
 const rubricOk = (): RubricQuestion[] => [
   {
@@ -95,6 +99,37 @@ describe('存储文件名净化', () => {
     // 无孤立代理对
     const codes = [...out].map((c) => c.codePointAt(0) ?? 0)
     expect(codes.every((c) => c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff))).toBe(true)
+  })
+
+  // batch205: 文件名上限按字节算 —— Linux 数 UTF-8 字节(255),Windows 才数 UTF-16 单元。
+  // 此前 120 个汉字 = 120 单元 / 360 字节,Linux 上 copyFile 直接 ENAMETOOLONG,
+  // 整批试卷导入失败;Windows 上看不出来。
+  it('长中文名按 UTF-8 字节封顶:默认不超过 255 字节,尾部扩展名保留', () => {
+    const out = safeStoredName(`${'名'.repeat(200)}.jpg`)
+    expect(utf8ByteLength(out)).toBeLessThanOrEqual(255)
+    expect(out).toBe(`${'名'.repeat(83)}.jpg`)
+    expect(out.length).toBeLessThanOrEqual(120)
+  })
+
+  it('调用方可指定字节预算(前缀 / 撞名后缀要占位)', () => {
+    const out = safeStoredName(`${'名'.repeat(200)}.jpg`, { maxBytes: 60 })
+    expect(utf8ByteLength(out)).toBeLessThanOrEqual(60)
+    expect(out).toBe(`${'名'.repeat(18)}.jpg`)
+    // 预算小到只够扩展名时,尾截留下来的就是扩展名本身
+    expect(safeStoredName('张三.jpg', { maxBytes: 4 })).toBe('.jpg')
+    expect(safeStoredName('张三.jpg', { maxBytes: 3 })).toBe('jpg')
+  })
+
+  it('ASCII 长名不受字节预算影响(仍是 120 单元尾截)', () => {
+    expect(safeStoredName(`${'a'.repeat(200)}.jpg`)).toBe(`${'a'.repeat(116)}.jpg`)
+  })
+
+  it('emoji 密集的长名同时受单元与字节两个预算约束且不劈代理对', () => {
+    const out = safeStoredName(`${'😀'.repeat(150)}.jpg`)
+    expect(out).toBe(`${'😀'.repeat(58)}.jpg`)
+    expect(utf8ByteLength(out)).toBeLessThanOrEqual(255)
+    expect(LONE_HIGH.test(out)).toBe(false)
+    expect(LONE_LOW.test(out)).toBe(false)
   })
 })
 

@@ -95,11 +95,24 @@
 
 ### 1.10 平台相关测试基础设施缺陷
 
-- **症状**：只在某平台/某检出配置下误报（CRLF/LF、大小写、路径分隔符）。
-- **检测**：测试里出现 `split('\n')`、字符串路径比对、`startsWith` 做目录判定。
-- **模板**：`split(/\r?\n/)`；路径比较用 `path.relative` + `path.isAbsolute`；
-  Windows 比较前统一小写。
-- **实例**：batch193（i18n 裸中文守卫 CRLF 误判）。
+- **症状**：只在某平台/某检出配置下误报（CRLF/LF、大小写、路径分隔符）；或者反过来——
+  只在某平台才暴露的真实缺陷被「本地全绿」盖住。
+- **检测**：测试里出现 `split('\n')`、字符串路径比对、`startsWith` 做目录判定、
+  手拼 `file:///`、`file:///${p.replace(/\\/g, '/')}`；文件名长度用 `.length`
+  （UTF-16 单元）而非 UTF-8 字节；`realpathSync` 只包在比较的一侧。
+- **模板**：`split(/\r?\n/)`；路径比较用 `path.relative` + `path.isAbsolute`，
+  Windows 比较前统一小写，两侧都取真实路径；file URL 一律 `pathToFileURL(p).href`；
+  落盘文件名按字节封顶（`safeStoredName` / `truncateUtf8Safe`）。
+  **在 Windows 上写的修复，要在测试里把不变量写成平台无关的形式**
+  （例：`Buffer.byteLength(name) <= 255` 而不是「没报错」），这样 CI 的 Linux job
+  才能在同一处红/绿。
+- **实例**：batch193（i18n 裸中文守卫 CRLF 误判）；batch205（三处：
+  ① 试卷存储名按 120 单元尾截 = 360 字节，Linux `ENAMETOOLONG` 整批导入失败——
+  真实缺陷；② 插件链接「是否就位」只 `realpath` 一侧，符号链接祖先下恒为 false、
+  每次启动重建链接——真实缺陷；③ 测试手拼 `file:///` 在 POSIX 上多一个斜杠——
+  测试缺陷。`main` 最后一次推送（2026-11-13）的 CI 三平台全红，之后的两百多个提交
+  都留在开发分支上：Windows 一路转绿，Linux / macOS 的红要到推 `main` 前跑一次
+  分支 CI 才被发现）。
 
 ### 1.11 重复实现漂移
 
@@ -302,6 +315,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | `@electron/asar` 读单文件 / 列目录 | `extractFile(file, 'a/b.cjs')` 在 Windows 上报 not found；`asar.statFiles` 在这个包里根本不存在 | 路径按 `path.sep` 分段（`join('dist', 'main', 'index.cjs')`）；列目录用 `getRawHeader(file).header` 递归 `files`（见 1.20） |
 | 在复用的工作区上比较两次构建的产物 | `dist/main` 里混着十几次构建的 chunk，比出来全是噪音（batch203 排查时入口「涨了 2.3 MB」其实只是换了分包边界） | 先 `npm run build`（自动回收）再比；比 bundler 升级前后要比**模块集合**（产物里的 `// <模块路径>` 横幅），不是比文件数或入口大小 |
 | 装包体积异常只查一个部件就下结论 | batch203 修完 `Setup.exe` 只从 373.4 降到 370.1 MB——真正的大头是 `win-unpacked` 根目录多出的一份 250 MB `electron.exe.orig`（batch204），`app.asar` 根本不是主角 | 归因前先把 `win-unpacked/*` 与 `resources/*` 逐个量一遍，列出「压缩前 / 压缩后」两列再下结论；一个修法落地后重新量，不达预期就继续查 |
+| 只在本机（Windows）跑绿就推 `main` | 推 `main` 即自动发版，而 CI 的 `pull_request` 只对 `main` 开；分支上的提交没有 PR 时 CI 不会跑——`main` 最后一次推送（11-13）CI 三平台全红，开发分支上 Windows 转绿后 Linux / macOS 的红没人看见（batch205） | 推 `main` 前先 `gh workflow run ci.yml --ref <分支>` 等三平台全绿再快进 |
 
 ---
 

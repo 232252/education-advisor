@@ -20,6 +20,7 @@
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 // vi.hoisted 早于 import 执行:这里只能用字符串拼路径(目录在 beforeAll 里创建)
@@ -127,7 +128,10 @@ describe('本地来源 — 与文件读取工具同一口径', () => {
       /受保护/,
     )
     // file:// 形态与相对 ../ 形态都逃不掉
-    const fileUrl = `file:///${keystore.replace(/\\/g, '/')}`
+    // batch205: file URL 一律用 pathToFileURL 生成。手拼 `file:///${p.replace(/\\/g, '/')}`
+    // 是 Windows 写法;POSIX 上绝对路径自带前导斜杠 → `file:////tmp/…`,fileURLToPath
+    // 得到 `//tmp/…`(POSIX 允许保留双斜杠),与 path.resolve 的结果不相等 —— 测试自身缺陷。
+    const fileUrl = pathToFileURL(keystore).href
     expect(() => resolveOutboundLocalPath(fileUrl)).toThrow(/受保护/)
   })
 
@@ -137,8 +141,7 @@ describe('本地来源 — 与文件读取工具同一口径', () => {
 
   it('教师普通目录 → 放行并返回绝对路径(回归锚)', () => {
     expect(resolveOutboundLocalPath(goodPng)).toBe(path.resolve(goodPng))
-    const fileUrl = `file:///${goodPng.replace(/\\/g, '/')}`
-    expect(resolveOutboundLocalPath(fileUrl)).toBe(path.resolve(goodPng))
+    expect(resolveOutboundLocalPath(pathToFileURL(goodPng).href)).toBe(path.resolve(goodPng))
   })
 
   it('空来源 → 可读错误', () => {

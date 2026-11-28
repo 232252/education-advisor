@@ -16,9 +16,16 @@
 
 import { isRealIsoDate } from '@shared/academic-time'
 import { GRADING_STRATEGIES } from '@shared/grading-helpers'
-import { truncateUtf16Safe } from '@shared/text-truncate'
+import { truncateUtf8Safe, truncateUtf16Safe, utf8ByteLength } from '@shared/text-truncate'
 import type { GradingStrictness, RubricQuestion } from '@shared/types'
 import { GRADING_MODES } from './prompt-shared'
+
+/**
+ * 单个文件名分量在所有受支持平台上都安全的上限:Windows 数 UTF-16 单元(255),
+ * Linux 与多数 macOS 文件系统数 UTF-8 字节(255)——取两者都满足的 255 字节。
+ * 调用方拼前缀 / 后缀时从 MAX_FILENAME_BYTES 里扣掉再传给 safeStoredName 的 maxBytes。
+ */
+export const MAX_FILENAME_BYTES = 255
 
 /** 生成任务/试卷 id(`${prefix}-${毫秒}-${随机段}`) */
 export function newGradingId(prefix: string): string {
@@ -53,15 +60,29 @@ export function assertPaperId(id: string): void {
   }
 }
 
-/** 存储文件名净化(保留中文,去路径分隔符等危险字符) */
-export function safeStoredName(name: string): string {
+/**
+ * 存储文件名净化(保留中文,去路径分隔符等危险字符)。
+ * 尾截受两个预算约束,都以码点为边界:
+ * - 120 个 UTF-16 单元(batch97,防劈 emoji 对);
+ * - maxBytes 个 UTF-8 字节(batch205):文件系统上限按字节算,120 个汉字是 360 字节,
+ *   Linux 上 copyFile 直接 ENAMETOOLONG、整批导入失败(Windows 数单元所以看不出来)。
+ *   默认 255 = 单独用作文件名时的上限;拼前缀/后缀的调用方要传扣减后的预算。
+ */
+export function safeStoredName(
+  name: string,
+  { maxBytes = MAX_FILENAME_BYTES }: { maxBytes?: number } = {},
+): string {
   const cleaned = name.replace(/[/\\:*?"<>|\s]+/g, '_')
   // batch97: 尾截 120 须码点安全 — 原 slice(-120) 切口落在 emoji 对中间
   // 时开头留孤立低代理: JSON 判不撞名但 Node 写盘归一 U+FFFD 物理同名,
   // 后页覆盖前页(batch51 碰撞守卫被绕过)。反转后走共享截断(单一来源)
   // 再反转还原: 截断点的高代理回退等价于尾段起点的低代理前移。
-  return [...truncateUtf16Safe([...cleaned].reverse().join(''), 120)].reverse().join('')
+  const tail = truncateUtf16Safe([...cleaned].reverse().join(''), 120)
+  return [...truncateUtf8Safe(tail, maxBytes)].reverse().join('')
 }
+
+/** 字符串的 UTF-8 字节数(算前缀/后缀占掉多少文件名预算时用,与 safeStoredName 同一口径) */
+export { utf8ByteLength }
 
 /** batch97: examDate 门禁 — 发布链直取 task.examDate 入 exams.json,
  *  与考试入口(exam-handlers batch84)同口径: 非 undefined 必须是真实
