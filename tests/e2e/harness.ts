@@ -15,14 +15,13 @@ import { spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, vi } from 'vitest'
+import { tempDir } from '../main/helpers/temp-dir'
 
 // ---------- EAA 二进制解析(跨平台) ----------
 const _dirName =
@@ -58,11 +57,13 @@ export interface EaaEnv {
   cleanup: () => void
 }
 
-/** 建测试根: mkdtemp 前缀 + 空种子文件 + schema 拷贝(eaa 在 dataDir 父目录找 schema) */
+/** 建测试根: mkdtemp 前缀 + 空种子文件 + schema 拷贝(eaa 在 dataDir 父目录找 schema)。
+ *  懒建 —— 第一次用到 testRoot / testData 才建目录:测试文件在模块顶层调用本函数,而没有 eaa 二进制的
+ *  平台整组 describe.skip,vitest 在「一个用例都没跑」的文件里不执行任何钩子,提前建出来的目录没人清。 */
 export function createEaaEnv(prefix: string): EaaEnv {
-  const testRoot = mkdtempSync(join(tmpdir(), prefix))
-  const testData = join(testRoot, 'data')
   const schemaSrc = join(__dirname, '..', '..', 'core', 'eaa-cli', 'schema', 'reason_codes.json')
+  let testRoot = ''
+  let testData = ''
 
   const seed = () => {
     mkdirSync(join(testData, 'entities'), { recursive: true })
@@ -71,17 +72,29 @@ export function createEaaEnv(prefix: string): EaaEnv {
     writeFileSync(join(testData, 'entities', 'name_index.json'), '{}')
     writeFileSync(join(testData, 'events', 'events.json'), '[]')
   }
-  mkdirSync(join(testRoot, 'schema'), { recursive: true })
-  seed()
-  if (existsSync(schemaSrc)) {
-    writeFileSync(join(testRoot, 'schema', 'reason_codes.json'), readFileSync(schemaSrc))
+  const ensureRoot = (): string => {
+    if (testRoot) return testRoot
+    testRoot = tempDir(prefix, { scope: 'file' })
+    testData = join(testRoot, 'data')
+    mkdirSync(join(testRoot, 'schema'), { recursive: true })
+    seed()
+    if (existsSync(schemaSrc)) {
+      writeFileSync(join(testRoot, 'schema', 'reason_codes.json'), readFileSync(schemaSrc))
+    }
+    return testRoot
   }
 
   const env: EaaEnv = {
-    testRoot,
-    testData,
+    get testRoot() {
+      return ensureRoot()
+    },
+    get testData() {
+      ensureRoot()
+      return testData
+    },
     eaaRun: (args, opts) => eaaRunImpl(env, args, opts),
     resetEaaData: () => {
+      ensureRoot()
       // 完整重置: eaa 实际存储是 events/events.jsonl + entities/*.cache.json + logs/,
       // 只重写 3 个种子文件会残留 scores 缓存和 jsonl 事件,产生"幽灵实体"(name="?")
       // 污染后续 ranking。直接删整个 data 目录再重建种子结构。
@@ -93,6 +106,8 @@ export function createEaaEnv(prefix: string): EaaEnv {
       seed()
     },
     cleanup: () => {
+      // 没建过就没什么可删(整组被跳过时就是这种情况)
+      if (!testRoot) return
       try {
         rmSync(testRoot, { recursive: true, force: true })
       } catch {

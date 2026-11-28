@@ -45,7 +45,6 @@ const NOT_YET_MIGRATED = new Set([
   'src/main/services/dsh/__tests__/tool-bridge-privacy.test.ts',
   'src/main/services/dsh/__tests__/tool-bridge.test.ts',
   'src/main/services/dsh/__tests__/welcome-notice.test.ts',
-  'tests/e2e/user-flow-simulation.test.tsx',
   'tests/main/agent-memory-service.test.ts',
   'tests/main/archive-zip-pdf-logical-name.test.ts',
   'tests/main/channels/weixin-persist-corrupt.test.ts',

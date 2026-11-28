@@ -467,6 +467,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 以为 vitest 的 worker 退出时会走 `process.on('exit')` | 收尾之后目录又被写回来，想在 worker 退出时再删一遍——探针实测 `exit` / `beforeExit` 都不触发，挂着的 `setTimeout` 也不会跑：worker 跑完文件就被硬杀。按这个思路写的用例本机稳定红，但红的原因是机制不存在，不是实现有 bug（batch219） | 进程内的生命周期靠不住时，把收尾挪到**活到最后的那一方**：worker 把建过的目录写进私有目录里的登记簿，包装脚本在 vitest 退出后按登记簿补删。先用一个只写文件的最小探针确认「这个钩子到底触不触发」，再写实现 |
 | JSDoc 注释里写了 `*/` | 注释里引用路径 `ea-userdata-*/settings.json`，`*/` 把块注释提前收尾，后面的注释变成了代码——整个脚本语法错，四个用到它的测试文件加载失败（batch219） | 块注释里出现 `*/` 的写法（`*-`、`*/` 紧挨着）改成 `…`；脚本改完先 `node --check`，比跑一轮测试快 |
 | 把调用方传入的路径原样当成 `os.tmpdir()` 的值 | `EA_TEST_TMP_ROOT=C:/…`（Git Bash 里顺手就这么写）时 `os.tmpdir()` 原样返回它，而 `path.join` 的结果是本平台写法——Windows 上一个正斜杠一个反斜杠，三个拿 `tmpdir()` 去比对路径的用例红，报错看着像测试本身的问题（batch219） | 凡是「交给别人当环境变量、又会被原样读回来」的路径，入口处归一成本平台的原生绝对路径（`resolve`） |
+| 以为整组被跳过的测试文件「什么都不做」 | e2e 的环境在模块顶层就 `mkdtemp`，没有二进制的平台整组 `describe.skip`——可目录已经建了，而 vitest 在「一个用例都没跑」的文件里不执行任何钩子（文件顶层的 `afterAll` 也不跑），macOS 的 CI 每轮留 4 个目录。Windows / Linux 有二进制、用例真跑、清理真执行，本机怎么跑都是 0（batch219b） | 测试环境**懒建**：第一次用到才建（`createEaaEnv` 的 `testRoot` / `testData` 是取值时才建的 getter），或者至少以「会不会被跳过」的同一个条件把关。把预算压到 0 的意义就在这：换一个平台跑，谁在建目录立刻被点名 |
+| 以为私有临时目录里的东西都是测试建的 | Linux 的 CI 多出 `node-addon-native-custom-loader-1001`：dsh 家族加载原生插件用的 `node-addon-require-builtin` 把缓存在 POSIX 上建到 `os.tmpdir()` 下、按 uid 命名、从不清理；测试拉起的子进程继承了私有临时目录。Windows 上它在 `%LOCALAPPDATA%`，所以本机看不见（batch219b） | 残留的名字先 `grep` 仓库，再 `grep` `node_modules`——不一定是测试的锅。第三方有环境变量可改位置就用（`NARB_NATIVE_CACHE_DIR`），指进私有目录里的固定位置并在数残留时排除；没有的话再看能不能不触发它 |
 
 ---
 

@@ -749,9 +749,20 @@ real Electron process. It's a good integration check.
   same by CI) and printed by name. `EA_TEST_TMP_ROOT=<dir>` keeps
   the private dir for inspection (the path is normalised to a native
   absolute path however you spell it). No other variable is
-  touched — the environment stays as the real one.
+  touched — the environment stays as the real one, with one
+  exception: the cache dir of the native-addon loader the `dsh`
+  family uses (`NARB_NATIVE_CACHE_DIR`) is pointed into the private
+  dir, since it would otherwise sit under `os.tmpdir()` forever and
+  never clean itself up.
   A bare `npx vitest run` skips that and writes into the real
   system temp dir.
+- A test suite that may be skipped on some platform (e.g. the e2e
+  files, skipped where the `eaa` binary is missing) must not create
+  its dirs at module level: vitest runs no hooks at all — not even a
+  file-level `afterAll` — in a file where every test was skipped, so
+  the dirs would never be cleaned. Create them lazily on first use
+  (`createEaaEnv` in `tests/e2e/harness.ts`) or behind the same
+  condition as the skip.
 - When a test mocks `electron`, go through
   `tests/main/helpers/electron-mock.ts` instead of pointing `getPath`
   at the temp dir: `vi.mock('electron', async () => (await

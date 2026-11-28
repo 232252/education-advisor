@@ -21,6 +21,7 @@ import { basename, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   LEAK_BUDGET,
+  NATIVE_CACHE_NAME,
   TRACKED_FILE,
   childEnv,
   finishRoot,
@@ -85,25 +86,36 @@ describe('privateTmpRoot', () => {
 })
 
 describe('childEnv', () => {
+  // 第三方原生模块加载器(node-addon-require-builtin,dsh 家族在用)的缓存目录指到私有目录里的固定位置:
+  // 它默认建在 os.tmpdir() 下(POSIX)、按 uid 命名、设计上从不清理 —— Linux 的 CI 上永远是 1 个「残留」
+  const nativeCache = join('/private', NATIVE_CACHE_NAME)
+
   it('on Windows points TEMP and TMP at the private root and keeps everything else', () => {
     const env = childEnv({ PATH: '/bin', HOME: '/home/t', TEMP: '/real', TMP: '/real' }, '/private', 'win32')
-    expect(env).toEqual({ PATH: '/bin', HOME: '/home/t', TEMP: '/private', TMP: '/private', EA_TEST_TMP_ROOT: '/private' })
+    expect(env).toEqual({ PATH: '/bin', HOME: '/home/t', TEMP: '/private', TMP: '/private', EA_TEST_TMP_ROOT: '/private', NARB_NATIVE_CACHE_DIR: nativeCache })
   })
 
   it('drops Windows case variants — Temp/tmp would collide with TEMP/TMP', () => {
     const env = childEnv({ Temp: '/real', tmp: '/real', Path: '/bin' }, '/private', 'win32')
-    expect(env).toEqual({ Path: '/bin', TEMP: '/private', TMP: '/private', EA_TEST_TMP_ROOT: '/private' })
+    expect(env).toEqual({ Path: '/bin', TEMP: '/private', TMP: '/private', EA_TEST_TMP_ROOT: '/private', NARB_NATIVE_CACHE_DIR: nativeCache })
+  })
+
+  it('overrides a native-cache dir the caller already had, on every platform', () => {
+    // Windows 上它默认落在 %LOCALAPPDATA%:不覆盖的话测试会写进用户真实的目录
+    expect(childEnv({ NARB_NATIVE_CACHE_DIR: '/somewhere-else' }, '/private', 'win32').NARB_NATIVE_CACHE_DIR).toBe(nativeCache)
+    expect(childEnv({}, '/private', 'linux').NARB_NATIVE_CACHE_DIR).toBe(nativeCache)
   })
 
   it('on macOS / Linux swaps only TMPDIR, the one os.tmpdir() reads — TEMP / TMP stay as they were', () => {
     // macOS 的系统临时目录在 /var/folders 下。把 TEMP / TMP 也指过去,「读 TEMP 的代码」就会落进
     // exportLog 拦掉的 /var —— 四个日志导出用例在 macOS 的 CI 上就这么红过(batch215)。
     const env = childEnv({ PATH: '/bin', HOME: '/home/t', TMPDIR: '/real' }, '/private', 'darwin')
-    expect(env).toEqual({ PATH: '/bin', HOME: '/home/t', TMPDIR: '/private', EA_TEST_TMP_ROOT: '/private' })
+    expect(env).toEqual({ PATH: '/bin', HOME: '/home/t', TMPDIR: '/private', EA_TEST_TMP_ROOT: '/private', NARB_NATIVE_CACHE_DIR: nativeCache })
     expect(childEnv({ TEMP: '/set-by-someone' }, '/private', 'linux')).toEqual({
       TEMP: '/set-by-someone',
       TMPDIR: '/private',
       EA_TEST_TMP_ROOT: '/private',
+      NARB_NATIVE_CACHE_DIR: nativeCache,
     })
   })
 
@@ -124,6 +136,10 @@ describe('leftovers', () => {
     writeFileSync(join(root, 'a.txt'), 'x')
     expect(leftovers(root)).toEqual(['a.txt', 'b-dir'])
     expect(leftovers(join(root, 'missing'))).toEqual([])
+    // 登记簿与原生模块缓存目录是基础设施,不算残留
+    writeFileSync(join(root, TRACKED_FILE), '')
+    mkdirSync(join(root, NATIVE_CACHE_NAME))
+    expect(leftovers(root)).toEqual(['a.txt', 'b-dir'])
   })
 })
 

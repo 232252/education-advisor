@@ -18,8 +18,9 @@
 //   - sweepTracked(root) / finishRoot(root):一轮跑完按登记簿把助手建过的目录再删一遍
 //     (收尾之后又被写回来的),再数残留;只动私有目录之内的路径;
 //   - childEnv(env, root, platform):子进程环境 —— 只改这个平台上 os.tmpdir() 真正读的变量
-//     (Windows:TEMP / TMP,并去掉大小写变体;其余:TMPDIR),别的原样保留;
-//   - leftovers(root):私有目录顶层条目名(目录不存在 → 空);
+//     (Windows:TEMP / TMP,并去掉大小写变体;其余:TMPDIR),别的原样保留;唯一的例外是把第三方原生
+//     模块加载器的缓存目录(NARB_NATIVE_CACHE_DIR)指进私有目录;
+//   - leftovers(root):私有目录顶层条目名(目录不存在 → 空;登记簿与原生模块缓存目录不计);
 //   - judge(count, budget):是否超预算与文案;
 //   - sweepStale(tmpdir, now, { maxAgeMs }):清掉早先崩溃留下的私有目录(按名字、按修改时间)。
 // =============================================================
@@ -53,6 +54,7 @@ export function privateTmpRoot(env, tmpdir, pid) {
  * 别的变量一律原样保留,测试环境要像真实环境:macOS 上本来没有 TEMP / TMP,硬塞一个会把「读 TEMP
  * 的代码」从 /tmp 挪到 /var/folders 下(2026-11-29 四个日志导出用例在 macOS 的 CI 上就这么红过)。
  * Windows 下环境变量名不分大小写,Temp / tmp 会与 TEMP / TMP 撞名,先去掉。
+ * 例外只有一个:NARB_NATIVE_CACHE_DIR(第三方原生模块加载器的缓存目录,见 NATIVE_CACHE_NAME)。
  * @param {Record<string, string>} env
  * @param {string} root 私有目录
  * @param {NodeJS.Platform} [platform] 默认当前平台
@@ -61,19 +63,34 @@ export function childEnv(env, root, platform = process.platform) {
   const swapped = platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR']
   const collides = (name) => (platform === 'win32' ? TEMP_VARS.has(name.toUpperCase()) : swapped.includes(name))
   const next = Object.fromEntries(Object.entries(env ?? {}).filter(([name]) => !collides(name)))
-  return { ...next, ...Object.fromEntries(swapped.map((name) => [name, root])), EA_TEST_TMP_ROOT: root }
+  return {
+    ...next,
+    ...Object.fromEntries(swapped.map((name) => [name, root])),
+    EA_TEST_TMP_ROOT: root,
+    NARB_NATIVE_CACHE_DIR: join(root, NATIVE_CACHE_NAME),
+  }
 }
 
 /** 助手登记它建过的目录的登记簿,放在私有目录里(一行一个绝对路径) */
 export const TRACKED_FILE = '.ea-tracked-dirs'
+/**
+ * 第三方原生模块加载器的缓存在私有目录里的名字(node-addon-require-builtin:dsh 家族加载原生插件时用)。
+ * 它默认把缓存建在 os.tmpdir() 下(POSIX;Windows 上在 %LOCALAPPDATA%)、按 uid 命名、设计上从不清理 ——
+ * 测试拉起的 dsh 子进程继承了私有临时目录,于是缓存落在私有目录里,Linux 的 CI 上永远多出 1 个「残留」。
+ * 用它自己支持的 NARB_NATIVE_CACHE_DIR 指到这里(见 childEnv),数残留时不计。
+ */
+export const NATIVE_CACHE_NAME = '.native-addon-cache'
+
+/** 基础设施自己的条目:登记簿、原生模块缓存。不算残留。 */
+const INFRA_ENTRIES = new Set([TRACKED_FILE, NATIVE_CACHE_NAME])
 
 /**
- * 私有目录顶层条目名(目录不存在 → 空)。登记簿自己不算残留(整轮跑完由 sweepTracked 删掉)。
+ * 私有目录顶层条目名(目录不存在 → 空)。基础设施自己的条目不算残留。
  */
 export function leftovers(root) {
   try {
     return readdirSync(root)
-      .filter((name) => name !== TRACKED_FILE)
+      .filter((name) => !INFRA_ENTRIES.has(name))
       .sort()
   } catch {
     return []

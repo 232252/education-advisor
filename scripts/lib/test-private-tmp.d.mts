@@ -6,6 +6,7 @@
 export const LEAK_BUDGET: number
 export const STALE_AGE_MS: number
 export const TRACKED_FILE: string
+export const NATIVE_CACHE_NAME: string
 export const PRIVATE_ROOT_NAME: RegExp
 export const REPORT_ROOT_NAME: RegExp
 
@@ -13,9 +14,9 @@ export type Env = Record<string, string | undefined>
 
 /** 私有目录;调用方指定了 EA_TEST_TMP_ROOT 就用它(归一成本平台的原生绝对路径)。 */
 export function privateTmpRoot(env: Env | undefined, tmpdir: string, pid: number): string
-/** 子进程环境:只改这个平台上 os.tmpdir() 真正读的变量,其余原样保留。 */
+/** 子进程环境:只改这个平台上 os.tmpdir() 真正读的变量,其余原样保留;原生模块缓存目录指进私有目录。 */
 export function childEnv(env: Env | undefined, root: string, platform?: NodeJS.Platform): Record<string, string>
-/** 私有目录顶层条目名(不含登记簿;目录不存在 → 空)。 */
+/** 私有目录顶层条目名(不含登记簿与原生模块缓存目录;目录不存在 → 空)。 */
 export function leftovers(root: string): string[]
 export function judge(count: number, budget: number): { ok: boolean; text: string }
 /** 测试助手建了一个目录:往私有目录里的登记簿记一笔。没有私有目录就不记。 */

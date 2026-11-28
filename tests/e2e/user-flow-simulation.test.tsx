@@ -10,14 +10,13 @@ import { spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { tempDir } from '../main/helpers/temp-dir'
 
 // 本文件每个用例都要串行 spawn 真实 eaa 进程，满载时单个场景/hook 可 >60s。
 // 整文件放宽到 180s；3 分钟长跑(场景 14)单独放宽到 300s。
@@ -29,15 +28,17 @@ vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 })
 const _dirName = process.platform === 'win32' ? 'win32-x64' : process.platform === 'darwin' ? (process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x64') : 'linux-x64'
 const _binName = process.platform === 'win32' ? 'eaa.exe' : 'eaa'
 const EAA_BIN = join(__dirname, '..', '..', 'resources', 'eaa-binaries', _dirName, _binName)
-// 平台二进制缺失(如 macOS 无 darwin 构建)时整组跳过,避免 CI 误报 ENOENT
-const describeE2E = existsSync(EAA_BIN) ? describe : describe.skip
+// 平台二进制缺失(如 macOS 无 darwin 构建)时整组跳过,避免 CI 误报 ENOENT。
+// 那种情况下测试根也不建:vitest 在「一个用例都没跑」的文件里不执行任何钩子,提前建出来的目录没人清
+// (macOS 的 CI 每轮留一个 eaa-userflow-*,见 tests/e2e/harness.ts 的 createEaaEnv)
+const HAS_BINARY = existsSync(EAA_BIN)
+const describeE2E = HAS_BINARY ? describe : describe.skip
 // 「长时间持续运行」(场景 14)是 3 分钟固定时长压力场景,与 stress-long
 // 同性质 — 默认 `npm test` 跳过(单测试即 180s,拖垮全量),EA_STRESS=1
 // 时纳入(先例: vitest.config.ts 对 tests/e2e/stress-long.test.tsx 的排除)。
 // 跑法: EA_STRESS=1 npx vitest run tests/e2e/user-flow-simulation.test.tsx
-const describeLongRun =
-  process.env.EA_STRESS === '1' && existsSync(EAA_BIN) ? describe : describe.skip
-const TEST_ROOT = mkdtempSync(join(tmpdir(), 'eaa-userflow-'))
+const describeLongRun = process.env.EA_STRESS === '1' && HAS_BINARY ? describe : describe.skip
+const TEST_ROOT = HAS_BINARY ? tempDir('eaa-userflow-', { scope: 'file' }) : ''
 const TEST_DATA = join(TEST_ROOT, 'data')
 const SCHEMA_SRC = join(
   __dirname,
@@ -49,14 +50,16 @@ const SCHEMA_SRC = join(
   'reason_codes.json',
 )
 
-mkdirSync(join(TEST_DATA, 'entities'), { recursive: true })
-mkdirSync(join(TEST_DATA, 'events'), { recursive: true })
-mkdirSync(join(TEST_ROOT, 'schema'), { recursive: true })
-writeFileSync(join(TEST_DATA, 'entities', 'entities.json'), '{"entities":{}}')
-writeFileSync(join(TEST_DATA, 'entities', 'name_index.json'), '{}')
-writeFileSync(join(TEST_DATA, 'events', 'events.json'), '[]')
-if (existsSync(SCHEMA_SRC)) {
-  writeFileSync(join(TEST_ROOT, 'schema', 'reason_codes.json'), readFileSync(SCHEMA_SRC))
+if (HAS_BINARY) {
+  mkdirSync(join(TEST_DATA, 'entities'), { recursive: true })
+  mkdirSync(join(TEST_DATA, 'events'), { recursive: true })
+  mkdirSync(join(TEST_ROOT, 'schema'), { recursive: true })
+  writeFileSync(join(TEST_DATA, 'entities', 'entities.json'), '{"entities":{}}')
+  writeFileSync(join(TEST_DATA, 'entities', 'name_index.json'), '{}')
+  writeFileSync(join(TEST_DATA, 'events', 'events.json'), '[]')
+  if (existsSync(SCHEMA_SRC)) {
+    writeFileSync(join(TEST_ROOT, 'schema', 'reason_codes.json'), readFileSync(SCHEMA_SRC))
+  }
 }
 
 function eaaRunOnce(args: string[]): Promise<string> {
@@ -476,13 +479,7 @@ beforeEach(async () => {
   await resetEaa()
 })
 
-afterAll(() => {
-  try {
-    rmSync(TEST_ROOT, { recursive: true, force: true })
-  } catch {
-    /* ignore */
-  }
-})
+// 测试根由 temp-dir 助手登记为 file 作用域,文件跑完自动删;这里不再自己 rm
 
 describeE2E('用户按键流模拟：班级管理（创建 3 班 + 全流程）', () => {
   it('场景 1: 随机创建 3 个班级', async () => {
