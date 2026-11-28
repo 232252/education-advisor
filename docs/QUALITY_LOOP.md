@@ -67,7 +67,9 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 157 | 历史待办 5/6 闭环 | R20b-S1（设置页按钮）按「16 份设置域渲染测试 + 各分区守卫」证据化闭环，旧 CDP 点击计数口径作废；仅剩 R21-M1 内存需真机 profiling；`DEVELOPMENT.md` 补漂移巡检用法 | 已提交 `6b2186e3` |
 | batch 158 | QQ 扫码绑定边界 | `qq/onboard.ts`（0% 覆盖）：网关返回 HTML/空体时抛原生 `SyntaxError`（教师见 “Unexpected token '<'”）、`data` 脏形状导致 status=undefined 永远 pending（过期不提示）。现统一归一可读错误；补 15 例（含 AES-GCM 确认态解密回填） | 已提交 `f57a4efa` |
 | batch 159 | manifest 必填 ⟺ validateConfig 契约 | 表驱动扩展：manifest `required` 字段在空值时 validateConfig 必须失败并定位（14 渠道，累计 84 例）；发现 3 处矛盾——`email.imapPort`/`smtpPort`、`mqtt.port` 标必填却有默认值且校验器从不检查 → 从 manifest 去掉 required，与默认值语义对齐 | 已提交 `4203b81d` |
-| batch 160 | 恢复窗口的 cron 挂起写盘 | 全量跑测暴露 `cron-reload-after-restore` 偶发红灯：恢复流程"替换文件→重建内存"窗口内,恢复前挂起的 500ms 节流写盘可能落地覆盖恢复值（batch96 同型窗口）。新增 `cron/write-gate.ts` 闸门:恢复替换前 suspend、重建后 resume,期间到点的节流写盘丢弃;`cron.schedule-overrides.json` 同受保护。补机制级测试（挂起期不落地/恢复后正常）+ 端到端恢复窗口测试 | 已提交（见 git log） |
+| batch 160 | 恢复窗口的 cron 挂起写盘 | 全量跑测暴露 `cron-reload-after-restore` 偶发红灯：恢复流程"替换文件→重建内存"窗口内,恢复前挂起的 500ms 节流写盘可能落地覆盖恢复值（batch96 同型窗口）。新增 `cron/write-gate.ts` 闸门:恢复替换前 suspend、重建后 resume,期间到点的节流写盘丢弃;`cron.schedule-overrides.json` 同受保护。补机制级测试（挂起期不落地/恢复后正常）+ 端到端恢复窗口测试 | 已提交 `b64610af` |
+| batch 161 | 套打落库抽出 + 空白标定时间 | `sanitizeQuad`/打印设置校准/母版模板校验抽到 `grading/overlay-store.ts`（依赖注入，可纯内存测试），service 1011→852 行；补 12 例。抽模块时发现 `calibratedAt` 纯空白被当"已标定"落库（渲染层据此显示已校准、跳过标定入口）→ 先 trim 再判空 | 已提交（见 git log） |
+| 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
 
