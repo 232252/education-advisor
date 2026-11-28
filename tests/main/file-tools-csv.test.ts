@@ -3,15 +3,15 @@
 // 覆盖: 特殊字符转义(逗号/引号/换行)、BOM、空字段、中文、超大行
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { writeCsvTool } from '../../src/main/services/file-tools'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `file-tools-csv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

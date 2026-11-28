@@ -5,13 +5,13 @@
 // 契约: 删除后同考试同科目其余学生排名按全集重算(1/2)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `academic-rmrank-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

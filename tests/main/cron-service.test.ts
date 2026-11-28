@@ -3,13 +3,13 @@
 // 覆盖：addTask/listTasks/removeTask/toggleTask/runNow
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `cron-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

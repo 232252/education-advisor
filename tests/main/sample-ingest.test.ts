@@ -13,8 +13,8 @@
 vi.setConfig({ testTimeout: 20_000 })
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
@@ -147,7 +147,7 @@ function makeImage(mime: 'image/jpeg' | 'image/png', w: number, h: number): Buff
 // ---------- 临时目录(受控边界) ----------
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `sample-ingest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const tmpRootAbs = path.resolve(tmpRoot)

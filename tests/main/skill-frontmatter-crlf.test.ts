@@ -5,12 +5,12 @@
 // "description: xxx" 原文、tools 解析 undefined(按工具过滤失效)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const tmpDir = path.join(os.tmpdir(), `skill-crlf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpDir = path.join(fileTmpDir(), `skill-crlf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
 const mocks = vi.hoisted(() => ({
   getPath: vi.fn((name: string) => {

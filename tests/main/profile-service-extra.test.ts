@@ -5,14 +5,14 @@
 // H-11 修复: 方法改为 async,测试同步更新为 await
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `profile-extra-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

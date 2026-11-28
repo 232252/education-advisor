@@ -5,10 +5,10 @@
 // 契约: 畸形请求目标回 400(或安全断连),零 uncaught,服务保持可用。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -18,7 +18,7 @@ vi.mock('electron', async () =>
 
 import { startWebUiGateway } from '../../src/main/services/webui/gateway'
 
-const tmpDir = path.join(os.tmpdir(), `webui-badurl-${Date.now()}`)
+const tmpDir = path.join(fileTmpDir(), `webui-badurl-${Date.now()}`)
 let gw: Awaited<ReturnType<typeof startWebUiGateway>>
 
 beforeAll(async () => {

@@ -2,8 +2,8 @@
 // zip 工具测试 — 打包/解包 round-trip / 条目名安全校验 / 损坏包拒绝
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { crc32 as zlibCrc32 } from 'node:zlib'
@@ -84,7 +84,7 @@ describe('createZip / readZipBuffer round-trip', () => {
   })
 
   it('读取 zip 文件(readZipFile)', async () => {
-    const tmp = path.join(os.tmpdir(), `zip-test-${Date.now()}.zip`)
+    const tmp = path.join(fileTmpDir(), `zip-test-${Date.now()}.zip`)
     try {
       const zip = createZip([{ name: 'a.txt', data: Buffer.from('hello zip', 'utf-8') }])
       await fsp.writeFile(tmp, zip)

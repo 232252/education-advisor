@@ -7,10 +7,10 @@
 //        void 吞掉 → unhandledRejection。invoke 有 try/catch,send 没有。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
@@ -22,7 +22,7 @@ vi.mock('electron', async () =>
 import { registerSendHandler } from '../../src/main/ipc/handle'
 import { startWebUiGateway } from '../../src/main/services/webui/gateway'
 
-const tmpDir = path.join(os.tmpdir(), `webui-resilience-${Date.now()}`)
+const tmpDir = path.join(fileTmpDir(), `webui-resilience-${Date.now()}`)
 let gw: Awaited<ReturnType<typeof startWebUiGateway>>
 
 beforeAll(async () => {

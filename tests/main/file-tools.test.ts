@@ -3,8 +3,8 @@
 // 覆盖：实际文件 I/O、错误处理、CSV 转义、Excel 读写往返
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -18,7 +18,7 @@ import {
 } from '../../src/main/services/file-tools'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `file-tools-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

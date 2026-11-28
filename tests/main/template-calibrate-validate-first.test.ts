@@ -5,13 +5,13 @@
 // 文件已删、库仍引用 → 套打坐标丢失。契约: 全部输入校验通过后才删旧档。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ dir: '' }))
-const tmpDir = path.join(os.tmpdir(), `tpl-cal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpDir = path.join(fileTmpDir(), `tpl-cal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpDir, isPackaged: false } }))
 vi.mock('../../src/main/utils/logger', () => ({ log: vi.fn() }))

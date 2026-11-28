@@ -12,8 +12,8 @@
 //   - 临时目录用完即删;「用哪个 Node 加载」可注入。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { checkNativeAddons, nativeFiles, runProbe } from '../../scripts/lib/dsh-native-check.mjs'
@@ -64,7 +64,7 @@ describe('nativeFiles', () => {
 
 describe('checkNativeAddons', () => {
   const PLATFORM = { platform: 'win32', arch: 'x64' }
-  const FAKE_NODE = join(tmpdir(), 'fake-bundled-node')
+  const FAKE_NODE = join(fileTmpDir(), 'fake-bundled-node')
 
   it('extracts the closure, hands every native file to the runner and cleans up', () => {
     const { zipPath, dir } = fakeRuntime(GOOD)
@@ -163,7 +163,7 @@ describe('runProbe (the real one)', () => {
   )
 
   it.skipIf(!existsSync(fixture))('loads a real prebuilt addon with the given Node', () => {
-    const lines = runProbe(process.execPath, [{ abs: fixture, rel: 'better-sqlite3/prebuilds/fixture.node' }], tmpdir())
+    const lines = runProbe(process.execPath, [{ abs: fixture, rel: 'better-sqlite3/prebuilds/fixture.node' }], fileTmpDir())
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatch(/^loaded better-sqlite3\/prebuilds\/fixture\.node \(\d+ exports\)$/)
   })
@@ -178,7 +178,7 @@ describe('runProbe (the real one)', () => {
   })
 
   it('turns a runner that never started into one readable line', () => {
-    const lines = runProbe(join(tmpdir(), 'no-such-node-9d41.exe'), [{ abs: 'x', rel: 'x.node' }], tmpdir())
+    const lines = runProbe(join(fileTmpDir(), 'no-such-node-9d41.exe'), [{ abs: 'x', rel: 'x.node' }], fileTmpDir())
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatch(/^FAILED \(probe did not run\) /)
   })

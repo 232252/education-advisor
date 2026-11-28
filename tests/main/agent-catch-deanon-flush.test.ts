@@ -5,8 +5,8 @@
 // (如 "S_")从 output/DB 永久丢失。契约: catch 路径同样 flush carry。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeFakeWindow } from './helpers/electron-ipc'
@@ -142,7 +142,7 @@ vi.mock('../../src/main/services/skill-service', () => ({
 import { agentService } from '../../src/main/services/agent-service'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `agent-catch-deanon-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

@@ -3,14 +3,14 @@
 // 各种编码、大文件、特殊字符的 write+read 往返一致性
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { readFileTool, writeFileTool, listDirTool } from '../../src/main/services/file-tools'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `file-roundtrip-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

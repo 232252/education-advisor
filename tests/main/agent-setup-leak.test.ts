@@ -5,9 +5,9 @@
 // 运行登记残留。契约: 安装期失败同样走清理,资源不跨运行残留。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 // 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
@@ -125,7 +125,7 @@ import { getActiveRunId } from '../../src/main/services/agent/status-tracking'
 import type { AgentExecutionDeps } from '../../src/main/services/agent/types'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `agent-setup-leak-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

@@ -2,8 +2,8 @@
 // /^[\t\r]*[=+\-@]/ 只跳 Tab/CR;' =1+1'(0x20 前导)不中和,
 // write_csv 字段为任意 agent 文本直达 Excel。契约: 字符类补空格。
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { writeCsvTool } from '../../src/main/services/files/csv-tools'
@@ -11,7 +11,7 @@ import { buildSummaryCsv } from '../../src/main/services/grading/summary-export'
 import type { GradingTask } from '../../src/shared/types'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `csv-space-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 afterAll(async () => {

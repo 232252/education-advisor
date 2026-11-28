@@ -19,9 +19,9 @@ export function childEnv(env: Env | undefined, root: string, platform?: NodeJS.P
 /** 私有目录顶层条目名(不含登记簿与原生模块缓存目录;目录不存在 → 空)。 */
 export function leftovers(root: string): string[]
 export function judge(count: number, budget: number): { ok: boolean; text: string }
-/** 测试助手建了一个目录:往私有目录里的登记簿记一笔。没有私有目录就不记。 */
-export function recordTrackedDir(root: string | undefined, dir: string): void
-/** 按登记簿把助手建过的目录再删一遍,删掉登记簿本身;返回补删掉的目录名。 */
+/** 测试助手建了一个目录:往私有目录里的登记簿记一笔(可带上创建它的测试文件)。没有私有目录就不记。 */
+export function recordTrackedDir(root: string | undefined, dir: string, createdBy?: string): void
+/** 按登记簿把助手建过的目录再删一遍,删掉登记簿本身;返回补删掉的目录(带里面的条目与创建它的测试文件)。 */
 export function sweepTracked(
   root: string,
   options?: { remove?: (dir: string) => void },

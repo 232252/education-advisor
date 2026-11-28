@@ -5,12 +5,12 @@
 // 契约: 最小化时先 restore 再 focus。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const tmpRoot = path.join(os.tmpdir(), `tray-restore-${Date.now()}`)
+const tmpRoot = path.join(fileTmpDir(), `tray-restore-${Date.now()}`)
 const resourcesDir = path.join(tmpRoot, 'resources')
 
 const mocks = vi.hoisted(() => ({

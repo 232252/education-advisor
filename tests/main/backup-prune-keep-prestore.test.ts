@@ -6,13 +6,13 @@
 // 契约: 修剪排除 pre-restore(只逐出 auto-*),安全网保留。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `backup-prune-pre-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

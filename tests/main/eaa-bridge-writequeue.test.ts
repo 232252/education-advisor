@@ -3,14 +3,14 @@
 // 验证: WRITE_COMMANDS 中的命令串行执行, 读命令可并发
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const tmpRoot = path.join(os.tmpdir(), `eaa-writeq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpRoot = path.join(fileTmpDir(), `eaa-writeq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 const userDataDir = path.join(tmpRoot, 'userData')
 
 class MockChildProcess extends EventEmitter {

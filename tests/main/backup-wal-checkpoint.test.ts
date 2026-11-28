@@ -3,13 +3,13 @@
 // 恢复损坏。契约: 收集文件前先 checkpoint(TRUNCATE) 合并 WAL;
 // 检查点失败不阻断备份(尽力而为)。
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `backup-wal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { StreamEvent } from '@shared/types/ai'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { fileTmpDir } from '../../../../../tests/main/helpers/temp-dir'
 import { configureDshCatalogSource, getDshCatalogRoot } from '../dsh-model-catalog'
 import { EAA_HARDENING_PATCH_FILE } from '../hardening'
 import { configureDshCredentials, EAA_PROVIDER_PATCH_FILE } from '../provider-patch'
@@ -715,7 +716,7 @@ describe('子进程可启动性（Electron 宿主专属项）', () => {
   })
 
   it('anchor 无依赖时返回 undefined，而不是把不存在的路径塞给 SDK', () => {
-    expect(resolveDshEntryPath(join(tmpdir(), 'eaa-no-such-app-root'))).toBeUndefined()
+    expect(resolveDshEntryPath(join(fileTmpDir(), 'eaa-no-such-app-root'))).toBeUndefined()
   })
 })
 

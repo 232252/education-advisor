@@ -3,13 +3,13 @@
 // Number('1,000')=NaN → JSON.stringify 落盘 null,教师录入静默丢失。
 // grade-sheet 同口径消费方是 Number(t.replace(/,/g,'')),两处背离。
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `profile-att-k-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

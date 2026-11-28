@@ -22,12 +22,18 @@
 // 直接调用 mkdtemp 的测试文件由 tests/main/test-temp-dir-hygiene.test.ts 盘点。
 // =============================================================
 
-import { mkdtempSync } from 'node:fs'
-import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { afterAll, afterEach } from 'vitest'
 import { recordTrackedDir } from '../../../scripts/lib/test-private-tmp.mjs'
+
+// fs 用原生 require 拿,不用 import:测试文件里一句 vi.mock('node:fs/promises', …) 会把 import 进来的
+// rm 也换成替身,助手的清理就静默失效、目录每轮都留下(batch220 在 template-calibrate 上实测)。
+// 原生 require 不经过 vitest 的 mock。
+const nativeRequire = createRequire(import.meta.url)
+const { mkdtempSync } = nativeRequire('node:fs') as typeof import('node:fs')
+const fsp = nativeRequire('node:fs/promises') as typeof import('node:fs/promises')
 
 export type TempDirScope = 'test' | 'file'
 
@@ -35,11 +41,18 @@ export type TempDirScope = 'test' | 'file'
 const perTest: string[] = []
 const perFile: string[] = []
 let fileBase = ''
+let createdBy = ''
+
+/** 哪个测试文件在用本助手(调用栈里第一个测试文件):登记簿带上它,整轮跑完补删时能报出是谁留下的。 */
+function creator(): string {
+  createdBy ||= (new Error().stack ?? '').match(/[\w./\\-]+\.test\.(?:ts|tsx|mjs):\d+/)?.[0] ?? ''
+  return createdBy
+}
 
 function track(dir: string): string {
   // 跑在私有临时目录里时登记:整轮跑完由包装脚本按登记簿再删一遍 —— 被测代码里挂着的定时器会在
   // 文件跑完之后把目录建回来(见 scripts/lib/test-private-tmp.mjs 的 recordTrackedDir)
-  recordTrackedDir(process.env.EA_TEST_TMP_ROOT, dir)
+  recordTrackedDir(process.env.EA_TEST_TMP_ROOT, dir, creator())
   return dir
 }
 

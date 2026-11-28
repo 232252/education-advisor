@@ -6,10 +6,10 @@
 // 契约: stat 异常按回退/404 处理,服务保持可用。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -19,7 +19,7 @@ vi.mock('electron', async () =>
 
 import { startWebUiGateway } from '../../src/main/services/webui/gateway'
 
-const tmpDir = path.join(os.tmpdir(), `webui-stat-guard-${Date.now()}`)
+const tmpDir = path.join(fileTmpDir(), `webui-stat-guard-${Date.now()}`)
 let gw: Awaited<ReturnType<typeof startWebUiGateway>>
 
 beforeAll(async () => {

@@ -2,12 +2,12 @@
 // toggle 传字符串 'false'(truthy)→ 任务被启用并落盘脏值持续调度;
 // update 的 enabled/name/prompt 任意类型经 Object.assign 入库。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(os.tmpdir(), 'eaa-cron-type') : '')),
+  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(fileTmpDir(), 'eaa-cron-type') : '')),
   toggleTask: vi.fn(),
   updateTask: vi.fn(),
   hasAgent: vi.fn(() => true),

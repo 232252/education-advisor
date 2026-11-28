@@ -7,14 +7,14 @@
 //       小数 floor 钳 ≥1;上限钳 MAX_EXCEL_ROWS;正整数行为不变。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { readExcelTool, writeExcelTool } from '../../src/main/services/file-tools'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `excel-maxrows-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 let filePath: string

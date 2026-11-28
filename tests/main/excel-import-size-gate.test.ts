@@ -5,8 +5,8 @@
 // 阻塞主进程/OOM。契约: 解析前 stat 体积上限拒绝;正常文件不受影响。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -15,7 +15,7 @@ import {
 } from '../../src/main/ipc/students/excel-import'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `import-size-gate-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

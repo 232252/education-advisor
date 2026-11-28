@@ -301,7 +301,9 @@
   （userData 是助手建的私有目录；写法一字不差的几十个文件用脚本换，带其它成员的手改）；
   ⑥ 「文件跑完之后目录又回来」是另一类问题：被测代码里挂着的定时器（节流写盘）会在收尾之后把目录
   建回来。用真实服务的测试在收尾先把挂着的写落定（`flush()`）；兜底靠登记簿——助手建过的目录记在
-  私有目录里，整轮跑完再删一遍（`recordTrackedDir` / `finishRoot`），补删的不算残留但要打印出来。
+  私有目录里，整轮跑完再删一遍（`recordTrackedDir` / `finishRoot`），补删的不算残留但要打印出来；
+  ⑦ 「实测在漏的」迁完不等于收口：自己会清、但建在公共位置（固定名字共用、跨次运行还在）的存量
+  也要迁，并且把静态门禁扩到**所有写法**（不止 mkdtemp），名单只减不增——否则新写法还会长出来。
 - **实例**：batch208（助手 + 门禁 + 报告工具；迁 11 个文件，其中 6 个实测在漏；
   清空临时目录后跑一轮全量，已迁移的 7 类前缀零新增）；batch211（剩下 8 个实测在漏的全部迁走，
   名单里 43 个按前缀实测零残留；助手加 `scope: 'file'`——整组共用、或在 import 阶段就被 mock
@@ -310,7 +312,9 @@
   量不到的残留）；batch215（包装脚本只改该平台 `os.tmpdir()` 真正读的变量——macOS 上多设的
   `TEMP` / `TMP` 把四个日志导出用例带红）；batch216（37 个 `getPath: () => os.tmpdir()` 的文件收成
   一个 electron mock 助手，逐个实测残留全部为 0；预算 80 → 70）；batch219（实测在漏的 46 个文件迁到
-  `fileTmpDir()`，22 个手写的假 `resourcesPath` 收成 `pinFakeResourcesPath()`；整轮残留 0，预算 70 → 0）。
+  `fileTmpDir()`，22 个手写的假 `resourcesPath` 收成 `pinFakeResourcesPath()`；整轮残留 0，预算 70 → 0）；
+  batch219b（预算 0 让三平台 CI 照出 macOS / Linux 各自特有的残留）；batch220（门禁扩到所有写法、
+  先红 114 个文件，再迁 115 个文件把它压绿；`NOT_YET_MIGRATED` 42、`READ_ONLY_TMPDIR` 6）。
 
 ### 1.24 成文约束没有门禁在查（文档写了「必须一致」，没人把关）
 
@@ -374,7 +378,7 @@ npx vitest run tests/main/node-runtime.test.ts && node scripts/stage-dsh-node.mj
 npm run verify:dsh -- --dist release-v11/win-unpacked      # 再查一遍,含用包里的 Node 加载全部原生插件
 
 # 测试临时目录:还在直接建目录的测试文件只许在名单里(见 1.23)
-npx vitest run tests/main/test-temp-dir-hygiene.test.ts tests/main/test-private-tmp.test.ts tests/main/temp-dir-helper.test.ts tests/main/fake-resources-helper.test.ts
+npx vitest run tests/main/test-temp-dir-hygiene.test.ts tests/main/test-temp-hygiene.test.ts tests/main/test-private-tmp.test.ts tests/main/temp-dir-helper.test.ts tests/main/temp-dir-fs-mock.test.ts tests/main/fake-resources-helper.test.ts tests/e2e/harness-lazy-env.test.ts
 npm run test:leaks -- weixin        # 逐个运行名单里的文件(可按路径关键词筛),报告谁还留东西;约 3 分钟
 npm run test:leaks -- --all         # 全部测试文件,4 路并行约 15 分钟:每个文件单独跑在私有临时目录里
 npm test                            # 每跑一轮都会数私有临时目录里的残留,超过 LEAK_BUDGET(现为 0)就失败并点名
@@ -469,6 +473,10 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 把调用方传入的路径原样当成 `os.tmpdir()` 的值 | `EA_TEST_TMP_ROOT=C:/…`（Git Bash 里顺手就这么写）时 `os.tmpdir()` 原样返回它，而 `path.join` 的结果是本平台写法——Windows 上一个正斜杠一个反斜杠，三个拿 `tmpdir()` 去比对路径的用例红，报错看着像测试本身的问题（batch219） | 凡是「交给别人当环境变量、又会被原样读回来」的路径，入口处归一成本平台的原生绝对路径（`resolve`） |
 | 以为整组被跳过的测试文件「什么都不做」 | e2e 的环境在模块顶层就 `mkdtemp`，没有二进制的平台整组 `describe.skip`——可目录已经建了，而 vitest 在「一个用例都没跑」的文件里不执行任何钩子（文件顶层的 `afterAll` 也不跑），macOS 的 CI 每轮留 4 个目录。Windows / Linux 有二进制、用例真跑、清理真执行，本机怎么跑都是 0（batch219b） | 测试环境**懒建**：第一次用到才建（`createEaaEnv` 的 `testRoot` / `testData` 是取值时才建的 getter），或者至少以「会不会被跳过」的同一个条件把关。把预算压到 0 的意义就在这：换一个平台跑，谁在建目录立刻被点名 |
 | 以为私有临时目录里的东西都是测试建的 | Linux 的 CI 多出 `node-addon-native-custom-loader-1001`：dsh 家族加载原生插件用的 `node-addon-require-builtin` 把缓存在 POSIX 上建到 `os.tmpdir()` 下、按 uid 命名、从不清理；测试拉起的子进程继承了私有临时目录。Windows 上它在 `%LOCALAPPDATA%`，所以本机看不见（batch219b） | 残留的名字先 `grep` 仓库，再 `grep` `node_modules`——不一定是测试的锅。第三方有环境变量可改位置就用（`NARB_NATIVE_CACHE_DIR`），指进私有目录里的固定位置并在数残留时排除；没有的话再看能不能不触发它 |
+| 批量替换脚本按文本换，注释和字符串里的也一起换了 | 把测试里的 `os.tmpdir()` 换成助手：4 个文件只是**注释**被改成了不通的句子，1 个文件里**子进程自测脚本的字符串**被改——跑起来才报 `ReferenceError`；还有一处混合文件里 mkdtemp 那行仍要用 `tmpdir`，`import { tmpdir }` 却被脚本当成没用删了（batch220） | 脚本只动「注释之外」的行（现成的 `stripComments`），改完做两个核对：对比改前改后的全部字符串字面量、对比注释行里被替换词的数量；然后把改过的文件全部跑一遍（`tests/` 不在 tsc 和 biome 的范围里，跑用例是唯一的类型检查） |
+| 测试助手用 `import` 进来的 fs，测试文件却 mock 了 fs | `vi.mock('node:fs/promises', () => ({ default: { rm: mocks.rm, … } }))` 把助手 `import` 的 `fsp.rm` 也换成了替身——清理静默失效，目录每轮都留；只有整轮的登记簿兜底时它不进残留数，只在结尾多一行「补删 1 个目录」。第一版用例没红：mock 的是具名导出 `rm`，助手用的却是默认导出（batch220） | 测试基础设施的文件操作走原生 `require`（`createRequire(import.meta.url)('node:fs')`），不经过 vitest 的 mock；给助手配一条「在被 mock 的文件里也工作」的用例，mock 的写法照抄真实出事的那个文件。排查「谁留下的」靠登记簿里的创建方（调用栈里的测试文件），不然只剩一个认不出的目录名 |
+| 助手里的「尽力而为」把助手自己的 bug 也吞了 | `electronMock()` 收尾时等真实 `settingsService` 写盘落定，外面套了 `try/catch`（文件把依赖 mock 成加载不了的形状时不该炸）。第一版相对路径写错一层，模块找不到——被同一个 `catch` 吞掉，助手静默失效；直到用例红在那里才发现（batch220） | `catch` 只吞「预期内的那一种」：模块找不到这类是自己的 bug，原样抛出。写完带 `catch` 的代码，先确认它不工作的样子（用例先红）再确认它工作的样子 |
+| 真实服务在 constructor 里就起了一次写盘 | `settingsService` 初始化时把默认数据目录落盘（`atomicWrite`：先 `mkdir -p` 再写）。机器忙时这次写盘越过测试文件的收尾，把刚删掉的 userData 建回来——全量跑每几轮在结尾多一行「补删」，单跑永远复现不出来（batch220） | 用真实服务的测试在收尾先 `flush()`；统一 mock 的助手（`electronMock()`）把这一步做成默认动作，排在删目录之前（后登记的 `afterAll` 先执行）。被测代码里「先 mkdir 再写」的写法是目录「死而复生」的直接原因，排查时从这里入手 |
 
 ---
 
@@ -490,7 +498,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
-| 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm test` 跑在私有临时目录里（Windows 改 `TEMP` / `TMP`，其余平台只改 `TMPDIR`），残留超过 `LEAK_BUDGET`（0）即失败并点名——助手建过、收尾之后又被写回来的目录由登记簿在整轮结束时补删，不算残留但打印；`tests/main/test-private-tmp.test.ts` / `temp-dir-helper.test.ts` / `fake-resources-helper.test.ts` 盯住助手与包装脚本的契约 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本；`childEnv` 把 win32 / darwin / linux 三种取值都覆盖到） |
+| 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts` 两条：直接 mkdtemp 的测试文件只许在 `NOT_YET_MIGRATED` 里、直接引用 `os.tmpdir()` 的只许在 `NOT_YET_MIGRATED` ∪ `READ_ONLY_TMPDIR` 里，两份名单只减不增（在 `npm run test` 内）；`npm test` 跑在私有临时目录里（Windows 改 `TEMP` / `TMP`，其余平台只改 `TMPDIR`），残留超过 `LEAK_BUDGET`（0）即失败并点名——助手建过、收尾之后又被写回来的目录由登记簿在整轮结束时补删（报出创建它的测试文件），不算残留；`tests/main/test-private-tmp.test.ts` / `temp-dir-helper.test.ts` / `temp-dir-fs-mock.test.ts` / `fake-resources-helper.test.ts` / `tests/e2e/harness-lazy-env.test.ts` 盯住助手与包装脚本的契约 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本；`childEnv` 把 win32 / darwin / linux 三种取值都覆盖到；预算为 0，哪个平台多一个目录都会红） |
 | 发布资产（同名 / 漏发） | `tests/main/release-assets.test.ts`（合并规则 + release.yml 的上传范围与步骤顺序；在 `npm run test` 内） | ✅（release.yml 发布任务：`stage-release-assets.mjs` 撞名即失败，上传后 `Verify release assets` 逐个核对） |
 | dsh 家族的 pin（四个直接依赖 / `allowScripts` 版本键 / 兜底版本 / dependabot ignore） | `tests/main/dsh-pins.test.ts`（在 `npm run test` 内） | ✅ |
 | 渲染层时序竞态 | `npm run test:slow`（慢调度器下跑渲染层；哨兵用例没过即判失败） | ✅（ci.yml「Renderer tests under a slow scheduler」，三平台各跑一次） |

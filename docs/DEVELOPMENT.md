@@ -715,9 +715,13 @@ real Electron process. It's a good integration check.
   `await vi.hoisted(async () => { const { fileTmpDir } = await
   import('./helpers/temp-dir'); … })` and vitest waits for it before
   running the imports.
-  Do not call `mkdtemp` directly —
-  `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and
-  its allowlist may only shrink. `npm run test:leaks` (optionally
+  Do not call `mkdtemp` directly, and do not reference
+  `os.tmpdir()` in a test at all (neither call is allowed outside
+  the allowlists) — `tests/main/test-temp-dir-hygiene.test.ts`
+  fails on both, and its allowlists may only shrink
+  (`NOT_YET_MIGRATED`: files still calling `mkdtemp`;
+  `READ_ONLY_TMPDIR`: files that only mention the temp dir in an
+  assertion or a fixture string). `npm run test:leaks` (optionally
   with a path keyword, or `-- --all` for every test file) runs
   the files one by one, each in its own private temp dir, and
   reports which leave entries behind.
@@ -768,7 +772,10 @@ real Electron process. It's a good integration check.
   at the temp dir: `vi.mock('electron', async () => (await
   import('./helpers/electron-mock')).electronMock())`, with other
   members (`ipcMain`, `protocol`, `dialog`, …) passed as `extra`.
-  `userData` is then a private dir removed when the file ends.
+  `userData` is then a private dir removed when the file ends — after
+  waiting for the real `settingsService` to finish any write it
+  started (it persists the default data dir in its constructor; a
+  write still in flight at teardown would recreate the dir).
 - Renderer tests: wait for the state you assert on. `await
   waitFor(A)` followed by a synchronous read of B is a race
   whenever B is written by an effect or a later async step;

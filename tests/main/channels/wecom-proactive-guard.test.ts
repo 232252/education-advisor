@@ -5,15 +5,15 @@
 // 契约: 底层 WS 未连接时 sendProactive 抛错(与"企微未连接"同口径)。
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import { EventEmitter } from 'node:events'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ runAgentStreaming: vi.fn() }))
 
 vi.mock('electron', () => ({
-  app: { getPath: vi.fn((n: string) => join(tmpdir(), 'wecom-proactive', n)), isPackaged: false },
+  app: { getPath: vi.fn((n: string) => join(fileTmpDir(), 'wecom-proactive', n)), isPackaged: false },
   powerMonitor: new EventEmitter(),
   BrowserWindow: class {},
 }))

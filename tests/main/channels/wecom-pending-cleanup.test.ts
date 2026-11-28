@@ -5,14 +5,14 @@
 // 契约: stop 清空 pendingAttachments(与 deliveries.clear 同口径)。
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import { EventEmitter } from 'node:events'
-import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ runAgentStreaming: vi.fn() }))
 
 vi.mock('electron', () => ({
-  app: { getPath: vi.fn(() => `${tmpdir()}\\ea-wecom-pending-test`), isPackaged: false },
+  app: { getPath: vi.fn(() => `${fileTmpDir()}\\ea-wecom-pending-test`), isPackaged: false },
   powerMonitor: new EventEmitter(),
   BrowserWindow: class {},
 }))

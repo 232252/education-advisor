@@ -4,15 +4,14 @@
 // → 已覆盖槽位仍补跑,重复消耗 agent 额度。契约: 非有限值丢弃不回填。
 
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const tmp = vi.hoisted(() => {
-  const os = require('node:os') as typeof import('node:os')
+const tmp = await vi.hoisted(async () => {
   const path = require('node:path') as typeof import('node:path')
+  const { fileTmpDir } = await import('./helpers/temp-dir')
   return {
-    dir: path.join(os.tmpdir(), `cron-restore-lr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+    dir: path.join(fileTmpDir(), `cron-restore-lr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
   }
 })
 

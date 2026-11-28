@@ -2,8 +2,8 @@
 // atomic-write 残留清扫测试 — 后缀形态精确匹配 / 不误删 / 目录缺失静默
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { atomicWrite, sweepAtomicTmpResidue } from '../../../src/main/utils/atomic-write'
@@ -51,7 +51,7 @@ describe('sweepAtomicTmpResidue', () => {
   })
 
   it('目录不存在 → 返回 0 不抛出(首次运行场景)', async () => {
-    const removed = await sweepAtomicTmpResidue([path.join(os.tmpdir(), 'ea-nonexistent-xyz')])
+    const removed = await sweepAtomicTmpResidue([path.join(fileTmpDir(), 'ea-nonexistent-xyz')])
     expect(removed).toBe(0)
   })
 

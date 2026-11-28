@@ -7,8 +7,8 @@
 // 用临时 catalog root 注入已知 cost 的假 all.js,走真实 toCatalogModel。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -18,7 +18,7 @@ import {
   ensureDshCatalogReady,
 } from '../../src/main/services/dsh/dsh-model-catalog'
 
-const root = path.join(os.tmpdir(), `dsh-cost-${Date.now()}`)
+const root = path.join(fileTmpDir(), `dsh-cost-${Date.now()}`)
 const providersDir = path.join(root, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers')
 
 beforeAll(async () => {

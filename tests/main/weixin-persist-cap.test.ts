@@ -13,15 +13,15 @@
 //   3) 保存时仍与磁盘可解析部分合并(batch109 语义),内存值优先。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ atomicCalls: 0, reset() { mocks.atomicCalls = 0 } }))
 
 vi.mock('electron', () => ({
-  app: { getPath: () => `${os.tmpdir()}/weixin-persist-ish`, isPackaged: false },
+  app: { getPath: () => `${fileTmpDir()}/weixin-persist-ish`, isPackaged: false },
 }))
 vi.mock('../../src/main/utils/logger', () => ({ log: vi.fn(), initLogger: vi.fn() }))
 // 计数包装:仍真实落盘,用于断言走的是共享原子写
@@ -44,7 +44,7 @@ const {
 } = await import('../../src/main/services/channels/adapters/weixin/persist')
 
 const stateDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `weixin-persist-cap-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

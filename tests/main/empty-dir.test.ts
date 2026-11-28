@@ -2,6 +2,7 @@
 // emptyDir — 清空目录内容、目录不存在则忽略
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -27,6 +28,6 @@ describe('emptyDir', () => {
   })
 
   it('目录不存在时不抛错', async () => {
-    await expect(emptyDir(path.join(os.tmpdir(), 'ea-empty-dir-missing-xyz'))).resolves.toBeUndefined()
+    await expect(emptyDir(path.join(fileTmpDir(), 'ea-empty-dir-missing-xyz'))).resolves.toBeUndefined()
   })
 })

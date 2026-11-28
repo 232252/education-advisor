@@ -2,12 +2,12 @@
 // `加分: 暂无\n扣分: 2次` 时 num('加分') 的 [^\d]* 越过换行抓到扣分的 2
 // → 快照写"加分2次"假数据进飞书表。修复: 限制行内匹配 [^\d\n]*。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(os.tmpdir(), 'eaa-snap-line') : '')),
+  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(fileTmpDir(), 'eaa-snap-line') : '')),
   execute: vi.fn(),
 }))
 

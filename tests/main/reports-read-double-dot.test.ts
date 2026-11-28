@@ -5,13 +5,13 @@
 // 契约: 无路径分隔符的单段文件名(含 '..' 子串)可读;真穿越仍拒。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `reports-dot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

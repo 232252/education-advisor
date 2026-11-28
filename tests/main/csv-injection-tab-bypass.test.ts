@@ -5,8 +5,8 @@
 // 契约: 跳过前导 \t\r 后判公式前缀,命中即中和。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { writeCsvTool } from '../../src/main/services/files/csv-tools'
@@ -14,7 +14,7 @@ import { buildSummaryCsv } from '../../src/main/services/grading/summary-export'
 import type { GradingTask } from '../../src/shared/types'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `csv-tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 afterAll(async () => {

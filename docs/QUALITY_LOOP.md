@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1019 文件 / 7835 用例；跑在私有临时目录里，残留超预算（0）即红；
+npm run test             # 全量 vitest（当前 1020 文件 / 7841 用例；跑在私有临时目录里，残留超预算（0）即红；
                          # 退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run test:slow        # 渲染层在慢调度器下再跑一遍（时序竞态从偶发变必现；约 15 秒，见 1.9）
 npm run build            # 三进程产物
@@ -141,6 +141,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 218 | 慢调度器探针照出渲染层另外几处时序竞态；其中「复制令牌」是真实的体验缺口 | 取证：把 batch217 的探针跑遍渲染层（推迟 15 ms）：1399 例里 4 例红，都在别的文件——① 设置页 `agent-runtime-config` 只等标题出现就读输入框的值；② 默认模型配置里把「`getDshRoute` 被调用」当成「结果已渲染」，模型下拉还没出现就 `fireEvent.change`（报错是 `Unable to fire a "change" event`）；③ 插件中心只等「批改任务数」就去数「已接入 / 未接入」，连接状态是另一步异步；④ 「复制令牌」等不到错误提示——根因在组件：按钮一直可点，令牌（异步拉的）没到之前点下去走的是 `if (!status?.accessToken) return`，既不复制也不提示。慢调度器不是百分之百必现：同一个文件里第五处（改/删/增映射）是后面几次才照出来的。修法：①–③、⑤ 把「等要断言的那个状态」写对（`findByDisplayValue` / 等下拉出现 / 两件事并进同一个 `waitFor`）；④ `WebUiSection` 的「复制令牌」加 `disabled={!status?.accessToken}`（置灰不可点，加载后恢复），配一条用例钉住「没加载时不可点、点了什么都不发生、加载后可点」。工具化：`scripts/lib/slow-scheduler.mjs` + `scripts/test-slow-scheduler.mjs`（`npm run test:slow`），经 `NODE_OPTIONS --require` 预加载 `scripts/lib/slow-scheduler-stub.cjs`；带哨兵用例（`tests/renderer/slow-scheduler-sentinel.test.tsx`，平时跳过）——桩没进到 worker 就判失败；延迟填 0 拒绝。ci.yml 加一步「Renderer tests under a slow scheduler」。踩到一处：`NODE_OPTIONS` 的双引号里反斜杠是转义符，Windows 路径必须换成正斜杠——单元测试用的都是正斜杠路径所以全绿，本机第一次端到端跑才暴露。**验证**：修之前慢调度器下稳定红；修之后 `npm run test:slow` 连跑 3 次全绿（1401 例，哨兵通过）；把桩换成空文件 → 审计判失败（退出码 1）；延迟填 0 → 退出码 1；全量 1017 文件 / 7816 例全过（6 例按环境跳过）。推上分支后 Linux 的 CI 红在哨兵自己身上：`setTimeout(f, 15)` 在 Linux 上实际 14.17 ms 就触发（计时器有时钟粒度的提前量），而哨兵按「不少于 15」卡——桩明明生效却判失败。改成「三次取最小，不少于配置值的一半」：生效时 14–16 ms，没生效时 0.03 ms（用空桩验过，仍判失败）。补 10 例（工具 9、按钮 1） | 本轮提交 |
 | batch 219 | 逐文件口径还剩 46 个测试文件每跑一轮都往临时目录留东西；另外 22 个文件把 `process.resourcesPath` 钉到同一个公共目录、钉上不还原 | 取证：`npm run test:leaks` 逐个实测的名单（batch216 之后 46 个文件 / 59 个条目）——写法是 `path.join(os.tmpdir(), '固定名')`、「时间戳 + 随机数」拼的路径、electron mock 指到自建目录却不删。`git grep fake-resources` 22 个文件，19 个写法一字不差：`if (!process.resourcesPath) Object.defineProperty(…, join(tmpdir(), 'fake-resources'))`——路径是公共位置，`agent-service-update` 往同一个目录里写 `agents.yaml` 且从不清理；钉上不还原（同一个 worker 里 `process` 共用）；「没设才设」让前面文件漏下来的值被默默沿用。修法三层：① `tempDir` 助手加 `fileTmpDir()`（本文件专用的临时目录根，文件跑完连带删），46 个文件用脚本换（写法一字不差的机械替换，6 个在 `vi.hoisted` 里调用的手改成懒取）；② `tests/main/helpers/fake-resources.ts`（`pinFakeResourcesPath()`：本文件专属的假目录，`afterAll` 还原；登记钩子做成可注入的参数，便于在用例里手动触发），22 个文件收过去；③ 收尾之后目录又被写回来：全量连跑发现每三四轮多一个 `ea-userdata-…/settings.json`，内容是默认设置——真实 `settingsService` 的节流写盘（500 ms）在文件跑完之后触发。先用探针确认 vitest 的 worker 是被硬杀的（`exit` / `beforeExit` 都不触发，挂着的定时器也不跑），进程内兜不住；改为助手建目录时登记到私有目录里的登记簿（`recordTrackedDir`），整轮跑完由 `finishRoot` 按登记簿补删再数残留（只动私有目录之内的路径），逐文件的泄漏报告走同一个函数；补删的不算残留但打印出来。用真实 `settingsService` 的 5 个测试另在收尾先 `flush()`。`im-web-tools` 拉起的 `dsh web` 子进程把临时目录指到本次启动专属的目录（vendor 在真实的系统临时目录里建 `dsh-spill-*` / `dsh-acl-skill-*`，本机攒了 424 个）。踩到四处：`vi.hoisted` 早于 import，同步写法里调助手撞「导入的绑定还没初始化」，要写成 `await vi.hoisted(async () => …)` 动态 import（配一个 import 时就读 `resourcesPath` 的夹具模块，钉住「确实早于 import」）；`vi.hoisted` 只能写在模块顶层，放进用例里 vitest 直接拒绝加载；给 `vitest` 整体打 mock 来截 `afterAll`，会把助手自己的清理钩子也截掉（助手的测试自己量出 1 个残留）——改成把登记钩子做成参数；`EA_TEST_TMP_ROOT` 传 `C:/…` 时 `os.tmpdir()` 原样返回、`path.join` 的结果是反斜杠，三个比对路径的用例红——`privateTmpRoot` 归一成原生绝对路径。另有一处自己埋的：JSDoc 注释里写了 `ea-userdata-*/settings.json`，`*/` 把注释提前收尾，整个脚本语法错（`node --check` 拦下）。**验证**：71 个改动的测试文件逐个单独跑在私有临时目录里残留全部为 0；登记簿上线后全量连跑 5 轮残留都是 0，其中 1 轮打印「补删 1 个目录」；`LEAK_BUDGET` 70 → 0（macOS / Linux 以 CI 为准）；全量 1018 文件 / 7833 例全过（6 例按环境跳过）。补 11 例（假 resourcesPath 助手 3、登记簿 3、`fileTmpDir` 与 hoisted 里的用法 3、路径归一 1、助手的登记 1）。**顺带记下（未动）**：`settings-service` 的 constructor 有一个只在测试可达的兜底——`userData` 为空时落到 `<tmpdir>/ea-settings-fallback-userdata`（又一个公共位置的固定名目录），等 mock 都迁完再收紧（候选 14）；另有约 150 个测试文件仍直接在 `os.tmpdir()` 下建目录（自己会清、实测零残留），静态门禁查不到这一类（候选 11） | 本轮提交 |
 | batch 219b | `LEAK_BUDGET` 压到 0 之后，分支 CI 在 macOS / Linux 上各照出平台特有的残留（Windows 连跑 9 轮都是 0） | 取证：三平台 CI 的任务日志——Linux 1 个（`node-addon-native-custom-loader-1001`）、macOS 4 个（`eaa-e2e-…` / `eaa-pages-…` / `eaa-render-…` / `eaa-userflow-…`），用例全绿。macOS 的四个：`tests/e2e/harness.ts` 的 `createEaaEnv` 被调用时就 `mkdtemp`，测试文件在模块顶层调用它；没有 eaa 二进制的平台整组 `describe.skip`，而 vitest 在「一个用例都没跑」的文件里不执行任何钩子——文件顶层的 `afterAll` 也不跑，清理永远走不到。改为懒建（第一次用到 `testRoot` / `testData` 才建），`user-flow-simulation` 自己建根的那份改走共享助手、名单里删掉。Linux 的一个：dsh 家族加载原生插件用的 `node-addon-require-builtin` 把缓存在 POSIX 上建到 `os.tmpdir()` 下、按 uid 命名、从不清理；测试拉起的 dsh 子进程继承了私有临时目录。用它支持的 `NARB_NATIVE_CACHE_DIR` 指进私有目录里的固定位置（`childEnv` 里「别的变量不动」的唯一例外），数残留时不计。**验证**：懒建的用例先红后绿（1 例）；`childEnv` 补 2 例、`leftovers` 补 1 处断言；四个 e2e 文件在本机（有二进制）经包装脚本跑 44 例全过、残留 0；`NOT_YET_MIGRATED` 43 → 42；全量 1019 文件 / 7835 例全过（6 例按环境跳过），残留 0。这正是「预算只许往下调、红了就修」该有的样子：残留归零之后，任何一个平台多出一个目录都会被点名 | 本轮提交 |
+| batch 220 | 还有 117 个测试文件直接在系统临时目录下建目录（自己会清、实测零残留），静态门禁只查 mkdtemp，查不到这一类 | 取证：按「是否 mkdtemp」与「在不在 NOT_YET_MIGRATED 名单里」给直接引用 `tmpdir()` 的 158 个文件分类——39 个只有 mkdtemp、2 个混合（都在名单里）、117 个不走 mkdtemp（全不在名单里），写法 36 种，主流是 `path.join(os.tmpdir(), '固定名')` / 时间戳拼的 userData mock 与临时根。隐患：固定名字的在并行跑的文件之间共用、两轮测试之间隔着上一轮留下的文件，且没有任何东西拦新写法。修法：① 先把门禁扩出去——`scripts/lib/test-temp-hygiene.mjs` 加 `directTmpdirRefs`（注释之外 `os.tmpdir()` / 裸 `tmpdir()` 的个数），门禁新增一条「直接引用系统临时目录的测试文件只许在名单里」，名单 = `NOT_YET_MIGRATED` ∪ `READ_ONLY_TMPDIR`（只在断言 / 夹具文本里提到的 6 个），两个方向都查（新的引用被点名；名单里不再引用的被要求删掉）。新门禁先红：114 个文件。② 脚本换 119 个文件（非 mkdtemp 的行 `os.tmpdir()` → `fileTmpDir()`，助手的 import 放第一条，清掉没用的 `node:os` import）；6 个在 `vi.hoisted` 同步块里调用的改成 `await vi.hoisted(async () => …)`（第二份脚本）。踩到四处：脚本连注释和字符串里的也换了——4 个文件只是注释被改、1 个子进程自测脚本的文本被改（跑起来是 `ReferenceError`），写了个「对比改前改后的全部字符串字面量」的核对脚本才把只改了注释的那几个揪出来；混合文件里 mkdtemp 那行还要用 `tmpdir`，`import { tmpdir }` 却被当成没用了删掉；biome 要求 `src/` 下那个文件的 import 排序；`template-calibrate` 单跑必留目录——它 `vi.mock('node:fs/promises')` 换掉了默认导出上的 `rm`，助手 `import` 进来的 `fsp.rm` 成了替身，清理静默失效（此前不用助手所以没暴露，迁过来之后靠登记簿兜底才没进残留数）。助手改用原生 `require` 拿 fs（不经过 vitest 的 mock），配一条用例（同样 mock 掉默认导出上的 `rm`：目录照样被删、被 mock 的 `rm` 没被调用）。顺带：登记簿多记一列「创建它的测试文件」（调用栈里取），补删时报出 `ea-file-… ← tests/main/template-calibrate.test.ts:104`——正是靠它才定位到上面那一处；随后又在全量跑里靠它抓到那个每几轮出现一次的「补删 1 个目录:ea-userdata-…(settings.json)」：真实 `settingsService` 在 constructor 里就起了一次写盘（默认数据目录落盘），机器忙时越过测试文件的收尾、把刚删掉的 userData 建回来。`electronMock()` 登记一个排在删目录之前的 `afterAll`，先 `flush()` 等写盘落定（配一条用例：`update()` 之后磁盘上还没有、settle 之后才有）。第一版把相对路径写错了一层，`catch` 把「模块找不到」吞掉、静默失效——用例红在那里才发现；现在这种错直接抛出。**验证**：119 个改动的测试文件逐个单独跑在私有临时目录里残留全部为 0；全量 1020 文件 / 7841 例全过（6 例按环境跳过），残留 0；`NOT_YET_MIGRATED` 42、`READ_ONLY_TMPDIR` 6。补 6 例（扫描器 2、门禁 1、fs mock 2、settle 1） | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -196,17 +197,15 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     警告逐条消失，每条配「启动后未触达的功能不加载」的产物级断言。同时清掉
     `vite.config.main.ts` 里已无引用的 `noExternal`（`http-proxy-agent` / `https-proxy-agent` /
     `agent-base`，产物里已不再出现）。
-11. **测试临时目录：预算已到 0，剩下的是「仍在公共位置建目录、只是自己会清」的存量（batch219 之后）**：
-    `npm test` 跑在私有临时目录里，跑完数残留、超预算（现为 0）就失败。batch219 迁走逐文件口径实测
-    在漏的 46 个文件，`fake-resources` 收成助手；收尾之后又被写回来的目录由登记簿在整轮结束时补删
-    （不算残留，但会打印「补删 N 个目录」）。还剩两块，实测都是零残留、所以不急，但都是隐患：
-    ① 约 150 个测试文件仍直接在 `os.tmpdir()` 下建目录——`path.join(os.tmpdir(), '固定名')` 的 userData
-       mock、时间戳随机名，以及 `NOT_YET_MIGRATED` 里 43 个直接 mkdtemp 的。固定名字的在并行跑的文件
-       之间共用、两轮测试之间隔着上一轮留下的文件。做法：机械迁到 `fileTmpDir()` / `tempDir()`，然后把
-       静态门禁从「只查 mkdtemp」扩到「任何在 `os.tmpdir()` 下建目录的写法」，名单只减不增；
-    ② 被测代码里挂着的异步工作会越过测试文件的收尾（真实 `settingsService` 的节流写盘每三四轮撞上
-       一次）。撞见了就给那个测试的收尾补 `flush()`；要追是哪个文件，按补删出来的目录名去找
-       （`ea-userdata-…` 是 `electronMock()` 建的，说明那个文件用到了真实 `settingsService`）。
+11. **测试临时目录：预算已到 0、静态门禁已覆盖所有写法，只剩「还没迁的 42 个 mkdtemp 用户」（batch220 之后）**：
+    `npm test` 跑在私有临时目录里，跑完数残留、超预算（0）就失败；`tests/main/test-temp-dir-hygiene.test.ts`
+    守着两条：直接 mkdtemp 的、直接引用 `os.tmpdir()` 的测试文件都只许在名单里，名单只减不增
+    （`NOT_YET_MIGRATED` 42、`READ_ONLY_TMPDIR` 6——后者只在断言 / 夹具文本里提到它，能不写就不写）。
+    收尾之后又被写回来的目录由登记簿在整轮结束时补删（不算残留，但打印「补删 N 个目录：… ← 创建它的测试文件」）。
+    剩下的：① `NOT_YET_MIGRATED` 里 42 个直接 mkdtemp 的文件迁到 `tempDir()` / `tempDirAsync()`，去掉各自一份
+       「建目录 + 清理」的样板（失败路径上仍可能漏）——每个文件都有自己的清理代码，要手改，不能脚本换；
+    ② 看到打印「补删」就去修根因：那个测试的收尾先把挂着的异步工作落定（真实 `settingsService` 的 `flush()`）；
+    ③ `settings-service` constructor 里那个只在测试可达的兜底（候选 14）。
 12. **不走 mkdtemp 的另一类测试临时目录（batch208 盘点时查明，batch212 已从根上断）**：
     盘点时以为只有「时间戳 + 随机数」拼路径的十来个文件，细查是 202 个——electron 的 mock 把
     应用目录指到 `os.tmpdir()`、固定名字的目录、时间戳随机名，写法太多、逐个改也拦不住新的。

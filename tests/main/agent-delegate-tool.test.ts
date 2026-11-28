@@ -11,9 +11,9 @@
 // mock 模式参考 tests/main/agent-service-finally-abort.test.ts
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { Check } from 'typebox/value'
 import type { AgentExecution } from '../../src/shared/types'
@@ -202,7 +202,7 @@ import { createDelegateToTool } from '../../src/main/services/agent/delegate-too
 import { buildAgentTools } from '../../src/main/services/agent/tools'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `agent-delegate-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

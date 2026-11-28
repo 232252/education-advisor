@@ -6,13 +6,13 @@
 // 直接戳私有方法验证缓存语义(与 wecom-delivery-lru.test 同模式)。
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import { EventEmitter } from 'node:events'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
-  app: { getPath: vi.fn((n: string) => join(tmpdir(), 'lru-parity', n)), isPackaged: false },
+  app: { getPath: vi.fn((n: string) => join(fileTmpDir(), 'lru-parity', n)), isPackaged: false },
   powerMonitor: new EventEmitter(),
   BrowserWindow: class {},
 }))

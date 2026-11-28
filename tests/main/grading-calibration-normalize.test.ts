@@ -6,13 +6,13 @@
 // 契约: 校验通过的校准值归一化为 number 落库;非法值仍拒。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `grading-calib-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

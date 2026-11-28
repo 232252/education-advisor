@@ -3,13 +3,13 @@
 // 'Infinity',与 grade-sheet parseScoreCell 已确立的"只认十进制"口径背离,
 // 出勤率 1000 污染统计/打印。修复: 复用 shared 十进制正则(单一来源)。
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `profile-att-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

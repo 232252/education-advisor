@@ -2,12 +2,12 @@
 // name/date/subjects 逐批加了校验,semester 直接透传;semester:42/缺省
 // 落盘后 listExams(semester) 严格 === 永远筛不到该考试,静默消失。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(os.tmpdir(), 'eaa-exam-sem') : '')),
+  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(fileTmpDir(), 'eaa-exam-sem') : '')),
   createExam: vi.fn(),
   handlers: new Map<string, (e: unknown, ...args: unknown[]) => Promise<{ success: boolean; error?: string }>>(),
 }))

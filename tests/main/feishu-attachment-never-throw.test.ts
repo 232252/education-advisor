@@ -3,7 +3,7 @@
 // 穿透;pipeline 循环中一个附件抛错会中止整批(其余附件与文字都不处理)。
 // 契约: 整体 try/catch 转 {ok:false}。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
@@ -20,7 +20,7 @@ const baseOpts = {
   fileKey: 'file-1',
   kind: 'file' as const,
   fileName: '名册.xlsx',
-  dir: os.tmpdir(),
+  dir: fileTmpDir(),
 }
 
 describe('saveAttachment — 永不抛错契约', () => {

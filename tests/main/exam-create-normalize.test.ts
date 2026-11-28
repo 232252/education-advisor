@@ -4,12 +4,12 @@
 // ②subjects 接受空串元素,与 batch100 服务层「subjectId 必须非空」背离,
 //   空科目考试建成后该科永远无法录分。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(os.tmpdir(), 'eaa-exam-norm') : '')),
+  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(fileTmpDir(), 'eaa-exam-norm') : '')),
   createExam: vi.fn(),
   handlers: new Map<string, (e: unknown, ...args: unknown[]) => Promise<{ success: boolean; error?: string }>>(),
 }))

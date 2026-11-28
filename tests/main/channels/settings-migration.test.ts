@@ -3,8 +3,8 @@
 // 幂等性 + 双向镜像 + 备份文件
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -37,7 +37,7 @@ function makeSettings(overrides: {
 }
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `channels-migration-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

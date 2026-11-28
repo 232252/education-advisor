@@ -6,8 +6,8 @@
 // 另: 80 字符截断可能重新引入尾点(Windows 非法),须再清洗。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
@@ -22,7 +22,7 @@ import {
   writeAttachmentBytes,
 } from '../../src/main/services/channels/runtime/attachment-store'
 
-const tmpDir = path.join(os.tmpdir(), `attach-collision-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpDir = path.join(fileTmpDir(), `attach-collision-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
 afterAll(async () => {
   try {

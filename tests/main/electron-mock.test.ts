@@ -16,7 +16,7 @@
 // afterAll 里断言 —— afterAll 后注册的先执行,排在助手自己的清理之前。
 // =============================================================
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -53,5 +53,23 @@ describe('electronMock', () => {
     expect(app.getPath('userData')).toBe(mocked.userData)
     expect(mocked.userData).not.toBe(os.tmpdir())
     expect(existsSync(mocked.userData)).toBe(true)
+  })
+
+  it('settleSettingsService waits for the real settingsService to finish writing (batch220)', async () => {
+    // 真实 settingsService 在 constructor 里就起了一次写盘、update 又是 500ms 节流:机器忙时这些写盘会越过
+    // 测试文件的收尾,把刚删掉的 userData 建回来。electronMock() 登记的 afterAll 靠它等写盘落定。
+    const { settingsService } = await import('../../src/main/services/settings-service')
+    const { settleSettingsService } = await import('./helpers/electron-mock')
+    const themeOnDisk = (): string | null => {
+      try {
+        return (JSON.parse(readFileSync(join(mocked.userData, 'settings.json'), 'utf8')) as { general: { theme: string } }).general.theme
+      } catch {
+        return null
+      }
+    }
+    settingsService.update('general.theme', 'dark')
+    expect(themeOnDisk()).not.toBe('dark') // 节流的定时器还挂着
+    await settleSettingsService()
+    expect(themeOnDisk()).toBe('dark')
   })
 })

@@ -7,15 +7,15 @@
 //        同 msgId 回复窗口内再发 seq 撞旧值被 QQ 判重丢弃。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { nextMsgSeq } from '../../src/main/services/channels/adapters/qq/api'
 import { readLocalFileForUpload } from '../../src/main/services/channels/adapters/qq/media'
 
-const tmpDir = path.join(os.tmpdir(), `qq-media-seq-${Date.now()}`)
+const tmpDir = path.join(fileTmpDir(), `qq-media-seq-${Date.now()}`)
 
 afterAll(async () => {
   await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})

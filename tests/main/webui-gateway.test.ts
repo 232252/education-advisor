@@ -1,9 +1,9 @@
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { X509Certificate } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
 import https from 'node:https'
-import os from 'node:os'
 import path from 'node:path'
 import { WebSocket } from 'ws'
 
@@ -17,7 +17,7 @@ import { originAllowed, startWebUiGateway } from '../../src/main/services/webui/
 import { ensureWebUiTls, loadTlsFromFiles, type TlsMaterial } from '../../src/main/services/webui/tls'
 import type { GatewayOptions } from '../../src/main/services/webui/gateway'
 
-const tmpDir = path.join(os.tmpdir(), `webui-tls-${Date.now()}`)
+const tmpDir = path.join(fileTmpDir(), `webui-tls-${Date.now()}`)
 
 beforeAll(async () => {
   await fsp.mkdir(tmpDir, { recursive: true })

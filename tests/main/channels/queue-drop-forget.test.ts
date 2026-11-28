@@ -5,8 +5,8 @@
 // 繁忙提示后无补救。契约: drop 分支 forget,重投可再处理/再回繁忙。
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import { EventEmitter } from 'node:events'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   onPlaceholder: vi.fn(),
   onBatch: vi.fn(async () => {}),
   onDrop: vi.fn(async () => {}),
-  getPath: vi.fn((n: string) => join(tmpdir(), 'drop-forget-default', n)),
+  getPath: vi.fn((n: string) => join(fileTmpDir(), 'drop-forget-default', n)),
   // qq
   qqValidate: vi.fn(async () => null),
   qqReplyText: vi.fn(async () => {}),

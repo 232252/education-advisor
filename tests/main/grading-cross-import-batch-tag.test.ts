@@ -7,13 +7,13 @@
 // 契约: 补录导入的逻辑名前缀与任务既有文件不碰撞。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `grading-cross-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

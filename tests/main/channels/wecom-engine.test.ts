@@ -5,9 +5,9 @@
 //   附件预取(收帧即下载解密)、stop 排空收尾。
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import { EventEmitter } from 'node:events'
 import { createCipheriv, randomBytes } from 'node:crypto'
-import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   // 附件落盘走 tmpdir,不污染仓库/系统盘
-  app: { getPath: vi.fn(() => `${tmpdir()}${'\\'}ea-wecom-test-userData`), isPackaged: false },
+  app: { getPath: vi.fn(() => `${fileTmpDir()}${'\\'}ea-wecom-test-userData`), isPackaged: false },
   powerMonitor: new EventEmitter(),
   BrowserWindow: class {},
 }))
@@ -44,7 +44,7 @@ vi.mock('../../../src/main/services/channels/runtime/attachment-store', () => ({
       ok: true as const,
       saved: {
         name: opts.fileName ?? `${opts.kind}-test`,
-        path: `${tmpdir()}\\ea-wecom-test-userData\\wecom-files\\${opts.fileName ?? 'f'}`,
+        path: `${fileTmpDir()}\\ea-wecom-test-userData\\wecom-files\\${opts.fileName ?? 'f'}`,
         bytes: opts.bytes.byteLength,
       },
     }),

@@ -40,14 +40,17 @@ describe('登记簿:助手建过的目录,整轮跑完再删一遍', () => {
     const late = join(root, 'ea-late-') // 收尾之后又被写回来的(被测代码里挂着的定时器)
     const gone = join(root, 'ea-gone-') // 收尾时已经删掉了
     const outside = tempDir('ea-tracked-outside-') // 登记簿里混进了私有目录之外的路径:不碰
+    const by = 'tests/main/some.test.ts:12' // 谁建的(调用栈里的测试文件)
     mkdirSync(late)
-    recordTrackedDir(root, late)
+    writeFileSync(join(late, 'settings.json'), '{}')
+    recordTrackedDir(root, late, by)
     recordTrackedDir(root, gone)
     recordTrackedDir(root, outside)
-    expect(readFileSync(join(root, TRACKED_FILE), 'utf8')).toBe(`${late}\n${gone}\n${outside}\n`)
+    expect(readFileSync(join(root, TRACKED_FILE), 'utf8')).toBe(`${late}\t${by}\n${gone}\n${outside}\n`)
     // 数残留时不把登记簿自己算进去
     expect(leftovers(root)).not.toContain(TRACKED_FILE)
-    expect(sweepTracked(root)).toEqual([basename(late)])
+    // 报出来的名字带上里面的条目与创建它的测试文件:好认出是哪个文件收尾没收干净
+    expect(sweepTracked(root)).toEqual([`${basename(late)}(settings.json) ← ${by}`])
     expect(existsSync(late)).toBe(false)
     expect(existsSync(outside)).toBe(true)
     expect(existsSync(join(root, TRACKED_FILE))).toBe(false)
@@ -106,7 +109,7 @@ describe('childEnv', () => {
     expect(childEnv({}, '/private', 'linux').NARB_NATIVE_CACHE_DIR).toBe(nativeCache)
   })
 
-  it('on macOS / Linux swaps only TMPDIR, the one os.tmpdir() reads — TEMP / TMP stay as they were', () => {
+  it('on macOS / Linux swaps only TMPDIR, the one os.tmpdir reads — TEMP / TMP stay as they were', () => {
     // macOS 的系统临时目录在 /var/folders 下。把 TEMP / TMP 也指过去,「读 TEMP 的代码」就会落进
     // exportLog 拦掉的 /var —— 四个日志导出用例在 macOS 的 CI 上就这么红过(batch215)。
     const env = childEnv({ PATH: '/bin', HOME: '/home/t', TMPDIR: '/real' }, '/private', 'darwin')

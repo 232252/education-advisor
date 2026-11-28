@@ -6,8 +6,8 @@
 // 违背"清空"承诺。契约: 重置后 legacy 库(含 wal/shm)不残留。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   dir: '',
 }))
 
-const tmpDir = path.join(os.tmpdir(), `factory-legacy-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpDir = path.join(fileTmpDir(), `factory-legacy-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
 vi.mock('electron', () => ({
   app: {

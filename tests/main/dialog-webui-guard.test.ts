@@ -3,7 +3,7 @@
 // log:export-dialog 直接 showSaveDialog 无 isWebUiInvokeEvent 检查,
 // 局域网手机用户可触发教师主机模态框阻塞 UI。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -41,7 +41,7 @@ vi.mock('../../src/main/services/workspace-files', () => ({
   resolveSessionFile: vi.fn(async () => '/tmp/session/file.md'),
 }))
 vi.mock('../../src/main/services/paths', () => ({
-  resolveAppDataDir: () => os.tmpdir(),
+  resolveAppDataDir: () => fileTmpDir(),
 }))
 
 import { createWebInvokeEvent } from '../../src/main/ipc/handle'

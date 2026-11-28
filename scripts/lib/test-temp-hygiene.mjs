@@ -4,6 +4,7 @@
 //   - stripComments(source):去掉 // 与 /* */ 注释;字符串、模板字符串里的内容原样保留,
 //     换行全部保留(注释里的换行也留成空行,行号不变);
 //   - directTempDirCalls(source):注释之外直接建临时目录(mkdtemp / mkdtempSync)的调用个数;
+//   - directTmpdirRefs(source):注释之外直接引用系统临时目录(os.tmpdir() / tmpdir())的个数;
 //   - listTestFiles(root):tests/ 与 src/ 下的全部测试文件。
 //
 // 只认文本,不做语法分析。已知局限:正则字面量里出现引号(如 /'([^']*)'/)会让它把后面的
@@ -53,6 +54,18 @@ export function stripComments(source) {
 /** 注释之外,直接建临时目录的调用个数。 */
 export function directTempDirCalls(source) {
   return [...stripComments(source).matchAll(CALL)].length
+}
+
+const TMPDIR_REF = /(?<![\w$])tmpdir\(\)/g
+
+/**
+ * 注释之外,直接引用系统临时目录的个数(`os.tmpdir()` 与裸的 `tmpdir()` 都算;助手 fileTmpDir() 大小写不同,不算)。
+ * batch220:门禁此前只查 mkdtemp,而 `path.join(os.tmpdir(), '固定名')`、时间戳拼的路径、electron mock 指到
+ * 临时目录根这些写法都不走 mkdtemp —— 实测零残留(自己会清),但固定名字的在并行跑的文件之间共用、
+ * 两轮测试之间隔着上一轮留下的文件,而且没有任何东西拦着新写法。
+ */
+export function directTmpdirRefs(source) {
+  return [...stripComments(source).matchAll(TMPDIR_REF)].length
 }
 
 const isTestFile = (file) => /\.(test|spec)\.(ts|tsx|mjs)$/.test(file) || /__tests__\/[^/]+\.(ts|tsx|mjs)$/.test(file)

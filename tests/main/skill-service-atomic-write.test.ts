@@ -8,8 +8,8 @@
 // 契约:保存走 atomicWriteSync;写失败时返回 success:false,原有技能内容不变。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { getPath: () => `${os.tmpdir()}/skill-service-test-userData`, isPackaged: false },
+  app: { getPath: () => `${fileTmpDir()}/skill-service-test-userData`, isPackaged: false },
 }))
 vi.mock('../../src/main/utils/logger', () => ({ log: vi.fn(), setLogLevel: vi.fn() }))
 // 真实落盘 + 记录调用,便于断言"走的是原子写"与失败时旧内容保留
@@ -39,7 +39,7 @@ vi.mock('../../src/main/utils/atomic-write', async (importOriginal) => {
   }
 })
 
-const userSkillsDir = path.join(os.tmpdir(), `skill-service-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const userSkillsDir = path.join(fileTmpDir(), `skill-service-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
 vi.mock('../../src/main/services/paths', () => ({
   getAppPaths: () => ({ userSkillsDir }),

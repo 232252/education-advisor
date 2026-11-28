@@ -8,10 +8,10 @@
 //   3. 状态事件负载自动携带 source(status-tracking 登记表)
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeFakeWindow } from './helpers/electron-ipc'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 // 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
@@ -130,7 +130,7 @@ import { agentEvents } from '../../src/main/services/agent/agent-events'
 import type { AgentStatusPayload } from '@shared/types'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `agent-source-isolation-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

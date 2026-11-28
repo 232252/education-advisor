@@ -4,9 +4,9 @@
 // 改为排队串行执行; abort 清空排队任务; 队列深度有上限。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 // 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
@@ -167,7 +167,7 @@ vi.mock('./utility-tools', () => ({ allUtilityTools: [] }))
 import { agentService } from '../../src/main/services/agent-service'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `agent-queue-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

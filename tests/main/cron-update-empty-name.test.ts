@@ -2,12 +2,12 @@
 // add 侧明确拒空串;update 只查 typeof,空名经 Object.assign 落盘,
 // 恢复侧也只查类型,空名永久存活 UI 空白。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(os.tmpdir(), 'eaa-cron-empty') : '')),
+  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(fileTmpDir(), 'eaa-cron-empty') : '')),
   updateTask: vi.fn(() => ({ success: true })),
   handlers: new Map<string, (e: unknown, ...args: unknown[]) => Promise<{ success: boolean; error?: string }>>(),
 }))

@@ -6,13 +6,13 @@
 // 契约: ① createBackup 含该条目;② 恢复含该条目的 zip 落回 userData。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `backup-overrides-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

@@ -3,14 +3,14 @@
 // 验证: EAAResult 的所有字段(success/data/stderr/exitCode)在各种场景下正确
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const tmpRoot = path.join(os.tmpdir(), `eaa-result-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpRoot = path.join(fileTmpDir(), `eaa-result-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 const userDataDir = path.join(tmpRoot, 'userData')
 
 class MockCP extends EventEmitter {

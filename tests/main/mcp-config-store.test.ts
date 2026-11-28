@@ -4,15 +4,15 @@
 //       addServer 校验链、writeUserConfig 大小上限、serializeWrite 串行
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { McpServerConfig } from '@shared/types'
 import yaml from 'yaml'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `mcp-config-store-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const globalYaml = path.join(tmpDir, 'global', 'mcp.yaml')

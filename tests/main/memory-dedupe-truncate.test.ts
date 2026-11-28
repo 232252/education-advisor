@@ -6,13 +6,12 @@
 import fsp from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const { tmpDir } = vi.hoisted(() => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const os = require('node:os') as typeof import('node:os')
+const { tmpDir } = await vi.hoisted(async () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('node:path') as typeof import('node:path')
+  const { fileTmpDir } = await import('./helpers/temp-dir')
   return {
-    tmpDir: path.join(os.tmpdir(), `mem-dedupe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+    tmpDir: path.join(fileTmpDir(), `mem-dedupe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
   }
 })
 

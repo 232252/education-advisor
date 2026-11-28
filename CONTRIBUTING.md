@@ -512,8 +512,9 @@ without spawning a real Electron process.
   `await waitFor(A)` races with whatever writes B later.
   `npm run test:slow` runs the renderer suite with every scheduler
   task delayed, which makes such races fail on nearly every run. Do not call `mkdtemp`
-  directly — `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and the
-  files still on its allowlist must only shrink. `npm run test:leaks` runs
+  directly, and do not reference `os.tmpdir()` in a test at all —
+  `tests/main/test-temp-dir-hygiene.test.ts` fails on both, and the
+  files still on its allowlists must only shrink. `npm run test:leaks` runs
   test files one by one, each in its own private temp dir, and reports
   which leave entries behind (`-- --all` for every file).
 - Run tests through the npm scripts. `npm test` starts vitest through

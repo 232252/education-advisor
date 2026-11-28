@@ -10,13 +10,13 @@
 // 契约: 写侧落点 === getAgentOutputsDir();打包态安装目录前缀归一化。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `outputs-path-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

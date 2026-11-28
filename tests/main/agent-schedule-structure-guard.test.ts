@@ -3,12 +3,12 @@
 // 只用裸 cron.validate(R151 已证其对 7+ 字段误返回 true);用户 IPC 走
 // shared 5/6 字段闸,agent YAML 同表达式却建任务并注册 — 双端契约漂移。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(os.tmpdir(), 'eaa-agent-sched-guard') : '')),
+  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(fileTmpDir(), 'eaa-agent-sched-guard') : '')),
 }))
 
 vi.mock('electron', () => ({ app: { getPath: mocks.getPath, isPackaged: false } }))

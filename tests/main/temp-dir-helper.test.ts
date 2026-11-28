@@ -41,7 +41,10 @@ describe('tempDir 助手', () => {
     process.env.EA_TEST_TMP_ROOT = root
     try {
       const dir = tempDir('ea-tracked-by-helper-')
-      expect(readFileSync(join(root, TRACKED_FILE), 'utf8')).toBe(`${dir}\n`)
+      const [recorded, createdBy] = readFileSync(join(root, TRACKED_FILE), 'utf8').trimEnd().split('\t')
+      expect(recorded).toBe(dir)
+      // 第二列是创建它的测试文件(调用栈里取的):整轮跑完补删时能报出是谁留下的
+      expect(createdBy).toMatch(/temp-dir-helper\.test\.ts:\d+$/)
     } finally {
       if (previous === undefined) delete process.env.EA_TEST_TMP_ROOT
       else process.env.EA_TEST_TMP_ROOT = previous

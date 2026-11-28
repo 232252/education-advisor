@@ -3,17 +3,15 @@
 // name 非字符串的任务照常恢复调度,每次触发报错或 UI 渲染 undefined。
 
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const { tmpDir } = vi.hoisted(() => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const os = require('node:os') as typeof import('node:os')
+const { tmpDir } = await vi.hoisted(async () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('node:path') as typeof import('node:path')
+  const { fileTmpDir } = await import('./helpers/temp-dir')
   return {
-    tmpDir: path.join(os.tmpdir(), `cron-restore-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+    tmpDir: path.join(fileTmpDir(), `cron-restore-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
   }
 })
 

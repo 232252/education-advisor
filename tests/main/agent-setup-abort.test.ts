@@ -3,9 +3,9 @@
 // 被忽略,运行照常启动(停止按钮在安装窗口失效)。
 // 契约: 安装后复查代数,失配跳过执行并清理资源。
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 // 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
@@ -123,7 +123,7 @@ import { getActiveRunId } from '../../src/main/services/agent/status-tracking'
 import type { AgentExecutionDeps } from '../../src/main/services/agent/types'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `agent-setup-abort-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

@@ -10,12 +10,12 @@
 // 契约:忽略/失败路径不得留下未登记的物理文件(已拷贝的尽力回收)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const tmpDir = path.join(os.tmpdir(), `grading-orphan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpDir = path.join(fileTmpDir(), `grading-orphan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
 vi.mock('electron', () => ({
   app: { getPath: () => tmpDir, isPackaged: false },

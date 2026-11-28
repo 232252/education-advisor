@@ -3,14 +3,14 @@
 // 教师双击即在 Excel 执行公式(钓鱼)。summary-export 已中和,此兄弟工具漏。
 // 契约: 文本以 = + - @ 开头前置单引号中和(与 csvCell 同口径)。
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { writeCsvTool } from '../../src/main/services/files/csv-tools'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `csv-inject-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

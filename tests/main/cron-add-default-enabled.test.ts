@@ -4,15 +4,14 @@
 // → enabled:undefined 任务静默停摆(batch76 空表达式停摆同后果)。
 
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const tmp = vi.hoisted(() => {
-  const os = require('node:os') as typeof import('node:os')
+const tmp = await vi.hoisted(async () => {
   const path = require('node:path') as typeof import('node:path')
+  const { fileTmpDir } = await import('./helpers/temp-dir')
   return {
-    dir: path.join(os.tmpdir(), `cron-default-enabled-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+    dir: path.join(fileTmpDir(), `cron-default-enabled-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
   }
 })
 

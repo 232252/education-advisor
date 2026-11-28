@@ -6,8 +6,8 @@
 // 契约: 多表合并解析;跨表重名去重;单表行为不变。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as IPC from '../../src/shared/ipc-channels'
@@ -48,7 +48,7 @@ const { registerStudentExcelHandlers } = await import(
 )
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `excel-multisheet-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

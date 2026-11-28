@@ -3,15 +3,15 @@
 // 通过 mock cross-spawn 模拟 EAA 二进制返回,无需真实二进制
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `eaa-bridge-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

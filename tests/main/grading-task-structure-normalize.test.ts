@@ -7,11 +7,11 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const tmp = vi.hoisted(() => {
-  const os = require('node:os') as typeof import('node:os')
+const tmp = await vi.hoisted(async () => {
   const path = require('node:path') as typeof import('node:path')
+  const { fileTmpDir } = await import('./helpers/temp-dir')
   return {
-    dir: path.join(os.tmpdir(), `grading-task-norm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+    dir: path.join(fileTmpDir(), `grading-task-norm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
   }
 })
 

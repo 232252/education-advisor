@@ -7,17 +7,17 @@
 //   断言: 醒来后补跑一次(skipped_missed 日志)、正常调度不受影响
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
 import { makeExecution } from './helpers/make'
 import { makeFakeWindow } from './helpers/electron-ipc'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CronLogEntry, CronTask } from '@shared/types'
 import type { SchedulerBindingState } from '../../src/main/services/cron/scheduler-binding'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `cron-missed-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

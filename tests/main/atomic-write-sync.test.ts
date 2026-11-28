@@ -12,6 +12,7 @@
 //   4) 接受 'utf8' 这类历史第三参(与 writeFileSync 调用点兼容)与 mode 选项。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import {
   existsSync,
   mkdirSync,
@@ -21,13 +22,12 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { atomicWriteSync } from '../../src/main/utils/atomic-write'
 
 const root = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `atomic-sync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

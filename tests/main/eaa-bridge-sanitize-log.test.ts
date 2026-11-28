@@ -4,14 +4,14 @@
 // 此前只通过 execute 间接覆盖,这里对静态方法做穷举测试
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 
 // mock electron: EAABridge 构造时调用 app.getPath('userData')
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'eaabridge-sanitize-test'),
+    getPath: () => path.join(fileTmpDir(), 'eaabridge-sanitize-test'),
     isPackaged: false,
   },
 }))

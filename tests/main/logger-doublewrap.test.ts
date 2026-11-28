@@ -5,14 +5,14 @@
 //          第二次调用时 origInfo = 第一次的 wrapper → 每行写两遍
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `logger-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

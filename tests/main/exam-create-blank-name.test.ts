@@ -2,12 +2,12 @@
 // 仅 !exam.name || typeof 校验,'   ' 通过且原样落盘 → 学业页无名考试。
 // date/subjects 已有 trim 校验(batch121),name 漏网。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(os.tmpdir(), 'eaa-exam-blank') : '')),
+  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(fileTmpDir(), 'eaa-exam-blank') : '')),
   createExam: vi.fn(),
   handlers: new Map<string, (e: unknown, ...args: unknown[]) => Promise<{ success: boolean; error?: string }>>(),
 }))

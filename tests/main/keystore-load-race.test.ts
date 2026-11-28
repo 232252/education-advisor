@@ -6,9 +6,9 @@
 // 契约: load 只补磁盘有而缓存没有的键;解密失败不清用户新写入。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,7 +31,7 @@ vi.mock('electron', () => ({
   },
 }))
 
-const tmpBase = path.join(os.tmpdir(), `keystore-race-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpBase = path.join(fileTmpDir(), `keystore-race-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
 beforeEach(async () => {
   state.dir = path.join(tmpBase, `case-${Math.random().toString(36).slice(2, 8)}`)

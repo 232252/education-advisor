@@ -98,16 +98,17 @@ export function leftovers(root) {
 }
 
 /**
- * 测试助手建了一个目录:往登记簿记一笔(追加写;一行一个路径,多个 worker 并发追加互不覆盖)。
+ * 测试助手建了一个目录:往登记簿记一笔(追加写;一行「路径 TAB 创建它的测试文件」,多个 worker 并发追加
+ * 互不覆盖;测试文件那一列可为空)。
  * 没有私有目录(直接 npx vitest run)就不记 —— 那种跑法本来就不数残留。
  * 为什么要登记(batch219):被测代码里还挂着的异步工作——节流写盘的定时器、迟到的回调——会在
  * 测试文件跑完、助手删完目录之后把目录再建回来(worker 在高负载下不会立刻退出);全量加压跑
  * 每三四轮就多出一个 `ea-userdata-…` 下面的 `settings.json`。worker 是被硬杀的,进程的 exit 事件靠不住,
  * 所以整轮跑完由跑测试的那一方按登记簿再删一遍。
  */
-export function recordTrackedDir(root, dir) {
+export function recordTrackedDir(root, dir, createdBy = '') {
   if (!root) return
-  appendFileSync(join(root, TRACKED_FILE), `${dir}\n`)
+  appendFileSync(join(root, TRACKED_FILE), createdBy ? `${dir}\t${createdBy}\n` : `${dir}\n`)
 }
 
 function insideRoot(root, dir) {
@@ -117,7 +118,8 @@ function insideRoot(root, dir) {
 
 /**
  * 按登记簿把助手建过的目录再删一遍,然后删掉登记簿本身。只动私有目录之内的路径(登记簿坏了也不至于
- * 删到别处)。返回补删掉的目录名 —— 只列当时还在的那些,也就是收尾之后又被写回来的。
+ * 删到别处)。返回补删掉的目录 —— 只列当时还在的那些,也就是收尾之后又被写回来的;名字后面带上它
+ * 里面的前几个条目,好认出是哪个测试文件留下的。
  */
 export function sweepTracked(root, { remove = (dir) => rmSync(dir, { recursive: true, force: true }) } = {}) {
   let lines
@@ -128,14 +130,26 @@ export function sweepTracked(root, { remove = (dir) => rmSync(dir, { recursive: 
   }
   const swept = []
   for (const line of lines) {
-    const dir = line.trim()
+    const [rawPath, createdBy = ''] = line.trim().split('\t')
+    const dir = rawPath.trim()
     if (!dir || !insideRoot(root, dir)) continue
     const present = existsSync(dir)
+    if (present) swept.push(`${basename(dir)}${describeEntries(dir)}${createdBy ? ` ← ${createdBy}` : ''}`)
     remove(dir)
-    if (present) swept.push(basename(dir))
   }
   rmSync(join(root, TRACKED_FILE), { force: true })
   return swept
+}
+
+function describeEntries(dir) {
+  let names
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return ''
+  }
+  if (names.length === 0) return ''
+  return `(${names.slice(0, 3).join(', ')}${names.length > 3 ? ' …' : ''})`
 }
 
 /** 一轮跑完:先按登记簿补删,再数残留。包装脚本与逐文件的泄漏报告都走这里,口径只有一份。 */

@@ -11,8 +11,8 @@
 // 原文件保持原样;回执只在真正写入成功后给出。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -42,7 +42,7 @@ const { writeFileTool } = await import('../../src/main/services/file-tools')
 import { writeCsvTool, writeExcelTool } from '../../src/main/services/file-tools'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `file-tools-atomic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

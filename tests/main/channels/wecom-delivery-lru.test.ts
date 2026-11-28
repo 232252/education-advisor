@@ -6,14 +6,14 @@
 // 契约: get 命中刷新热度,逐出最久未用而非最久插入。
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import { EventEmitter } from 'node:events'
-import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ runAgentStreaming: vi.fn() }))
 
 vi.mock('electron', () => ({
-  app: { getPath: vi.fn(() => `${tmpdir()}\\ea-wecom-lru-test`), isPackaged: false },
+  app: { getPath: vi.fn(() => `${fileTmpDir()}\\ea-wecom-lru-test`), isPackaged: false },
   powerMonitor: new EventEmitter(),
   BrowserWindow: class {},
 }))

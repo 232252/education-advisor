@@ -3,14 +3,14 @@
 // 验证: 每个 JSON 命令追加 --output json, 每个 TEXT 命令不追加
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const tmpRoot = path.join(os.tmpdir(), `eaa-cmdcls-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpRoot = path.join(fileTmpDir(), `eaa-cmdcls-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 const userDataDir = path.join(tmpRoot, 'userData')
 
 class MockCP extends EventEmitter {

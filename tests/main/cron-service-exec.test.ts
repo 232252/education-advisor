@@ -3,16 +3,16 @@
 // 此前只测了 CRUD,核心执行路径(executeTask)未覆盖
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
 import { makeExecution } from './helpers/make'
 import { makeFakeWindow } from './helpers/electron-ipc'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `cron-exec-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

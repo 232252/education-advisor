@@ -4,10 +4,10 @@
 // 异常退出(如 waitForIdle 超时)后不再继续消耗 API token
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeFakeWindow } from './helpers/electron-ipc'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 // 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
@@ -206,7 +206,7 @@ vi.mock('./utility-tools', () => ({ allUtilityTools: [] }))
 import { agentService } from '../../src/main/services/agent-service'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `agent-finally-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

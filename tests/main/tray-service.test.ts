@@ -2,12 +2,12 @@
 // Tray Service — resolveIconPath / getTrayStatus / updateTray 测试
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
-const tmpRoot = path.join(os.tmpdir(), `tray-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpRoot = path.join(fileTmpDir(), `tray-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 const resourcesDir = path.join(tmpRoot, 'resources')
 
 const mocks = vi.hoisted(() => ({

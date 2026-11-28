@@ -5,13 +5,13 @@
 // 2/3 页无四角仍套打红痕错位。契约: 长度与页数不一致拒绝。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `grading-quads-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

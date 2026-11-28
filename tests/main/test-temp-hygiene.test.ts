@@ -16,7 +16,7 @@
 // =============================================================
 
 import { describe, expect, it } from 'vitest'
-import { directTempDirCalls, stripComments } from '../../scripts/lib/test-temp-hygiene.mjs'
+import { directTempDirCalls, directTmpdirRefs, stripComments } from '../../scripts/lib/test-temp-hygiene.mjs'
 
 /** 把夹具里的 {M} 换成那个调用的名字 */
 const sourceOf = (fixture: string): string => fixture.replaceAll('{M}', ['mkd', 'temp'].join(''))
@@ -86,5 +86,25 @@ describe('directTempDirCalls', () => {
   it('still counts the pattern written inside a string or a regex — it only reads text', () => {
     expect(directTempDirCalls(sourceOf("const fixture = \"const dir = {M}Sync(join(tmpdir(), 'x-'))\""))).toBe(1)
     expect(directTempDirCalls('const noCalls = 1')).toBe(0)
+  })
+})
+
+describe('directTmpdirRefs（batch 220：直接引用系统临时目录的写法，不限于 mkdtemp）', () => {
+  // 夹具里不直接写出那个调用的样子:用 {T} 占位
+  const withTmp = (fixture: string): string => fixture.replaceAll('{T}', ['tm', 'p', 'dir'].join(''))
+
+  it('counts every reference outside comments, with or without the os. prefix', () => {
+    const source = withTmp([
+      "const a = path.join(os.{T}(), 'fixed-name')",
+      'const b = join({T}(), `ts-${Date.now()}`)',
+      '// const c = os.{T}()',
+      '/* await fsp.mk(() => join(os.{T}(), "x")) */',
+      "import { tmpdir } from 'node:os'",
+    ].join('\n'))
+    expect(directTmpdirRefs(source)).toBe(2)
+  })
+
+  it('does not match the helpers (different casing) or a longer identifier', () => {
+    expect(directTmpdirRefs('const a = fileTmpDir()\nconst b = join(fileTmpDir(), "x")\nconst c = myTmpDirCall()')).toBe(0)
   })
 })

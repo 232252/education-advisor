@@ -7,8 +7,8 @@
 // 契约: load 前删除的键须记 tombstone,load 补键时跳过,落盘无该键。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,7 +27,7 @@ vi.mock('electron', () => ({
   },
 }))
 
-const tmpBase = path.join(os.tmpdir(), `keystore-del-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpBase = path.join(fileTmpDir(), `keystore-del-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
 beforeEach(async () => {
   state.dir = path.join(tmpBase, `case-${Math.random().toString(36).slice(2, 8)}`)

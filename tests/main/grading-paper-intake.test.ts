@@ -10,8 +10,8 @@
 //   - 状态闸:非 draft/ready/review 拒绝导入。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -23,7 +23,7 @@ vi.mock('../../src/main/utils/logger', () => ({ log: vi.fn(), setLogLevel: vi.fn
 const { createPaperIntake } = await import('../../src/main/services/grading/paper-intake')
 import type { GradingTask } from '../../src/shared/types'
 
-const root = path.join(os.tmpdir(), `paper-intake-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const root = path.join(fileTmpDir(), `paper-intake-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 const filesDir = path.join(root, 'files')
 const srcDir = path.join(root, 'src')
 

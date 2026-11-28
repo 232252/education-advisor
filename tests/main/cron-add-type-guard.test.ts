@@ -2,12 +2,12 @@
 // enabled:'false'(truthy 字符串)直落盘持续调度;prompt 缺失 undefined
 // 喂给 agentRunner。update 侧已拒,add 入口漏网。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(os.tmpdir(), 'eaa-cron-add') : '')),
+  getPath: vi.fn((n: string) => (n === 'userData' ? path.join(fileTmpDir(), 'eaa-cron-add') : '')),
   addTask: vi.fn(() => 'task-new'),
   hasAgent: vi.fn(() => true),
   handlers: new Map<string, (e: unknown, ...args: unknown[]) => Promise<{ success: boolean; error?: string }>>(),

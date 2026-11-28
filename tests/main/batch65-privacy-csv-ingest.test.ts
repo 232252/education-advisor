@@ -9,8 +9,8 @@
 //   送 LLM 的表格行内嵌裸 CR 行结构破坏。契约: 孤立 \r 也归一为空格。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -87,7 +87,7 @@ describe('wrapTool — 数组/嵌套入参化名还原', () => {
 })
 
 describe('write_csv — 不支持的编码明确报错', () => {
-  const tmpDir = path.join(os.tmpdir(), `csv-enc-${Date.now()}`)
+  const tmpDir = path.join(fileTmpDir(), `csv-enc-${Date.now()}`)
   beforeAll(async () => {
     await fsp.mkdir(tmpDir, { recursive: true })
   })

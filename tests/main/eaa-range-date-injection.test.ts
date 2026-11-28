@@ -2,7 +2,7 @@
 // summaryTool 已校验 isValidIsoDate("否则 '--limit' 被 CLI 当选项"),
 // rangeTool 直传原始字符串。契约: start/end 非 YYYY-MM-DD 先抛错。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -14,7 +14,7 @@ vi.mock('electron', () => ({
   app: {
     getPath: (name: string) =>
       name === 'userData'
-        ? path.join(os.tmpdir(), `eaa-range-test-${Date.now()}`)
+        ? path.join(fileTmpDir(), `eaa-range-test-${Date.now()}`)
         : '',
     isPackaged: false,
   },

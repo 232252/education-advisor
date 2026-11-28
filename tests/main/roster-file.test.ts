@@ -6,8 +6,8 @@
 // 纯函数(rosterFromMatrix/rosterFromText/rosterFromYamlData)定向覆盖。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -19,7 +19,7 @@ import {
 } from '../../src/main/services/grading/roster-file'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `roster-file-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const tmpRootAbs = path.resolve(tmpRoot)
