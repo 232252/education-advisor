@@ -14,8 +14,10 @@
 // =============================================================
 
 import { EventEmitter } from 'node:events'
+import WebSocket from 'ws'
 import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
+import { detachAndCloseWs } from '../_shared/ws-teardown'
 import type { FetchLike } from './api'
 import {
   DINGTALK_API_BASE,
@@ -341,18 +343,10 @@ export class DingtalkStreamClient extends EventEmitter {
     this.reconnectWake?.()
     this.reconnectWake = null
     if (this.ws) {
-      try {
-        // 按事件名逐个清理: 无参 removeAllListeners() 在子类覆写签名
-        // (event?: string) 下会把显式 undefined 传入 super,Node 26 实测
-        // 不清空监听器,导致 close 重入死循环
-        this.ws.removeAllListeners('open')
-        this.ws.removeAllListeners('message')
-        this.ws.removeAllListeners('close')
-        this.ws.removeAllListeners('error')
-        this.ws.close(1000, 'teardown')
-      } catch {
-        /* ignore */
-      }
+      // batch197: 统一收尾 — 按事件名摘业务监听(无参 removeAllListeners() 在
+      // 子类覆写签名的实现上不清监听器,batch80 实测),保留 no-op error 汇,
+      // 再 close。原先先摘 error 监听,关闭握手期迟到 error 成未捕获异常。
+      detachAndCloseWs(this.ws, 1000, 'teardown')
       this.ws = null
     }
   }
@@ -377,11 +371,11 @@ export class DingtalkStreamClient extends EventEmitter {
     }
   }
 
-  /** ws 包懒加载(测试注入假工厂时不引真 ws) */
   private createSocket(url: string): WsLike {
     if (this.wsFactory) return this.wsFactory(url)
-    // ws 包 CJS 导出即构造函数(module.exports = WebSocket);主进程服务按需加载原生 ws
-    const WS = require('ws') as unknown as new (url: string) => WsLike
-    return new WS(url)
+    // ws 的 CJS 导出即构造函数。用静态 import 而非运行时 require:qq/discord/
+    // slack 等适配器本就静态引入 ws(主进程启动即加载,无额外成本),且只有
+    // ESM 导入能被 vi.mock('ws') 替换 —— 否则单测里的认证探针会真连外网(batch197)。
+    return new WebSocket(url) as unknown as WsLike
   }
 }

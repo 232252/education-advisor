@@ -5,6 +5,7 @@
 
 import { EventEmitter } from 'node:events'
 import WebSocket from 'ws'
+import { detachAndCloseWs } from '../_shared/ws-teardown'
 import {
   QQ_DEFAULT_API_BASE,
   QQ_INTENT_DIRECT_MESSAGE,
@@ -86,27 +87,35 @@ export class QqGatewayClient extends EventEmitter {
     const ws = factory(url)
     this.ws = ws
 
-    await new Promise<void>((resolve, reject) => {
-      const onOpen = () => {
-        cleanup()
-        resolve()
-      }
-      const onError = (err: Error) => {
-        cleanup()
-        reject(err)
-      }
-      const cleanup = () => {
-        if (typeof ws.off === 'function') {
-          ws.off('open', onOpen as (...args: never[]) => void)
-          ws.off('error', onError as (...args: never[]) => void)
-        } else {
-          ws.removeAllListeners?.('open')
-          ws.removeAllListeners?.('error')
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onOpen = () => {
+          cleanup()
+          resolve()
         }
-      }
-      ws.on('open', onOpen)
-      ws.on('error', onError)
-    })
+        const onError = (err: Error) => {
+          cleanup()
+          reject(err)
+        }
+        const cleanup = () => {
+          if (typeof ws.off === 'function') {
+            ws.off('open', onOpen as (...args: never[]) => void)
+            ws.off('error', onError as (...args: never[]) => void)
+          } else {
+            ws.removeAllListeners?.('open')
+            ws.removeAllListeners?.('error')
+          }
+        }
+        ws.on('open', onOpen)
+        ws.on('error', onError)
+      })
+    } catch (err) {
+      // batch197: 握手失败须收尾 — 原实现摘掉 error 监听后直接抛出,this.ws
+      // 指着一条无监听、未关闭的死连接,迟到错误成未捕获异常。
+      if (this.ws === ws) this.ws = null
+      detachAndCloseWs(ws, 1000, 'handshake-failed')
+      throw err
+    }
 
     ws.on('message', (raw) => this.onMessage(raw))
     ws.on('close', () => {

@@ -67,6 +67,7 @@
     "test:stress": "EA_STRESS=1 vitest run tests/e2e/stress-long.test.tsx",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:nettrace": "node scripts/trace-net.cjs",
     "typecheck": "tsc --noEmit",
     "ipc:contract": "node scripts/ipc-contract-test.mjs --static",
     "ipc:runtime": "node scripts/ipc-contract-test.mjs",

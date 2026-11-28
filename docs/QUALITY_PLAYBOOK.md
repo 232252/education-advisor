@@ -126,6 +126,32 @@
 - **实例**：batch151/152（存储布局与 MIME 单点化）、`weixin/media.ts` 的 100MB 双检
   （content-length 声明 + 实际字节）、batch136（CSV 公式注入前导空白绕过）。
 
+### 1.14 关闭期 socket 没有 error 监听（摘监听后再 close）
+
+- **症状**：断开渠道 / 认证失败后出现 `uncaughtException`（`WS_ERR_*`、`ECONNRESET`）；
+  全量跑测偶发「1 error」退出码 1 而用例全绿；本机网络红、海外 CI 绿。
+- **检测**：`grep -rn "removeAllListeners('error')\|removeAllListeners()" src/main`
+  ——每个命中点问「close 之后到达的 error 由谁接？」
+- **模板**：收尾必须保证 socket 上**任何时刻**至少有一个 `error` 监听——
+  `_shared/ws-teardown.ts` 的 `detachAndCloseWs`（摘 open/message/close →
+  换成单个 no-op 汇 → close）。挂汇与 close 是相邻同步语句，I/O 事件只在
+  事件循环派发，所以不存在无监听窗口。
+- **实例**：batch197（企微 / 钉钉 / QQ 三个长连接客户端的全部收尾路径）。
+
+### 1.15 单元测试触真实网络
+
+- **症状**：测试结果依赖外网可达性与回包内容（随机红 / 超时随网络波动）；
+  单测里出现真实域名；CI 与本机结论不一致。
+- **检测**：`npm run test:nettrace` 带连接追踪跑一遍（`scripts/trace-net.cjs` 覆写
+  `net.Socket.prototype.connect`，打印非回环目标与调用栈，退出前按主机汇总）。
+  **先全量跑一次拿到"基线清单"再下结论**——只桩 `fetch` 不够：WebSocket、
+  `https.request`、明文 HTTP、子进程都不经 `fetch`。
+- **模板**：每个会联网的依赖都给离线桩（`fetch` + `ws`）；"不发网络请求"类
+  契约把 `ws` 建连次数也纳入断言；源码里用静态 `import` 而非运行时
+  `require()`（后者绕过 `vi.mock`）。
+- **实例**：batch197（企微 `validateConfig` WS 探针真连
+  `openws.work.weixin.qq.com`；全量追踪确认整套单测里外网连接仅此一处）。
+
 ---
 
 ## 2. 巡检命令清单
@@ -146,6 +172,13 @@ grep -rn "new Map<\|new Set<" src/main/services | grep -v "__tests__"
 # 测试里依赖随机/真实耗时
 grep -rln "randomBytes\|Math.random" tests src --include=*.test.ts | xargs grep -ln "toThrow"
 grep -rn "toBeLessThan([0-9]" tests --include=*.test.ts
+
+# 摘 error 监听后再 close 的收尾点(应全部改走 _shared/ws-teardown)
+grep -rn "removeAllListeners('error')\|removeAllListeners()" src/main | grep -v _shared/ws-teardown
+
+# 单元测试是否触真实外网(全量跑一遍,打印所有非回环连接 + 调用栈;见 1.15)
+npm run test:nettrace                        # = node scripts/trace-net.cjs -- run
+node scripts/trace-net.cjs -- tests/main/channels   # 只追踪某个目录
 
 # 门禁全跑（提交前）
 npm run typecheck && npm run lint && npm run test && npm run build \
@@ -178,6 +211,10 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | `npx <未安装命令>` | 触发交互式下载，命令挂死 | 只用仓库 `package.json` 里声明过的脚本/工具 |
 | 覆盖已有测试文件 | 用 `write` 前未确认文件是否已存在，丢失既有用例 | 先 `read`/`glob`；已存在则 `edit` 追加 |
 | 测试 mock 相对路径层级 | mocks 未生效，真实模块被加载（连带 electron/fs 报错） | `tests/main/x.test.ts` 用 `../../src/...`；子目录按层数递增 |
+| 源码里的运行时 `require()` | `vi.mock('ws')` 拦不住 `require('ws')`，桩没生效却毫无报错，测试照常真连外网 | 被测模块用静态 `import`；桩是否生效要有断言（如建连次数） |
+| 假 socket 覆写 `removeAllListeners(event?)` | `super.removeAllListeners(event)` 把**显式 `undefined`** 传下去，Node 26 下不清监听器 —— 无参清理形同虚设，「清理后监听数」类断言在假 socket 上假绿 | 假实现不要覆写 `removeAllListeners`/`off`；清理一律按事件名 |
+| `NODE_OPTIONS=--require ./相对路径` | 被 spawn 的子进程换了 cwd 找不到 preload 而崩溃，表现为无关用例失败 | preload 一律写绝对路径（`npm run test:nettrace` 已内置） |
+| 追踪/桩只覆盖一种建连入口 | `net.connect(options)` / `http.get()` 经 Agent 传给 `Socket.connect` 的是归一化数组 `[options, cb]`，按对象读 `host` 会把明文 HTTP 外网连接全漏成本机 → 得出"只有一处触网"的错误结论 | 工具自己要有自测覆盖全部建连入口（`tests/main/scripts-trace-net.test.ts`） |
 
 ---
 

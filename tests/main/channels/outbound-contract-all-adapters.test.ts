@@ -34,9 +34,37 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../../../src/main/utils/logger', () => ({ log: vi.fn(), setLogLevel: vi.fn() }))
 
+// batch197: 单测禁止触网。fetch 已桩,但企微 validateConfig 是 **WS 探针**
+// (建连→订阅→收 errcode),走 require('ws') 不经 fetch —— 原先每次全量跑都
+// 真连一次 openws.work.weixin.qq.com,本机网络下回包成非法帧 → 未捕获异常
+// → 全量退出码 1(海外 CI 却绿)。这里把 ws 换成"离线桩":构造后即回 error。
+const wsStub = vi.hoisted(() => ({ created: [] as string[] }))
+vi.mock('ws', async () => {
+  const { EventEmitter } = await import('node:events')
+  class OfflineWebSocket extends EventEmitter {
+    constructor(url: string) {
+      super()
+      wsStub.created.push(url)
+      // 自带一个 error 汇:没人挂监听时也不让桩本身变成未捕获异常
+      this.on('error', () => {})
+      queueMicrotask(() => {
+        this.emit('error', new Error('ws 离线桩:单元测试不得触网'))
+      })
+    }
+    send(): void {
+      throw new Error('ws 离线桩:未连接')
+    }
+    ping(): void {}
+    close(): void {}
+  }
+  // 兼容两种导入:`import WebSocket from 'ws'`(default)与 ws 包自身的具名导出
+  return { default: OfflineWebSocket, WebSocket: OfflineWebSocket, __esModule: true }
+})
+
 const fetchMock = vi.fn()
 beforeEach(() => {
   vi.clearAllMocks()
+  wsStub.created.length = 0
   fetchMock.mockResolvedValue({
     ok: false,
     status: 500,
@@ -101,12 +129,15 @@ describe.each(CHANNELS)('通道出站一致性 — $id', ({ create }) => {
     const adapter = create()
     await expect(adapter.push({ chatId: 'C1' } as never, content)).rejects.toThrow()
     expect(fetchMock).not.toHaveBeenCalled()
+    // 契约 2 覆盖 WebSocket:长连接渠道未连接时也不得建连
+    expect(wsStub.created).toEqual([])
   })
 
   it('未连接时 sendReply 拒绝且不发网络请求', async () => {
     const adapter = create()
     await expect(adapter.sendReply(inbound, content)).rejects.toThrow()
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(wsStub.created).toEqual([])
   })
 
   it('初始状态不是 connected(状态机不得自启)', () => {

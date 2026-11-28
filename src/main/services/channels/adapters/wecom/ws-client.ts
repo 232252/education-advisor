@@ -13,8 +13,10 @@
 // =============================================================
 
 import { EventEmitter } from 'node:events'
+import WebSocket from 'ws'
 import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
+import { detachAndCloseWs } from '../_shared/ws-teardown'
 import type { WsFactory, WsLike } from '../dingtalk/stream-client'
 import {
   AUTH_TIMEOUT_MS,
@@ -94,15 +96,9 @@ export class WecomWsClient extends EventEmitter {
     this.stopped = true
     this.clearTimers()
     if (this.ws) {
-      try {
-        this.ws.removeAllListeners('open')
-        this.ws.removeAllListeners('message')
-        this.ws.removeAllListeners('close')
-        this.ws.removeAllListeners('error')
-        this.ws.close(1000, 'client-stop')
-      } catch {
-        /* ignore */
-      }
+      // batch197: 统一收尾 — 摘业务监听后保留 no-op error 汇再 close。原先
+      // removeAllListeners('error') 在前,关闭握手期的迟到 error 成未捕获异常。
+      detachAndCloseWs(this.ws, 1000, 'client-stop')
       this.ws = null
     }
   }
@@ -155,12 +151,7 @@ export class WecomWsClient extends EventEmitter {
     // batch49: 握手等待期间可能已 stop/重连 — 代数失配则关闭本次套接字退出,
     // 不得把旧连接写回 this.ws(否则复活僵尸连接)。
     if (gen !== this.connGeneration) {
-      try {
-        ws.removeAllListeners()
-        ws.close(1000, 'stale-generation')
-      } catch {
-        /* ignore */
-      }
+      detachAndCloseWs(ws, 1000, 'stale-generation')
       return
     }
 
@@ -178,22 +169,12 @@ export class WecomWsClient extends EventEmitter {
     // 尚未执行的微任务间隙同样命中) — 代数失配只清理本次套接字,
     // 不写 this.ws/不起心跳/不发状态,避免僵尸复活与心跳泄漏。
     if (gen !== this.connGeneration) {
-      try {
-        ws.removeAllListeners()
-        ws.close(1000, 'stale-generation')
-      } catch {
-        /* ignore */
-      }
+      detachAndCloseWs(ws, 1000, 'stale-generation')
       return
     }
     if (!authResult.ok) {
       this.ws = null
-      try {
-        ws.removeAllListeners()
-        ws.close(1000, 'auth-failed')
-      } catch {
-        /* ignore */
-      }
+      detachAndCloseWs(ws, 1000, 'auth-failed')
       throw new Error(authResult.message)
     }
     this.guardAttempts = 0
@@ -259,12 +240,7 @@ export class WecomWsClient extends EventEmitter {
         this.connGeneration++
         this.stopped = true
         this.clearTimers()
-        try {
-          this.ws?.removeAllListeners()
-          this.ws?.close(1000, 'takeover')
-        } catch {
-          /* ignore */
-        }
+        if (this.ws) detachAndCloseWs(this.ws, 1000, 'takeover')
         this.ws = null
         this.emit(
           'status',
@@ -337,15 +313,8 @@ export class WecomWsClient extends EventEmitter {
     this.reconnectWake?.()
     this.reconnectWake = null
     if (this.ws) {
-      try {
-        this.ws.removeAllListeners('open')
-        this.ws.removeAllListeners('message')
-        this.ws.removeAllListeners('close')
-        this.ws.removeAllListeners('error')
-        this.ws.close(1000, 'teardown')
-      } catch {
-        /* ignore */
-      }
+      // batch197: 统一收尾(保留 no-op error 汇),见 stop()
+      detachAndCloseWs(this.ws, 1000, 'teardown')
       this.ws = null
     }
   }
@@ -417,7 +386,9 @@ export class WecomWsClient extends EventEmitter {
 
   private createSocket(url: string): WsLike {
     if (this.opts.wsFactory) return this.opts.wsFactory(url)
-    const WS = require('ws') as unknown as new (url: string) => WsLike
-    return new WS(url)
+    // ws 的 CJS 导出即构造函数。用静态 import 而非运行时 require:qq/discord/
+    // slack 等适配器本就静态引入 ws(主进程启动即加载,无额外成本),且只有
+    // ESM 导入能被 vi.mock('ws') 替换 —— 否则单测里的认证探针会真连外网(batch197)。
+    return new WebSocket(url) as unknown as WsLike
   }
 }

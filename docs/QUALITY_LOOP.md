@@ -29,7 +29,8 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 973 文件 / 7442 用例）
+npm run test             # 全量 vitest（当前 978 文件 / 7474 用例；退出码必须为 0——
+                         # "用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积
 npm run ipc:contract     # preload ↔ ipcMain 对账
@@ -105,10 +106,11 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 190 | 微信 token 表无上限 + 重复原子写 | `contextByUser` 无上限 Map（内存/落盘无界增长）且每条消息整体重写文件；persist 里还有第三份手写 atomicWriteSync（缺 fsync）。改 LRU 上限 512（get 刷新、恢复与落盘同口径封顶），删除副本复用共享 atomicWriteSync；补 3 例 | 已提交 `f869545f` |
 | batch 191 | IM 准备并发泄漏挂载 | `prepareDshImEducationLaunch` 无在途互斥：双击/重开并发 prepare 各自 mount，后者覆盖 held → 前一次 EAA 挂载永久泄漏；release 与在途 prepare 交叉 → 关闭后端点仍挂。并发 prepare 共享同一次准备，release 先等准备落定；补 3 例（im-education 首次直接测试） | 已提交 `a8b8df55` |
 | batch 192 | 失败提示空红条 | `runIpcMutation` 在信封失败但无 error 文案（或 failMsg 返回空串）时 `toast.error('')`，教师看到无字提示只能反复重试。补默认回落「操作失败,请稍后重试」（zh/en 新增 `common.operationFailed`），其余语义不变；补 3 例 | 已提交 `094c9a59` |
-| batch 193 | 随机测试 + 上传通知刷屏 + 守卫 CRLF 误判 | ① `wecom-crypto` 篡改用例撞 AES-CBC 随机性（~0.8%/次 偶发红灯）→ 改确定性构造 + 不变量断言；② `useFileUpload` 多选 20 文件发 40 条通知把失败提示顶出屏幕 → 聚合为进度/成功/失败各一条；③ `i18n-no-bare-chinese` 用 `split('\n')` 在 Windows 检出（CRLF）下注释剥离失配 → `split(/\r?\n/)` | 已提交（见 git log） |
-| batch 196 | 读取工具泄漏凭据/私有数据给模型 | `read_file/list_dir/read_excel/read_image` 内容会发给模型，而注释宣称的「14 个敏感路径黑名单」实际不存在（只挡 `..`）→ 可读 keystore/渠道 state/~/.ssh。新增 `assertReadableTarget`（应用数据目录 + 6 类凭据路径拒绝），四工具统一接入，并修正 3 处漂移注释；补 3 例 | 已提交（见 git log） |
-| batch 195 | 文件写入工具保护应用数据 | `write_file/write_csv/write_excel` 路径只挡 `..`，模型可直接覆盖 `settings.json`/`agents.user.yaml`/`cron.user.json`/`backups/`。新增 `assertWritableTarget`：应用数据根与安装目录内拒绝（仅放行 agent_outputs 与教师普通目录），无 Electron 环境降级只护安装目录；补 4 例 | 已提交（见 git log） |
-| batch 194 | 质量攻坚手册（方法论沉淀） | 新增 `docs/QUALITY_PLAYBOOK.md`：13 类缺陷按「症状」索引（检测命令 + 修复模板 + 本仓库实例批次）+ 巡检命令清单 + TDD 作业流 + 工具避坑表 + 本地/CI 门禁矩阵；`QUALITY_LOOP` 与 `DEVELOPMENT` 挂链，门禁清单补 `verify:eaa`/`doc:check` 与当前基线 | 已提交（见 git log） |
+| batch 193 | 随机测试 + 上传通知刷屏 + 守卫 CRLF 误判 | ① `wecom-crypto` 篡改用例撞 AES-CBC 随机性（~0.8%/次 偶发红灯）→ 改确定性构造 + 不变量断言；② `useFileUpload` 多选 20 文件发 40 条通知把失败提示顶出屏幕 → 聚合为进度/成功/失败各一条；③ `i18n-no-bare-chinese` 用 `split('\n')` 在 Windows 检出（CRLF）下注释剥离失配 → `split(/\r?\n/)` | 已提交 `9a7dbf11` |
+| batch 196 | 读取工具泄漏凭据/私有数据给模型 | `read_file/list_dir/read_excel/read_image` 内容会发给模型，而注释宣称的「14 个敏感路径黑名单」实际不存在（只挡 `..`）→ 可读 keystore/渠道 state/~/.ssh。新增 `assertReadableTarget`（应用数据目录 + 6 类凭据路径拒绝），四工具统一接入，并修正 3 处漂移注释；补 3 例 | 已提交 `c131da2e` |
+| batch 195 | 文件写入工具保护应用数据 | `write_file/write_csv/write_excel` 路径只挡 `..`，模型可直接覆盖 `settings.json`/`agents.user.yaml`/`cron.user.json`/`backups/`。新增 `assertWritableTarget`：应用数据根与安装目录内拒绝（仅放行 agent_outputs 与教师普通目录），无 Electron 环境降级只护安装目录；补 4 例 | 已提交 `4598930e` |
+| batch 194 | 质量攻坚手册（方法论沉淀） | 新增 `docs/QUALITY_PLAYBOOK.md`：13 类缺陷按「症状」索引（检测命令 + 修复模板 + 本仓库实例批次）+ 巡检命令清单 + TDD 作业流 + 工具避坑表 + 本地/CI 门禁矩阵；`QUALITY_LOOP` 与 `DEVELOPMENT` 挂链，门禁清单补 `verify:eaa`/`doc:check` 与当前基线 | 已提交 `5b4a616d` |
+| batch 197 | 长连接关闭期未捕获异常 + 单测触网（**主干基线红 → 绿**） | 接手时 HEAD 全量退出码 1（用例全绿但有 1 个 uncaught error）：企微/钉钉/QQ 三个长连接客户端的收尾路径都「摘 error 监听再 close」，关闭握手期迟到 error → `uncaughtException`；触发源是连接中心契约测试让企微 `validateConfig` WS 探针**真连外网**（本机网络回非法帧；海外 CI 绿，长期未暴露）。修法：新增 `_shared/ws-teardown.ts`（`detachAndCloseWs`：摘业务监听 → 保留恰一个 no-op error 汇 → close）统一 3 个客户端全部收尾路径；QQ 网关握手失败不再留无监听死连接；企微/钉钉 `createSocket` 的运行时 `require('ws')` 改静态 `import`（`vi.mock` 才拦得住）；契约测试改离线 `ws` 桩并把「不发网络请求」断言扩到 WebSocket。新增巡检工具 `scripts/trace-net.cjs`（`npm run test:nettrace`，自测 5 例、零出网），全量追踪确认整套单测外网连接为 0。补 20 例收尾契约 + 5 例工具自测；手册新增缺陷类型 1.14/1.15 与 4 条工具避坑 | 见本批提交 |
 | 稳定性 | 连续 2 次全量跑测（batch191 后） | 973 文件 / 7436 用例 × 2 次全绿 —— 本轮新增大量时序测试（gate 计时/原子写/并发闸门）后无 flake，作为基线记录 | 已记录 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
