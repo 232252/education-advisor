@@ -536,6 +536,8 @@ export class DshRuntime {
   /** 本进程已 resume 过的 sessionId：同进程后续轮 dsh 已持有上下文，无需再 resume */
   private readonly resumedSessions = new Set<string>()
   private idleGate: { promise: Promise<void>; release: () => void } = DshRuntime.openIdleGate()
+  /** batch178: dispose 后不可重启(start 拒绝),见 dispose/start */
+  private disposed = false
 
   private static openIdleGate() {
     let release = () => {}
@@ -605,6 +607,9 @@ export class DshRuntime {
 
   /** 同一运行时只握手一次，多个 turn 复用同一子进程 */
   private start(): Promise<DshClientLike> {
+    // batch178: 已关停的运行时不得再起进程 —— 调用方(路由切换/退出)关停后
+    // 应重建实例;否则会在"已关闭"的实例上悄悄拉一个没人管的子进程。
+    if (this.disposed) return Promise.reject(new Error('dsh 运行时已关闭,请重建实例'))
     if (this.client) return Promise.resolve(this.client)
     if (!this.starting) {
       this.starting = (async () => {
@@ -638,6 +643,17 @@ export class DshRuntime {
             ? {}
             : { reasoningEffort: this.opts.reasoningEffort }),
         })
+        // batch178: 握手期间被 dispose(切模型路由/退出应用)→ 立刻关掉刚起来的
+        // 子进程。原实现直接把 client 赋给"已关闭"的实例,进程再没人 close:
+        // dsh 子进程继续持有 MCP 工具端点与 API Key env,反复切路由累积孤儿进程。
+        if (this.disposed) {
+          try {
+            await client.close()
+          } catch {
+            // 关停失败也不掩盖"运行时已关闭"这个事实
+          }
+          throw new Error('dsh 运行时已关闭,启动已取消')
+        }
         this.client = client
         return client
       })()
@@ -844,10 +860,27 @@ export class DshRuntime {
   }
 
   async dispose(): Promise<void> {
+    // batch178: 置 disposed 后再取引用 —— 握手中的 start 看到该标志会自行 close
+    // 刚起来的子进程;这里 await 在途 start,保证 dispose 返回时进程已收干净。
+    this.disposed = true
+    const pending = this.starting
     const client = this.client
     this.client = null
     this.starting = null
-    if (client) await client.close()
+    if (client) {
+      try {
+        await client.close()
+      } catch {
+        // 关停失败不抛:退出/切路由路径不能让 UI 卡住
+      }
+    }
+    if (pending) {
+      try {
+        await pending
+      } catch {
+        // start 内部已按其分支清理(初始化失败/关闭中取消)
+      }
+    }
   }
 
   /** 等本轮 turn 收尾后再关停（SDK 关停没有「只停这一轮」的粒度） */
