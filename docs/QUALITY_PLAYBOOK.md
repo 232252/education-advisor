@@ -1,0 +1,199 @@
+# 质量攻坚手册（QUALITY PLAYBOOK）
+
+> 本手册是 `docs/QUALITY_LOOP.md` 的**方法论配套**：循环日志记录"这一轮修了什么"，
+> 本手册沉淀"这类缺陷以后怎么更早发现、按什么模板修、怎么证明修好了"。
+> 目标是把历次踩坑从"个案记忆"变成"可复用的巡检手法与修复模板"，
+> 让后续维护者（以及自动化轮次）不必重新发现同一类问题。
+
+---
+
+## 1. 缺陷类型目录（按"症状"查找）
+
+每条包含：**典型症状 → 检测手法 → 修复模板 → 本仓库实例**。
+
+### 1.1 失败路径留垃圾（孤儿文件 / 空考试 / 半份数据）
+
+- **症状**：用户重试一次就多一份残留；目录越用越大；列表里出现空壳记录。
+- **检测**：审"先写后校验"的顺序——校验放在写之后，失败即留残留。
+  `grep -n "copyFile\|writeFile\|createExam\|createTask" src/main/services/**`
+- **模板**：把会写盘的循环包在 `try` 里，记录已写项，`catch` 中逐个回收后 `rethrow`；
+  或"全部校验通过后才开始写"。
+- **实例**：batch169（试卷导入失败留孤儿扫描件）、batch172（成绩导入失败留空考试）。
+
+### 1.2 先截断后写（覆盖用户文件）
+
+- **症状**：写盘失败后教师原文件被毁、只剩半份；回执却说"写入失败"（像是没动过）。
+- **检测**：所有面向用户路径/配置的写入必须走原子写。
+  `grep -n "fsp.writeFile\|writeFileSync\|XLSX.writeFile" src/main`
+- **模板**：`atomicWrite`（异步）/ `atomicWriteSync`（同步，见 `src/main/utils/atomic-write.ts`）；
+  XLSX 先用 `XLSX.write(..., {type:'buffer'})` 拿 Buffer 再原子落盘。
+- **实例**：batch185/186/187/188（导出、agent 写文件工具、14 个 dsh 配置写入点、日志/技能/母版页）。
+
+### 1.3 失败后无法自救（无出口 / 报错不可操作）
+
+- **症状**：错误页只剩"重试"且重试必然复现；报错只有 `ENOSPC/EBUSY`，
+  不说数据现在是什么状态、安全备份在哪、要不要重启。
+- **检测**：走一遍"最坏情况"——主进程抛错时用户界面上还剩什么可点？
+- **模板**：给失败态补**可执行出口**（重新加载应用 / 明确恢复路径）+ 把
+  "现在的数据状态 + 兜底位置 + 下一步动作"写进错误文案。
+- **实例**：batch170（App 级错误边界无逃生出口）、batch171（恢复中途失败不可操作）。
+
+### 1.4 并发闸门 TOCTOU（双击 / 重开 / 自动触发同时到达）
+
+- **症状**：费用翻倍、进度乱跳、后写覆盖前写；关掉之后才起来；两份快照互相抹掉。
+- **检测**：`grep -n "\.has(\|\.get(" src/main/services | grep -B2 -A6 "await"`
+  ——检查"检查"与"占位"之间是否有 `await`。
+- **模板**：`acquire → 同步占位(Set/Map 立即写) → await 真正工作 → finally release`；
+  释放带**所有权判断**（`if (map.get(id) === myHandle) delete`）；
+  失败路径必须释放占位。跨作业互斥可用 `grading/run-guard.ts` 的运行槽。
+- **实例**：batch174/175/176（批改/重改/识别）、batch177（渠道连接）、batch180（备份×恢复）、
+  batch181（WebUI 启停）、batch191（IM prepare/release）。
+
+### 1.5 关停与在途启动交叉（stop 不生效 / 进程泄漏）
+
+- **症状**：点了"停止/关闭"之后才启动；进程没人回收；切换配置后旧进程常驻。
+- **检测**：所有 `start/dispose/stop` 成对 API，问"stop 正落在 start 的 await 中间会怎样"。
+- **模板**：`startPromise` + `disposed` 终态标志：stop 先 `await` 在途 start 再收尾；
+  start 完成时若发现已关停则**自杀**并抛"已关闭"；关停后 start 明确拒绝（引导重建实例）。
+- **实例**：batch178（dsh 子进程）、batch179（ollama serve stop 名存实亡）、
+  batch181（WebUI 网关）、batch182（EAA 关停后仍 spawn）。
+
+### 1.6 净化/截断后撞名（同名互相覆盖）
+
+- **症状**：模型调 A 工具却走了 B；打印错页；缓存串号。
+- **检测**：凡是 `sanitize/replace(/[^a-z0-9_]/g)/truncate` 生成标识符的地方，
+  检查"去重键是否也用了同一个函数"。
+- **模板**：去重/唯一性判断必须基于**最终名字**；碰撞按稳定顺序加后缀；
+  超长名做确定性截断（保留前缀 + 内容哈希，保证不同原名不会因截断再撞）。
+- **实例**：batch163（MCP 工具名碰撞 + provider 64 字符上限）。
+
+### 1.7 部分失败连坐（保留名单/台账算法）
+
+- **症状**：批量操作里少数失败，却把"本该保留"的对象也清掉/改动。
+- **检测**：审 `keep/保留/对账` 集合的来源——"成功项"还是"名单项"？
+- **模板**：保留集合取"本次输入解析出的全部标识"（含失败/跳重），
+  只有真正不在输入里的对象才被移除；失败照实汇报。
+- **实例**：batch164（花名册 `replace_class` 把导入失败的学生踢出班）。
+
+### 1.8 静默成功（回执撒谎）
+
+- **症状**：界面显示已保存/已发送，实际没落库/没发出。
+- **检测**：每一处 `toast.success` 往上找：是否检查了信封 `success`？
+  每个 `send/push` 是否在未连接时也返回成功？
+- **模板**：统一走 `runIpcMutation`/`runIpcQuery`；失败必须给出**非空**文案
+  （缺省回落"操作失败,请稍后重试"）。
+- **实例**：batch156（跨渠道出站契约）、batch192（失败提示空红条）。
+
+### 1.9 随机测试 / 时序测试靠运气
+
+- **症状**：全量并行跑测偶发红灯，单跑永远绿。
+- **检测**：`grep -n "randomBytes\|Math.random" 测试` 且同文件有 `toThrow`；
+  检查"篡改一个随机字节必须抛错""耗时 < N 毫秒"这类断言。
+- **模板**：改为**确定性构造**（直接制造非法输入）+ **不变量断言**
+  （`要么抛错、要么结果绝不等于原文`）；时序断言优先"等待条件"而非"睡固定毫秒"。
+- **实例**：batch193（企微解密 ~0.8%/次 随机测试）。
+
+### 1.10 平台相关测试基础设施缺陷
+
+- **症状**：只在某平台/某检出配置下误报（CRLF/LF、大小写、路径分隔符）。
+- **检测**：测试里出现 `split('\n')`、字符串路径比对、`startsWith` 做目录判定。
+- **模板**：`split(/\r?\n/)`；路径比较用 `path.relative` + `path.isAbsolute`；
+  Windows 比较前统一小写。
+- **实例**：batch193（i18n 裸中文守卫 CRLF 误判）。
+
+### 1.11 重复实现漂移
+
+- **症状**：同一语义有多份实现，修一处忘另一处。
+- **检测**：`grep -rn "function atomicWrite\|function sanitize" src`
+  —— 关键基础能力应当只有一处权威实现。
+- **模板**：抽出共享实现，旧副本删除或改为 re-export；用 `verify:*` 或测试锁住。
+- **实例**：batch187/190（三份 `atomicWriteSync` 收敛为一份）、
+  batch148/151（批改守卫/存储布局单点化）。
+
+### 1.12 无上限缓存 / 长期会话内存增长
+
+- **症状**：长时间运行后内存缓慢上涨；地图/缓存条目只增不减。
+- **检测**：`grep -n "new Map<\|new Set<" src/main`，逐个问"键会不会无限增加？"
+- **模板**：LRU（上限 + `get` 刷新热度 + 超限逐出最久未用）；落盘侧同口径封顶。
+- **实例**：batch190（微信 context_token 用户表）。
+
+### 1.13 导出/媒体大小与内容校验缺口
+
+- **检测**：文件下载/上传/媒体收发路径是否校验 `basename` 干净名、大小上限、
+  MIME 推断、路径穿越。
+- **模板**：统一走 `storage-layout`/`task-guards` 的单一来源；大小双检
+  （声明长度 + 实际字节）。
+- **实例**：batch151/152（存储布局与 MIME 单点化）、`weixin/media.ts` 的 100MB 双检
+  （content-length 声明 + 实际字节）、batch136（CSV 公式注入前导空白绕过）。
+
+---
+
+## 2. 巡检命令清单
+
+```bash
+# 契约漂移：测试停更后被测源码改动多次（排序巡检）
+npm run test:drift -- --min-commits 6 --top 12
+
+# 非原子写盘点（应全部指向 atomicWrite/atomicWriteSync）
+grep -rn "fsp.writeFile\|writeFileSync\|XLSX.writeFile" src/main
+
+# 检查-占位之间存在 await（TOCTOU 候选）
+grep -rn "\.has(\|\.get(" src/main/services | grep -A3 await
+
+# 无上限集合巡检
+grep -rn "new Map<\|new Set<" src/main/services | grep -v "__tests__"
+
+# 测试里依赖随机/真实耗时
+grep -rln "randomBytes\|Math.random" tests src --include=*.test.ts | xargs grep -ln "toThrow"
+grep -rn "toBeLessThan([0-9]" tests --include=*.test.ts
+
+# 门禁全跑（提交前）
+npm run typecheck && npm run lint && npm run test && npm run build \
+  && npm run check:bundle && npm run ipc:contract && npm run prompt:lint \
+  && npm run verify:vendor && npm run verify:dsh && npm run verify:eaa \
+  && npm run doc:check
+```
+
+---
+
+## 3. 单批次作业流（TDD）
+
+1. **选靶**：从巡检清单/漂移报告/用户可见症状里挑一个**可复现**的问题。
+2. **先写红**：测试要能描述"旧实现的错误行为"，且断言失败信息能说清缺陷形态。
+3. **再写绿**：最小改动修复；保持错误文案、锁粒度、既有语义不变（除非本批就是改它）。
+4. **回归锚**：至少补一条"正常路径/旧行为不变"的用例，防止修过头。
+5. **文档三件套**：`CHANGELOG.md`（用户视角）、`docs/QUALITY_LOOP.md`（轮次日志）、
+   必要时更新对应 `docs/features/*.md` / `ARCHITECTURE.md`（`npm run doc:stats`）。
+6. **门禁**：第 2 节命令全绿；新模块/文件数变化时跑 `node scripts/doc-stats.mjs --write`。
+7. **提交**：单批次单提交，中文 commit 写清"缺陷形态 → 修法 → 验证"。
+
+---
+
+## 4. 工具使用避坑（自动化轮次实操经验）
+
+| 坑 | 现象 | 对策 |
+| --- | --- | --- |
+| PowerShell 内联 `node -e` 写中文/引号 | 语法错误、文件被写坏（`\n` 字面量） | 用 `write` 工具写临时 `.mjs` 脚本执行，或直接用 `edit` 工具改文件 |
+| `[IO.File]::WriteAllLines` | 把 LF 文件改成 CRLF，触发平台相关门禁误报 | 统一 `WriteAllText` + 显式 `\n`；改动后确认换行风格 |
+| `npx <未安装命令>` | 触发交互式下载，命令挂死 | 只用仓库 `package.json` 里声明过的脚本/工具 |
+| 覆盖已有测试文件 | 用 `write` 前未确认文件是否已存在，丢失既有用例 | 先 `read`/`glob`；已存在则 `edit` 追加 |
+| 测试 mock 相对路径层级 | mocks 未生效，真实模块被加载（连带 electron/fs 报错） | `tests/main/x.test.ts` 用 `../../src/...`；子目录按层数递增 |
+
+---
+
+## 5. 门禁矩阵（本地 vs CI）
+
+| 门禁 | 本地命令 | CI |
+| --- | --- | --- |
+| 类型 | `npm run typecheck` | ✅ |
+| 静态检查 | `npm run lint` | ✅ |
+| 单测+覆盖率 | `npm run test` / `test:coverage` | ✅ |
+| IPC 契约 | `npm run ipc:contract` | ✅ |
+| 提示词契约 | `npm run prompt:lint` | ✅ |
+| 文档统计漂移 | `npm run doc:check` | ✅ |
+| 打包形状 | `npm run build && npm run check:bundle` | ✅ |
+| vendor 补丁 | `npm run verify:vendor` | ✅ |
+| dsh 装配 | `npm run verify:dsh` | ✅ |
+| Rust 引擎 | `npm run verify:eaa` | ✅ |
+
+> 新增门禁时两侧必须同时接入，否则"本地绿、CI 红"或反之。

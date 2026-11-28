@@ -6,6 +6,9 @@
 >
 > 维护规则：每轮结束（一次提交）后追加一行到「轮次日志」；
 > 新的待办加到「下一批候选」；做完的划掉或删除。
+>
+> 方法论与巡检手法见 **[QUALITY_PLAYBOOK.md](./QUALITY_PLAYBOOK.md)**
+> （缺陷类型目录 / 巡检命令 / TDD 作业流 / 工具避坑 / 门禁矩阵）。
 
 ---
 
@@ -26,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 934 文件 / 7139 用例）
+npm run test             # 全量 vitest（当前 973 文件 / 7442 用例）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积
 npm run ipc:contract     # preload ↔ ipcMain 对账
@@ -34,6 +37,8 @@ npm run prompt:lint      # agent prompt 规则
 node scripts/doc-stats.mjs --check   # 架构文档自动统计漂移
 npm run verify:vendor    # vendored 包与 API
 npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
+npm run verify:eaa       # Rust 数据/脱敏引擎功能自证
+npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 ```
 
 ### 红线
@@ -101,6 +106,7 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 191 | IM 准备并发泄漏挂载 | `prepareDshImEducationLaunch` 无在途互斥：双击/重开并发 prepare 各自 mount，后者覆盖 held → 前一次 EAA 挂载永久泄漏；release 与在途 prepare 交叉 → 关闭后端点仍挂。并发 prepare 共享同一次准备，release 先等准备落定；补 3 例（im-education 首次直接测试） | 已提交 `a8b8df55` |
 | batch 192 | 失败提示空红条 | `runIpcMutation` 在信封失败但无 error 文案（或 failMsg 返回空串）时 `toast.error('')`，教师看到无字提示只能反复重试。补默认回落「操作失败,请稍后重试」（zh/en 新增 `common.operationFailed`），其余语义不变；补 3 例 | 已提交 `094c9a59` |
 | batch 193 | 随机测试 + 上传通知刷屏 + 守卫 CRLF 误判 | ① `wecom-crypto` 篡改用例撞 AES-CBC 随机性（~0.8%/次 偶发红灯）→ 改确定性构造 + 不变量断言；② `useFileUpload` 多选 20 文件发 40 条通知把失败提示顶出屏幕 → 聚合为进度/成功/失败各一条；③ `i18n-no-bare-chinese` 用 `split('\n')` 在 Windows 检出（CRLF）下注释剥离失配 → `split(/\r?\n/)` | 已提交（见 git log） |
+| batch 194 | 质量攻坚手册（方法论沉淀） | 新增 `docs/QUALITY_PLAYBOOK.md`：13 类缺陷按「症状」索引（检测命令 + 修复模板 + 本仓库实例批次）+ 巡检命令清单 + TDD 作业流 + 工具避坑表 + 本地/CI 门禁矩阵；`QUALITY_LOOP` 与 `DEVELOPMENT` 挂链，门禁清单补 `verify:eaa`/`doc:check` 与当前基线 | 已提交（见 git log） |
 | 稳定性 | 连续 2 次全量跑测（batch191 后） | 973 文件 / 7436 用例 × 2 次全绿 —— 本轮新增大量时序测试（gate 计时/原子写/并发闸门）后无 flake，作为基线记录 | 已记录 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 

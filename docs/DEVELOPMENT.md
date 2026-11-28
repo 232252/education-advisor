@@ -254,6 +254,21 @@ import 的源码被提交了多少次**，按次数排序，并排除 `en.json` 
 
 ---
 
+## Quality gates & defect playbook
+
+提交前门禁（本地与 CI 一致）：
+
+```bash
+npm run typecheck && npm run lint && npm run test && npm run build \
+  && npm run check:bundle && npm run ipc:contract && npm run prompt:lint \
+  && npm run verify:vendor && npm run verify:dsh && npm run verify:eaa \
+  && npm run doc:check
+```
+
+修缺陷/做巡检前先读 **[QUALITY_PLAYBOOK.md](./QUALITY_PLAYBOOK.md)**：
+按「症状」索引缺陷类型（失败留垃圾、先截断后写、并发闸门、关停竞态、
+静默成功、随机测试……），每种都给了检测命令、修复模板与本仓库实例批次。
+循环轮次记录见 **[QUALITY_LOOP.md](./QUALITY_LOOP.md)**。
 ## Daily development loop
 
 ```bash
