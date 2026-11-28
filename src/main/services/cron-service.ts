@@ -133,6 +133,41 @@ class CronService {
     }
   }
 
+  /**
+   * 出厂重置:清空内存里的用户任务 + agent-schedule 覆盖,并取消所有挂起写盘。
+   *
+   * batch165: 原实现只删了磁盘上的 cron.user.json,内存任务与 overrides 还在 ——
+   * 之后任何 toggle/退出 flush 都会把旧任务写回去(教师看到"重置成功",重启后
+   * 定时任务复活);`cron.schedule-overrides.json` 更是完全没删,自动任务的
+   * 启用/删除状态在重置后原样保留。
+   *
+   * 契约:只清内存与定时器,不写盘(调用方随后删除 cron.user.json /
+   * cron.schedule-overrides.json,进程马上 relaunch)。返回清掉的任务数供日志。
+   * 系统任务(bitable/auto-backup、agent-schedule-*)保留由各自 register/sync 重建。
+   */
+  resetScheduleStateForFactoryReset(): number {
+    if (this.userTasksWriteTimer) {
+      clearTimeout(this.userTasksWriteTimer)
+      this.userTasksWriteTimer = null
+    }
+    if (this.scheduleOverridesWriteTimer) {
+      clearTimeout(this.scheduleOverridesWriteTimer)
+      this.scheduleOverridesWriteTimer = null
+    }
+    let removed = 0
+    for (const [id] of this.tasks) {
+      if (!isUserTask(id)) continue
+      this.unschedule(id)
+      this.tasks.delete(id)
+      this.nextRunAt.delete(id)
+      this.circuitBreaker.reset(id)
+      removed += 1
+    }
+    this.scheduleOverrides.clear()
+    this.scheduleDeleted.clear()
+    return removed
+  }
+
   /** R87 BUG-1 修复：将用户任务持久化到 cron.user.json（节流避免高频写盘；shutdown 时立即 flush） */
   private persistUserTasksDebounced(): void {
     if (this.userTasksWriteTimer) return

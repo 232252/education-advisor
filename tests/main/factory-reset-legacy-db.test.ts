@@ -47,7 +47,12 @@ vi.mock('../../src/main/services/settings-service', () => ({
   },
 }))
 vi.mock('../../src/main/services/cron-service', () => ({
-  cronService: { registerBitableSync: vi.fn(), registerAutoBackup: vi.fn() },
+  cronService: {
+    registerBitableSync: vi.fn(),
+    registerAutoBackup: vi.fn(),
+    // batch165: 出厂重置先清内存定时任务再删文件
+    resetScheduleStateForFactoryReset: vi.fn(() => 0),
+  },
 }))
 vi.mock('../../src/main/services/channels/adapters/feishu/connection', () => ({
   feishuBotService: { stop: vi.fn(async () => {}) },

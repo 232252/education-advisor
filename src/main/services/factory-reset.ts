@@ -8,7 +8,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
 import { emptyDir } from '../utils/empty-dir'
-import { setLogLevel } from '../utils/logger'
+import { log, setLogLevel } from '../utils/logger'
 import { invalidateClassContextCache } from './agent/class-context'
 import { feishuBotService } from './channels/adapters/feishu/connection'
 import { cronService } from './cron-service'
@@ -61,8 +61,14 @@ export async function factoryResetAll(): Promise<void> {
   await emptyDir(path.join(resolveAppDataDir(), 'webui-uploads'))
 
   const userData = app.getPath('userData')
+  // batch165: 先清内存与挂起写盘,再删文件 —— 顺序反过来时,重置前刚点过的
+  // toggle 会在 500ms 节流到点后把旧任务重新写回 cron.user.json,教师看到
+  // "重置成功"、重启后定时任务复活。overrides 文件同样要删(自动任务的
+  // 启用/删除状态属于用户数据,重置后不应保留)。
+  const removedTasks = cronService.resetScheduleStateForFactoryReset()
   await unlinkIfExists(path.join(userData, 'cron.user.json'))
   await unlinkIfExists(path.join(userData, 'cron-logs.jsonl'))
+  await unlinkIfExists(path.join(userData, 'cron.schedule-overrides.json'))
 
   settingsService.reset()
   await settingsService.flush()
@@ -86,4 +92,5 @@ export async function factoryResetAll(): Promise<void> {
   syncNativeTheme()
   cronService.registerBitableSync()
   cronService.registerAutoBackup()
+  log('info', 'factory-reset', `出厂重置完成;清掉 ${removedTasks} 个用户定时任务`)
 }
