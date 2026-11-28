@@ -174,6 +174,7 @@ export class FeishuAdapter implements ChannelAdapter {
       {
         getSdkClient: () => feishuBotService.getSdkClient(),
         getAccessToken: () => feishuBotService.getAccessToken(),
+        typingReaction: feishuBotService.isTypingReactionEnabled(),
       },
       msg.providerMessageId,
       placeholderText,

@@ -43,6 +43,8 @@ export interface MessageHandlerDeps {
   recentFiles: RecentFilesStore
   /** M4: 渠道绑定的 Agent(channels.feishu.agentId;缺省 main) */
   agentId?: string
+  /** batch202: 回复收尾加 DONE 表情(按需开启,默认关;与入站 Typing 同一开关) */
+  typingReaction?: boolean
 }
 
 /**
@@ -66,7 +68,11 @@ export function createBatchPipeline(
     sendText: (messageId, text) => sendReply(deps.getSdkClient(), messageId, text),
     createSession: (messageId, placeholderText) =>
       createReplySession(
-        { getSdkClient: deps.getSdkClient, getAccessToken: deps.getAccessToken },
+        {
+          getSdkClient: deps.getSdkClient,
+          getAccessToken: deps.getAccessToken,
+          typingReaction: deps.typingReaction,
+        },
         messageId,
         placeholderText,
       ),

@@ -128,7 +128,14 @@ class QqBotService extends EventEmitter {
     }
 
     const allowGroups = opts.allowGroups !== false
-    this.acl = policyFromConfig(opts.config ?? {})
+    this.acl = policyFromConfig(opts.config ?? {}, {
+      onInvalid: (field, value) =>
+        log(
+          'warn',
+          'qq',
+          `${field} 配置值无效(${JSON.stringify(value)}),已按最严(不响应)处理;可选 open | allowlist | deny`,
+        ),
+    })
     if (!allowGroups) {
       this.acl = { ...this.acl, group: 'deny' }
     }

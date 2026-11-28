@@ -95,14 +95,19 @@ class FeishuBotService extends EventEmitter {
   private debouncer: InboundDebouncer<ParsedIncomingMessage> | null = null
   private lastMessageAt?: number
   private lastErrorAt?: number
-  /** 配置透传(connect 时注入;缺省读 settings.channels.feishu) */
-  private channelConfig: Record<string, unknown> = {}
+  /** batch202: 表情提示(Typing / DONE)开关,connect 时读 channels.feishu.typingReaction;默认关 */
+  private typingReaction = false
 
   constructor() {
     super()
     // L-8 修复: 提高 maxListeners 上限,避免多模块监听 'status' 事件时触发 MaxListenersExceededWarning
     this.setMaxListeners(20)
     this.router = createDefaultRouter()
+  }
+
+  /** 是否开启了表情提示(适配器直连建会话时用,与批处理流水线同一开关) */
+  isTypingReactionEnabled(): boolean {
+    return this.typingReaction
   }
 
   /** 当前状态快照 */
@@ -252,10 +257,18 @@ class FeishuBotService extends EventEmitter {
       ...(settingsService.getSettings().channels?.feishu as Record<string, unknown> | undefined),
       ...(opts.config ?? {}),
     }
-    this.channelConfig = channelCfg
+    // batch202: 表情提示(Typing / DONE)按需开启,默认关
+    this.typingReaction = channelCfg.typingReaction === true
     const allowGroups = channelCfg.allowGroups !== false
     const boundAgentId = typeof channelCfg.agentId === 'string' ? channelCfg.agentId : undefined
-    this.acl = policyFromConfig(channelCfg)
+    this.acl = policyFromConfig(channelCfg, {
+      onInvalid: (field, value) =>
+        log(
+          'warn',
+          'feishu-bot',
+          `${field} 配置值无效(${JSON.stringify(value)}),已按最严(不响应)处理;可选 open | allowlist | deny`,
+        ),
+    })
     // allowGroups=false → 群聊 deny(与 QQ 对齐)
     if (!allowGroups) this.acl = { ...this.acl, group: 'deny' }
     // 飞书默认群需 @(QwenPaw require_mention / group_at_only)
@@ -268,6 +281,10 @@ class FeishuBotService extends EventEmitter {
       this.lastMessageAt = Date.now()
       if (!this.pipeline?.queue.submit({ parsed: item })) {
         log('warn', 'feishu-bot', 'pending queue full on debounce flush')
+        // batch202: 被队列拒绝的消息须撤销去重标记(batch96 同型)—— 直接入队路径
+        // 早就修了,合并冲刷这条新路径漏了:飞书至少一次投递,重投同 id 被
+        // 「已见」跳过,消息丢失且无补救。
+        this.dedup.forget(item.messageId)
         void sendReply(this.sdkClient, item.messageId, '当前消息处理繁忙,请稍后再发。').catch(
           () => {},
         )
@@ -280,6 +297,7 @@ class FeishuBotService extends EventEmitter {
       router: this.router,
       getSdkClient: () => this.sdkClient,
       getAccessToken: () => this.getAccessToken(),
+      typingReaction: this.typingReaction,
       filesDir: this.filesDir,
       onProcessingStart: () => {
         this.processingCount++
@@ -309,6 +327,7 @@ class FeishuBotService extends EventEmitter {
         debounceMs,
         debouncer: this.debouncer ?? undefined,
         getAccessToken: () => this.getAccessToken(),
+        typingReaction: this.typingReaction,
         onAccepted: () => {
           this.lastMessageAt = Date.now()
         },
@@ -552,6 +571,12 @@ class FeishuBotService extends EventEmitter {
     this.botOpenId = undefined
     this.stopStatusPolling()
     this.detachResumeListener()
+    // batch202: 先把合并缓冲里的消息冲进队列,再走下面统一的队列收尾。
+    // 这些消息已被 SDK ack,原先直接 clear() 等于静默丢弃(用户发了消息什么都没
+    // 收到);冲进队列后与已排队消息同口径 —— 收到「未处理,请重新发送」提示。
+    if (this.debouncer && this.pipeline) {
+      this.debouncer.flushAll()
+    }
     this.debouncer?.clear()
     this.debouncer = null
     // 阶段 0: 先让消息队列排空收尾 — 排队中的消息回"未处理"提示,

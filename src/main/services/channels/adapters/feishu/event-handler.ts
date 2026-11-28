@@ -40,6 +40,12 @@ export interface EventHandlerDeps {
   debouncer?: InboundDebouncer<ParsedIncomingMessage>
   getAccessToken?: () => Promise<string | null>
   onAccepted?: (parsed: ParsedIncomingMessage) => void
+  /**
+   * batch202:入站加 Typing 表情 —— 按需开启(默认关)。
+   * 飞书本就有秒回占位卡片 + 流式卡片;表情是重复提示,每条消息多两次 API 调用,
+   * 且 Typing 不会被移除(每条消息最后挂两个表情)。
+   */
+  typingReaction?: boolean
 }
 
 /**
@@ -113,8 +119,10 @@ export function createMessageReceiveHandler(
       }
     }
 
-    // QwenPaw: 入站后加 Typing 表情(飞书无原生 typing API)
-    addMessageReaction(deps.getSdkClient(), parsed.messageId, 'Typing', deps.getAccessToken)
+    // 表情提示(按需开启):入站后加 Typing(飞书无原生 typing API)
+    if (deps.typingReaction) {
+      addMessageReaction(deps.getSdkClient(), parsed.messageId, 'Typing', deps.getAccessToken)
+    }
 
     const debouncer = deps.debouncer
     const debounceMs = Math.max(0, Number(deps.debounceMs ?? 0) || 0)

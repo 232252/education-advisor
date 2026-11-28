@@ -4,6 +4,7 @@
 // =============================================================
 
 import type { ChannelManifest } from '@shared/types'
+import { ACL_MODE_OPTIONS } from '../_shared/acl'
 import { WEIXIN_DEFAULT_BASE_URL, WEIXIN_MANIFEST_ID } from './constants'
 
 export { WEIXIN_MANIFEST_ID }
@@ -63,17 +64,17 @@ export const weixinManifest: ChannelManifest = {
     },
     {
       name: 'aclDm',
-      label: '私聊 ACL',
-      type: 'string',
+      label: '私聊访问控制',
+      type: 'select',
+      options: ACL_MODE_OPTIONS,
       default: 'open',
-      description: 'open | allowlist | deny',
     },
     {
       name: 'aclGroup',
-      label: '群聊 ACL',
-      type: 'string',
+      label: '群聊访问控制',
+      type: 'select',
+      options: ACL_MODE_OPTIONS,
       default: 'open',
-      description: 'open | allowlist | deny',
     },
     {
       name: 'debounceMs',

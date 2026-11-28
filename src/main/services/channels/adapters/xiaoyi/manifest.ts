@@ -1,4 +1,5 @@
 import type { ChannelManifest } from '@shared/types'
+import { ACL_MODE_OPTIONS } from '../_shared/acl'
 
 export const XIAOYI_MANIFEST_ID = 'xiaoyi'
 
@@ -51,8 +52,9 @@ export const xiaoyiManifest: ChannelManifest = {
     },
     {
       name: 'aclDm',
-      label: '会话 ACL',
-      type: 'string',
+      label: '会话访问控制',
+      type: 'select',
+      options: ACL_MODE_OPTIONS,
       default: 'open',
     },
   ],

@@ -184,7 +184,14 @@ class WeixinBotService extends EventEmitter {
       this.rememberContextToken(k, v)
     }
 
-    this.acl = policyFromConfig(opts.config ?? {})
+    this.acl = policyFromConfig(opts.config ?? {}, {
+      onInvalid: (field, value) =>
+        log(
+          'warn',
+          'weixin',
+          `${field} 配置值无效(${JSON.stringify(value)}),已按最严(不响应)处理;可选 open | allowlist | deny`,
+        ),
+    })
     const debounceMs = Math.max(0, Number(opts.config?.debounceMs ?? 0) || 0)
     this.debouncer?.clear()
     this.typing.clear()

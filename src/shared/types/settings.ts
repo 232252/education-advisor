@@ -160,6 +160,8 @@ export interface UnifiedSettings {
       aclGroup?: string
       requireMention?: boolean
       debounceMs?: number
+      /** 表情提示(Typing / DONE):按需开启,默认关 */
+      typingReaction?: boolean
     }
     dingtalk: {
       /** 连接开关(与运行状态正交) */

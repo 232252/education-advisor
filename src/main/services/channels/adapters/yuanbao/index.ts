@@ -87,7 +87,14 @@ export class YuanbaoChannelAdapter implements ChannelAdapter {
 
   async connect(ctx: ChannelRuntimeContext): Promise<void> {
     this.ctx = ctx
-    this.acl = policyFromConfig(ctx.config)
+    this.acl = policyFromConfig(ctx.config, {
+      onInvalid: (field, value) =>
+        log(
+          'warn',
+          'yuanbao',
+          `${field} 配置值无效(${JSON.stringify(value)}),已按最严(不响应)处理;可选 open | allowlist | deny`,
+        ),
+    })
     ctx.bridge.onStatus({ status: 'connecting' })
     this.status = 'connecting'
     this.health.status = 'connecting'

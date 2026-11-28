@@ -75,7 +75,31 @@ export function checkAcl(policy: AclPolicy, input: AclCheckInput): AclCheckResul
   return { decision: 'allow' }
 }
 
-export function policyFromConfig(config: Record<string, unknown>): AclPolicy {
+const ACL_MODES: readonly AclMode[] = ['open', 'allowlist', 'deny']
+
+/**
+ * ACL 模式下拉选项 —— 各渠道 manifest 的 configSchema 直接引用,不再手抄
+ * (batch202:原来是自由文本框,教师手输 "AllowList"/"白名单" 会被静默当成 open)。
+ */
+export const ACL_MODE_OPTIONS: { value: AclMode; label: string }[] = [
+  { value: 'open', label: '开放(不限制)' },
+  { value: 'allowlist', label: '白名单(仅允许名单内)' },
+  { value: 'deny', label: '关闭(不响应)' },
+]
+
+export interface PolicyFromConfigOptions {
+  /**
+   * 模式字段出现非法值时的上报钩子(渠道侧接日志)。
+   * batch202:非法值按 deny 处理(fail-closed)—— 访问控制的配置错误不能变成
+   * 「不限制」:教师以为设了白名单,实际谁都能跟机器人聊、花教师的额度。
+   */
+  onInvalid?: (field: string, value: unknown) => void
+}
+
+export function policyFromConfig(
+  config: Record<string, unknown>,
+  opts: PolicyFromConfigOptions = {},
+): AclPolicy {
   const parseList = (v: unknown): string[] => {
     if (Array.isArray(v)) return v.map(String).filter(Boolean)
     if (typeof v === 'string') {
@@ -86,14 +110,22 @@ export function policyFromConfig(config: Record<string, unknown>): AclPolicy {
     }
     return []
   }
-  const mode = (v: unknown, fallback: AclMode): AclMode => {
-    const s = String(v ?? fallback)
-    if (s === 'open' || s === 'allowlist' || s === 'deny') return s
-    return fallback
+  const mode = (v: unknown, field: string): AclMode => {
+    // 未配置(null/undefined/空白)= 不限制,与历史行为一致
+    if (v === undefined || v === null) return 'open'
+    if (typeof v !== 'string') {
+      opts.onInvalid?.(field, v)
+      return 'deny'
+    }
+    const s = v.trim().toLowerCase()
+    if (!s) return 'open'
+    if ((ACL_MODES as readonly string[]).includes(s)) return s as AclMode
+    opts.onInvalid?.(field, v)
+    return 'deny'
   }
   return {
-    dm: mode(config.aclDm ?? config.dmPolicy, 'open'),
-    group: mode(config.aclGroup ?? config.groupPolicy, 'open'),
+    dm: mode(config.aclDm ?? config.dmPolicy, 'aclDm'),
+    group: mode(config.aclGroup ?? config.groupPolicy, 'aclGroup'),
     allowFrom: parseList(config.allowFrom),
     denyFrom: parseList(config.denyFrom),
     pendingFrom: parseList(config.pendingFrom),

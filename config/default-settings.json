@@ -107,7 +107,8 @@
       "aclDm": "open",
       "aclGroup": "open",
       "requireMention": true,
-      "debounceMs": 0
+      "debounceMs": 0,
+      "typingReaction": false
     },
     "dingtalk": {
       "enabled": true,

@@ -7,6 +7,7 @@
 // =============================================================
 
 import type { ChannelManifest } from '@shared/types'
+import { ACL_MODE_OPTIONS } from '../_shared/acl'
 
 export const FEISHU_MANIFEST_ID = 'feishu'
 
@@ -84,17 +85,18 @@ export const feishuManifest: ChannelManifest = {
     },
     {
       name: 'aclDm',
-      label: '私聊 ACL',
-      type: 'string',
+      label: '私聊访问控制',
+      type: 'select',
+      options: ACL_MODE_OPTIONS,
       default: 'open',
-      description: 'open | allowlist | deny',
     },
     {
       name: 'aclGroup',
-      label: '群聊 ACL',
-      type: 'string',
+      label: '群聊访问控制',
+      type: 'select',
+      options: ACL_MODE_OPTIONS,
       default: 'open',
-      description: 'open | allowlist | deny(allowGroups=false 时强制 deny)',
+      description: '关闭「群聊响应」时群聊一律不响应',
     },
     {
       name: 'requireMention',
@@ -111,6 +113,14 @@ export const feishuManifest: ChannelManifest = {
         '同一会话短时多条文本合并后再进 Agent(QwenPaw debounce)。0 关闭;队列内另有批合并窗口',
       type: 'number',
       default: 0,
+    },
+    {
+      name: 'typingReaction',
+      label: '表情提示(处理中 / 完成)',
+      description:
+        '收到消息加 Typing 表情、回复完成加 DONE 表情。默认关闭:飞书已有秒回占位卡片;开启需应用具备「添加消息表情」权限',
+      type: 'boolean',
+      default: false,
     },
   ],
   setupGuide: {

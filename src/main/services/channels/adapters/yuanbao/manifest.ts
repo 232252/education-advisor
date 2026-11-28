@@ -1,4 +1,5 @@
 import type { ChannelManifest } from '@shared/types'
+import { ACL_MODE_OPTIONS } from '../_shared/acl'
 
 export const YUANBAO_MANIFEST_ID = 'yuanbao'
 
@@ -50,17 +51,17 @@ export const yuanbaoManifest: ChannelManifest = {
     },
     {
       name: 'aclDm',
-      label: '私聊 ACL',
-      type: 'string',
+      label: '私聊访问控制',
+      type: 'select',
+      options: ACL_MODE_OPTIONS,
       default: 'open',
-      description: 'open | allowlist | deny',
     },
     {
       name: 'aclGroup',
-      label: '群聊 ACL',
-      type: 'string',
+      label: '群聊访问控制',
+      type: 'select',
+      options: ACL_MODE_OPTIONS,
       default: 'open',
-      description: 'open | allowlist | deny',
     },
   ],
   setupGuide: {

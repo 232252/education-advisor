@@ -29,6 +29,15 @@ export interface ReplySessionDeps {
   getSdkClient: () => lark.Client | null
   /** 获取 tenant_access_token(流式卡片直连 API 用);拿不到返回 null → 降级 */
   getAccessToken: () => Promise<string | null>
+  /** batch202:回复收尾加 DONE 表情 —— 按需开启(默认关),与入站 Typing 同一开关 */
+  typingReaction?: boolean
+}
+
+/** 回复收尾的表情提示(仅在教师开启时调用) */
+function markDone(deps: ReplySessionDeps, messageId: string): void {
+  if (deps.typingReaction) {
+    addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
+  }
 }
 
 /** 终稿摘要(会话列表预览,官方建议 ≤50 字) */
@@ -135,7 +144,7 @@ function createCardSession(
         await sendReply(deps.getSdkClient(), messageId, text)
       }
       log('info', 'feishu-bot', `streaming card finalized (${text.length} chars)`)
-      addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
+      markDone(deps, messageId)
     },
     async fail(errorText: string): Promise<void> {
       if (finished) return
@@ -166,7 +175,7 @@ function createCardSession(
       if (!putOk) {
         await sendReply(deps.getSdkClient(), messageId, text)
       }
-      addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
+      markDone(deps, messageId)
     },
   }
 }
@@ -185,14 +194,14 @@ function createTextFallbackSession(deps: ReplySessionDeps, messageId: string): R
       // batch129: 与卡片会话同口径 — 空终稿原样发空串被飞书拒收,
       // 用户只见占位无答案。
       await sendReply(deps.getSdkClient(), messageId, finalText || '(完成)')
-      addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
+      markDone(deps, messageId)
     },
     async fail(errorText: string): Promise<void> {
       if (finished) return
       finished = true
       // batch130: 空错误文案回落 — 空串被飞书拒收
       await sendReply(deps.getSdkClient(), messageId, errorText || '(执行出错)')
-      addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
+      markDone(deps, messageId)
     },
   }
 }

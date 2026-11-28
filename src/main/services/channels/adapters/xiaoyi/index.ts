@@ -13,13 +13,19 @@ import type {
   ReplySession,
 } from '@shared/types'
 import { log } from '../../../../utils/logger'
+import { LruMap } from '../../runtime/lru-map'
 import type { ChannelAdapter, ChannelRuntimeContext } from '../../types'
 import { type AclPolicy, checkAcl, policyFromConfig } from '../_shared/acl'
 import { outboundText } from '../_shared/bot-http'
 import { HealthTracker } from '../_shared/health'
 import { createBackoffState, nextBackoffDelay, resetBackoff } from '../_shared/reconnect'
 import { resolveXiaoyiEndpoints, XiaoyiConnection, type XiaoyiEndpoint } from './connection'
-import { MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAYS_MS, TEXT_CHUNK_LIMIT } from './constants'
+import {
+  MAX_RECONNECT_ATTEMPTS,
+  RECONNECT_DELAYS_MS,
+  TEXT_CHUNK_LIMIT,
+  XIAOYI_SESSION_CACHE_MAX,
+} from './constants'
 import { XIAOYI_MANIFEST_ID, xiaoyiManifest } from './manifest'
 
 function chunkText(text: string, limit = TEXT_CHUNK_LIMIT): string[] {
@@ -46,8 +52,9 @@ export class XiaoyiChannelAdapter implements ChannelAdapter {
     maxAttempts: MAX_RECONNECT_ATTEMPTS,
   })
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private sessionServer = new Map<string, string>()
-  private sessionTask = new Map<string, string>()
+  // batch202: 两张会话表走上限 LRU —— 原无上限 Map,长期运行 + 大量不同会话时只增不减
+  private sessionServer = new LruMap<string>(XIAOYI_SESSION_CACHE_MAX)
+  private sessionTask = new LruMap<string>(XIAOYI_SESSION_CACHE_MAX)
   private acl: AclPolicy = { dm: 'open', group: 'open', allowFrom: [] }
   private health = new HealthTracker()
 
@@ -69,7 +76,14 @@ export class XiaoyiChannelAdapter implements ChannelAdapter {
   async connect(ctx: ChannelRuntimeContext): Promise<void> {
     this.ctx = ctx
     this.stopping = false
-    this.acl = policyFromConfig(ctx.config)
+    this.acl = policyFromConfig(ctx.config, {
+      onInvalid: (field, value) =>
+        log(
+          'warn',
+          'xiaoyi',
+          `${field} 配置值无效(${JSON.stringify(value)}),已按最严(不响应)处理;可选 open | allowlist | deny`,
+        ),
+    })
     this.ak = String(ctx.config.accessKey ?? '').trim()
     this.sk = ((await ctx.getSecret('secretKey')) ?? '').trim()
     this.agentId = String(ctx.config.agentId ?? '').trim()
@@ -408,9 +422,9 @@ export class XiaoyiChannelAdapter implements ChannelAdapter {
     if (!taskId) throw new Error(`小艺无 task_id: session=${sessionId}`)
     const messageId = randomUUID()
     const chunks = chunkText(text)
-    for (let i = 0; i < chunks.length; i++) {
+    for (const [i, chunk] of chunks.entries()) {
       const final = i === chunks.length - 1
-      const ok = this.sendChunk(sessionId, taskId, messageId, chunks[i]!, i > 0, final)
+      const ok = this.sendChunk(sessionId, taskId, messageId, chunk, i > 0, final)
       if (!ok) throw new Error('小艺发送失败: 无可用 WS')
       this.health.inc('outbound')
     }
@@ -430,23 +444,32 @@ export class XiaoyiChannelAdapter implements ChannelAdapter {
     if (!taskId) throw new Error(`小艺无 task_id: session=${sessionId}`)
     const messageId = randomUUID()
     let closed = false
+    // batch202: 占位发不出去就拒绝 —— 流水线据此回落到 sendText 兜底,而不是带着
+    // 一个"什么都发不出"的会话跑完整轮 Agent(终稿/错误提示全部静默丢)。
     if (placeholderText) {
-      this.sendChunk(sessionId, taskId, messageId, placeholderText, false, false)
+      if (!this.sendChunk(sessionId, taskId, messageId, placeholderText, false, false)) {
+        throw new Error('小艺发送失败: 无可用 WS(占位未发出)')
+      }
     }
     return {
       update: async (fullText: string) => {
         if (closed) return
+        // 流式中间帧丢失不致命:终稿会带全文重发
         this.sendChunk(sessionId, taskId, messageId, fullText, false, false)
       },
       finalize: async (finalText: string) => {
         if (closed) return
+        if (!this.sendChunk(sessionId, taskId, messageId, finalText, false, true)) {
+          // 不闩闭:流水线 catch 里会再调 fail() 尝试送达错误提示
+          throw new Error('小艺发送失败: 无可用 WS(终稿未送达)')
+        }
         closed = true
-        this.sendChunk(sessionId, taskId, messageId, finalText, false, true)
       },
       fail: async (errorText: string) => {
         if (closed) return
         closed = true
-        this.sendChunk(sessionId, taskId, messageId, errorText, false, true)
+        const ok = this.sendChunk(sessionId, taskId, messageId, errorText, false, true)
+        if (!ok) throw new Error('小艺发送失败: 无可用 WS(错误提示未送达)')
       },
     }
   }
