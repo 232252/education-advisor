@@ -3,14 +3,14 @@
 // 验证 capability → tool 映射: all/* 通配、read/write 组合、单项、大小写、去重
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 
 // mock electron: eaa-tools → eaa-bridge 构造时调用 app.getPath('userData')
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'eaa-tools-cap-test'),
+    getPath: () => path.join(fileTmpDir(), 'eaa-tools-cap-test'),
     isPackaged: false,
   },
 }))

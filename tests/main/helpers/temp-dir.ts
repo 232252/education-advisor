@@ -13,6 +13,12 @@
 //   const shared = tempDir('ea-suite-', { scope: 'file' })   // 整个测试文件跑完再删
 //   //  在 describe 顶层建、多个用例共用,或在 import 阶段(mock 的 getPath)就被用到的目录,
 //   //  必须用 'file':默认作用域的目录在第一个用例结束后就没了。
+//   import { fileTmpDir } from '<rel>/helpers/temp-dir'
+//   path.join(fileTmpDir(), 'cron-guard-test')               // 代替测试里直接写的 os.tmpdir():
+//   //                                                        本文件专用的根,文件跑完连带下面的东西一起删
+//   //  在 vi.hoisted 里(早于 import)要用它:await vi.hoisted(async () => { const { fileTmpDir } = await import(…); … })
+// 收尾之后目录还可能被写回来(被测代码里挂着的定时器):跑在私有临时目录里时建过的目录会登记到登记簿,
+// 整轮跑完再删一遍,见 scripts/lib/test-private-tmp.mjs 的 recordTrackedDir。
 // 直接调用 mkdtemp 的测试文件由 tests/main/test-temp-dir-hygiene.test.ts 盘点。
 // =============================================================
 
@@ -21,12 +27,36 @@ import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach } from 'vitest'
+import { recordTrackedDir } from '../../../scripts/lib/test-private-tmp.mjs'
 
 export type TempDirScope = 'test' | 'file'
 
 /** 本测试文件里建过的目录,按「何时删」分两份;vitest 按文件隔离模块,所以每个文件各有一份。 */
 const perTest: string[] = []
 const perFile: string[] = []
+let fileBase = ''
+
+function track(dir: string): string {
+  // 跑在私有临时目录里时登记:整轮跑完由包装脚本按登记簿再删一遍 —— 被测代码里挂着的定时器会在
+  // 文件跑完之后把目录建回来(见 scripts/lib/test-private-tmp.mjs 的 recordTrackedDir)
+  recordTrackedDir(process.env.EA_TEST_TMP_ROOT, dir)
+  return dir
+}
+
+/**
+ * 本文件专用的「临时目录根」(batch219)。几十个测试文件把 electron 的 userData 或自建的目录写成
+ * `path.join(os.tmpdir(), '固定名')` / `join(os.tmpdir(), \`前缀-${Date.now()}\`)`,落在公共位置没人清;
+ * 把其中的 `os.tmpdir()` 换成这个函数,文件里的结构不用动,东西就都落在一个文件跑完即删的目录下。
+ * 同一个文件里多次调用返回同一个目录。
+ *
+ * vi.hoisted 早于 import 执行,hoisted 块里调不到它(import 的绑定还没初始化);要在那里用,只能写成
+ * `await vi.hoisted(async () => { const { fileTmpDir } = await import('<rel>/helpers/temp-dir'); … })`,
+ * vitest 会等这个块落定再执行 import。
+ */
+export function fileTmpDir(): string {
+  fileBase ||= tempDir('ea-file-', { scope: 'file' })
+  return fileBase
+}
 
 function withSeparator(prefix: string): string {
   return /[-_]$/.test(prefix) ? prefix : `${prefix}-`
@@ -34,14 +64,14 @@ function withSeparator(prefix: string): string {
 
 /** 建一个临时目录,名字以 prefix 开头;默认当前用例结束后删,`scope: 'file'` 则整个文件跑完再删。 */
 export function tempDir(prefix: string, { scope = 'test' }: { scope?: TempDirScope } = {}): string {
-  const dir = mkdtempSync(join(tmpdir(), withSeparator(prefix)))
+  const dir = track(mkdtempSync(join(tmpdir(), withSeparator(prefix))))
   ;(scope === 'file' ? perFile : perTest).push(dir)
   return dir
 }
 
 /** tempDir 的异步版。 */
 export async function tempDirAsync(prefix: string, { scope = 'test' }: { scope?: TempDirScope } = {}): Promise<string> {
-  const dir = await fsp.mkdtemp(join(tmpdir(), withSeparator(prefix)))
+  const dir = track(await fsp.mkdtemp(join(tmpdir(), withSeparator(prefix))))
   ;(scope === 'file' ? perFile : perTest).push(dir)
   return dir
 }

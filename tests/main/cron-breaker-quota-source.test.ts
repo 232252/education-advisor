@@ -14,15 +14,15 @@
 //   日志文本仍截断防爆(保留含错误信息的尾部)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import type { AgentExecution, CronLogEntry, CronTask } from '@shared/types'
-import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // execution.ts → logger → log/state 在模块顶层读 app.getPath('userData')
 const mocks = vi.hoisted(() => ({
   getPath: vi.fn((name: string) => {
-    if (name === 'userData') return path.join(os.tmpdir(), 'cron-breaker-test')
+    if (name === 'userData') return path.join(fileTmpDir(), 'cron-breaker-test')
     throw new Error(`Unexpected path: ${name}`)
   }),
 }))

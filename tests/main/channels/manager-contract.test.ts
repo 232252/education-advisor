@@ -7,13 +7,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ChannelManifest, ChannelStatusInfo } from '@shared/types'
 
+// 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
+await vi.hoisted(async () => (await import('../helpers/fake-resources')).pinFakeResourcesPath())
+
 const mocks = vi.hoisted(() => {
-  if (!process.resourcesPath) {
-    Object.defineProperty(process, 'resourcesPath', {
-      value: require('node:path').join(require('node:os').tmpdir(), 'fake-resources'),
-      configurable: true,
-    })
-  }
   return {
     settings: {
       channels: {

@@ -11,14 +11,14 @@
 // backup-service 与 cron-service 走真实代码(覆盖真实调度与打包语义)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
 import { makeFakeWindow } from './helpers/electron-ipc'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tmpRoot = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `cron-auto-backup-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 const userDataDir = path.join(tmpRoot, 'userData')

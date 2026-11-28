@@ -6,13 +6,13 @@
 // 契约: reloadFromDisk() 丢弃挂起写盘+重读磁盘,后续 update 基于恢复值。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `settings-reload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 
@@ -33,6 +33,8 @@ beforeAll(async () => {
   await fsp.mkdir(tmpDir, { recursive: true })
 })
 afterAll(async () => {
+  // 节流写盘的定时器挂在服务上:不落定就删目录,它会在文件跑完之后把目录建回来
+  await settingsService.flush()
   try {
     await fsp.rm(tmpDir, { recursive: true, force: true })
   } catch {

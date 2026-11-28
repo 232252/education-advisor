@@ -4,8 +4,8 @@
 //       全部被过滤时返回空串、legacy 无参调用(全员)
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 
 const mocks = vi.hoisted(() => {
@@ -46,7 +46,7 @@ const mocks = vi.hoisted(() => {
     fakeSkills,
     listSkills: vi.fn(() => fakeSkills),
     getPath: vi.fn((name: string) => {
-      if (name === 'userData') return path.join(os.tmpdir(), 'skills-filter-test')
+      if (name === 'userData') return path.join(fileTmpDir(), 'skills-filter-test')
       throw new Error(`Unexpected path: ${name}`)
     }),
   }

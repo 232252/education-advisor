@@ -3,13 +3,13 @@
 // 不使用 vi.resetModules(避免干扰其他测试文件的纯函数)
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `settings-stress-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 
@@ -33,6 +33,8 @@ describe('stress: settings-service 快速连续 update', () => {
   })
 
   afterAll(async () => {
+    // 节流写盘的定时器挂在服务上:不落定就删目录,它会在文件跑完之后把目录建回来
+    await settingsService.flush()
     try {
       await fsp.rm(tmpDir, { recursive: true, force: true })
     } catch {

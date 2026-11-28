@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allowlistedTestFiles, formatLeakReport, measureLeaks } from './lib/temp-leak-report.mjs'
 import { listTestFiles } from './lib/test-temp-hygiene.mjs'
-import { childEnv, leftovers } from './lib/test-private-tmp.mjs'
+import { childEnv, finishRoot } from './lib/test-private-tmp.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const GATE = join(ROOT, 'tests', 'main', 'test-temp-dir-hygiene.test.ts')
@@ -62,7 +62,8 @@ const result = await measureLeaks({
         error.signal = out.signal
         throw error
       }
-      return { added: leftovers(root) }
+      // 与整轮同一个口径:先按登记簿把助手建过、收尾之后又被写回来的目录补删,再数剩下的
+      return { added: finishRoot(root).left }
     } finally {
       try {
         rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

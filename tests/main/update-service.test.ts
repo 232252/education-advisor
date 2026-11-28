@@ -3,14 +3,14 @@
 // 覆盖主版本号 / pre-release / v前缀 / 边界场景
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 
 // mock electron: update-service → settings-service 构造时调用 app.getPath('userData')
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'update-svc-test'),
+    getPath: () => path.join(fileTmpDir(), 'update-svc-test'),
     isPackaged: false,
     getVersion: () => '0.0.0',
   },

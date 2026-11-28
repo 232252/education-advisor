@@ -7,12 +7,13 @@
 // 黑框自身可被检出会掩盖缺陷),依赖亮区纸面路径才能区分。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { createCanvas } from '@napi-rs/canvas'
 import { describe, expect, it, vi } from 'vitest'
 
 // page-quad-detect 导入链触发 logger 的 app.getPath;补桩(保留真实 canvas/CV)
 vi.mock('electron', () => ({
-  app: { getPath: () => `${process.env.TEMP || process.env.TMP || '/tmp'}/quad-transparent-test` },
+  app: { getPath: () => `${fileTmpDir()}/quad-transparent-test` },
 }))
 vi.mock('../../src/main/utils/logger', () => ({ log: vi.fn(), default: { log: vi.fn() } }))
 

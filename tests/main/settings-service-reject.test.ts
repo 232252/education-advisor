@@ -4,22 +4,25 @@
 // 超长字符串/对象过深/setCustomModels 非数组
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 const mocks = vi.hoisted(() => {
   const sep = process.platform === 'win32' ? '\\' : '/'
-  const tmpBase = process.env.TEMP || process.env.TMP || '/tmp'
-  const tmpDir = `${tmpBase}${sep}settings-reject-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  return {
-    userDataDir: tmpDir,
+  // vi.hoisted 早于 import 执行:目录等真被用到时再取(那时助手已加载);同一路径只算一次
+  let userDataDir = ''
+  const mocks = {
+    get userDataDir() {
+      return (userDataDir ||= `${fileTmpDir()}${sep}settings-reject-test`)
+    },
     getPath: vi.fn((name: string) => {
-      if (name === 'userData') return tmpDir
+      if (name === 'userData') return mocks.userDataDir
       throw new Error(`Unexpected path: ${name}`)
     }),
   }
+  return mocks
 })
 
 vi.mock('electron', () => ({
@@ -36,6 +39,8 @@ describe('settingsService.update — 类型拒绝', () => {
 
   afterAll(async () => {
     settingsService.reset()
+    // 节流写盘的定时器挂在服务上:不落定就删目录,它会在文件跑完之后把目录建回来
+    await settingsService.flush()
     try {
       await fsp.rm(mocks.userDataDir, { recursive: true, force: true })
     } catch {

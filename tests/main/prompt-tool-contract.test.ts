@@ -7,15 +7,15 @@
 //       eaa_revert_event，模型会照提示词调用却发现无此工具。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 
 // mock electron：registry → tool 模块 → eaa-bridge 构造时调用 app.getPath
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'prompt-tool-contract-test'),
+    getPath: () => path.join(fileTmpDir(), 'prompt-tool-contract-test'),
     isPackaged: false,
   },
 }))

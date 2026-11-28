@@ -3,8 +3,8 @@
 // 每轮从不同角度调用多个模块,验证无状态干扰 + 数据一致性
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 import { compareSemver } from '../../src/main/services/update-service'
 import { tokenizeQuery } from '../../src/main/services/eaa-tools'
@@ -14,7 +14,7 @@ import { calculateTool } from '../../src/main/services/utility-tools'
 
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'integration-stress'),
+    getPath: () => path.join(fileTmpDir(), 'integration-stress'),
     isPackaged: false,
     getVersion: () => '0.0.0',
   },

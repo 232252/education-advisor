@@ -11,8 +11,8 @@
 // 契约:同一流最多一个护栏监听;重复 init 只更新级别/重包 console。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // state.ts 在模块加载期就要 electron app.getPath('userData') —— 必须先桩掉,
@@ -33,7 +33,7 @@ vi.mock('electron', () => ({
 
 import { initLogger } from '../../src/main/utils/log/console-redirect'
 
-const logsDir = join(tmpdir(), `eaa-epipe-guard-${process.pid}`)
+const logsDir = join(fileTmpDir(), `eaa-epipe-guard-${process.pid}`)
 
 describe('initLogger — EPIPE 护栏幂等', () => {
   it('重复 init 不在 stdout/stderr 上叠加 error 监听(泄漏回归锚)', () => {

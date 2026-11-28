@@ -4,13 +4,13 @@
 // ②validateSkillName 不拒 Windows 保留设备名 NUL/CON/COM1,
 //   writeFileSync('NUL.md') 写入设备被丢弃,假成功但目录无文件。
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `skill-fm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

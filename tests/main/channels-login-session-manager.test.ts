@@ -5,8 +5,8 @@
 // normalizeQrStatus/pollToken 等纯映射走真实实现。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 
 const mocks = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   app: {
-    getPath: vi.fn((n: string) => path.join(os.tmpdir(), 'chan-login-test', n)),
+    getPath: vi.fn((n: string) => path.join(fileTmpDir(), 'chan-login-test', n)),
     isPackaged: false,
   },
 }))

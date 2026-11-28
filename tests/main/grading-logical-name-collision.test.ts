@@ -8,15 +8,15 @@
 // 契约: 多批展开后各批拆页逻辑名互不相同(同批内页号仍连续可链)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   openPdf: vi.fn(),
   getPath: vi.fn((name: string) => {
-    if (name === 'userData') return path.join(os.tmpdir(), 'ea-logical-name-userdata')
+    if (name === 'userData') return path.join(fileTmpDir(), 'ea-logical-name-userdata')
     throw new Error(`Unexpected path: ${name}`)
   }),
 }))
@@ -55,7 +55,7 @@ function fakeScannedPdf(fill: number): Buffer {
 describe('expandImportBatches — 跨批拆页逻辑名唯一', () => {
   it('两批同名 PDF 的拆页 name 不碰撞(续页归组不串卷)', async () => {
     mocks.openPdf.mockRejectedValue(new Error('fake pdf'))
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-logical-name-'))
+    const dir = await fsp.mkdtemp(path.join(fileTmpDir(), 'ea-logical-name-'))
     try {
       const pdfA = path.join(dir, 'a', '合并卷.pdf')
       const pdfB = path.join(dir, 'b', '合并卷.pdf')
@@ -87,7 +87,7 @@ describe('expandImportBatches — 跨批拆页逻辑名唯一', () => {
 
   it('单批多页 PDF 拆页逻辑名保持同源连续(续页链不受影响)', async () => {
     mocks.openPdf.mockRejectedValue(new Error('fake pdf'))
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-logical-name2-'))
+    const dir = await fsp.mkdtemp(path.join(fileTmpDir(), 'ea-logical-name2-'))
     try {
       // 两页: 两个不同填充的 JPEG 段
       const j1 = Buffer.alloc(9 * 1024, 1)

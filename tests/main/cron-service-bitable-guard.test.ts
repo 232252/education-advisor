@@ -1,12 +1,12 @@
 // B6-2 回归测试：bitableSync.syncInterval 校验
 // 防止用户配置非法或过于激进的 cron 表达式(如 "* * * * *")导致 LLM/bitable 成本失控。
 // 直接单测纯函数 isTooAggressiveCron,避免依赖 settings mock。
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 // cron-service 顶层 import 会触发 logger.ts 加载(app.getPath),需 mock electron。
-const tmpDir = path.join(os.tmpdir(), `cron-guard-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpDir = path.join(fileTmpDir(), `cron-guard-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 vi.mock('electron', () => ({
   app: {
     getPath: (name: string) => (name === 'userData' ? tmpDir : ''),

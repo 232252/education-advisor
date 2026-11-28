@@ -7,14 +7,17 @@
 //           纯函数不触达,仅保模块可加载)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 // pipeline → logger → utils/log/state 在模块加载期读 app.getPath('userData')
 const mocks = vi.hoisted(() => {
-  const tmpBase = process.env.TEMP || process.env.TMP || '/tmp'
+  // vi.hoisted 早于 import 执行:目录等 getPath 真被调用时再取(那时助手已加载);同一路径只算一次
+  let userData = ''
+  const userDataDir = () => (userData ||= `${fileTmpDir()}/grading-pipeline-test`)
   return {
     getPath: vi.fn((name: string) => {
-      if (name === 'userData') return `${tmpBase}/grading-pipeline-test-${Date.now()}`
+      if (name === 'userData') return userDataDir()
       throw new Error(`Unexpected path: ${name}`)
     }),
     completeSimple: vi.fn(),
@@ -353,7 +356,7 @@ describe('isGradingParseError — 解析类错误分类器(双路重试共用)',
 })
 
 describe('regradePapers — 外层重试收敛(解析类不整体重试)', () => {
-  const tmpDir = `${process.env.TEMP || process.env.TMP || '/tmp'}/regrade-it-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const tmpDir = `${fileTmpDir()}/regrade-it-${Date.now()}-${Math.random().toString(36).slice(2)}`
   const fakeModel = {
     provider: 'prov-a',
     id: 'model-a',

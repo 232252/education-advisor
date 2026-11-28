@@ -2,13 +2,13 @@
 // Cron Service — 表达式验证 / 任务生命周期 / 系统任务 边界测试
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `cron-expr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

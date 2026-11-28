@@ -2,29 +2,25 @@
 // AgentService — validateAgentId / toggleAgent / updateAgent / getSoul / getRules 测试
 // =============================================================
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fileTmpDir } from './helpers/temp-dir'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
-const mocks = vi.hoisted(() => {
-  // Must set process.resourcesPath before any import that touches AgentService constructor
-  if (!process.resourcesPath) {
-    Object.defineProperty(process, 'resourcesPath', {
-      value: require('node:path').join(require('node:os').tmpdir(), 'fake-resources'),
-      configurable: true,
-    })
-  }
-  return {
-    userDataDir: '',
-    getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir : '')),
-  }
-})
+// AgentService 的 constructor 在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
+await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())
+
+const mocks = vi.hoisted(() => ({
+  userDataDir: '',
+  // import 阶段被问到 userData 时还没定下来:给一个本文件目录下的位置,别让源码回落到系统临时目录里的
+  // 固定名字目录(settings-service 的 ea-settings-fallback-userdata,没人清)
+  getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir || path.join(fileTmpDir(), 'early-user-data') : '')),
+}))
 
 vi.mock('electron', () => ({ app: { getPath: mocks.getPath, isPackaged: false } }))
 
-const tmpRoot = path.join(os.tmpdir(), `agent-svc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpRoot = path.join(fileTmpDir(), `agent-svc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 const userDataDir = path.join(tmpRoot, 'userData')
 vi.mock('@earendil-works/pi-agent-core', () => ({ Agent: class { }, }))
 vi.mock('@earendil-works/pi-ai/compat', () => ({

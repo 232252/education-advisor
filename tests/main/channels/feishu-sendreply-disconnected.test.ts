@@ -8,6 +8,7 @@
 // outbound-contract-all-adapters.test.ts)。
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
 
 // 飞书适配器连带导入 channels/bridge → agent-service,后者在模块加载期用
@@ -19,7 +20,7 @@ vi.hoisted(() => {
 })
 
 vi.mock('electron', () => ({
-  app: { getPath: () => process.env.TEMP || process.env.TMP || '/tmp', isPackaged: false },
+  app: { getPath: () => fileTmpDir(), isPackaged: false },
 }))
 vi.mock('../../../src/main/utils/logger', () => ({ log: vi.fn(), setLogLevel: vi.fn() }))
 

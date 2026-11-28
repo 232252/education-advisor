@@ -9,15 +9,15 @@
 
 import { describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => {
-  if (!process.resourcesPath) {
-    Object.defineProperty(process, 'resourcesPath', {
-      value: require('node:path').join(require('node:os').tmpdir(), 'fake-resources'),
-      configurable: true,
-    })
-  }
+// 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
+await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())
+
+// userData 落在本文件专属的临时根下(不是公共位置):vi.hoisted 里拿不到 import,只能动态 import 助手
+const mocks = await vi.hoisted(async () => {
+  const { join } = await import('node:path')
+  const { fileTmpDir } = await import('./helpers/temp-dir')
   return {
-    userDataDir: require('node:path').join(require('node:os').tmpdir(), 'eaa-prompt-test'),
+    userDataDir: join(fileTmpDir(), 'eaa-prompt-test'),
     getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir : '')),
   }
 })

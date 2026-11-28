@@ -8,13 +8,16 @@
 // 依赖 mock: 与 grading-pipeline.test.ts 同套(模块级 import 保可加载)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
-  const tmpBase = process.env.TEMP || process.env.TMP || '/tmp'
+  // vi.hoisted 早于 import 执行:目录等 getPath 真被调用时再取(那时助手已加载);同一路径只算一次
+  let userData = ''
+  const userDataDir = () => (userData ||= `${fileTmpDir()}/staged-pipeline-test`)
   return {
     getPath: vi.fn((name: string) => {
-      if (name === 'userData') return `${tmpBase}/staged-pipeline-test-${Date.now()}`
+      if (name === 'userData') return userDataDir()
       throw new Error(`Unexpected path: ${name}`)
     }),
     completeSimple: vi.fn(),
@@ -536,7 +539,7 @@ function sysPromptOf(req: unknown): string {
 }
 
 describe('gradePaperStaged 集成 — locate 模板复用(fake model 计数)', () => {
-  const tmpDir = `${process.env.TEMP || process.env.TMP || '/tmp'}/staged-it-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const tmpDir = `${fileTmpDir()}/staged-it-${Date.now()}-${Math.random().toString(36).slice(2)}`
   const paperFile = (storedName: string) => ({
     name: storedName,
     storedName,

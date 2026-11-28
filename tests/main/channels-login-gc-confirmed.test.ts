@@ -3,7 +3,7 @@
 // (补轮询超 5 分钟不得覆写 expired)。确认绑定 6 分钟后任何 begin 触发 gc
 // → 再 poll 返回 expired 误报"重新扫码"。契约: gc 跳过终态 confirmed。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   app: {
-    getPath: vi.fn((n: string) => path.join(os.tmpdir(), 'chan-login-gc-test', n)),
+    getPath: vi.fn((n: string) => path.join(fileTmpDir(), 'chan-login-gc-test', n)),
     isPackaged: false,
   },
 }))

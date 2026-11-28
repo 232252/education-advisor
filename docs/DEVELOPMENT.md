@@ -705,21 +705,50 @@ real Electron process. It's a good integration check.
   A dir shared by the whole file — created at `describe` level or
   reached during import (the `electron` mock's `getPath`) — uses
   `{ scope: 'file' }` and is removed after the last test.
+  For the pattern `path.join(os.tmpdir(), 'some-fixed-name')` (an
+  app dir, a per-test scratch dir) use `path.join(fileTmpDir(), …)`
+  instead: `fileTmpDir()` is a per-file temp root, removed with
+  everything under it when the file ends, so fixed names no longer
+  sit in the shared system temp dir and no longer carry state from
+  one run to the next. Inside `vi.hoisted` — which runs before every
+  import — the imported helper is not initialised yet; write
+  `await vi.hoisted(async () => { const { fileTmpDir } = await
+  import('./helpers/temp-dir'); … })` and vitest waits for it before
+  running the imports.
   Do not call `mkdtemp` directly —
   `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and
   its allowlist may only shrink. `npm run test:leaks` (optionally
   with a path keyword, or `-- --all` for every test file) runs
   the files one by one, each in its own private temp dir, and
   reports which leave entries behind.
+- Source that reads `process.resourcesPath` at import time
+  (`AgentService` and everything that pulls it in) needs the value
+  pinned before the source is imported:
+  `await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())`.
+  It pins a per-file dir (removed with the file) and restores the
+  previous value afterwards. Do not hand-write
+  `Object.defineProperty(process, 'resourcesPath', …)` with a shared
+  path, and do not rely on "set only if unset": a value leaked by an
+  earlier file in the same worker would be picked up silently.
+- When a test uses the real `settingsService` (not a mock of it),
+  `await settingsService.flush()` in `afterAll` **before** removing
+  its dirs: `update()` / `reset()` save on a 500 ms throttle, and a
+  timer still pending at teardown recreates the dir after the helper
+  removed it. The same applies to any service that writes from a
+  timer. As a last resort the helpers' dirs are tracked in the
+  private temp dir and swept again when the whole run ends
+  (`npm test` prints how many it had to re-sweep; they do not count
+  as leftovers).
 - Run tests through the npm scripts. `npm test`, `test:watch`,
   `test:coverage` and `test:stress` start vitest through
   `scripts/test-private-tmp.mjs`: the variable `os.tmpdir()` reads on
   that platform (`TEMP` / `TMP` on Windows, `TMPDIR` elsewhere)
   points at a private dir that is removed when the run ends, and
-  whatever is left there is counted against `LEAK_BUDGET` (70; a full
-  run leaves about 50 on Windows and fewer on macOS / Linux). That
-  whole-run count hides shared fixed names, so use
-  `npm run test:leaks -- --all` to find which files still leak. No other variable is
+  whatever is left there is counted against `LEAK_BUDGET` (0 — a
+  full run leaves nothing on Windows; macOS / Linux are held to the
+  same by CI) and printed by name. `EA_TEST_TMP_ROOT=<dir>` keeps
+  the private dir for inspection (the path is normalised to a native
+  absolute path however you spell it). No other variable is
   touched — the environment stays as the real one.
   A bare `npx vitest run` skips that and writes into the real
   system temp dir.

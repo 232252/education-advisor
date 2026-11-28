@@ -2,14 +2,14 @@
 // Skill Service 补充 — 名称校验 / 描述解析 / 损坏文件容错
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `skill-edge-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 

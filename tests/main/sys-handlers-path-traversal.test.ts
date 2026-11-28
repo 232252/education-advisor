@@ -4,6 +4,7 @@
 // (Bug #2 修复: 从 throw 改为 return 结构化错误,与其他 IPC 处理器一致)
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,9 +20,9 @@ const mocks = vi.hoisted(() => {
   }
   return {
     getPath: vi.fn((name: string) => {
-      if (name === 'userData') return path.join(os.tmpdir(), 'sys-h3-test')
+      if (name === 'userData') return path.join(fileTmpDir(), 'sys-h3-test')
       if (name === 'home') return os.homedir()
-      if (name === 'temp') return os.tmpdir()
+      if (name === 'temp') return fileTmpDir()
       throw new Error(`Unexpected path: ${name}`)
     }),
     isPackaged: false,

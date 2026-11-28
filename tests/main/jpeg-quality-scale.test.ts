@@ -6,12 +6,13 @@
 // 用真实 canvas 编码噪声图(对质量敏感),不 mock。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { createCanvas } from '@napi-rs/canvas'
 import { describe, expect, it, vi } from 'vitest'
 
 // identify-papers 导入链触发 logger 的 app.getPath;补桩(保留真实 canvas)
 vi.mock('electron', () => ({
-  app: { getPath: () => `${process.env.TEMP || process.env.TMP || '/tmp'}/jpeg-quality-test` },
+  app: { getPath: () => `${fileTmpDir()}/jpeg-quality-test` },
 }))
 vi.mock('../../src/main/utils/logger', () => ({ log: vi.fn(), default: { log: vi.fn() } }))
 

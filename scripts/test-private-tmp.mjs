@@ -25,8 +25,8 @@ import { fileURLToPath } from 'node:url'
 import {
   LEAK_BUDGET,
   childEnv,
+  finishRoot,
   judge,
-  leftovers,
   privateTmpRoot,
   sweepStale,
 } from './lib/test-private-tmp.mjs'
@@ -49,7 +49,11 @@ let finished = false
 const finish = (code, signal) => {
   if (finished) return
   finished = true
-  const left = leftovers(root)
+  const { swept, left } = finishRoot(root)
+  if (swept.length > 0) {
+    // 不算残留(目录是助手建的、本来就该删),但要让人看见:哪个测试的收尾没把挂着的异步工作落定
+    console.log(`\n[test-private-tmp] 收尾之后又被写回来、整轮结束时补删 ${swept.length} 个目录:${swept.slice(0, 10).join(', ')}`)
+  }
   const result = judge(left.length, budget)
   console.log(`\n[test-private-tmp] ${result.text}`)
   if (left.length > 0) {

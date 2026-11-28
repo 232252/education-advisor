@@ -12,6 +12,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **一轮全量跑完，私有临时目录里的残留归零；预算 `LEAK_BUDGET` 70 → 0（batch219）**：batch216 之后逐文件口径还剩 46 个测试文件每跑一轮都留目录（electron 的 userData 指到固定名字的目录、「时间戳 + 随机数」拼的路径、`fake-resources`）。三层收口：① `tests/main/helpers/temp-dir.ts` 新增 `fileTmpDir()`——本文件专用的「临时目录根」，把测试里的 `os.tmpdir()` 换成它、结构不用动，文件跑完连带下面的东西一起删；46 个文件全部迁过去。② 新增 `tests/main/helpers/fake-resources.ts`（`pinFakeResourcesPath()`）：22 个测试文件各自手写的「把 `process.resourcesPath` 钉到 `<临时目录>/fake-resources`」收成一个助手——路径从公共位置改成本文件专属，文件跑完还原。原来的写法钉上不还原（同一个 worker 里 `process` 对象共用，后面的文件接着用），而且 22 个文件钉的是**同一个**公共目录：`agent-service-update` 往里写的 `agents.yaml` 从不清理，谁下一个从同一个目录加载 agent 就能看见它。要在 import 源码之前生效，只能写成 `await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())`——`vi.hoisted` 早于 import 执行，同步写法里 import 进来的绑定还没初始化。③ 收尾之后目录又会被写回来：`settingsService` 的节流写盘定时器（500 ms）挂在被测代码里，测试文件跑完、助手删完目录之后才触发，把 `userData` 建回来——全量加压跑每三四轮多出一个 `ea-userdata-…/settings.json`。vitest 的 worker 是被硬杀的（探针实测：`process.on('exit')` 不触发、挂着的定时器也不跑），所以在进程里兜不住：改为跑在私有临时目录里时，助手建过的目录登记到登记簿，整轮跑完由包装脚本按登记簿再删一遍（只动私有目录之内的路径）；补删的不算残留，但会打印出来。**验证**：71 个改动的测试文件逐个单独跑在私有临时目录里，残留全部为 0（此前 46 个文件 / 59 个条目）；登记簿上线后全量连跑 5 轮残留都是 0，其中 1 轮打印「补删 1 个目录」——正是此前偶发的那一个；全量 1018 文件 / 7833 例全过（6 例按环境跳过）。另：`EA_TEST_TMP_ROOT` 归一成本平台的原生绝对路径（Windows 上传 `C:/…` 进来时 `os.tmpdir()` 与 `path.join` 的结果分隔符不一致，三个比对路径的用例会红）。
+
+### Fixed
+
+- **用真实 `settingsService` 的 5 个测试文件收尾时先 `flush()` 再删目录（batch219）**：`update()` / `reset()` 都是节流写盘，`afterAll` 里不落定就删目录，挂着的定时器会把刚删掉的 `userData` 建回来——`settings-proto-…/settings.json` 每轮必留一个，其余几个在机器忙时偶发。
+- **`im-web-tools` 的测试拉起的 `dsh web` 子进程，临时目录指到本次启动专属的目录（batch219）**：子进程继承环境，vendor 的 dsh 在真实的系统临时目录里建 `dsh-spill-*` / `dsh-acl-skill-*`（本机攒了 424 个），启动时还会去扫真实 dsh 实例的 spill 目录。改走 `childEnv(process.env, <本次启动的目录>)`，用例结束由助手删掉。
+
 ## [3.3.7-beta.11] — 2026-11-29
 
 > 预发布版。测试基础设施的三个收尾批次：测试不再往系统临时目录写东西（私有临时目录 + 残留

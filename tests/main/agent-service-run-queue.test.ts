@@ -9,13 +9,10 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+// 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
+await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())
+
 const mocks = vi.hoisted(() => {
-  if (!process.resourcesPath) {
-    Object.defineProperty(process, 'resourcesPath', {
-      value: require('node:path').join(require('node:os').tmpdir(), 'fake-resources'),
-      configurable: true,
-    })
-  }
   return {
     userDataDir: '',
     getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir : '')),

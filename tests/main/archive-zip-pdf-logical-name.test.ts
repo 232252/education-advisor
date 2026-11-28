@@ -7,15 +7,15 @@
 // 逻辑名互不相同(同批内页号仍连续可链)。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   openPdf: vi.fn(),
   getPath: vi.fn((name: string) => {
-    if (name === 'userData') return path.join(os.tmpdir(), 'ea-zip-pdf-userdata')
+    if (name === 'userData') return path.join(fileTmpDir(), 'ea-zip-pdf-userdata')
     throw new Error(`Unexpected path: ${name}`)
   }),
 }))
@@ -46,7 +46,7 @@ function fakeScannedPdf(fill: number): Buffer {
 describe('expandImportBatches — zip 内 PDF 跨批逻辑名唯一', () => {
   it('两批各含同名 zip 内 PDF 的拆页 name 不碰撞', async () => {
     mocks.openPdf.mockRejectedValue(new Error('fake pdf'))
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-zip-pdf-'))
+    const dir = await fsp.mkdtemp(path.join(fileTmpDir(), 'ea-zip-pdf-'))
     try {
       // 两个 zip,各装一份同名"合并卷.pdf"(不同填充)
       const zipA = path.join(dir, 'a', '班级卷.zip')
@@ -78,7 +78,7 @@ describe('expandImportBatches — zip 内 PDF 跨批逻辑名唯一', () => {
 
   it('单批 zip 内多页 PDF 拆页逻辑名同源连续(回归锚)', async () => {
     mocks.openPdf.mockRejectedValue(new Error('fake pdf'))
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-zip-pdf2-'))
+    const dir = await fsp.mkdtemp(path.join(fileTmpDir(), 'ea-zip-pdf2-'))
     try {
       const j1 = fakeScannedPdf(1)
       // 两页 PDF: 两个 JPEG 段

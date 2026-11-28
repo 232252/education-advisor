@@ -7,13 +7,13 @@
 // 契约: 危险键拒绝抛错;正常 providerId 照常。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `settings-proto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 
@@ -29,6 +29,8 @@ beforeAll(async () => {
 })
 afterAll(async () => {
   settingsService.reset()
+  // update / reset 都是节流写盘,定时器挂在服务上:不落定就删目录,它会在文件跑完之后把目录建回来
+  await settingsService.flush()
   await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
 })
 

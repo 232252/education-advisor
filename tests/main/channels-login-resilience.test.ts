@@ -10,7 +10,7 @@
 //    不受 TTL 覆写;真错误(无效会话/解密失败)仍进 error。
 // =============================================================
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   app: {
-    getPath: vi.fn((n: string) => path.join(os.tmpdir(), 'chan-login-resilience', n)),
+    getPath: vi.fn((n: string) => path.join(fileTmpDir(), 'chan-login-resilience', n)),
     isPackaged: false,
   },
 }))

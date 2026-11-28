@@ -5,12 +5,12 @@
 // 契约: 路径类参数的数组元素与嵌套对象同样走路径校验。
 // =============================================================
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 // 导入链触发 logger 初始化(app.getPath),需 mock electron
-const tmpDir = path.join(os.tmpdir(), `mcp-args-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpDir = path.join(fileTmpDir(), `mcp-args-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 vi.mock('electron', () => ({
   app: {
     getPath: (name: string) => (name === 'userData' ? tmpDir : ''),

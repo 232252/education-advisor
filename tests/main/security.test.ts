@@ -3,15 +3,15 @@
 // 从安全角度验证各 sanitize / validate 函数
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 import { calculateTool } from '../../src/main/services/utility-tools'
 import { tokenizeQuery } from '../../src/main/services/eaa-tools'
 
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'security-test'),
+    getPath: () => path.join(fileTmpDir(), 'security-test'),
     isPackaged: false,
     getVersion: () => '0.0.0',
   },

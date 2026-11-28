@@ -6,13 +6,16 @@
 // 回滚快照,错误上抛,不进作业。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
-  const tmpBase = process.env.TEMP || process.env.TMP || '/tmp'
+  // vi.hoisted 早于 import 执行:目录等 getPath 真被调用时再取(那时助手已加载);同一路径只算一次
+  let userData = ''
+  const userDataDir = () => (userData ||= `${fileTmpDir()}/regrade-rollback-test`)
   return {
     getPath: vi.fn((name: string) => {
-      if (name === 'userData') return `${tmpBase}/regrade-rollback-test-${Date.now()}`
+      if (name === 'userData') return userDataDir()
       throw new Error(`Unexpected path: ${name}`)
     }),
     getSettings: vi.fn(() => ({

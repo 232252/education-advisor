@@ -16,23 +16,71 @@
 // 注意:本文件不能直接写出 mkdtemp(…) 的样子(门禁按文本查测试源码),用 {M} 占位。
 // =============================================================
 
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   LEAK_BUDGET,
+  TRACKED_FILE,
   childEnv,
+  finishRoot,
   judge,
   leftovers,
   privateTmpRoot,
+  recordTrackedDir,
   sweepStale,
+  sweepTracked,
 } from '../../scripts/lib/test-private-tmp.mjs'
 import { tempDir } from './helpers/temp-dir'
+
+describe('登记簿:助手建过的目录,整轮跑完再删一遍', () => {
+  it('建过的目录一行一个记在私有目录里;补删只报当时还在的,并且删掉登记簿本身', () => {
+    const root = tempDir('ea-tracked-root-')
+    const late = join(root, 'ea-late-') // 收尾之后又被写回来的(被测代码里挂着的定时器)
+    const gone = join(root, 'ea-gone-') // 收尾时已经删掉了
+    const outside = tempDir('ea-tracked-outside-') // 登记簿里混进了私有目录之外的路径:不碰
+    mkdirSync(late)
+    recordTrackedDir(root, late)
+    recordTrackedDir(root, gone)
+    recordTrackedDir(root, outside)
+    expect(readFileSync(join(root, TRACKED_FILE), 'utf8')).toBe(`${late}\n${gone}\n${outside}\n`)
+    // 数残留时不把登记簿自己算进去
+    expect(leftovers(root)).not.toContain(TRACKED_FILE)
+    expect(sweepTracked(root)).toEqual([basename(late)])
+    expect(existsSync(late)).toBe(false)
+    expect(existsSync(outside)).toBe(true)
+    expect(existsSync(join(root, TRACKED_FILE))).toBe(false)
+    // 登记簿没了再跑一遍:什么都不发生
+    expect(sweepTracked(root)).toEqual([])
+  })
+
+  it('没有私有目录(直接 npx vitest run)就不记', () => {
+    const dir = tempDir('ea-tracked-noroot-')
+    expect(() => recordTrackedDir(undefined, dir)).not.toThrow()
+    expect(existsSync(join(dir, TRACKED_FILE))).toBe(false)
+  })
+
+  it('finishRoot:先按登记簿补删,再数残留', () => {
+    const root = tempDir('ea-tracked-root-')
+    mkdirSync(join(root, 'ea-late-'))
+    recordTrackedDir(root, join(root, 'ea-late-'))
+    mkdirSync(join(root, 'ea-stray-'))
+    expect(finishRoot(root)).toEqual({ swept: ['ea-late-'], left: ['ea-stray-'] })
+    expect(existsSync(join(root, 'ea-late-'))).toBe(false)
+  })
+})
 
 describe('privateTmpRoot', () => {
   it('is <tmpdir>/ea-t<pid> by default, and whatever the caller pinned otherwise', () => {
     expect(privateTmpRoot({}, '/tmp', 4242)).toBe(join('/tmp', 'ea-t4242'))
-    expect(privateTmpRoot({ EA_TEST_TMP_ROOT: '/elsewhere/leak-3' }, '/tmp', 4242)).toBe('/elsewhere/leak-3')
+    expect(privateTmpRoot({ EA_TEST_TMP_ROOT: '/elsewhere/leak-3' }, '/tmp', 4242)).toBe(resolve('/elsewhere/leak-3'))
+  })
+
+  it('hands back a native absolute path however the caller spelled the pinned root', () => {
+    // os.tmpdir() 原样返回这个值,而 path.join 的结果是本平台的原生写法:两边分隔符不一致,
+    // 凡是拿 tmpdir() 去比对路径的用例都会红(Windows 上传 C:/… 进来就红过三个)
+    expect(privateTmpRoot({ EA_TEST_TMP_ROOT: 'C:/elsewhere/leak-3' }, '/tmp', 4242)).toBe(resolve('C:/elsewhere/leak-3'))
+    expect(privateTmpRoot({ EA_TEST_TMP_ROOT: 'relative-root' }, '/tmp', 4242)).toBe(resolve('relative-root'))
   })
 })
 
@@ -89,12 +137,13 @@ describe('judge', () => {
     expect(over.text).toContain('LEAK_BUDGET')
   })
 
-  it('the budget sits just above what a full run leaves today — room for timing jitter, and it may only go down', () => {
-    // 2026-11-29 batch216 之后一轮全量的实测:Windows 50、macOS 42、Linux 38。
-    // 下限 = 最高那个平台再留约三成余量;上限 = 当前预算,再迁一批测试就把两个数一起往下调。
-    const highestPlatform = 50
+  it('the budget is zero — anything left behind gets printed and tracked to its test file', () => {
+    // 2026-11-29 batch219 之后:一轮全量的实测残留 0(Windows 连跑 9 轮;收尾之后又被写回来的目录由
+    // 登记簿补删,不算)。此前按「最高平台实测 × 1.3」留下限,实测归零之后下限与预算都是 0 ——
+    // 再出现残留不该被预算吞掉。macOS / Linux 以 CI 为准:红了就修,不回调预算。
+    const highestPlatform = 0
     expect(LEAK_BUDGET).toBeGreaterThanOrEqual(Math.ceil(highestPlatform * 1.3))
-    expect(LEAK_BUDGET).toBeLessThanOrEqual(70)
+    expect(LEAK_BUDGET).toBeLessThanOrEqual(0)
   })
 })
 

@@ -3,11 +3,15 @@
 // batch 211 — 加 scope: 'file':整组共用、或 import 阶段就被用到的目录,文件跑完再删
 // =============================================================
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { tempDir, tempDirAsync } from './helpers/temp-dir'
+import { dirname, join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { TRACKED_FILE } from '../../scripts/lib/test-private-tmp.mjs'
+import { fileTmpDir, tempDir, tempDirAsync } from './helpers/temp-dir'
+
+// vi.hoisted 只能写在模块顶层(vitest 把它提到所有 import 之前):在 hoisted 块里动态 import 助手
+const inHoist = await vi.hoisted(async () => (await import('./helpers/temp-dir')).fileTmpDir())
 
 const made: string[] = []
 
@@ -30,6 +34,19 @@ describe('tempDir 助手', () => {
   it('每个用例结束都清理一次', () => {
     expect(made.filter((dir) => existsSync(dir))).toEqual([])
   })
+
+  it('跑在私有临时目录里时,建过的目录一行一个记进登记簿 —— 整轮跑完再删一遍', () => {
+    const root = tempDir('ea-tracked-root-')
+    const previous = process.env.EA_TEST_TMP_ROOT
+    process.env.EA_TEST_TMP_ROOT = root
+    try {
+      const dir = tempDir('ea-tracked-by-helper-')
+      expect(readFileSync(join(root, TRACKED_FILE), 'utf8')).toBe(`${dir}\n`)
+    } finally {
+      if (previous === undefined) delete process.env.EA_TEST_TMP_ROOT
+      else process.env.EA_TEST_TMP_ROOT = previous
+    }
+  })
 })
 
 describe('scope: file(在 describe 顶层建、多个用例共用)', () => {
@@ -51,5 +68,29 @@ describe('scope: file(在 describe 顶层建、多个用例共用)', () => {
     expect(readFileSync(join(shared, 'a.txt'), 'utf8')).toBe('x')
     expect(existsSync(join(asyncShared, 'b.txt'))).toBe(true)
     expect(existsSync(perTest)).toBe(false)
+  })
+})
+
+describe('fileTmpDir:本文件专用的「临时目录根」(batch219)', () => {
+  it('多次调用是同一个已存在的目录:在系统临时目录之下,而不是它本身', () => {
+    const base = fileTmpDir()
+    expect(existsSync(base)).toBe(true)
+    expect(fileTmpDir()).toBe(base)
+    expect(dirname(base)).toBe(tmpdir())
+    expect(base).not.toBe(tmpdir())
+  })
+
+  it('固定名字的子目录落在这个根之下 —— 每个文件各有一份,文件跑完连带一起删', () => {
+    // 这正是此前几十个测试文件的写法:join(os.tmpdir(), '固定名') 落在公共位置、没人清
+    const fixed = join(fileTmpDir(), 'cron-guard-test')
+    mkdirSync(fixed, { recursive: true })
+    writeFileSync(join(fixed, 'x.txt'), 'x')
+    expect(existsSync(join(fileTmpDir(), 'cron-guard-test', 'x.txt'))).toBe(true)
+  })
+
+  it('在 vi.hoisted 里也能用:写成 await vi.hoisted(async …) 动态 import,拿到的是同一个目录', () => {
+    // 同步的 vi.hoisted 块早于 import,那里调它会撞上「导入的绑定还没初始化」—— 最初六个文件的翻车方式
+    expect(inHoist).toBe(fileTmpDir())
+    expect(existsSync(inHoist)).toBe(true)
   })
 })

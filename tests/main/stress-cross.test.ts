@@ -3,8 +3,8 @@
 // 每个测试运行数百次,从不同角度验证不变量
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 import { compareSemver } from '../../src/main/services/update-service'
 import { tokenizeQuery } from '../../src/main/services/eaa-tools'
@@ -13,7 +13,7 @@ import { parseCommand } from '../../src/main/services/channels/runtime/command/r
 
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'stress-cross-test'),
+    getPath: () => path.join(fileTmpDir(), 'stress-cross-test'),
     isPackaged: false,
     getVersion: () => '0.0.0',
   },

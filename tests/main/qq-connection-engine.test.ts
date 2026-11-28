@@ -7,8 +7,8 @@
 // 队列满回繁忙、出站三件套、附件下载三态、stop 语义。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { EventEmitter } from 'node:events'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
   onDrop: vi.fn(async () => {}),
   fetchImpl: vi.fn(),
   writeAttachmentBytes: vi.fn(),
-  getPath: vi.fn((n: string) => join(tmpdir(), 'qq-engine-default', n)),
+  getPath: vi.fn((n: string) => join(fileTmpDir(), 'qq-engine-default', n)),
 }))
 
 let gatewayOpts: { onDispatch: (t: string, d: unknown) => void } | null = null

@@ -495,11 +495,19 @@ without spawning a real Electron process.
   `tempDirAsync`); they are removed after each test. A dir shared by the
   whole file — created at `describe` level or reached during import (the
   `electron` mock's `getPath`) — uses `{ scope: 'file' }` and is removed
-  after the last test. When a test mocks `electron`, use
+  after the last test. For `path.join(os.tmpdir(), 'fixed-name')` use
+  `path.join(fileTmpDir(), …)` instead (a per-file temp root, removed with
+  the file). When a test mocks `electron`, use
   `tests/main/helpers/electron-mock.ts`
   (`vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())`)
   rather than pointing `getPath` at the temp dir — `userData` is then
-  a private dir removed when the file ends. In renderer tests, wait
+  a private dir removed when the file ends. Source that reads
+  `process.resourcesPath` at import time needs
+  `await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())`
+  before the import — never a hand-written shared path. A test that
+  uses the real `settingsService` calls `await settingsService.flush()`
+  in `afterAll` before removing dirs (saves are throttled; a pending
+  timer recreates the dir after teardown). In renderer tests, wait
   for the state you assert on: a synchronous read right after
   `await waitFor(A)` races with whatever writes B later.
   `npm run test:slow` runs the renderer suite with every scheduler
@@ -512,9 +520,9 @@ without spawning a real Electron process.
   `scripts/test-private-tmp.mjs`, which points the temp-dir variable
   `os.tmpdir()` reads on that platform (`TEMP` / `TMP` on Windows,
   `TMPDIR` elsewhere) at a private dir, counts what is left there when
-  the run ends, and fails past `LEAK_BUDGET` (it may only go down).
-  A bare `npx vitest run` bypasses that and writes into the real
-  system temp dir.
+  the run ends, and fails past `LEAK_BUDGET` (0; it may only go down),
+  printing the names. A bare `npx vitest run` bypasses that and writes
+  into the real system temp dir.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC boundary,
   not deep in the service layer.
 

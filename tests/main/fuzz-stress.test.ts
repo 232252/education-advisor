@@ -7,8 +7,8 @@
 // 5. sanitizeArgsForLog: 随机 privacy 参数
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 import { compareSemver } from '../../src/main/services/update-service'
 import { calculateTool } from '../../src/main/services/utility-tools'
@@ -16,7 +16,7 @@ import { tokenizeQuery } from '../../src/main/services/eaa-tools'
 
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'fuzz-update-test'),
+    getPath: () => path.join(fileTmpDir(), 'fuzz-update-test'),
     isPackaged: false,
     getVersion: () => '0.0.0',
   },

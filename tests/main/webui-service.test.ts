@@ -6,12 +6,12 @@
 //   openInBrowser 未监听拒绝、init 的遗留密钥清理与 tick 驱动。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn(() => path.join(os.tmpdir(), 'webui-svc-test')),
+  getPath: vi.fn(() => path.join(fileTmpDir(), 'webui-svc-test')),
   getSettings: vi.fn(),
   getSecret: vi.fn(() => ''),
   setSecret: vi.fn(),

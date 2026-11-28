@@ -14,6 +14,7 @@
 // 这里用表驱动把"未连接即拒绝"钉死;已连接路径的行为由各适配器自己的测试覆盖。
 // =============================================================
 
+import { fileTmpDir } from '../helpers/temp-dir'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // 适配器模块会连带导入 channels/bridge → agent-runner → agent-service,
@@ -30,7 +31,7 @@ vi.hoisted(() => {
 })
 
 vi.mock('electron', () => ({
-  app: { getPath: () => process.env.TEMP || process.env.TMP || '/tmp', isPackaged: false },
+  app: { getPath: () => fileTmpDir(), isPackaged: false },
 }))
 vi.mock('../../../src/main/utils/logger', () => ({ log: vi.fn(), setLogLevel: vi.fn() }))
 

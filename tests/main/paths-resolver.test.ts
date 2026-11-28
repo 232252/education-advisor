@@ -6,18 +6,19 @@
 //       (d) 旧位置 academics/profiles 一次性迁移 + 幂等
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 
-const mocks = vi.hoisted(() => {
-  const osTmp = require('node:os').tmpdir()
-  const pathJoin = require('node:path').join
-  const tmpUserData = pathJoin(osTmp, `paths-resolver-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+// getPath 在 import 阶段(paths 模块顶层)就会被问到:目录要在 vi.hoisted 里定下来,
+// 那里拿不到 import,只能动态 import 助手
+const mocks = await vi.hoisted(async () => {
+  const { join } = await import('node:path')
+  const { fileTmpDir } = await import('./helpers/temp-dir')
   return {
-    userDataDir: tmpUserData,
-    getPath: vi.fn((n: string) => (n === 'userData' ? tmpUserData : '')),
+    userDataDir: join(fileTmpDir(), 'paths-resolver'),
+    getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir : '')),
   }
 })
 
@@ -37,12 +38,12 @@ function setDev(mode: 'dev' | 'packaged'): void {
   if (mode === 'dev') {
     // 模拟开发态:resourcesPath 指向 electron 安装目录
     Object.defineProperty(process, 'resourcesPath', {
-      value: path.join(os.tmpdir(), 'node_modules', 'electron', 'dist', 'resources'),
+      value: path.join(fileTmpDir(), 'node_modules', 'electron', 'dist', 'resources'),
       configurable: true,
     })
   } else {
     Object.defineProperty(process, 'resourcesPath', {
-      value: path.join(os.tmpdir(), 'real-app-resources'),
+      value: path.join(fileTmpDir(), 'real-app-resources'),
       configurable: true,
     })
   }

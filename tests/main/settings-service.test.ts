@@ -3,14 +3,14 @@
 // 覆盖：get/set/reset、dotPath 边界、嵌套路径、深合并、持久化
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tmpDir = path.join(
-  os.tmpdir(),
+  fileTmpDir(),
   `settings-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 )
 
@@ -33,6 +33,8 @@ describe('settingsService', () => {
   })
 
   afterAll(async () => {
+    // 节流写盘的定时器挂在服务上:不落定就删目录,它会在文件跑完之后把目录建回来
+    await settingsService.flush()
     try {
       await fsp.rm(tmpDir, { recursive: true, force: true })
     } catch {

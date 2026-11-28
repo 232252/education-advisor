@@ -17,7 +17,7 @@
 //   - 正常行为不变:取到 ticket 立即发一次、每 5s 刷新、stop 发一次 cancel。
 // =============================================================
 
-import { tmpdir } from 'node:os'
+import { fileTmpDir } from '../helpers/temp-dir'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { getPath: vi.fn((n: string) => join(tmpdir(), 'wx-typing', n)), isPackaged: false },
+  app: { getPath: vi.fn((n: string) => join(fileTmpDir(), 'wx-typing', n)), isPackaged: false },
 }))
 vi.mock('../../../src/main/utils/logger', () => ({
   log: vi.fn(),

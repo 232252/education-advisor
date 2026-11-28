@@ -12,7 +12,11 @@
 //
 // 契约:
 //   - privateTmpRoot(env, tmpdir, pid):私有目录;调用方指定了 EA_TEST_TMP_ROOT 就用它
-//     (跑完由调用方处理,用于逐文件的泄漏报告);
+//     (跑完由调用方处理,用于逐文件的泄漏报告),并归一成本平台的原生绝对路径 —— os.tmpdir() 原样
+//     返回这个值,path.join 的结果是原生写法,两边要对得上;
+//   - recordTrackedDir(root, dir):测试助手建目录时登记(写进私有目录里的登记簿);
+//   - sweepTracked(root) / finishRoot(root):一轮跑完按登记簿把助手建过的目录再删一遍
+//     (收尾之后又被写回来的),再数残留;只动私有目录之内的路径;
 //   - childEnv(env, root, platform):子进程环境 —— 只改这个平台上 os.tmpdir() 真正读的变量
 //     (Windows:TEMP / TMP,并去掉大小写变体;其余:TMPDIR),别的原样保留;
 //   - leftovers(root):私有目录顶层条目名(目录不存在 → 空);
@@ -20,16 +24,16 @@
 //   - sweepStale(tmpdir, now, { maxAgeMs }):清掉早先崩溃留下的私有目录(按名字、按修改时间)。
 // =============================================================
 
-import { readdirSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 
 /**
  * 跑完之后私有目录里允许剩下的条目数(测试没清理的)。只许往下调。
- * 2026-11-29 一轮全量的实测(整轮一起跑,固定名字的目录在文件之间共用、只算一个):
- * Windows 50、macOS 42、Linux 38 —— 留出约四成余量,免得偶发的时序抖动把 CI 打红。
- * 哪个文件还在留,看逐文件的口径:npm run test:leaks -- --all(整轮的数字对它不敏感)。
+ * 2026-11-29 batch219 之后:一轮全量的实测残留 0(Windows 连跑 9 轮;收尾之后又被写回来的目录由
+ * 登记簿补删,不算)。预算压到 0 —— 任何残留都会连同名字一起打印,按 npm run test:leaks -- --all
+ * 追到具体的测试文件;macOS / Linux 以 CI 为准,红了就修,不回调预算。
  */
-export const LEAK_BUDGET = 70
+export const LEAK_BUDGET = 0
 /** 早先崩溃留下的私有目录超过这个时间没人认领就清掉(并发的另一轮不会这么久) */
 export const STALE_AGE_MS = 24 * 60 * 60 * 1000
 
@@ -38,7 +42,10 @@ export const PRIVATE_ROOT_NAME = /^ea-t\d+$/
 export const REPORT_ROOT_NAME = /^ea-leak-\d+(?:-\d+)?$/
 
 export function privateTmpRoot(env, tmpdir, pid) {
-  return env?.EA_TEST_TMP_ROOT || join(tmpdir, `ea-t${pid}`)
+  const pinned = env?.EA_TEST_TMP_ROOT
+  // 指定的目录也归一成本平台的原生绝对路径:os.tmpdir() 原样返回它,而 path.join 的结果用的是本平台的分隔符,
+  // Windows 上传 C:/… 进来两边就对不上,凡是拿 tmpdir() 去比对路径的用例都会红
+  return pinned ? resolve(pinned) : join(tmpdir, `ea-t${pid}`)
 }
 
 /**
@@ -57,12 +64,66 @@ export function childEnv(env, root, platform = process.platform) {
   return { ...next, ...Object.fromEntries(swapped.map((name) => [name, root])), EA_TEST_TMP_ROOT: root }
 }
 
+/** 助手登记它建过的目录的登记簿,放在私有目录里(一行一个绝对路径) */
+export const TRACKED_FILE = '.ea-tracked-dirs'
+
+/**
+ * 私有目录顶层条目名(目录不存在 → 空)。登记簿自己不算残留(整轮跑完由 sweepTracked 删掉)。
+ */
 export function leftovers(root) {
   try {
-    return readdirSync(root).sort()
+    return readdirSync(root)
+      .filter((name) => name !== TRACKED_FILE)
+      .sort()
   } catch {
     return []
   }
+}
+
+/**
+ * 测试助手建了一个目录:往登记簿记一笔(追加写;一行一个路径,多个 worker 并发追加互不覆盖)。
+ * 没有私有目录(直接 npx vitest run)就不记 —— 那种跑法本来就不数残留。
+ * 为什么要登记(batch219):被测代码里还挂着的异步工作——节流写盘的定时器、迟到的回调——会在
+ * 测试文件跑完、助手删完目录之后把目录再建回来(worker 在高负载下不会立刻退出);全量加压跑
+ * 每三四轮就多出一个 `ea-userdata-…` 下面的 `settings.json`。worker 是被硬杀的,进程的 exit 事件靠不住,
+ * 所以整轮跑完由跑测试的那一方按登记簿再删一遍。
+ */
+export function recordTrackedDir(root, dir) {
+  if (!root) return
+  appendFileSync(join(root, TRACKED_FILE), `${dir}\n`)
+}
+
+function insideRoot(root, dir) {
+  const rel = relative(resolve(root), resolve(dir))
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+/**
+ * 按登记簿把助手建过的目录再删一遍,然后删掉登记簿本身。只动私有目录之内的路径(登记簿坏了也不至于
+ * 删到别处)。返回补删掉的目录名 —— 只列当时还在的那些,也就是收尾之后又被写回来的。
+ */
+export function sweepTracked(root, { remove = (dir) => rmSync(dir, { recursive: true, force: true }) } = {}) {
+  let lines
+  try {
+    lines = readFileSync(join(root, TRACKED_FILE), 'utf8').split('\n')
+  } catch {
+    return []
+  }
+  const swept = []
+  for (const line of lines) {
+    const dir = line.trim()
+    if (!dir || !insideRoot(root, dir)) continue
+    const present = existsSync(dir)
+    remove(dir)
+    if (present) swept.push(basename(dir))
+  }
+  rmSync(join(root, TRACKED_FILE), { force: true })
+  return swept
+}
+
+/** 一轮跑完:先按登记簿补删,再数残留。包装脚本与逐文件的泄漏报告都走这里,口径只有一份。 */
+export function finishRoot(root) {
+  return { swept: sweepTracked(root), left: leftovers(root) }
 }
 
 export function judge(count, budget) {

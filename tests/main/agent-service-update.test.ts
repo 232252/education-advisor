@@ -6,28 +6,28 @@
 //  listAgents 聚合、hasAgent 语义)
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => {
-  if (!process.resourcesPath) {
-    Object.defineProperty(process, 'resourcesPath', {
-      value: require('node:path').join(require('node:os').tmpdir(), 'fake-resources'),
-      configurable: true,
-    })
-  }
-  return {
-    userDataDir: '',
-    getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir : '')),
-  }
-})
+// AgentService 的 constructor 在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原。
+// 返回值就是 constructor 钉住的那个目录 —— 下面的 beforeAll 要往里写 agents.yaml
+const fakeResources = await vi.hoisted(
+  async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath(),
+)
+
+const mocks = vi.hoisted(() => ({
+  userDataDir: '',
+  // import 阶段被问到 userData 时还没定下来:给一个本文件目录下的位置,别让源码回落到系统临时目录里的
+  // 固定名字目录(settings-service 的 ea-settings-fallback-userdata,没人清)
+  getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir || path.join(fileTmpDir(), 'early-user-data') : '')),
+}))
 
 vi.mock('electron', () => ({ app: { getPath: mocks.getPath, isPackaged: false } }))
 
-const tmpRoot = path.join(os.tmpdir(), `agent-svc-upd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+const tmpRoot = path.join(fileTmpDir(), `agent-svc-upd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 const userDataDir = path.join(tmpRoot, 'userData')
 vi.mock('@earendil-works/pi-agent-core', () => ({ Agent: class {} }))
 vi.mock('@earendil-works/pi-ai/compat', () => ({
@@ -69,9 +69,9 @@ beforeAll(async () => {
   })
   await fsp.mkdir(userDataDir, { recursive: true })
   // 关键时序: constructor 在模块导入期已用 hoisted 阶段的 resourcesPath
-  // (/tmp/fake-resources) 求值 configDir — beforeAll 再改 resourcesPath 无效。
+  // (fakeResources) 求值 configDir — beforeAll 再改 resourcesPath 无效。
   // 因此 yaml 必须写到 constructor 钉住的路径下。
-  const configDir = path.join(os.tmpdir(), 'fake-resources', 'config')
+  const configDir = path.join(fakeResources, 'config')
   await fsp.mkdir(configDir, { recursive: true })
   await fsp.writeFile(
     path.join(configDir, 'agents.yaml'),

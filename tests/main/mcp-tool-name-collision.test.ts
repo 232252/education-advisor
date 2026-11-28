@@ -14,12 +14,13 @@
 // 且每个工具的 execute 必须仍指向自己原始 serverId + toolName。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // mcp-management 链路会经 sanitize/schema 间接加载 logger(其 state 在模块加载期
 // 读 electron app.getPath);测试环境用桩顶掉即可,不涉及被测逻辑。
 vi.mock('electron', () => ({
-  app: { getPath: () => process.env.TEMP || process.env.TMP || '/tmp', isPackaged: false },
+  app: { getPath: () => fileTmpDir(), isPackaged: false },
 }))
 vi.mock('../../src/main/utils/logger', () => ({ log: vi.fn(), setLogLevel: vi.fn() }))
 

@@ -5,6 +5,7 @@
 // box.page ≥ 卷页数 → 模板不可用,回落逐卷 locate。
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
@@ -12,10 +13,12 @@ import type { GradingPaper, GradingTask, RubricQuestion } from '@shared/types'
 import type { Api, Model } from '@earendil-works/pi-ai/compat'
 
 const mocks = vi.hoisted(() => {
-  const tmpBase = process.env.TEMP || process.env.TMP || '/tmp'
+  // vi.hoisted 早于 import 执行:目录等 getPath 真被调用时再取(那时助手已加载);同一路径只算一次
+  let userData = ''
+  const userDataDir = () => (userData ||= `${fileTmpDir()}/template-page-check-test`)
   return {
     getPath: vi.fn((name: string) => {
-      if (name === 'userData') return `${tmpBase}/template-page-check-test-${Date.now()}`
+      if (name === 'userData') return userDataDir()
       throw new Error(`Unexpected path: ${name}`)
     }),
     completeSimple: vi.fn(),
@@ -83,7 +86,7 @@ const sysPromptOf = (req: unknown) => (req as { systemPrompt?: string }).systemP
 const paperFile = (storedName: string) => ({ name: storedName, storedName, mime: 'image/jpeg', bytes: 16 })
 
 describe('gradePaperStaged — 模板 box.page 越界回落 locate', () => {
-  const tmpDir = `${process.env.TEMP || process.env.TMP || '/tmp'}/tpl-page-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const tmpDir = `${fileTmpDir()}/tpl-page-${Date.now()}-${Math.random().toString(36).slice(2)}`
   beforeAll(async () => {
     await fsp.mkdir(tmpDir, { recursive: true })
     await fsp.writeFile(join(tmpDir, 'p1.jpg'), Buffer.from('fake-jpeg'))

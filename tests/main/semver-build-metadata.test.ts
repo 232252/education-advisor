@@ -6,14 +6,14 @@
 // 契约: semver 规范 build 元数据不参与优先级比较,先剥 '+' 段。
 // =============================================================
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 // mock electron: update-service → logger/settings 顶层读 app.getPath('userData')
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'semver-build-meta-test'),
+    getPath: () => path.join(fileTmpDir(), 'semver-build-meta-test'),
     isPackaged: false,
     getVersion: () => '0.0.0',
   },

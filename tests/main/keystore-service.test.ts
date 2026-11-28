@@ -3,13 +3,13 @@
 // 覆盖：保存/读取 API Key、setSecret/getSecret、原子 rename、错误路径
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const tmpBase = os.tmpdir()
+const tmpBase = fileTmpDir()
 const tmpDir = path.join(
   tmpBase,
   `keystore-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

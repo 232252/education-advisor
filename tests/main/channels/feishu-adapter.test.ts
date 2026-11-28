@@ -4,19 +4,18 @@
 // =============================================================
 
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { fileTmpDir } from '../helpers/temp-dir'
+import path from 'node:path'
 
-const mocks = vi.hoisted(() => {
-  if (!process.resourcesPath) {
-    Object.defineProperty(process, 'resourcesPath', {
-      value: require('node:path').join(require('node:os').tmpdir(), 'fake-resources'),
-      configurable: true,
-    })
-  }
-  return {
-    userDataDir: '',
-    getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir : '')),
-  }
-})
+// 频道适配器 → agent-service:constructor 在 import 期就读 process.resourcesPath 定配置目录,先钉到本文件专属的假目录
+await vi.hoisted(async () => (await import('../helpers/fake-resources')).pinFakeResourcesPath())
+
+const mocks = vi.hoisted(() => ({
+  userDataDir: '',
+  // 被问到 userData 时还没定下来(本文件的用例不设它):给一个本文件目录下的位置,别让源码回落到
+  // 系统临时目录里的固定名字目录(settings-service 的 ea-settings-fallback-userdata,没人清)
+  getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir || path.join(fileTmpDir(), 'user-data') : '')),
+}))
 
 vi.mock('electron', () => ({ app: { getPath: mocks.getPath, isPackaged: false } }))
 vi.mock('@larksuiteoapi/node-sdk', () => ({

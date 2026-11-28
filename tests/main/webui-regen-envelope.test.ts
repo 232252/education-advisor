@@ -3,12 +3,12 @@
 // 重启失败后旧网关已停、新令牌已落库,UI 显示"已重新生成"但未监听。
 // 修复: sync 后按监听意愿检查 handle,应监听而未监听返回 {success:false,error}。
 
-import os from 'node:os'
+import { fileTmpDir } from './helpers/temp-dir'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getPath: vi.fn(() => path.join(os.tmpdir(), 'webui-regen-test')),
+  getPath: vi.fn(() => path.join(fileTmpDir(), 'webui-regen-test')),
   getSettings: vi.fn(),
   getSecret: vi.fn(() => ''),
   setSecret: vi.fn(),

@@ -4,21 +4,25 @@
 //       batchSetGrades(校验+读改写)/getClassGrades/safeName
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
 const mocks = vi.hoisted(() => {
   const sep = process.platform === 'win32' ? '\\' : '/'
-  const tmpBase = process.env.TEMP || process.env.TMP || '/tmp'
-  const tmpDir = `${tmpBase}${sep}academic-svc-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  return {
-    userDataDir: tmpDir,
+  // vi.hoisted 早于 import 执行:目录等真被用到时再取(那时助手已加载);同一路径只算一次
+  let userDataDir = ''
+  const mocks = {
+    get userDataDir() {
+      return (userDataDir ||= `${fileTmpDir()}${sep}academic-svc-test`)
+    },
     getPath: vi.fn((name: string) => {
-      if (name === 'userData') return tmpDir
+      if (name === 'userData') return mocks.userDataDir
       throw new Error(`Unexpected path: ${name}`)
     }),
   }
+  return mocks
 })
 
 vi.mock('electron', () => ({

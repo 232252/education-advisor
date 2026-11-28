@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { childEnv } from '../../../../../scripts/lib/test-private-tmp.mjs'
 import { tempDir } from '../../../../../tests/main/helpers/temp-dir'
 import { startEaaMcpServer } from '../eaa-mcp-server'
 import { EAA_MCP_TOKEN_ENV, EAA_MCP_URL_ENV, EAA_PLUGINS } from '../eaa-tools-contract'
@@ -19,9 +20,13 @@ function bootWeb(
   patches: string[],
   extraEnv: Record<string, string> = {},
 ): Promise<string> {
+  // dsh 在子进程里往 os.tmpdir() 下建 dsh-spill-* / dsh-acl-skill-*(vendor 的代码,不归测试清):
+  // 把子进程的临时目录指到一个本次启动专属的目录,用例结束由助手连带删掉,
+  // 顺带不再扫到、也不再动本机真实 dsh 实例的 spill 目录
+  const childTmp = tempDir('ea-dsh-web-tmp-')
   const child = spawn(process.execPath, [DSH_BIN, ...dshWebLaunchArgs(patches)], {
     cwd: home,
-    env: { ...process.env, DSH_HOME: home, ...extraEnv },
+    env: { ...childEnv(process.env, childTmp), DSH_HOME: home, ...extraEnv },
     windowsHide: true,
   })
   let buffer = ''

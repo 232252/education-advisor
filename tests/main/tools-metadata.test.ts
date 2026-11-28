@@ -4,13 +4,13 @@
 // 捕获: 缺失字段、空描述、重复名称
 // =============================================================
 
+import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
 import path from 'node:path'
 
 vi.mock('electron', () => ({
   app: {
-    getPath: () => path.join(os.tmpdir(), 'eaa-tools-meta-test'),
+    getPath: () => path.join(fileTmpDir(), 'eaa-tools-meta-test'),
     isPackaged: false,
   },
 }))
