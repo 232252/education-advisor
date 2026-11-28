@@ -12,6 +12,7 @@
 // 安装目录，应用升级不丢。
 //
 // 本模块不 import electron（单测跑在纯 node 里），路径由 bootstrap 注入。
+import { atomicWriteSync } from '../../utils/atomic-write'
 // =============================================================
 
 import { createHash } from 'node:crypto'
@@ -24,7 +25,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -268,7 +268,7 @@ async function verifyAndExtract(
     if (!existsSync(join(target, KIT_BINARY))) {
       return { ok: false, error: 'office 组件解压后缺少主程序 (bin/libreoffice-kit.exe)' }
     }
-    writeFileSync(join(cfg.extraModulesDir, KIT_STAMP), `${manifest.sha256}\n${origin}\n`, 'utf8')
+    atomicWriteSync(join(cfg.extraModulesDir, KIT_STAMP), `${manifest.sha256}\n${origin}\n`, 'utf8')
     report('office 组件就绪')
     return { ok: true }
   } catch (err) {

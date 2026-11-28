@@ -16,9 +16,10 @@
 // dsh-tool-row-audit 门禁揭出，不在此静默放行。
 // =============================================================
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import type { EaaCordisPatchRow } from './hardening'
 
 export const CHAT_MODES = ['standard', 'plan', 'ptc'] as const
@@ -70,6 +71,6 @@ export function ensureChatModePatch(patchDir: string, mode: string): string | nu
   } catch {
     current = null
   }
-  if (current !== text) writeFileSync(patchPath, text, 'utf8')
+  if (current !== text) atomicWriteSync(patchPath, text, 'utf8')
   return patchPath
 }

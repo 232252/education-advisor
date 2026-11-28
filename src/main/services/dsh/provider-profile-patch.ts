@@ -10,9 +10,10 @@
 // 只写环境变量名，不写密钥。其它 profile 行（例如 web 的欢迎说明）保留。
 // =============================================================
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse, stringify } from 'yaml'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import { getDshCatalogSource, isDshCatalogSettled } from './dsh-model-catalog'
 import {
   type DshRouteModelEntry,
@@ -88,7 +89,7 @@ export function ensureEaaProviderProfilePatch(
   } catch {
     current = null
   }
-  if (!current || !sameText(current, text)) writeFileSync(patchPath, text, 'utf8')
+  if (!current || !sameText(current, text)) atomicWriteSync(patchPath, text, 'utf8')
   return patchPath
 }
 
@@ -114,7 +115,7 @@ function writePatchRows(profileDir: string, rows: PatchRow[]): string {
   } catch {
     current = null
   }
-  if (!current || !sameText(current, text)) writeFileSync(patchPath, text, 'utf8')
+  if (!current || !sameText(current, text)) atomicWriteSync(patchPath, text, 'utf8')
   return patchPath
 }
 

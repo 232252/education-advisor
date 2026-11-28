@@ -7,9 +7,10 @@
 // 的 DSH_AGENTS_HOME 指过去。
 // =============================================================
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import { readInstalledRowConfig } from './hardening'
 
 export const EAA_AGENTS_BUDGET_PATCH_FILE = 'eaa-agents-instructions.cordis.patch.yml'
@@ -26,7 +27,7 @@ export function writeRoleAgentsHome(dshHome: string, roleId: string, instruction
       .replace(/^-+|-+$/g, '') || 'agent'
   const home = join(dshHome, 'agents', safe)
   mkdirSync(home, { recursive: true })
-  writeFileSync(join(home, 'AGENTS.md'), instructions, 'utf8')
+  atomicWriteSync(join(home, 'AGENTS.md'), instructions, 'utf8')
   return home
 }
 
@@ -45,6 +46,6 @@ export function buildAgentsInstructionBudgetPatch(installed?: Record<string, unk
 export function ensureAgentsInstructionBudget(patchDir: string, dshBin?: string): string {
   const patchPath = join(patchDir, EAA_AGENTS_BUDGET_PATCH_FILE)
   const installed = readInstalledRowConfig(dshBin, '@deepseek-ai/dsh-base', 'agent-instructions')
-  writeFileSync(patchPath, buildAgentsInstructionBudgetPatch(installed), 'utf8')
+  atomicWriteSync(patchPath, buildAgentsInstructionBudgetPatch(installed), 'utf8')
   return patchPath
 }

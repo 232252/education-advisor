@@ -21,10 +21,11 @@
 // 它的 run_code 只在 mode: ptc/both 下暴露，缺省 native 不暴露，故无需触碰。
 // =============================================================
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { parse, type ScalarTag, stringify } from 'yaml'
+import { atomicWriteSync } from '../../utils/atomic-write'
 
 const JS_TAG: ScalarTag = {
   identify: (value: unknown) =>
@@ -169,6 +170,6 @@ export function ensureEaaHardeningPatch(patchDir: string, dshBin?: string): stri
   } catch {
     current = null
   }
-  if (current !== text) writeFileSync(patchPath, text, 'utf8')
+  if (current !== text) atomicWriteSync(patchPath, text, 'utf8')
   return patchPath
 }

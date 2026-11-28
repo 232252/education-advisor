@@ -8,6 +8,15 @@
 // 三处消费者共享同一实现——半路上断电/崩溃场景只有一份代码要修。
 // =============================================================
 
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { delay } from './delay'
@@ -108,7 +117,6 @@ export async function atomicWrite(
 
 /** 本模块生成的 tmp 后缀形态: .tmp.<pid>.<ts>.<rand>,只有 atomicWrite 会产生 */
 const TMP_SUFFIX_RE = /\.tmp\.\d+\.\d+\.[a-z0-9]{2,8}$/
-
 /** 从 tmp 文件名解析写入进程 pid,解析失败返回 NaN */
 function tmpOwnerPid(name: string): number {
   const seg = name.split('.tmp.')[1]?.split('.')[0]
@@ -145,4 +153,44 @@ export async function sweepAtomicTmpResidue(dirs: string[]): Promise<number> {
     }
   }
   return removed
+}
+
+/**
+ * batch187: 同步版原子写 —— 供 dsh 配置/patch 等同步落盘点使用。
+ *
+ * 背景:这些文件(profile patch / cordis patch / AGENTS.md / 技能挂载)由 dsh 子进程
+ * 在启动时读取;原实现用 `writeFileSync` 直接覆盖,**写到一半崩溃/被杀失去电力**
+ * 就留下半份 YAML/MD,下次启动 dsh 解析失败 → AI 功能整体不可用且报错难懂。
+ * 这里复用与异步版相同的"临时文件 + fsync + rename"序列:
+ * 要么完整替换,要么保持旧文件。
+ *
+ * 同步 API 不做 EPERM/EACCES 重试(同步 sleep 会卡死主进程);遇到这些错误
+ * 直接抛出,由调用方决定是否降级 —— 比"写坏文件"安全。
+ */
+export function atomicWriteSync(
+  filePath: string,
+  data: string | Buffer,
+  opts?: 'utf8' | 'utf-8' | { mode?: number },
+): void {
+  const mode = typeof opts === 'object' && opts !== null ? opts.mode : undefined
+  const dir = path.dirname(filePath)
+  mkdirSync(dir, { recursive: true })
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+  const fd = openSync(tmpPath, 'w', mode ?? 0o644)
+  try {
+    writeFileSync(fd, data, typeof opts === 'string' ? 'utf-8' : 'utf-8')
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+  try {
+    renameSync(tmpPath, filePath)
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath)
+    } catch {
+      /* 清理失败不掩盖原错误 */
+    }
+    throw err
+  }
 }

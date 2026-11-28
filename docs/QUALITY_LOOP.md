@@ -93,7 +93,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 183 | 批改纯函数拆出巨石 | `staged-pipeline.ts` 混着纯函数与编排：定位/解析/外扩/坐标回映/取中位拆到 `staging/locate.ts`，批注框解析从 `grading-pipeline` 拆到 `grading/annotation.ts`（避免 import 环）；`staged-pipeline` 841→767 行只剩编排，两处 re-export 原名、既有 import/测试零改动（相关 68 例全绿） | 已提交 `e6779a67` |
 | batch 184 | 参考答答案/转写纯函数拆出 | 参考答答案三形态解析 + 客观题转写 prompt/解析（178 行）拆到 `staged/transcribe.ts`；`staged-pipeline` 767→615 行只剩编排，re-export 原名与 `TranscribedItem` 类型，既有 import/测试零改动（staged 7 文件 74 例全绿） | 已提交 `db9edd3c` |
 | batch 185 | 导出先毁原文件 | 成绩 CSV / 批注 PDF / 学生模板三处 `writeFile`/`XLSX.writeFile` 会先截断目标：写盘失败即毁掉教师原文件、只剩半份（半份 CSV 少人看不出来、半份 xlsx 打不开）。统一改 `atomicWrite`（XLSX 先 write buffer），失败保原文件；补断言（CSV/PDF 走原子写且不再 writeFile） | 已提交 `a5a22445` |
-| batch 186 | agent 写文件工具先截断 | `write_file`/`write_csv`/`write_excel` 直接 writeFile/XLSX.writeFile 先截断原文件，失败即毁原文且回执"写入失败"误导。三工具统一 `atomicWrite`（XLSX 先 buffer），失败保原文件；补 4 例（三工具走原子写/失败保原内容不谎报） | 已提交（见 git log） |
+| batch 186 | agent 写文件工具先截断 | `write_file`/`write_csv`/`write_excel` 直接 writeFile/XLSX.writeFile 先截断原文件，失败即毁原文且回执"写入失败"误导。三工具统一 `atomicWrite`（XLSX 先 buffer），失败保原文件；补 4 例（三工具走原子写/失败保原内容不谎报） | 已提交 `23e932d4` |
+| batch 187 | dsh 配置同步写会留半份 | 14 个 dsh 模块用 `writeFileSync` 覆盖 patch/AGENTS/技能挂载（dsh 启动时读取）：写到一半崩溃留半份 → dsh 解析失败、AI 整体不可用。新增同步版 `atomicWriteSync`（tmp+fsync+rename、失败清 tmp 保旧文件、兼容历史第三参与 mode），21 处写入点全部迁移；补 6 例 | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---

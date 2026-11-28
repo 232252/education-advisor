@@ -23,9 +23,10 @@
 // =============================================================
 
 import { createHash, randomBytes } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import type { EaaCordisPatchRow } from './hardening'
 import {
   type DshModelsSettingsSlice,
@@ -310,7 +311,7 @@ export function writeProviderPatchFile(
     patchDir,
     `eaa-llm-probe-${randomBytes(4).toString('hex')}.cordis.patch.yml`,
   )
-  writeFileSync(patchPath, stringify(rows, { lineWidth: 0 }), 'utf8')
+  atomicWriteSync(patchPath, stringify(rows, { lineWidth: 0 }), 'utf8')
   return patchPath
 }
 
@@ -330,7 +331,7 @@ export function ensureEaaProviderPatch(
   } catch {
     current = null
   }
-  if (current !== text) writeFileSync(patchPath, text, 'utf8')
+  if (current !== text) atomicWriteSync(patchPath, text, 'utf8')
   return patchPath
 }
 

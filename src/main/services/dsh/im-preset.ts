@@ -15,10 +15,11 @@
 //      的 config 是整段替换，所以仍然要写出完整 config，但不再改写内容。
 // =============================================================
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { parseDocument, type Scalar, type ScalarTag, stringify } from 'yaml'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import { EAA_AGENTS_INSTRUCTION_BYTES } from './agents-home'
 import { readInstalledRowConfig } from './hardening'
 import { dshSkillScanDirs } from './skill-mount'
@@ -358,6 +359,6 @@ function writeIfChanged(patchPath: string, text: string): string {
   } catch {
     current = null
   }
-  if (current !== text) writeFileSync(patchPath, text, 'utf8')
+  if (current !== text) atomicWriteSync(patchPath, text, 'utf8')
   return patchPath
 }

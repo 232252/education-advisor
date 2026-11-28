@@ -24,9 +24,9 @@ import {
   rmSync,
   symlinkSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import { dshPluginLinkSpec } from './im-url'
 
 /** 与官方 PROFILE_TEMPLATES 一致：新建 profile 时垫上的官方层。 */
@@ -190,7 +190,7 @@ function ensureProfileSkeleton(profileDir: string, profile: string): void {
     writeManifest(profileDir, manifest)
   }
   const patchPath = join(profileDir, 'cordis.patch.yml')
-  if (!existsSync(patchPath)) writeFileSync(patchPath, PROFILE_PATCH_TEMPLATE, 'utf8')
+  if (!existsSync(patchPath)) atomicWriteSync(patchPath, PROFILE_PATCH_TEMPLATE, 'utf8')
 }
 
 function readManifest(profileDir: string): ProfileManifest {
@@ -198,7 +198,7 @@ function readManifest(profileDir: string): ProfileManifest {
 }
 
 function writeManifest(profileDir: string, manifest: ProfileManifest): void {
-  writeFileSync(
+  atomicWriteSync(
     join(profileDir, 'package.json'),
     `${JSON.stringify(manifest, undefined, 2)}\n`,
     'utf8',

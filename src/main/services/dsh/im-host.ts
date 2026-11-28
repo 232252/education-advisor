@@ -12,8 +12,9 @@
 // =============================================================
 
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import { dshRuntimeVersion } from './dsh-version'
 import { ensureEaaHardeningPatch } from './hardening'
 import { ensureOfficialPresetLock } from './im-preset'
@@ -135,7 +136,7 @@ export class DshImWebHost {
       const prepared = await this.opts.prepareLaunch?.(patchDir)
       this.launchEnv = prepared?.env ?? {}
       if (prepared?.instructions.trim()) {
-        writeFileSync(join(this.opts.home, 'AGENTS.md'), prepared.instructions, 'utf8')
+        atomicWriteSync(join(this.opts.home, 'AGENTS.md'), prepared.instructions, 'utf8')
       }
       const presetLock = ensureOfficialPresetLock(patchDir, this.opts.dshBin)
       const url = await this.startWeb([
@@ -173,7 +174,7 @@ export class DshImWebHost {
     }
     this.opts.onProgress?.({ phase: 'plugins', message: '正在把连接中心装进 dsh…' })
     materializeProfileLinks({ home: this.opts.home, profile: 'web', plugins })
-    writeFileSync(stampPath, `${DSH_IM_INSTALL_STAMP}\n`, 'utf8')
+    atomicWriteSync(stampPath, `${DSH_IM_INSTALL_STAMP}\n`, 'utf8')
   }
 
   private async ensureEducationPlugin(): Promise<void> {

@@ -6,17 +6,10 @@
 // directory. A matching sha256 stamp skips that rewrite on later launches
 // and on upgrades that did not change the archive.
 import { createHash } from 'node:crypto'
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { atomicWriteSync } from '../../utils/atomic-write'
 
 export interface BundledArchiveManifest {
   asset: string
@@ -144,7 +137,7 @@ async function extractArchive(opts: EnsureArchiveOptions): Promise<EnsureArchive
       if (code !== 'EXDEV') throw err
       cpSync(staging, opts.destDir, { recursive: true, dereference: true })
     }
-    writeFileSync(stampPath(opts.destDir), `${manifest.sha256}\n`, 'utf8')
+    atomicWriteSync(stampPath(opts.destDir), `${manifest.sha256}\n`, 'utf8')
     return { ok: true, root: opts.destDir, skipped: false }
   } catch (err) {
     return {

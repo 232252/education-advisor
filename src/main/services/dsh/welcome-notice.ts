@@ -8,10 +8,11 @@
 // 官方改了文案就会再出现一次，那是该看的更新，不要在这里写死成永远跳过。
 // =============================================================
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { parse, stringify } from 'yaml'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import type { EaaCordisPatchRow } from './hardening'
 
 /** 与 @deepseek-ai/dsh-client-ui-settings-models 的 WELCOME_NOTICE_VERSION 对齐。 */
@@ -89,6 +90,6 @@ export function ensureEaaWelcomeNoticePatch(patchDir: string, dshBin?: string): 
   } catch {
     current = null
   }
-  if (current !== text) writeFileSync(patchPath, text, 'utf8')
+  if (current !== text) atomicWriteSync(patchPath, text, 'utf8')
   return patchPath
 }

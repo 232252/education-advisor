@@ -9,8 +9,9 @@
 // 随包或解压路径（不是开发机上的 vendor/ 仓库路径）。
 // =============================================================
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import { EAA_PLUGINS } from './eaa-tools-contract'
 import {
   dropProfileBundles,
@@ -73,12 +74,12 @@ export async function ensureProfileHasEaaTools(opts: {
   if (stampsOk && profileLinksCurrent({ home: opts.home, profile: opts.profile, plugins })) {
     for (const row of pending) {
       if (!stampMatches(row.stampPath, row.stamp))
-        writeFileSync(row.stampPath, `${row.stamp}\n`, 'utf8')
+        atomicWriteSync(row.stampPath, `${row.stamp}\n`, 'utf8')
     }
     return
   }
   materializeProfileLinks({ home: opts.home, profile: opts.profile, plugins })
-  for (const row of pending) writeFileSync(row.stampPath, `${row.stamp}\n`, 'utf8')
+  for (const row of pending) atomicWriteSync(row.stampPath, `${row.stamp}\n`, 'utf8')
 }
 
 function stampInfo(

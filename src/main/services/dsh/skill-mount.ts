@@ -7,10 +7,11 @@
 // 项目目录和用户主目录不扫。
 // =============================================================
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { pinyin } from 'pinyin-pro'
 import { stringify } from 'yaml'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import { readInstalledRowConfig } from './hardening'
 import { rewriteToolNames } from './tool-names'
 
@@ -78,7 +79,7 @@ export function materializeDshSkills(opts: {
     const dshName = toDshSkillName(skill.name, used)
     const withName = ensureFrontmatter(skill.content, dshName, skill.description)
     const rewritten = rewriteToolNames(withName, opts.toolNameMap)
-    writeFileSync(join(opts.destDir, `${dshName}.md`), rewritten, 'utf8')
+    atomicWriteSync(join(opts.destDir, `${dshName}.md`), rewritten, 'utf8')
     names.push(dshName)
   }
   return { dir: opts.destDir, names }
@@ -113,7 +114,7 @@ export function buildEaaSkillPatch(skillDir: string, installed?: Record<string, 
 export function ensureEaaSkillPatch(patchDir: string, skillDir: string, dshBin?: string): string {
   const patchPath = join(patchDir, EAA_SKILL_PATCH_FILE)
   const installed = readInstalledRowConfig(dshBin, '@deepseek-ai/dsh-base', 'skill-filesystem')
-  writeFileSync(patchPath, buildEaaSkillPatch(skillDir, installed), 'utf8')
+  atomicWriteSync(patchPath, buildEaaSkillPatch(skillDir, installed), 'utf8')
   return patchPath
 }
 

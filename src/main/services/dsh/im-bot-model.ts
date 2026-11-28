@@ -8,8 +8,9 @@
 // 已经选过模型的机器人保持原样。已绑定的旧会话要由用户发送 /new，这里不删。
 // =============================================================
 
-import { type Dirent, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { atomicWriteSync } from '../../utils/atomic-write'
 import { dshModelAcceptsImages, getDshCurrentRoute } from './dsh-model-settings'
 import { dshRouteKey } from './provider-patch'
 import type { DshDefaultModelSelection } from './provider-profile-patch'
@@ -152,6 +153,6 @@ function fillFile(path: string, selection: DshDefaultModelSelection): number {
   }
   if (filled === 0) return 0
   state.models = models
-  writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+  atomicWriteSync(path, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
   return filled
 }
