@@ -22,7 +22,6 @@ import { truncateUtf16Safe } from '@shared/text-truncate'
 import type {
   AiGradeResult,
   AiQuestionResult,
-  GradeAnnotationBox,
   GradingPaper,
   GradingStrictness,
   GradingTask,
@@ -38,13 +37,13 @@ import { keystoreService } from '../keystore-service'
 import { KEYLESS_PROVIDERS } from '../ollama/constants'
 import { resolveModel } from '../pi-ai/model-utils'
 import { settingsService } from '../settings-service'
+import { parseAnnotationBox } from './annotation'
 import { gradePaperExtreme } from './extreme-pipeline'
 import { gradingService } from './grading-service'
 import { completeGradingCall } from './llm-call'
 import { parseLlmJson } from './llm-json'
 import { extractAssistantResult } from './llm-message'
 import {
-  clampUnit,
   formatPresetMarks,
   gradingModeLabel,
   MODE_RULES,
@@ -296,21 +295,6 @@ export function parseDeductions(
   return out
 }
 
-/** 解析卷面批注框;缺字段/非数字则丢弃(评语仍在右侧展示) */
-export function parseAnnotationBox(raw: unknown): GradeAnnotationBox | undefined {
-  if (typeof raw !== 'object' || raw === null) return undefined
-  const o = raw as Record<string, unknown>
-  const page = Number(o.page)
-  const x = Number(o.x)
-  const y = Number(o.y)
-  const w = Number(o.w)
-  const h = Number(o.h)
-  if (![page, x, y, w, h].every(Number.isFinite)) return undefined
-  if (!Number.isInteger(page) || page < 0 || page > 32) return undefined
-  if (w <= 0 || h <= 0) return undefined
-  return { page, x: clampUnit(x), y: clampUnit(y), w: clampUnit(w), h: clampUnit(h) }
-}
-
 /** 读取试卷扫描件为 ImageContent parts */
 async function buildPaperImages(taskId: string, files: GradingTask['papers'][number]['files']) {
   const parts: Array<{ type: 'image'; data: string; mimeType: string }> = []
@@ -320,6 +304,9 @@ async function buildPaperImages(taskId: string, files: GradingTask['papers'][num
   }
   return parts
 }
+
+// batch183: parseAnnotationBox 移至 ./annotation(无 IO 纯函数),此处 re-export 保持既有 import 兼容
+export { parseAnnotationBox } from './annotation'
 
 // ===== 编排(有状态) =====
 
