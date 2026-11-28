@@ -72,6 +72,13 @@ jobs:
         shell: bash
         run: npm run test:coverage
 
+      # 时序竞态靠「拉大窗口」现形,靠「加次数」不行(batch217:只在 macOS 的 CI 上红过一次):
+      # 每个调度器任务推迟 15 ms 再跑一遍渲染层(约 15 秒)。哨兵用例没过就不算数 ——
+      # 推迟 setImmediate 的桩没进到 worker 里的话,这场审计等于一次普通跑。见 docs/QUALITY_PLAYBOOK.md 1.9。
+      - name: Renderer tests under a slow scheduler
+        shell: bash
+        run: npm run test:slow
+
       - name: Coverage threshold check (core modules)
         shell: bash
         run: |

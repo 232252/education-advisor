@@ -729,6 +729,12 @@ real Electron process. It's a good integration check.
   import('./helpers/electron-mock')).electronMock())`, with other
   members (`ipcMain`, `protocol`, `dialog`, …) passed as `extra`.
   `userData` is then a private dir removed when the file ends.
+- Renderer tests: wait for the state you assert on. `await
+  waitFor(A)` followed by a synchronous read of B is a race
+  whenever B is written by an effect or a later async step;
+  `npm run test:slow` runs the renderer suite with every
+  scheduler task delayed by 15 ms, which makes such races fail
+  on nearly every run (CI runs it on all three platforms).
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC
   boundary, not deep in the service layer.
 

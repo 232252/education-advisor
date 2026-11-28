@@ -7,7 +7,7 @@
 // =============================================================
 
 import type { UnifiedSettings, WebUiStatus } from '@shared/types'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   writeText: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  getWebUiStatus: vi.fn(),
 }))
 
 const status: WebUiStatus = {
@@ -39,7 +40,7 @@ const status: WebUiStatus = {
 vi.mock('../../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({
     sys: {
-      getWebUiStatus: async () => status,
+      getWebUiStatus: mocks.getWebUiStatus,
       openWebUi: async () => ({ success: true }),
       regenerateWebUiToken: async () => ({ success: true }),
     },
@@ -68,6 +69,7 @@ const settings = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.getWebUiStatus.mockResolvedValue(status)
   Element.prototype.scrollIntoView = () => {}
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -79,6 +81,30 @@ afterEach(() => {
 })
 
 describe('WebUiSection — 复制失败提示', () => {
+  const copyTokenButton = () => screen.getByRole('button', { name: '复制令牌' }) as HTMLButtonElement
+
+  it('令牌还没加载时「复制令牌」不可点 —— 不让一次点击静默无反应;加载后可点(batch218)', async () => {
+    // 状态是异步拉的。此前按钮一直可点:加载完成前点下去走的是 `if (!status?.accessToken) return`,
+    // 既不复制也不提示。慢调度器下这个窗口被拉大,「复制失败」的用例就是这样等不到提示的。
+    let release!: (value: WebUiStatus) => void
+    mocks.getWebUiStatus.mockReturnValueOnce(new Promise<WebUiStatus>((resolve) => (release = resolve)))
+    render(
+      <MemoryRouter>
+        <WebUiSection settings={settings} onSave={() => {}} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByText('本机 WebUI'))
+    expect(copyTokenButton().disabled).toBe(true)
+    fireEvent.click(copyTokenButton())
+    expect(mocks.writeText).not.toHaveBeenCalled()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+    await act(async () => {
+      release(status)
+    })
+    await waitFor(() => expect(copyTokenButton().disabled).toBe(false))
+  })
+
   it('复制地址: 剪贴板写入失败给错误提示,不弹成功', async () => {
     mocks.writeText.mockRejectedValue(new Error('denied'))
     render(
@@ -101,7 +127,9 @@ describe('WebUiSection — 复制失败提示', () => {
       </MemoryRouter>,
     )
     fireEvent.click(screen.getByText('本机 WebUI'))
-    fireEvent.click(await screen.findByText('复制令牌'))
+    // 等令牌加载完(按钮可点)再点:按钮出现 ≠ 令牌已到
+    await waitFor(() => expect(copyTokenButton().disabled).toBe(false))
+    fireEvent.click(copyTokenButton())
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled())
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })

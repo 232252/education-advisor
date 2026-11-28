@@ -77,7 +77,9 @@ describe('DefaultModelConfig — 保存信封', () => {
     mocks.selectDshRoute.mockResolvedValue({ success: false, error: 'route rejected' })
     renderConfig()
     await waitFor(() => expect(mocks.getDshRoute).toHaveBeenCalled())
-    // 高质量模型下拉选另一模型触发 saveSetting
+    // 高质量模型下拉选另一模型触发 saveSetting。
+    // 「getDshRoute 被调用」≠「结果已经渲染」:模型下拉是路由读回来之后才出现的,等它就位再操作(batch218)
+    await waitFor(() => expect(screen.getAllByRole('combobox').length).toBeGreaterThanOrEqual(2))
     const selects = screen.getAllByRole('combobox')
     fireEvent.change(selects[1], { target: { value: 'gpt-a' } })
     await waitFor(() => expect(mocks.selectDshRoute).toHaveBeenCalled())
@@ -102,7 +104,7 @@ describe('DefaultModelConfig — 保存信封', () => {
     renderConfig()
     await waitFor(() => expect(mocks.getDshRoute).toHaveBeenCalled())
     // 先选 Provider 让模型区出现(此时 HQ/LQ 空 → saveSetting 走 settings)
-    const selects = screen.getAllByRole('combobox')
+    const selects = await screen.findAllByRole('combobox')
     fireEvent.change(selects[0], { target: { value: 'openai' } })
     await waitFor(() => expect(mocks.settingsSet).toHaveBeenCalled())
     expect(await screen.findByText('保存失败')).toBeTruthy()
@@ -113,7 +115,8 @@ describe('DefaultModelConfig — 保存信封', () => {
     mocks.addCustomModel.mockResolvedValue({ success: false, error: 'invalid model id' })
     renderConfig()
     await waitFor(() => expect(mocks.getDshRoute).toHaveBeenCalled())
-    const input = screen.getByPlaceholderText('例如 gpt-4-turbo-preview')
+    // 自定义模型输入框同样是路由读回来之后才出现的
+    const input = await screen.findByPlaceholderText('例如 gpt-4-turbo-preview')
     fireEvent.change(input, { target: { value: 'my-custom' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(mocks.addCustomModel).toHaveBeenCalled())
@@ -123,6 +126,7 @@ describe('DefaultModelConfig — 保存信封', () => {
   it('成功保存 → 已保存徽标(回归锚)', async () => {
     renderConfig()
     await waitFor(() => expect(mocks.getDshRoute).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getAllByRole('combobox').length).toBeGreaterThanOrEqual(2))
     const selects = screen.getAllByRole('combobox')
     fireEvent.change(selects[1], { target: { value: 'gpt-a' } })
     await waitFor(() => expect(mocks.selectDshRoute).toHaveBeenCalled())

@@ -53,13 +53,17 @@ describe('插件中心', () => {
     expect(screen.queryByText(/能力加载失败/)).toBeNull()
     expect(await screen.findByText('0 个批改任务')).toBeTruthy()
     expect(screen.queryByText('已安装')).toBeNull()
-    expect(screen.getAllByText('已接入')).toHaveLength(2)
+    // 「已接入 / 未接入 / dsh-im 版本」是另一步异步拉回来的,与批改任务数不是同一次落位:
+    // 等它们到齐再数,别在「任务数已到、状态未到」的窗口里同步读(batch218)
+    await waitFor(() => expect(screen.getAllByText('已接入')).toHaveLength(2))
     expect(screen.getByText('未接入')).toBeTruthy()
     expect(screen.getByText('dsh-im 5.10.0')).toBeTruthy()
     installState.grades = true
     fireEvent.click(screen.getByRole('button', { name: /刷新/ }))
-    await waitFor(() => expect(screen.queryByText('未接入')).toBeNull())
-    expect(screen.getAllByText('已接入')).toHaveLength(3)
+    await waitFor(() => {
+      expect(screen.queryByText('未接入')).toBeNull()
+      expect(screen.getAllByText('已接入')).toHaveLength(3)
+    })
     fireEvent.click(screen.getByRole('button', { name: '打开' }))
     await waitFor(() => expect(opened).toHaveBeenCalled())
     window.removeEventListener(OPEN_CONNECTION_CENTER, opened)

@@ -499,7 +499,11 @@ without spawning a real Electron process.
   `tests/main/helpers/electron-mock.ts`
   (`vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())`)
   rather than pointing `getPath` at the temp dir — `userData` is then
-  a private dir removed when the file ends. Do not call `mkdtemp`
+  a private dir removed when the file ends. In renderer tests, wait
+  for the state you assert on: a synchronous read right after
+  `await waitFor(A)` races with whatever writes B later.
+  `npm run test:slow` runs the renderer suite with every scheduler
+  task delayed, which makes such races fail on nearly every run. Do not call `mkdtemp`
   directly — `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and the
   files still on its allowlist must only shrink. `npm run test:leaks` runs
   test files one by one, each in its own private temp dir, and reports

@@ -95,14 +95,16 @@
   就落在「A 那次提交之后、B 写入之前」的窗口里。
 - **模板**：改为**确定性构造**（直接制造非法输入）+ **不变量断言**
   （`要么抛错、要么结果绝不等于原文`）；时序断言优先"等待条件"而非"睡固定毫秒"。
-  渲染层：要断言的状态并进**同一个** `waitFor`。排查用「慢调度器」探针：
-  `NODE_OPTIONS="--require ./tmp/stub-setimmediate.cjs" npx vitest run <文件>`
-  （预加载一个把 `setImmediate` 推迟几十毫秒的桩，把窗口拉大到每次都撞上；必须在
-  `tests/setup.ts` 加载 React **之前**生效，写在测试的 `vi.hoisted` 里已经晚了）。
+  渲染层：要断言的状态并进**同一个** `waitFor`；「按钮出现」≠「它能做的事已就绪」。
+  排查与防复发用「慢调度器」审计：`npm run test:slow`（在 `tests/setup.ts` 加载 React 之前把
+  调度器用的 `setImmediate` 换成推迟 15 ms 的版本，把窗口拉大到每次都撞得上；带一个哨兵用例，
+  桩没进到 worker 里就判失败，不让审计静默变成一次普通跑；CI 每个平台都跑）。
 - **实例**：batch193（企微解密 ~0.8%/次 随机测试）；
   batch217（`useClassGradesAnalytics` 三处：只等目录就绪就读自动选中的考试、只等 A 就读 B
   与进退统计、只等「有 3 个点」就读均值。macOS 的 CI 偶发一次；本机加压 48 次撞不出来，
-  慢调度器探针 6 次全红，修后 6 次全绿）。
+  慢调度器探针 6 次全红，修后 6 次全绿）；
+  batch218（把探针做成 `npm run test:slow` 并接进 CI：跑一遍渲染层照出另外 5 处同类写法，
+  其中「复制令牌」那处还是真实的体验缺口——令牌加载完成前按钮可点、点了没反应）。
 
 ### 1.10 平台相关测试基础设施缺陷
 
@@ -379,6 +381,11 @@ npx vitest run tests/main/release-assets.test.ts
 # dsh 家族的 pin:四个直接依赖、allowScripts 版本键、兜底版本、dependabot ignore 是同一个版本(见 1.24)
 npx vitest run tests/main/dsh-pins.test.ts
 
+# 慢调度器审计:渲染层时序竞态从偶发变必现(约 15 秒;CI 每个平台都跑;见 1.9)
+npm run test:slow                                   # 渲染层全部
+npm run test:slow -- tests/renderer/pages/classes   # 只跑路径里含这个词的
+EA_SLOW_SCHEDULER_DELAY_MS=40 npm run test:slow     # 窗口拉得更大
+
 # vendored pi-ai 与应用共用同一份依赖(见 1.24):四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本
 npm run verify:vendor
 node -e "const l=require('./package-lock.json');console.log(Object.keys(l.packages).filter((k)=>k.startsWith('vendor/pi-ai/node_modules/')&&!l.packages[k].dev))"
@@ -449,7 +456,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 用另一个库重新序列化别人的产物文件 | 合并 `latest-mac.yml` 时用 `yaml` 写出，`releaseDate` 不带引号——写的人看是同一个值，读的人（更新器用的 js-yaml）拿到的却是 Date 对象，不再是字符串（batch213，靠真实文件跑一遍才看见，夹具里都是 `yaml` 自己写的） | 能原样搬的就原样搬（逐字节），只对不得不改写的部分重新序列化；必须重写时用**读的那一方自己的解析器**验一遍类型（`electron-updater/out/providers/Provider.js` 的 `parseUpdateInfo`） |
 | 改环境变量时「所有平台的写法都设一遍，保险」 | 私有临时目录的包装脚本在 macOS 上也设了 `TEMP` / `TMP`。macOS 本来没有这两个变量，于是读 `process.env.TEMP` 的测试从 `/tmp` 被挪到 `/var/folders/…`，撞上应用自己「不往系统目录写」的规则；Windows / Linux 全绿，本机怎么跑都看不见（batch215） | 只改**这个平台上真正被读到**的那个变量，其余原样保留——测试环境越像真实环境越好。涉及平台差异的函数把平台做成参数（`childEnv(env, root, platform)`），让三种取值都能在任一平台的用例里覆盖 |
 | 清理钩子写在助手里，助手却在用例内部才第一次被加载 | electron mock 助手在某个用例里才被 `await import`，它模块顶层的 `afterAll` 登记得太晚、不算数——新建的目录全留下；新写的助手测试自己就量出 3 个残留（batch216） | 钩子必须在收集阶段登记：文件顶部写一行静态 import，或让工厂在 import 源码模块时就被触发。写完助手第一件事是把它自己的测试单独量一遍（`npm run test:leaks -- --all <文件名片段>`） |
-| 时序竞态「本机复现不出来」就按偶发处理 | 渲染层一个用例只在 macOS 的 CI 上红过一次；本机 6 路并行加压跑 48 次全绿，因为窗口只有几十微秒。第一次把桩写在测试的 `vi.hoisted` 里，计数为 0——`tests/setup.ts` 早就把 React 加载好了，调度器捕获的是原函数（batch217） | 复现不了就**把窗口拉大**而不是加次数：`node --require` 预加载一个慢调度器，让每次都撞上；再确认桩真的被调用过（数一下调用数）。同一个探针跑一遍整个渲染层，顺带照出同类写法 |
+| 时序竞态「本机复现不出来」就按偶发处理 | 渲染层一个用例只在 macOS 的 CI 上红过一次；本机 6 路并行加压跑 48 次全绿，因为窗口只有几十微秒。第一次把桩写在测试的 `vi.hoisted` 里，计数为 0——`tests/setup.ts` 早就把 React 加载好了，调度器捕获的是原函数（batch217） | 复现不了就**把窗口拉大**而不是加次数：`node --require` 预加载一个慢调度器，让每次都撞上；再确认桩真的被调用过（数一下调用数）。同一个探针跑一遍整个渲染层，顺带照出同类写法（已做成 `npm run test:slow`） |
+| 把 Windows 路径放进 `NODE_OPTIONS` | `--require "C:\Users\…\stub.cjs"` 被 Node 解析成 `C:Users…`（双引号里反斜杠是转义符），子进程起不来；本机第一次端到端跑慢调度器审计就栽在这里，单元测试用的全是正斜杠路径所以全绿（batch218） | 路径一律换成正斜杠再拼进 `NODE_OPTIONS`；凡是「拼一段交给别的进程解析的字符串」都要用本机的真实路径端到端跑一次 |
 
 ---
 
@@ -474,6 +482,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm test` 跑在私有临时目录里（Windows 改 `TEMP` / `TMP`，其余平台只改 `TMPDIR`），残留超过 `LEAK_BUDGET` 即失败 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本；`tests/main/test-private-tmp.test.ts` 把 win32 / darwin / linux 三种取值都覆盖到） |
 | 发布资产（同名 / 漏发） | `tests/main/release-assets.test.ts`（合并规则 + release.yml 的上传范围与步骤顺序；在 `npm run test` 内） | ✅（release.yml 发布任务：`stage-release-assets.mjs` 撞名即失败，上传后 `Verify release assets` 逐个核对） |
 | dsh 家族的 pin（四个直接依赖 / `allowScripts` 版本键 / 兜底版本 / dependabot ignore） | `tests/main/dsh-pins.test.ts`（在 `npm run test` 内） | ✅ |
+| 渲染层时序竞态 | `npm run test:slow`（慢调度器下跑渲染层；哨兵用例没过即判失败） | ✅（ci.yml「Renderer tests under a slow scheduler」，三平台各跑一次） |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |
 
 > 新增门禁时两侧必须同时接入，否则"本地绿、CI 红"或反之。

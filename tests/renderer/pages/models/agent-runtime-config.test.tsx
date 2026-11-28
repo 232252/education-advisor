@@ -54,9 +54,10 @@ afterEach(() => {
 describe('AgentRuntimeConfig(运行时固定为 dsh)', () => {
   it('回显已存路由映射，没有切回 pi 的下拉', async () => {
     await mount(DSH_SETTINGS)
+    // 标题先出、已存的映射是设置读回来后才填进输入框的:等输入框的值,别同步读(batch218)
+    expect(await screen.findByDisplayValue('ds-chat')).toBeTruthy()
+    expect(await screen.findByDisplayValue('gpt-route')).toBeTruthy()
     expect(screen.queryByRole('combobox')).toBeNull()
-    expect(screen.getByDisplayValue('ds-chat')).toBeTruthy()
-    expect(screen.getByDisplayValue('gpt-route')).toBeTruthy()
   })
 
   it('旧 settings.json 无 agentRuntime 键时仍显示路由映射', async () => {
@@ -68,14 +69,15 @@ describe('AgentRuntimeConfig(运行时固定为 dsh)', () => {
   it('存过 pi 时打开本页就改回 dsh，路由映射照常可编辑', async () => {
     await mount({ models: { agentRuntime: 'pi' } })
     await waitFor(() => expect(settingsSet).toHaveBeenCalledWith('models.agentRuntime', 'dsh'))
-    expect(screen.getByPlaceholderText('provider id')).toBeTruthy()
+    expect(await screen.findByPlaceholderText('provider id')).toBeTruthy()
   })
 
   it('改 / 删 / 增映射均以整对象写 models.dshRoutes', async () => {
     await mount(DSH_SETTINGS)
 
-    // 改: 编辑 deepseek 的路由名(两端空白裁剪), 失焦提交
-    const input = screen.getByDisplayValue('ds-chat')
+    // 改: 编辑 deepseek 的路由名(两端空白裁剪), 失焦提交。
+    // 已存的映射是设置读回来后才填进输入框的:等它(batch218)
+    const input = await screen.findByDisplayValue('ds-chat')
     fireEvent.change(input, { target: { value: ' ds-pro ' } })
     fireEvent.blur(input)
     await waitFor(() =>

@@ -359,6 +359,9 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
             <button
               type="button"
               className={cn(btnStyle('secondary'), 'text-xs')}
+              // 防呆(batch218): 令牌是异步拉来的。加载完成前(或状态拉取失败时)按钮不可点 ——
+              // 此前一直可点,点下去走的是下面的 return,既不复制也不提示
+              disabled={!status?.accessToken}
               onClick={async () => {
                 if (!status?.accessToken) return
                 try {
