@@ -15,6 +15,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 ### Changed
 
 - **批改任务守卫抽出为纯函数模块（batch148）**：`grading-service.ts`（1135 行）里的 10 个入参/落盘名守卫（`assertTaskId`/`assertPaperId`/`assertGradingMode`/`assertGradingStrategy`/`assertExamDate`/`validateRubric`/`safeStoredName`/`mimeFromExt`/`isRecordLike`/id 生成）抽到 `grading/task-guards.ts`（纯函数、无副作用），service 降到 1002 行且职责更单一——原来给守卫补测试得起整套任务存储。同时把批改口径枚举从两处定义收成一处：service 内私有的 `GRADING_STRICTNESS` 与 `prompt-shared` 的 `GRADING_MODES` 同值重复，漂移时会出现“一侧合法、另一侧抛错”，现统一复用后者；新增 `coerceGradingMode` 明确区分“写库前拒绝非法（assert）”与“读历史数据兜底归一（coerce）”。补 16 例单元测试（`grading-task-guards.test.ts`），含路径拼接、码点安全截断、历法日期与量规结构的边界用例。
+- **批改存储布局抽出为纯函数模块（batch151）**：`grading-service.ts` 里的路径拼接（`<appData>/grading/{tasks,files}`、母版目录、单份扫描件路径）抽到 `grading/storage-layout.ts`，与「文件放哪 / 名字合不合法」相关的逻辑变成可单测的纯函数（不触碰文件系统）。同时收口两处重复口径：① 落盘名安全判定原先是 `paperFilePath` 内联的三条 `includes`，与导入侧清洗、`task-guards.safeStoredName` 各写一套——现由 `isSafeStoredName` 单点定义（拒绝空名/路径分隔符/`..`/控制字符/超长名/非字符串），生成侧仍用 `safeStoredName` 清洗，读写侧统一用它校验；② 预览 MIME 原按扩展名拼 `image/${ext}`，未知扩展名会拼出 `image/heic` 这类非法 MIME 糊给渲染端，现统一走 `mimeFromExt`（未知回落 `image/jpeg`）。补 13 例测试（`grading-storage-layout.test.ts`）。
 
 ### Fixed
 

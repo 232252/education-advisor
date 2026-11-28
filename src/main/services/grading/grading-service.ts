@@ -30,6 +30,16 @@ import { getAppPaths } from '../paths'
 import { expandImportBatches, withTempDir } from './archive-import'
 import { buildPublishPayload, type PublishPayload } from './publish'
 import {
+  createGradingStoragePaths,
+  type GradingStoragePaths,
+  isSafeStoredName,
+  paperFilePath,
+  paperMimeFromName,
+  taskFilesDir,
+  taskJsonPath,
+  taskTemplateDir,
+} from './storage-layout'
+import {
   assertExamDate,
   assertGradingMode,
   assertGradingStrategy,
@@ -62,30 +72,27 @@ const ALLOWED_TRANSITIONS: Record<GradingTaskStatus, GradingTaskStatus[]> = {
 // 取值域复用 prompt-shared 的 GRADING_MODES,不再是本文件里的第二份枚举。
 
 class GradingService {
-  private baseDir: string
-  private tasksDir: string
-  private filesDir: string
+  /** 存储布局(纯路径);文件系统读写仍在本类,便于错误处理集中 */
+  private readonly paths: GradingStoragePaths
   /** 按任务串行化的写队列 */
   private writeQueues: Map<string, Promise<unknown>> = new Map()
 
   constructor() {
-    const paths = getAppPaths()
-    this.baseDir = paths.gradingDir
-    this.tasksDir = path.join(this.baseDir, 'tasks')
-    this.filesDir = path.join(this.baseDir, 'files')
+    const appPaths = getAppPaths()
+    this.paths = createGradingStoragePaths(appPaths.gradingDir)
     // 不在构造函数中创建目录,延迟到首次写入(口径同 academic-service)
   }
 
   private taskPath(id: string): string {
-    return path.join(this.tasksDir, `${id}.json`)
+    return taskJsonPath(this.paths, id)
   }
 
   private taskFilesDir(id: string): string {
-    return path.join(this.filesDir, id)
+    return taskFilesDir(this.paths, id)
   }
 
   private async ensureDirs(): Promise<void> {
-    await fsp.mkdir(this.tasksDir, { recursive: true })
+    await fsp.mkdir(this.paths.tasksDir, { recursive: true })
   }
 
   private async withTaskLock<T>(taskId: string, fn: () => Promise<T>): Promise<T> {
@@ -116,7 +123,7 @@ class GradingService {
   async listTasks(): Promise<GradingTask[]> {
     let files: string[]
     try {
-      files = await fsp.readdir(this.tasksDir)
+      files = await fsp.readdir(this.paths.tasksDir)
     } catch {
       return []
     }
@@ -124,7 +131,7 @@ class GradingService {
     for (const file of files) {
       if (!file.endsWith('.json')) continue
       try {
-        const content = await fsp.readFile(path.join(this.tasksDir, file), 'utf-8')
+        const content = await fsp.readFile(path.join(this.paths.tasksDir, file), 'utf-8')
         const parsed: unknown = JSON.parse(content)
         // batch51: 合法 JSON 但非对象(null/123/[])会在 try 外的 sort 读
         // updatedAt 时崩溃,一个坏文件拖垮整个列表 — 入列前校验形状。
@@ -866,7 +873,7 @@ class GradingService {
   /** 母版样卷目录(files/<taskId>/template/) */
   templateDirPath(taskId: string): string {
     assertTaskId(taskId)
-    return path.join(this.taskFilesDir(taskId), 'template')
+    return taskTemplateDir(this.paths, taskId)
   }
 
   /**
@@ -953,10 +960,12 @@ class GradingService {
   /** 试卷扫描件的绝对路径(预览/P3 批改读取用) */
   paperFilePath(taskId: string, storedName: string): string {
     assertTaskId(taskId)
-    if (storedName.includes('/') || storedName.includes('\\') || storedName.includes('..')) {
+    // batch151: 落盘名安全判定统一走 storage-layout.isSafeStoredName
+    // (原内联三条 includes,与导入侧清洗口径各写一套)
+    if (!isSafeStoredName(storedName)) {
       throw new Error('非法存储文件名')
     }
-    return path.join(this.taskFilesDir(taskId), storedName)
+    return paperFilePath(this.paths, taskId, storedName)
   }
 
   /** 读取试卷扫描件为 base64(复核工作台经 IPC 预览;文件导入时已限 25MB) */
@@ -966,8 +975,8 @@ class GradingService {
   ): Promise<{ mime: string; base64: string }> {
     const filePath = this.paperFilePath(taskId, storedName)
     const buf = await fsp.readFile(filePath)
-    const mime = `image/${path.extname(storedName).toLowerCase().replace('.', '') || 'jpeg'}`
-    return { mime: mime === 'image/jpg' ? 'image/jpeg' : mime, base64: buf.toString('base64') }
+    // batch151: MIME 走统一映射(原按扩展名拼 `image/xyz`,未知扩展名会拼出非法 MIME)
+    return { mime: paperMimeFromName(storedName), base64: buf.toString('base64') }
   }
 
   /**

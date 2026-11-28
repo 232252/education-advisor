@@ -95,6 +95,7 @@
 | --- | --- |
 | `grading-service.ts` | 任务与试卷的持久化（CRUD、文件路径、快照、复核、发布落库） |
 | `task-guards.ts` | **公共件**：入参/落盘名守卫（id 白名单、量规结构校验、examDate 门禁、文件名净化、MIME 推导）；纯函数，可单独测试 |
+| `storage-layout.ts` | **公共件**：存储目录布局与落盘名安全（`<appData>/grading/{tasks,files}` 派生、`isSafeStoredName` 字面闸、预览 MIME 统一映射）；纯函数，不触碰文件系统 |
 | `grading-pipeline.ts` | 执行编排：模型解析、单份批改（fast）、策略分派（standard/dual/extreme）、中止与进度 |
 | `staged-pipeline.ts` | 标准/双评档引擎：版面定位 → 按题裁剪 → 分批（客观题转写+规则判分 / 主观题逐题聚焦）→ 条件复验 |
 | `extreme-pipeline.ts` | 极致档引擎：初评 → 双独立核验 → 重裁 → 仲裁 |
