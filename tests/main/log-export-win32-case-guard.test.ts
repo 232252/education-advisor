@@ -109,7 +109,8 @@ describe('batch90: exportLog Windows 系统目录守卫大小写不敏感', () =
       const target = path.join(tmp.dir, 'ok-export.log')
       const bytes = await logger.exportLog(logName, target)
       expect(bytes).toBeGreaterThan(0)
-      expect(writeSpy).toHaveBeenCalledOnce()
+      // batch188: 导出改走原子写 —— 断言落盘结果(不再经过 fsp.writeFile)
+      expect(fs.readFileSync(target, 'utf-8')).toBe('stub log content')
     })
   } else {
     it('非 Windows 平台: 系统目录守卫保持大小写敏感(POSIX 语义)', async () => {
@@ -122,7 +123,8 @@ describe('batch90: exportLog Windows 系统目录守卫大小写不敏感', () =
       const target = path.join(tmp.dir, 'ok-export.log')
       const bytes = await logger.exportLog(logName, target)
       expect(bytes).toBeGreaterThan(0)
-      expect(writeSpy).toHaveBeenCalledOnce()
+      // batch188: 导出改走原子写 —— 断言落盘结果(不再经过 fsp.writeFile)
+      expect(fs.readFileSync(target, 'utf-8')).toBe('stub log content')
     })
   }
 

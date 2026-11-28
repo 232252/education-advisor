@@ -97,7 +97,8 @@ describe('exportLog — Windows 设备路径前缀守卫', () => {
       const target = path.join(tmp.dir, 'ok-export.log')
       const bytes = await logger.exportLog(logName, target)
       expect(bytes).toBeGreaterThan(0)
-      expect(writeSpy).toHaveBeenCalledOnce()
+      // batch188: 导出改走原子写 —— 落盘结果不变(不再经过 fsp.writeFile)
+      expect(fs.readFileSync(target, 'utf-8')).toBe('stub log content')
     })
   } else {
     it('非 Windows 平台守卫保持(回归锚)', async () => {

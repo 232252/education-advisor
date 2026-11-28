@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Skill } from '@shared/types'
+import { atomicWriteSync } from '../utils/atomic-write'
 import { errText } from '../utils/err-text'
 import { getAppPaths, resolveResourceDir } from './paths'
 
@@ -156,7 +157,9 @@ class SkillService {
       }
       fs.mkdirSync(this.userSkillsDir, { recursive: true })
       const filePath = path.join(this.userSkillsDir, `${name}.md`)
-      fs.writeFileSync(filePath, content, 'utf-8')
+      // batch188: 原子写 —— 保存技能是覆盖教师自己写的 .md,writeFileSync 先截断
+      // 再写:写到一半失败/崩溃会把技能内容毁成半份(技能列表仍显示有文件)。
+      atomicWriteSync(filePath, content)
       this.invalidateCache()
       console.log(`[SkillService] Saved skill: ${name}`)
       return { success: true }

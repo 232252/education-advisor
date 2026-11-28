@@ -42,6 +42,12 @@ vi.mock('node:fs/promises', () => ({
   },
 }))
 vi.mock('../../src/main/utils/logger', () => ({ log: vi.fn() }))
+// batch188: 母版页改为原子写 —— 断言仍落在 mocks.writeFile 上(参数形态不变)
+vi.mock('../../src/main/utils/atomic-write', () => ({
+  atomicWrite: mocks.writeFile,
+  atomicWriteSync: mocks.writeFile,
+  sweepAtomicTmpResidue: vi.fn(async () => 0),
+}))
 vi.mock('../../src/main/services/pi-ai/model-utils', () => ({ resolveModel: mocks.resolveModel }))
 vi.mock('../../src/main/services/settings-service', () => ({
   settingsService: { getSettings: mocks.getSettings },

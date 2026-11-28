@@ -7,6 +7,7 @@
 
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { atomicWrite } from '../atomic-write'
 import { loggerState } from './state'
 
 /** T3: 导出日志到指定路径(返回写出字节数)
@@ -54,7 +55,9 @@ export async function exportLog(name: string, targetPath: string): Promise<numbe
       }
     }
     const content = await fsp.readFile(file, 'utf-8')
-    await fsp.writeFile(targetPath, content, 'utf-8')
+    // batch188: 原子写 —— 导出目标是教师选的已有路径,writeFile 先截断再写:
+    // 磁盘满/被占用/中途失败会毁掉原文件并只留半份日志(排查时反而丢失证据)。
+    await atomicWrite(targetPath, content)
     return Buffer.byteLength(content, 'utf-8')
   } catch {
     return 0

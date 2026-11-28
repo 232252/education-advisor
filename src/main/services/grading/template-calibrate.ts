@@ -11,6 +11,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { PageQuad } from '@shared/grading-geometry'
 import type { GradeAnnotationBox, PaperFile } from '@shared/types'
+import { atomicWrite } from '../../utils/atomic-write'
 import { errText } from '../../utils/err-text'
 import { log } from '../../utils/logger'
 import { resolveModel } from '../pi-ai/model-utils'
@@ -128,7 +129,9 @@ async function calibrateOverlayTemplateInner(
   await fsp.rm(destDir, { recursive: true, force: true })
   await fsp.mkdir(destDir, { recursive: true })
   for (const item of pending) {
-    await fsp.writeFile(path.resolve(destDir, item.storedName), item.buf)
+    // batch188: 逐页原子写 —— 母版页是套打定位的基准,半份 JPEG 会让该页
+    // 定位/裁剪全错(打印错位),而旧实现 fsp.writeFile 是先截断再写。
+    await atomicWrite(path.resolve(destDir, item.storedName), item.buf)
   }
 
   // 2) 每页四点(CV→AI 自动链;失败页存 null 不阻断)
