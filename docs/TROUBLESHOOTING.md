@@ -205,6 +205,38 @@ npm run clean
 npm run build
 ```
 
+### The installer (or `app.asar`) is tens of MB larger than on CI
+
+Two leftovers of a reused working tree get packed. A fresh CI checkout
+has neither, so the same commit can pass on CI and fail the 310 MB
+budget locally. Measure `release-v11/win-unpacked/*` and its
+`resources/*` one component at a time before blaming `app.asar`.
+
+**1. `dist/main` holds chunks from earlier builds.** The main and
+preload builds share that directory, so Vite never empties it, and the
+hashed chunks of every previous build stay until something removes them
+(2026-11-28: 244 stale chunks, +44 MiB in `app.asar`, about 3 MB of
+Setup.exe).
+
+*Fix*: run `npm run build`. The main build collects the leftovers after
+every successful write. `node scripts/dist-orphans-check.mjs` lists
+anything still unreferenced, and the pack wrapper refuses to start while
+`dist/main` has leftovers.
+
+**2. The Electron directory holds the icon patch's old backup.**
+`scripts/patch-electron-icon.mjs` (postinstall) used to rename the
+original to `electron.exe.orig` and never delete it. A pack with
+`EA_ELECTRON_DIST` copies `node_modules/electron/dist` as is, so the
+250 MB backup became a second Electron executable inside the installer
+(2026-11-28: +80 MB in Setup.exe). The script now deletes the backup
+after a successful replace, and `afterPack` drops `*.orig` / `*.bak`
+files from the app root.
+
+*Fix*: nothing on a current checkout. On a machine that still has the
+file, run `node scripts/patch-electron-icon.mjs` (it rewrites and
+removes the backup) or delete
+`node_modules/electron/dist/electron.exe.orig`.
+
 ### `npm run build` is slow
 
 The first build is slow (1–3 minutes) because of the

@@ -114,6 +114,12 @@ the `prepackage` call visible in the script itself.
   `ELECTRON_BUILDER_COMPRESSION_LEVEL=0`.
 - Refuses to start when the STORE zips are missing, or when a Windows
   pack does not have exactly one office-kit zip.
+- Refuses to start when `dist/main` lacks `index.cjs` or `preload.cjs`,
+  or holds build outputs that no entry references. `dist/main` is shared
+  by the main and preload builds, so Vite never empties it; hashed chunks
+  from earlier builds pile up in a reused working tree and NSIS packs
+  them (2026-11-28: 244 stale chunks, +44 MiB in `app.asar`, Setup.exe
+  373.4 MB). `npm run build` collects them after every successful write.
 - Deletes `release-v11/win-unpacked`, `linux-unpacked`, and `mac*`
   directories before every attempt. It does not delete a renamed
   Setup.exe you kept for comparison.
@@ -131,7 +137,9 @@ the `prepackage` call visible in the script itself.
 
 `EA_ELECTRON_DIST`, when set, appends `-c.electronDist=<path>`. That
 only selects an already unpacked Electron binary directory. It does not
-skip `afterPack` and it is not `--prepackaged`.
+skip `afterPack` and it is not `--prepackaged`. The directory is copied
+as is, so keep it clean: `afterPack` removes backup and temp files from
+the app root, but nothing else filters what that directory contains.
 
 ### `afterPack` (`scripts/after-pack-trim.mjs`)
 
@@ -146,6 +154,14 @@ Runs after `win-unpacked` exists and before NSIS builds the 7z.
 - Fails if `app.asar.unpacked` contains `node_modules/pnpm` or
   `node_modules/@pnpm`. It does not copy the pnpm dist tree back in.
 - Drops `dxcompiler.dll`, extra locales, and other-platform binaries.
+- Drops backup and temp files from the app root (`*.orig`, `*.bak`,
+  `*.old`, `*.tmp`, `~`) and an unrenamed `electron.exe`.
+  `scripts/patch-electron-icon.mjs` used to leave a 250 MB
+  `electron.exe.orig` in `node_modules/electron/dist`. A pack with
+  `EA_ELECTRON_DIST` copies that directory wholesale, so the backup became
+  a second Electron executable inside Setup.exe (+80 MB on 2026-11-28).
+  The script no longer keeps a backup; this removal covers machines where
+  the old one is still on disk.
 - Fails if `app.asar.unpacked` has more than 800 files.
 - Logs `[pack-inventory] stage=afterPack` for the runtime zip, the im
   zip, office-kit, and `app.asar`. Setup.exe does not exist yet.
@@ -342,6 +358,8 @@ never opens the 7z.
 | pnpm / `@pnpm/exe` in the runtime zip | none | `build-dsh-archives.mjs` and `afterPack` (the `afterPack` message is unchanged) plus the final check |
 | pnpm directory in `app.asar.unpacked` | none | `afterPack` |
 | office-kit zip count on Windows | exactly 1 | `afterPack` and the final check |
+| build outputs in `dist/main` that no entry references | none | `npm run build` collects them; the wrapper refuses to pack; `check:bundle` re-checks |
+| backup/temp files or a second Electron executable at the app root | none | `afterPack` removes them (`strayAppRootFiles` in `scripts/lib/pack-budget.mjs`) |
 | `app.asar.unpacked` file count | 800 | `afterPack` |
 | 7z left uncompressed | forbidden | `verify-dsh-package.mjs` reads `electron-builder.yml`; the wrapper refuses the override |
 
@@ -440,6 +458,23 @@ discovery. It is not a size fix.
    166 MB and has no `node_modules/pnpm/pnpm.exe` or
    `node_modules/@pnpm/exe`. Also check there is one office-kit zip,
    one `app.asar`, no second `electron.exe`, and no `dxcompiler.dll`.
+5. `[pack-inventory] … app.asar bytes=…` against a known-good pack. When
+   `app.asar` is tens of MB larger and no dependency changed, read the
+   asar header and total `dist/main` separately from `node_modules`:
+   chunks left by earlier builds show up as same-name, different-hash
+   files (`identify-papers-<hash>.cjs` × 20 on 2026-11-28, +44 MiB).
+   `node scripts/dist-orphans-check.mjs` lists them and `npm run build`
+   collects them. This only happens in a reused working tree; a fresh CI
+   checkout starts from an empty `dist/`.
+6. The top level of `release-v11\win-unpacked`. Two executables of about
+   250 MB each (`Education Advisor.exe` next to `electron.exe.orig`, or
+   any `*.orig` / `*.bak` file) mean a pack ran against an Electron
+   directory that still holds the icon patch's old backup. Delete it from
+   `node_modules\electron\dist` (current `afterPack` also drops it from
+   the app root). This only affects `EA_ELECTRON_DIST`; a CI pack uses a
+   freshly downloaded Electron. Measure `win-unpacked\*` and
+   `resources\*` one by one before blaming `app.asar`: on 2026-11-28 the
+   stale `dist/main` chunks cost 3 MB of Setup.exe and this file cost 80 MB.
 
 ## Adding an archive or a module
 

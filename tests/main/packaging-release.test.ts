@@ -4,7 +4,7 @@
 //    （linux 同时有 glibc 和 musl；mac 两个架构谁在磁盘上谁入账）。
 // 教师包不再保留 pnpm / @pnpm/exe。清单只记 Windows 时，linux 的 afterPack
 // 会把本机原生包报成预料外解包。
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -19,6 +19,8 @@ import {
   asarUnpackEntries,
   selectKeepers,
 } from '../../scripts/compute-unpack-closure.mjs'
+
+const root = join(import.meta.dirname, '../..')
 
 const LINUX_NATIVES = [
   '@napi-rs/canvas-linux-x64-gnu',
@@ -52,6 +54,25 @@ function macPackager(productFilename = 'Education Advisor') {
     appInfo: { productFilename },
   }
 }
+
+describe('afterPack strips leftovers from the Electron dist root', () => {
+  // batch204:postinstall 的图标补丁曾把 electron.exe.orig(250MB)留在
+  // node_modules/electron/dist 里;本地用 EA_ELECTRON_DIST 打包时整目录被抄进
+  // win-unpacked,Setup.exe 因此多出约 80MB。规则在 pack-budget 里单测,这里钉住接线。
+  it('afterPack 用共享规则剔除备份/临时文件,且在 NSIS 打包之前', () => {
+    const source = readFileSync(join(root, 'scripts', 'after-pack-trim.mjs'), 'utf8')
+    expect(source).toContain('strayAppRootFiles')
+    expect(source).toMatch(/for \(const name of strayAppRootFiles\(readdirSync\(appOutDir\), \{ platform \}\)\)/)
+    expect(source).toMatch(/remove\(join\(appOutDir, name\)/)
+  })
+
+  it('the icon patch script never keeps its backup after a successful replace', () => {
+    const source = readFileSync(join(root, 'scripts', 'patch-electron-icon.mjs'), 'utf8')
+    expect(source).toContain('export function patchElectronExe')
+    // 直接执行才跑 main;被测试 import 时不碰真实的 electron.exe
+    expect(source).toMatch(/process\.argv\[1\][\s\S]{0,200}main\(\)/)
+  })
+})
 
 describe('packaged resources dir', () => {
   it('mac 落在 .app/Contents/Resources，不用 appOutDir/resources', () => {

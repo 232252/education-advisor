@@ -1,4 +1,4 @@
-import { closeSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -14,6 +14,8 @@ import {
   readDirectoriesOutput,
   removeStaleUnpacked,
   shouldRetryPack,
+  strayAppRootFiles,
+  removeStrayAppRootFiles,
   toolchainZipHits,
   unsafePackArgs,
   withPublishNever,
@@ -122,6 +124,63 @@ describe('pack invocation rules', () => {
     expect(cleaned.errors).toEqual([])
     expect(cleaned.removed).toEqual([join(dir, 'win-unpacked')])
     expect(readFileSync(join(dir, 'Education-Advisor-Setup.exe'), 'utf8')).toBe('previous')
+  })
+})
+
+describe('stray files in the Electron dist root', () => {
+  it('flags patch/editor backups and an unrenamed electron.exe, nothing else', () => {
+    const names = [
+      'Education Advisor.exe',
+      'electron.exe.orig',
+      'ffmpeg.dll',
+      'x.dll.bak',
+      'ELECTRON.EXE',
+      'notes.txt~',
+      'y.old',
+      'z.tmp',
+      'resources',
+      'locales',
+      'keep.orig.pak',
+    ]
+    expect(strayAppRootFiles(names)).toEqual(['ELECTRON.EXE', 'electron.exe.orig', 'notes.txt~', 'x.dll.bak', 'y.old', 'z.tmp'])
+    // mac / linux 的根目录没有 electron.exe 这一层，只认备份后缀
+    expect(strayAppRootFiles(names, { platform: 'mac' })).toEqual(['electron.exe.orig', 'notes.txt~', 'x.dll.bak', 'y.old', 'z.tmp'])
+    expect(strayAppRootFiles(names, { platform: 'linux' })).toEqual(['electron.exe.orig', 'notes.txt~', 'x.dll.bak', 'y.old', 'z.tmp'])
+  })
+
+  it('deletes only stray regular files at the app root and reports their bytes', () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, 'Education Advisor.exe'), 'app')
+    writeFileSync(join(dir, 'electron.exe.orig'), 'backup!!')
+    writeFileSync(join(dir, 'ffmpeg.dll'), 'dll')
+    mkdirSync(join(dir, 'old.dir.bak'))
+    writeFileSync(join(dir, 'old.dir.bak', 'x'), 'x')
+    const result = removeStrayAppRootFiles(dir)
+    expect(result.errors).toEqual([])
+    expect(result.removed).toEqual([{ name: 'electron.exe.orig', bytes: 8 }])
+    expect(readdirSync(dir).sort()).toEqual(['Education Advisor.exe', 'ffmpeg.dll', 'old.dir.bak'])
+    expect(existsSync(join(dir, 'old.dir.bak', 'x'))).toBe(true)
+  })
+
+  it('a clean Electron root stays untouched and a missing directory is not an error', () => {
+    const dir = tempDir()
+    for (const name of ['Education Advisor.exe', 'chrome_100_percent.pak', 'icudtl.dat', 'vk_swiftshader.dll']) {
+      writeFileSync(join(dir, name), name)
+    }
+    expect(removeStrayAppRootFiles(dir).removed).toEqual([])
+    expect(readdirSync(dir)).toHaveLength(4)
+    expect(removeStrayAppRootFiles(join(dir, 'nope')).removed).toEqual([])
+  })
+
+  it('reports a file it could not delete instead of throwing or pretending success', () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, 'Education Advisor.exe'), 'app')
+    writeFileSync(join(dir, 'electron.exe.orig'), 'backup!!')
+    const busy = Object.assign(new Error('busy'), { code: 'EBUSY' })
+    const result = removeStrayAppRootFiles(dir, { rm: () => { throw busy } })
+    expect(result.removed).toEqual([])
+    expect(result.errors).toEqual(['electron.exe.orig: busy'])
+    expect(existsSync(join(dir, 'electron.exe.orig'))).toBe(true)
   })
 })
 

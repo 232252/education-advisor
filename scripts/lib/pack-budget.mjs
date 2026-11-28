@@ -150,6 +150,40 @@ export function removeStaleUnpacked(outputDir) {
   return { removed, errors }
 }
 
+// Electron 发行目录根上不该出现的文件。scripts/patch-electron-icon.mjs 曾把原文件留成
+// electron.exe.orig(250MB);本地用 EA_ELECTRON_DIST 指向 node_modules/electron/dist 时
+// 整目录被抄进 win-unpacked,2026-11-28 Setup.exe 因此多出约 80MB、超出预算(CI 自己
+// 下载干净的 Electron,不受影响)。只看根目录的常规文件,不递归。
+const STRAY_APP_ROOT_RE = /(\.orig|\.bak|\.old|\.tmp|~)$/i
+const UNRENAMED_ELECTRON_RE = /^electron\.exe(\..+)?$/i
+
+/** 根目录里哪些文件是补丁/编辑器备份,或没改名的 electron.exe(仅 windows)。 */
+export function strayAppRootFiles(names, { platform = 'windows' } = {}) {
+  return names
+    .filter((name) => STRAY_APP_ROOT_RE.test(name) || (platform === 'windows' && UNRENAMED_ELECTRON_RE.test(name)))
+    .sort()
+}
+
+/** 把这些文件从打好的应用根目录里删掉。目录不碰;删不掉的记进 errors,不抛。 */
+export function removeStrayAppRootFiles(appOutDir, { platform = 'windows', rm = rmSync } = {}) {
+  const removed = []
+  const errors = []
+  if (!existsSync(appOutDir)) return { removed, errors }
+  const sizes = new Map()
+  for (const entry of readdirSync(appOutDir, { withFileTypes: true })) {
+    if (entry.isFile()) sizes.set(entry.name, statSync(join(appOutDir, entry.name)).size)
+  }
+  for (const name of strayAppRootFiles([...sizes.keys()], { platform })) {
+    try {
+      rm(join(appOutDir, name))
+      removed.push({ name, bytes: sizes.get(name) })
+    } catch (err) {
+      errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  return { removed, errors }
+}
+
 export function unsafePackArgs(args) {
   const bad = []
   for (let i = 0; i < args.length; i++) {

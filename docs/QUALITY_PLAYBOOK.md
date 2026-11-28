@@ -201,6 +201,30 @@
   必须单独论证并在 CHANGELOG 里明说。合并提交只做合并与必要适配，加固另起批次。
 - **实例**：`feat/connection-center-more-channels` 合并（batch198–202 即其加固批次）。
 
+### 1.20 上一步留下的文件被下一步原样打包（输出目录只增不减 / 补丁备份进了发行目录）
+
+- **症状**：安装包随「这台机器做过什么」变胖——CI 正常、本机超预算。两个实例同一天出现：
+  ① `dist/main` 里同名不同哈希的 chunk 成串出现（`identify-papers-<hash>.cjs` × 20），
+  `app.asar` 多出 44 MiB；② `win-unpacked` 根目录并排两份约 250 MB 的可执行文件
+  （`Education Advisor.exe` + `electron.exe.orig`），`Setup.exe` 多出约 80 MB。
+- **成因**：一个步骤在自己的目录里留下了文件，另一个步骤把这个目录**整目录**拿走——
+  Vite 因 main / preload 共用 `dist/main` 不能清空它；`EA_ELECTRON_DIST` 把
+  `node_modules/electron/dist` 整目录抄进 `win-unpacked`。全新检出的 CI 两处都看不到。
+- **检测**：先量再归因，不要看一个数字就下结论（batch203 就先被误当成了超预算的主因，
+  修完只降了 3 MB）：
+  - `node scripts/dist-orphans-check.mjs`（构建后的残留 chunk）；
+  - `du -sb release-v11/win-unpacked/*` 与 `resources/*`（哪个部件胖了）；
+  - `app.asar` 按包聚合：`asar.getRawHeader(file).header` 递归 `files`，按
+    `node_modules/<pkg>` 与 `dist/<子目录>` 汇总，分清「依赖胖了」还是「产物目录脏了」。
+- **模板**：① 源头不留——产出方自己负责收（Vite 插件在 `writeBundle` 回收旧 chunk；
+  补丁脚本替换成功即删备份，失败把原文件放回去）；② 拿走的一方兜底——只认自己该带的
+  （afterPack 剔除应用根目录上的 `*.orig` / `*.bak` / …）；③ 打包前再拦一次
+  （`run-electron-builder.mjs` 的 `dist/main` 预检）。判定只看产物自身的引用闭包，
+  无入口 / 读不出 = 无法判定，一律不删。
+- **实例**：batch203（`scripts/lib/dist-orphans.mjs`、`ea:gc-main-outdir`、包装脚本预检、
+  `check:bundle` 第三道）；batch204（`patch-electron-icon.mjs` 不留备份、
+  `pack-budget.strayAppRootFiles` + afterPack 剔除）。
+
 ---
 
 ## 2. 巡检命令清单
@@ -232,6 +256,12 @@ node scripts/trace-net.cjs -- tests/main/channels   # 只追踪某个目录
 # 渠道出站:有没有绕过来源守卫直接读文件/抓 URL 的点(见 1.16)
 grep -rn "readFileSync\|readFile(\|await fetch(\|fetchImpl(" src/main/services/channels/adapters \
   | grep -v "_shared/outbound-media\|downloadILinkMedia\|attachment-store"
+
+# 输出目录残留:入口引用不到的旧构建产物(见 1.20)
+npm run build && node scripts/dist-orphans-check.mjs
+
+# 打好的应用根目录上有没有备份/临时文件与没改名的 electron.exe(见 1.20)
+node -e "import('./scripts/lib/pack-budget.mjs').then(m=>console.log(m.strayAppRootFiles(require('fs').readdirSync('release-v11/win-unpacked'))))"
 
 # 门禁全跑（提交前）
 npm run typecheck && npm run lint && npm run test && npm run build \
@@ -268,6 +298,10 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 假 socket 覆写 `removeAllListeners(event?)` | `super.removeAllListeners(event)` 把**显式 `undefined`** 传下去，Node 26 下不清监听器 —— 无参清理形同虚设，「清理后监听数」类断言在假 socket 上假绿 | 假实现不要覆写 `removeAllListeners`/`off`；清理一律按事件名 |
 | `NODE_OPTIONS=--require ./相对路径` | 被 spawn 的子进程换了 cwd 找不到 preload 而崩溃，表现为无关用例失败 | preload 一律写绝对路径（`npm run test:nettrace` 已内置） |
 | 追踪/桩只覆盖一种建连入口 | `net.connect(options)` / `http.get()` 经 Agent 传给 `Socket.connect` 的是归一化数组 `[options, cb]`，按对象读 `host` 会把明文 HTTP 外网连接全漏成本机 → 得出"只有一处触网"的错误结论 | 工具自己要有自测覆盖全部建连入口（`tests/main/scripts-trace-net.test.ts`） |
+| 凭产物名猜源码路径后就往里写 | `appendFileSync` 把不存在的路径**新建**成文件；未跟踪的文件 `git checkout` 也还原不了（batch203 验证 watch 时误建过一个） | 写任何文件前先 `existsSync`；临时探针优先只改 mtime（`utimesSync`）不碰内容，且只挑已跟踪、工作区干净的文件 |
+| `@electron/asar` 读单文件 / 列目录 | `extractFile(file, 'a/b.cjs')` 在 Windows 上报 not found；`asar.statFiles` 在这个包里根本不存在 | 路径按 `path.sep` 分段（`join('dist', 'main', 'index.cjs')`）；列目录用 `getRawHeader(file).header` 递归 `files`（见 1.20） |
+| 在复用的工作区上比较两次构建的产物 | `dist/main` 里混着十几次构建的 chunk，比出来全是噪音（batch203 排查时入口「涨了 2.3 MB」其实只是换了分包边界） | 先 `npm run build`（自动回收）再比；比 bundler 升级前后要比**模块集合**（产物里的 `// <模块路径>` 横幅），不是比文件数或入口大小 |
+| 装包体积异常只查一个部件就下结论 | batch203 修完 `Setup.exe` 只从 373.4 降到 370.1 MB——真正的大头是 `win-unpacked` 根目录多出的一份 250 MB `electron.exe.orig`（batch204），`app.asar` 根本不是主角 | 归因前先把 `win-unpacked/*` 与 `resources/*` 逐个量一遍，列出「压缩前 / 压缩后」两列再下结论；一个修法落地后重新量，不达预期就继续查 |
 
 ---
 
@@ -281,7 +315,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | IPC 契约 | `npm run ipc:contract` | ✅ |
 | 提示词契约 | `npm run prompt:lint` | ✅ |
 | 文档统计漂移 | `npm run doc:check` | ✅ |
-| 打包形状 | `npm run build && npm run check:bundle` | ✅ |
+| 打包形状 | `npm run build && npm run check:bundle`（懒加载分割 / ESM-only require / `dist/main` 残留） | ✅ |
+| 安装包残留产物 | `node scripts/run-electron-builder.mjs` 启动前自检 | ✅（release.yml 同一包装脚本） |
 | vendor 补丁 | `npm run verify:vendor` | ✅ |
 | dsh 装配 | `npm run verify:dsh` | ✅ |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |

@@ -29,10 +29,10 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 998 文件 / 7619 用例；退出码必须为 0——
+npm run test             # 全量 vitest（当前 1000 文件 / 7647 用例；退出码必须为 0——
                          # "用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run build            # 三进程产物
-npm run check:bundle     # 懒加载分割 + entry 体积
+npm run check:bundle     # 懒加载分割 + entry 体积 + dist/main 残留产物
 npm run ipc:contract     # preload ↔ ipcMain 对账
 npm run prompt:lint      # agent prompt 规则
 node scripts/doc-stats.mjs --check   # 架构文档自动统计漂移
@@ -122,6 +122,8 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | deps 第二批 | protobufjs 7→8、lucide-react 1.83、GitHub Actions 对齐 | `protobufjs` 用**线格式金样本**把关（往返断言证明不了字节没变）：16 个字段类型全覆盖样本，升级后 8 个变短且全为「7.x 把显式默认值也编上线、8.x 按 proto3 省略」——无取值/顺序变化，语义等价；金样本重生成并把原因记入样本历史。Actions：`setup-node` v7、`labeler` v7、`privacy-gate` 的 `checkout` v7（取代 dependabot PR #43）。全量 998 文件 / 7619 用例 + 全门禁绿 | 已提交 `501a52a4` |
 | deps 复核 | dsh rc.1 → rc.5：验证通过但**未合入**（体积预算） | 兼容性干净：只改 pin + 重解析锁文件（直接 `npm install` 会 ERESOLVE，须先从旧锁摘掉整个 dsh 家族再 `--package-lock-only`）+ 四处名单同步（新官方工具行 `tool-agent-team` / `tool-office` 关闭、`LIVE_MISSING_PEERS` 15→19、兜底版本、欢迎说明常量正则）；全量 998 / 7619 含真实拉起 dsh 子进程的集成测试全绿。卡在 `prepackage`：运行时归档 240,455,687 字节 / 21,588 文件 > 预算 230,000,000（rc.1 为 173.8 MB / 15,299 文件）；+66.7 MB 来自 rc.2 把官方网页撑大（web-frontend +14.7 MiB、文档预览 +7.9 MiB），低风险可裁项仅 6.5 MiB。保持 rc.1，实验留在本地分支 `wip/dsh-rc.5-blocked-by-budget` | 未合入（已记录） |
 | 稳定性 | 连续 2 次全量跑测（batch191 后） | 973 文件 / 7436 用例 × 2 次全绿 —— 本轮新增大量时序测试（gate 计时/原子写/并发闸门）后无 flake，作为基线记录 | 已记录 |
+| batch 203 | 旧构建产物被原样打进安装包（`app.asar` +44 MiB；本地打包超预算的**次要**因素，主因见下一行） | 根因不是依赖：`vite.config.main.ts` 与 preload 共用 `dist/main`，只能 `emptyOutDir:false`，带哈希的 chunk 每构建一次新增一批、无人回收——本机累积到 275 个文件（244 个残留 / 44.2 MiB，最早 10-09），CI 全新检出所以看不到。用 asar 头部按包对比定位：`node_modules` 仅 +5.5 MiB，`dist/main` 13.6 → 47.4 MiB。修法三层：`scripts/lib/dist-orphans.mjs`（入口可达闭包 = live；无入口 / 读不出 = 无法判定，一律不删；比最新 live 产物还新的不动）；主进程 vite 插件 `ea:gc-main-outdir` 在 `writeBundle` 回收（`--watch` 重建同效，构建失败不动旧产物）；`run-electron-builder.mjs` 打包前拦截 + `check:bundle` 第三道。实测：污染目录一次构建 275 → 31、剩余 111 处 chunk 引用全部可解析、两道门禁都拦得住、watch 重建回收生效。但 `Setup.exe` 只从 373.4 降到 370.1 MB——说明还有更大的来源，继续查即 batch204。顺带查明当天上午 vite 8.4.0 升级只改了分包边界（见候选 11）。补 16 例；手册新增 1.20 与 4 条工具避坑 | 本轮提交（与 batch204 同一提交） |
+| batch 204 | postinstall 图标补丁遗留的 250 MB 备份被打进安装包（本地打包超预算的**主因**） | `patch-electron-icon.mjs` 把原文件改名成 `electron.exe.orig` 后从不清理——没有任何脚本读它，第二次运行后连「原始文件」都不是。而 `node_modules/electron/dist` 正是 `EA_ELECTRON_DIST`（文档推荐的 Electron 下载超时兜底）整目录抄进 `win-unpacked` 的目录：`win-unpacked` 根目录并排两份约 250 MB 的可执行文件，备份被原样 7z，`Setup.exe` 多出约 80 MB。CI 自己下载干净的 Electron 所以一直正常；此前没有任何守卫，文档里只有一句「检查没有第二个 electron.exe」靠人眼。修法两层：① 补丁脚本重构为可测的 `patchElectronExe`——替换成功即删备份、删不掉明确告警、写回失败把原文件放回去（原实现在「改名成功但写回失败」时会让 `electron.exe` 直接消失）；② afterPack 用共享规则 `strayAppRootFiles` 剔除应用根目录上的 `*.orig/.bak/.old/.tmp/~` 与没改名的 `electron.exe`，存量机器上的遗留文件也打不进包。本机实测：脚本跑一次即清掉 250 MB 遗留备份，Electron 仍正常启动。**收口验证**：本地完整打包 `Setup.exe` 373,405,254 → 370,057,166（只修 203）→ **287,948,424** 字节（两处都修，预算 310,000,000；CI beta.6 为 287,236,873）；`verify:dsh --dist` 69/69；打好的应用用临时配置启动 12.4s 进入 `#/dashboard`，输出无 `Cannot find module`，QwenPaw 归属许可随包。补 12 例；手册 1.20 扩成「上一步留下的文件被下一步原样打包」一类 | 本轮提交（203 / 204 同一提交：同一症状的两次归因） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -171,6 +173,17 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     Node 26，本地包看不出）。dsh 入口暂不强制校验，但 CI 与本地产物跑在不同 Node 上；
     应让 CI 打包 job 用满足引擎要求的 Node，并在 `stage-dsh-node.mjs` 里按 dsh 的
     `engines` 校验随包 node（不满足即打包失败）。
+11. **主进程启动闭包瘦身**（2026-11-28 排查 batch203 时查明，未动）：`index.ts` 静态引用
+    `agent-service → agent/execution → agent-model-selector → pi-ai-service → providers/all`，
+    整条 agent / 批改 / 渠道栈在启动时全部加载，`index.cjs` 2.95 MB。构建日志有 9 条
+    `INEFFECTIVE_DYNAMIC_IMPORT`（既被动态 import 又被静态 import，懒加载形同虚设：
+    `dsh-im-handlers` / `dsh-node` / `cron-service` / `identify-papers` / `attachment-store` 等）。
+    当天上午 vite 8.3.8 → 8.4.0 只是把同一批模块从 48 个文件并成 31 个（模块级对比：自有模块
+    逐目录数量一致、第三方只少不多），**不是回退**，无需回滚；但每次启动都要解析整包是真的。
+    做法：把 `ipc/index.ts` / `app-lifecycle.ts` 对重模块的静态 import 改成按需注册，让上述
+    警告逐条消失，每条配「启动后未触达的功能不加载」的产物级断言。同时清掉
+    `vite.config.main.ts` 里已无引用的 `noExternal`（`http-proxy-agent` / `https-proxy-agent` /
+    `agent-base`，产物里已不再出现）。
 
 ---
 
@@ -178,7 +191,9 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 
 - **Electron 二进制**：`npm install` 后若 `node_modules/electron/dist` 缺失，
   用 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 跑
-  `node node_modules/electron/install.js`，再跑 `node scripts/patch-electron-icon.mjs`。
+  `node node_modules/electron/install.js`，再跑 `node scripts/patch-electron-icon.mjs`
+  （替换成功即删备份，不再留 `electron.exe.orig`；旧版本脚本留下的那份可直接删——
+  留着会被 `EA_ELECTRON_DIST` 打包带走，batch204）。
 - **`npm update` 全树重解析**很慢（dsh 依赖树巨大，个别包 `FETCH_ERROR` 重试）；
   改依赖时优先「显式写目标版本 + `npm install`」，`--prefer-offline` 可能拿到
   过期 packument 报 `ETARGET`，那时换 `--prefer-online`。

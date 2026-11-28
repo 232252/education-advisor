@@ -168,9 +168,9 @@ npm run ipc:contract    # IPC contract, static mode (also runs in CI)
 npm install                 # 或 npm update（区间内）；改钉死版本时直接编辑 package.json 再 install
 npm run typecheck           # 类型契约（@types/* 与 SDK 类型升级的主要暴露面）
 npm run lint                # biome；大版本升级时先跑 biome migrate（schema 版本要对齐 CLI）
-npm run test                # 全量 933 个测试文件 / 7100+ 用例
+npm run test                # 全量 1000 个测试文件 / 7600+ 用例
 npm run build               # 三进程产物（vite/rolldown 升级的主要暴露面）
-npm run check:bundle        # 懒加载分割与 entry 体积守卫
+npm run check:bundle        # 懒加载分割 / entry 体积 / dist 残留产物三道守卫
 npm run ipc:contract        # preload ↔ ipcMain 对账（SDK/IPC 层升级）
 npm run prompt:lint         # agent prompt 规则
 npm run verify:vendor       # vendored 包版本与 API 可导入性
@@ -224,12 +224,32 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 16 个样本里 8 个变短，全部是「7.x 把显式默认值也编上线、8.x 按 proto3 省略」——语义等价，
 省略才是 canonical 写法；差异原因记在样本文件的 `history` 里。
 
+### 构建工具链升级要看产物形状（vite 8.4.0 实测）
+
+升 vite / rolldown 这类 bundler，门禁全绿只说明「能构建、能跑」，还要再看一眼**产物形状**
+变了没有，否则后面排查体积问题时会被它带偏：
+
+- **文件数与入口大小会骗人**。vite 8.3.8 → 8.4.0（rolldown 1.2.19 → 1.3.4）之后主进程产物
+  从 48 个文件并成 31 个，`dist/main/index.cjs` 从 0.6 MB 变成 2.95 MB——看着像「入口暴涨」，
+  其实只是静态 chunk 的切分边界变了。
+- **要比就比模块集合**。产物里每个模块前面都有一行 `// <模块路径>` 横幅，把升级前后
+  **入口静态闭包**里的横幅集合按目录 / 按包聚合再比：自有模块 `services` / `ipc` / `utils`
+  逐目录数量一致、第三方只少不多（pi-ai 201 → 168，proxy-agent 三个包不再进闭包），
+  才能下「启动时加载的内容没有变多」的结论。
+- **比较前先让产物目录干净**。`dist/main` 由 main 与 preload 共用，Vite 不清空；旧的带哈希
+  chunk 由主进程构建在每次写出后回收（`ea:gc-main-outdir`，见
+  [QUALITY_PLAYBOOK 1.20](./QUALITY_PLAYBOOK.md)），所以务必在 `npm run build` **之后**再比。
+- 构建日志里的 `INEFFECTIVE_DYNAMIC_IMPORT`（既被动态 import 又被静态 import）条数也记一笔：
+  它每多一条，就有一处懒加载失效，是后续「启动闭包瘦身」的现成清单。
+
 ### 国内网络的两个已知坑
 
 - **Electron 二进制**：`node_modules/electron/install.js` 走 GitHub
   Releases，失败时先把镜像指到 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`
   再跑 `node node_modules/electron/install.js`，然后重跑
-  `node scripts/patch-electron-icon.mjs`。
+  `node scripts/patch-electron-icon.mjs`（替换成功即删备份）。旧版本脚本会把原文件留成
+  250 MB 的 `electron.exe.orig` 且从不清理，本地用 `EA_ELECTRON_DIST` 打包时被整目录带走、
+  `Setup.exe` 多出约 80 MB（batch204）——存量机器上这份文件可直接删，打包时 afterPack 也会剔除。
 - **`npm update` 全树重解析慢/超时**：dsh 依赖树很大，`npm update` 会逐包
   拉 manifest（个别包 `FETCH_ERROR` 后重试）。更稳的做法是**显式把
   `package.json` 里的版本改成目标版本再 `npm install`**，只解析变化的包；

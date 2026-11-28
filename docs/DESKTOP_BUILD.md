@@ -108,6 +108,13 @@ npm run build
 #   dist/renderer/assets/    (hashed JS / CSS / image filenames)
 ```
 
+`dist/main` is shared by the main and preload builds, so Vite never
+empties it. The main build therefore collects its own stale chunks after
+every successful write (plugin `ea:gc-main-outdir`): only files reachable
+from `index.cjs` / `preload.cjs` stay. `npm run check:bundle` re-checks,
+and `scripts/run-electron-builder.mjs` refuses to pack while leftovers
+are present.
+
 `npm run build` auto-runs the npm `prebuild` hook first
 (`scripts/prebuild-check.mjs`), which aborts the build when core
 resources (the EAA binary, `agents/`, `config/`) are missing.

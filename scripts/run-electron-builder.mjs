@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findOrphanFiles } from './lib/dist-orphans.mjs'
 import {
   compressionLevelBlocked,
   evaluateOutput,
@@ -101,6 +102,20 @@ if (wantsWindows) {
   if (kits.length !== 1) {
     fail(`build/office-kit must contain exactly one zip before a Windows pack (found ${kits.length}). Run npm run prepackage.`)
   }
+}
+// dist/main must be the tree the current build wrote. Chunks left by earlier builds are not
+// referenced by any entry, and NSIS would pack them (2026-11-28: 205 stale files, +41 MiB).
+const distOrphans = findOrphanFiles(join(ROOT, 'dist', 'main'))
+const missingEntries = ['index.cjs', 'preload.cjs'].filter((name) => !distOrphans.entriesPresent.includes(name))
+if (missingEntries.length > 0) {
+  fail(`dist/main is missing ${missingEntries.join(', ')}. Run npm run build before electron-builder.`)
+}
+if (!distOrphans.ok) {
+  fail(
+    `dist/main holds ${distOrphans.orphans.length} orphan build output(s) (${distOrphans.orphanBytes} bytes) that no entry references: ${distOrphans.orphans
+      .map((orphan) => orphan.name)
+      .join(', ')}. Run npm run build before electron-builder; it collects orphans.`,
+  )
 }
 
 const builderArgs = [...userArgs]

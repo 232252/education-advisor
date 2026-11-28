@@ -642,16 +642,17 @@ is the simplest possible model and the easiest to reason about.
 | Stage | Tool | Output | Run by |
 | --- | --- | --- | --- |
 | Prebuild resource check | `scripts/prebuild-check.mjs` | exit code（EAA 二进制 / agents/ / config/ 就绪） | npm `prebuild` hook（`npm run build` 前自动跑）、`prepackage` |
-| TypeScript compile (main) | Vite, `vite.config.main.ts` | `dist/main/index.cjs` | `npm run dev:main`, `npm run build` |
+| TypeScript compile (main) | Vite, `vite.config.main.ts` | `dist/main/index.cjs` + 带哈希 chunk | `npm run dev:main`, `npm run build` |
+| Main output collection | Vite 插件 `ea:gc-main-outdir`（判定在 `scripts/lib/dist-orphans.mjs`） | `dist/main` 只留下从 `index.cjs` / `preload.cjs` 可达的产物；旧构建的 chunk 被回收 | 每次主进程成功写出后（含 `--watch` 重建） |
 | TypeScript compile (preload) | Vite, `vite.config.preload.ts` | `dist/main/preload.cjs`（单文件内联，唯一 external = electron — sandboxed preload 的硬前提） | `npm run dev:preload`, `npm run build` |
 | TypeScript compile (renderer) | Vite, `vite.config.renderer.ts` | `dist/renderer/index.html` + assets | `npm run dev:renderer`, `npm run build` |
-| Bundle shape check | `scripts/bundle-shape-check.mjs` | exit code（懒加载分割守卫，见下节） | `npm run check:bundle`, CI |
+| Bundle shape check | `scripts/bundle-shape-check.mjs` + `main-cjs-exports-check.mjs` + `dist-orphans-check.mjs` | exit code（懒加载分割 / ESM-only require / `dist/main` 残留产物三道守卫，见下节） | `npm run check:bundle`, CI |
 | Prepackage staging | `scripts/prepackage` chain in `package.json` | `vendor/dsh-node/`, office-kit zip, `build/dsh-runtime/dsh-runtime.zip`, `build/dsh-im/dsh-im.zip` | `npm run prepackage`. Automatic only before `npm run package`; `package:installer` calls it explicitly. See [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) |
 | dsh / vendor / EAA assembly checks | `verify-dsh-package.mjs` / `verify-vendor.mjs` / `verify-eaa-engine.mjs` | exit code | `npm run verify:dsh` / `verify:vendor` / `verify:eaa`，其中 verify:dsh 是 CI 门禁 |
 | Lint | Biome 2.3 | exit code | `npm run lint` |
 | Type check | TypeScript 7 | exit code | `npm run typecheck` |
 | Test | Vitest 3.2 | test report | `npm run test` |
-| Package | electron-builder 26 | `release-v11/*.exe` | `npm run package` |
+| Package | electron-builder 26 | `release-v11/*.exe` | `npm run package`。`afterPack`（`scripts/after-pack-trim.mjs`）在打 7z 前补齐归档并修剪：剔 dxcompiler、剔应用根目录上的备份 / 临时文件、聚合许可文本，见 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) |
 
 The three Vite configs produce CommonJS for the main and preload
 bundles (because they load into Node.js processes) and ES modules for
@@ -698,6 +699,10 @@ The dependency footprint is intentionally small:
   unicode-range 命中的子集。
 - **守卫**：`scripts/bundle-shape-check.mjs` 断言懒库标记不进 entry 静态图、
   独立 chunk 存在、entry 总量 ≤400KB；CI 在 build 后强制执行。
+- **主进程产物目录不清理**：`dist/main` 由 main 与 preload 两个构建共用，Vite 不能
+  清空它，所以带哈希的 chunk 由主进程构建自己在每次写出后回收（只留入口可达的），
+  `dist-orphans-check.mjs` 复核、打包包装脚本启动前再拦一次——否则复用工作区的机器
+  会把几十次构建的残留一起打进安装包。
 
 ---
 

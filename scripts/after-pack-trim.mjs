@@ -18,6 +18,10 @@
 //  2. 删 dxcompiler.dll（WebGPU/Dawn 的着色器编译器，~25MB）—— 应用与
 //     连接中心的 WebContentsView 都不用 WebGPU，删掉不影响渲染。
 //     vk_swiftshader.dll 保留：无 GPU / 远程桌面时它还是软件 WebGL 兜底。
+//  2b. 删 Electron 目录根上的备份 / 临时文件（*.orig / *.bak / …）与没改名的
+//     electron.exe：EA_ELECTRON_DIST 指向的 node_modules/electron/dist 被整目录
+//     抄进来时，postinstall 图标补丁留下的 electron.exe.orig（250MB）会让
+//     Setup.exe 多出约 80MB。
 //  3. win 构建删 resources/eaa-binaries/ 里其他平台的目录（extraResources
 //     的 filter 不分平台，win 包只需 win32-x64）；删依赖包里其他平台的
 //     原生 prebuilds 与源码编译原料（npmRebuild:false 下无用）。
@@ -42,7 +46,7 @@
 
 import { closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { assertMainProcessModulesPresent } from './lib/asar-main-requires.mjs'
-import { inspectResources, logInventory, RUNTIME_ZIP_MAX_BYTES, toolchainZipHits } from './lib/pack-budget.mjs'
+import { inspectResources, logInventory, RUNTIME_ZIP_MAX_BYTES, strayAppRootFiles, toolchainZipHits } from './lib/pack-budget.mjs'
 import { collectRepoNotices } from './lib/repo-notices.mjs'
 import { firstZipMethod } from './lib/store-zip.mjs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -271,6 +275,14 @@ export default async function afterPack(context) {
 
   // ---- 2. WebGPU 着色器编译器（所有平台都不用）----
   remove(join(appOutDir, 'dxcompiler.dll'), 'dxcompiler.dll（WebGPU 未用）')
+
+  // 2b. Electron 目录根上的备份 / 临时文件,以及没改名的 electron.exe。本地用
+  //     EA_ELECTRON_DIST 指向 node_modules/electron/dist 时整目录被抄进来,postinstall
+  //     的图标补丁曾在这里留下 electron.exe.orig(250MB)——Setup.exe 因此多出约 80MB。
+  //     这类文件没有进程读,直接剔除;规则见 pack-budget.strayAppRootFiles。
+  for (const name of strayAppRootFiles(readdirSync(appOutDir), { platform })) {
+    remove(join(appOutDir, name), `${name}（补丁/编辑器留下的备份或临时文件，不随包）`)
+  }
 
   // 1c. office 转 PDF 组件随包 zip（win）：单文件落盘替代旧预解压的
   //     735 文件/184MB。缺 zip = 没跑 prepackage，直接失败。
