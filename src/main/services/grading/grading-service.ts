@@ -25,11 +25,10 @@ import type {
 } from '@shared/types'
 import { atomicWrite } from '../../utils/atomic-write'
 import { log } from '../../utils/logger'
-import { academicService } from '../academic-service'
 import { getAppPaths } from '../paths'
 import { expandImportBatches, withTempDir } from './archive-import'
 import { createOverlayStore, type OverlayStore, type OverlayTemplateInput } from './overlay-store'
-import { buildPublishPayload, type PublishPayload } from './publish'
+import { createPublishStore, type PublishStore, type PublishTaskResult } from './publish-task'
 import {
   createGradingStoragePaths,
   type GradingStoragePaths,
@@ -76,15 +75,24 @@ class GradingService {
   private readonly paths: GradingStoragePaths
   /** 套打字段落库(四点/打印设置/母版),依赖注入便于单测 */
   private readonly overlay: OverlayStore
+  /** 发布落学业管线(建考试/对账/upsert),依赖注入便于单测 */
+  private readonly publish: PublishStore
   /** 按任务串行化的写队列 */
   private writeQueues: Map<string, Promise<unknown>> = new Map()
 
   constructor() {
     const appPaths = getAppPaths()
     this.paths = createGradingStoragePaths(appPaths.gradingDir)
+    const saveTask = (id: string, task: GradingTask) =>
+      atomicWrite(this.taskPath(id), JSON.stringify(task, null, 2))
     this.overlay = createOverlayStore({
       getTask: (id) => this.getTask(id),
-      saveTask: (id, task) => atomicWrite(this.taskPath(id), JSON.stringify(task, null, 2)),
+      saveTask,
+      withTaskLock: (id, fn) => this.withTaskLock(id, fn),
+    })
+    this.publish = createPublishStore({
+      getTask: (id) => this.getTask(id),
+      saveTask,
       withTaskLock: (id, fn) => this.withTaskLock(id, fn),
     })
     // 不在构造函数中创建目录,延迟到首次写入(口径同 academic-service)
@@ -813,65 +821,12 @@ class GradingService {
    * 首次发布创建考试并回填 publishedExamId;重复发布按
    * (examId, subjectId) 幂等 upsert。返回发布份数与跳过清单。
    */
-  async publishTask(
-    taskId: string,
-  ): Promise<{ task: GradingTask; published: number; skipped: PublishPayload['skipped'] }> {
+  async publishTask(taskId: string): Promise<PublishTaskResult> {
     assertTaskId(taskId)
-    return this.withTaskLock(taskId, async () => {
-      const task = await this.getTask(taskId)
-      if (task.status !== 'review' && task.status !== 'published') {
-        throw new Error(`任务状态 ${task.status} 不可发布(需先完成批改进入复核)`)
-      }
-      // batch105: 溯源 note 首次发布锚定 — published 态可改名,按当前
-      // task.name 现算 note 会让改名后重发布对账失配,旧生成绩永久残留。
-      const taskNote = task.publishedNote ?? `AI批改·${task.name}`
-      const payload = buildPublishPayload(task, taskNote)
-      if (payload.records.length === 0) {
-        const reasons = payload.skipped.map((s) => s.reason).join('、')
-        throw new Error(`没有可发布的成绩(${reasons})`)
-      }
-      // 首次发布创建考试;重复发布沿用同一考试(幂等 upsert)
-      let examId = task.publishedExamId
-      if (!examId) {
-        const exam = await academicService.createExam(payload.examInput)
-        examId = exam.id
-        // 立即落盘回填的考试 id: 后续写成绩/终态写盘失败时,教师重试发布走
-        // examId 复用分支,成绩按 (examId, subjectId) 幂等 upsert 覆盖残分,
-        // 不再 createExam 生成同名新考试。中间态为「status 仍 review 但
-        // publishedExamId 已有值」——复用分支只判 !examId,无冲突。
-        task.publishedExamId = examId
-        task.updatedAt = new Date().toISOString()
-        await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
-      }
-      // batch74: 重发布对账 — upsert 只覆盖不删除,改派/删卷后旧生成绩会
-      // 永久残留(幽灵成绩污染学业页/排名/周报)。清理"本任务溯源(note)且
-      // 不在本次载荷学生集"的旧记录。
-      // batch84: 删除按 note 过滤 — 原 some(note) 判定却整考试全删,
-      // 教师同考试手工录入(upsert 后无 note)被连带删除。
-      const currentStudents = new Set(payload.records.map((r) => r.studentName))
-      const existing = await academicService.getExamGrades(examId)
-      for (const [studentName, grades] of Object.entries(existing)) {
-        if (currentStudents.has(studentName)) continue
-        if (grades.some((g) => g.note === taskNote)) {
-          await academicService.removeGrades(studentName, examId, { note: taskNote })
-        }
-      }
-      await academicService.batchSetGrades(payload.records.map((r) => ({ ...r, examId })))
-      task.status = 'published'
-      task.publishedExamId = examId
-      task.publishedNote = taskNote
-      task.publishedAt = new Date().toISOString()
-      task.updatedAt = task.publishedAt
-      await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
-      log(
-        'info',
-        'grading',
-        `task published: ${taskId} → exam ${examId} (${payload.records.length} records, skipped ${payload.skipped.length})`,
-      )
-      return { task, published: payload.records.length, skipped: payload.skipped }
-    })
+    // batch167: 发布链路(建考试→回填 examId→幽灵成绩对账→upsert→终态)抽到
+    // publish-task.ts(依赖注入),此前整段无测试。
+    return this.publish.publishTask(taskId)
   }
-
   private findPaper(task: GradingTask, paperId: string): GradingPaper {
     const paper = task.papers.find((p) => p.id === paperId)
     if (!paper) throw new Error(`试卷不存在: ${paperId}`)

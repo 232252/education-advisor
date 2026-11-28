@@ -73,7 +73,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 163 | MCP 工具名净化碰撞 + 超长名 | 聚合层按**净化前**名去重，净化后撞名（my-server/my_server、a-b/a_b）→ 同 Agent 出现同名工具（provider 400 duplicate function name 使 Agent 起不来 / 调用被派发到别的工具）；另 provider 函数名上限 64 而 MCP 名可超长。现按最终名去重并加 `__2` 后缀（execute 仍指向各自原始 server/tool），新增 `clampAgentToolName` 确定性截断；补 6 例 | 已提交 `25400369` |
 | batch 164 | 花名册 replace_class 误伤失败学生 | `importStudentsTool` 的保留名单只取"导入成功者"，名单内因瞬时错误失败的学生被当"名单外"移出班级（教师只看到失败计数，成员被悄悄改动）。现保留名单取本次解析出的全部姓名（含失败/跳重），只有真正不在名单的才移出；补 2 例（失败不踢人 + 全成功回归锚） | 已提交 `640e9694` |
 | batch 165 | 出厂重置后定时任务复活 | `factoryResetAll` 只删 `cron.user.json`/`cron-logs.jsonl`：内存任务与 `agent-schedule` 覆盖仍在（任何 toggle/退出 flush 把旧任务写回→重启后复活），`cron.schedule-overrides.json` 从未删除。新增 `cronService.resetScheduleStateForFactoryReset()`（清内存+覆盖+取消挂起写盘），重置顺序改为「先清内存再删三文件」；补工厂重置顺序测试 + 内存侧契约测试 | 已提交 `598f2f6e` |
-| batch 166 | 出厂重置残留其余用户数据 | 重置后仍留 `mcp.user.yaml`（含第三方密钥）、`agents.user.yaml`、`channels/`（渠道状态/收到文件）、`feishu-files/`。现于渠道全部停止后删除两 yaml 并清空两目录；补测试预置四类残留并断言清空 | 已提交（见 git log） |
+| batch 166 | 出厂重置残留其余用户数据 | 重置后仍留 `mcp.user.yaml`（含第三方密钥）、`agents.user.yaml`、`channels/`（渠道状态/收到文件）、`feishu-files/`。现于渠道全部停止后删除两 yaml 并清空两目录；补测试预置四类残留并断言清空 | 已提交 `8dd081f7` |
+| batch 167 | 发布链路抽出 + 补测试 | `publishTask`（建考试/回填 examId/幽灵成绩对账/upsert/终态）数据关键路径历史修过三次却零测试；抽到 `grading/publish-task.ts`（依赖注入可内存测），service 852→806 行；补 6 例（状态机拒绝/无成绩带原因拒绝/首次发布落盘顺序/重发布复用考试/幽灵成绩按 note 清理不连坐/upsert 失败不写终态） | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
