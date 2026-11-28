@@ -8,6 +8,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
+import { atomicWrite } from '../../utils/atomic-write'
 import { validateFilePath } from './security'
 import { textResult } from './shared'
 
@@ -86,7 +87,9 @@ export const writeCsvTool: AgentTool<typeof writeCsvParams> = {
     const content = bom + lines.join('\r\n')
 
     try {
-      await fsp.writeFile(resolvedPath, content, 'utf-8')
+      // batch186: 原子写 —— write_csv 会覆盖教师原文件,直接 writeFile 是先截断
+      // 再写,失败时原文件被毁只剩半份 CSV(少了行却看不出来)。
+      await atomicWrite(resolvedPath, content)
     } catch (err) {
       throw new Error(`写入 CSV 文件失败: ${resolvedPath} - ${(err as Error).message}`)
     }

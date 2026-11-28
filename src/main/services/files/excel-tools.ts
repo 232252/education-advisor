@@ -11,6 +11,7 @@ import { findGradeSheetHeaderRow } from '@shared/grade-sheet'
 import { findRosterHeaderRow, isPiiRosterHeader } from '@shared/roster-profile'
 import { Type } from 'typebox'
 import * as XLSX from 'xlsx'
+import { atomicWrite } from '../../utils/atomic-write'
 import { checkFileSize, MAX_EXCEL_ROWS, validateFilePath } from './security'
 import { textResult, truncateForResult } from './shared'
 
@@ -211,10 +212,12 @@ export const writeExcelTool: AgentTool<typeof writeExcelParams> = {
       XLSX.utils.book_append_sheet(workbook, worksheet, sheet.name)
     }
 
-    // 注意：XLSX.writeFile 是同步阻塞调用，会阻塞 Electron 主进程事件循环
-    // xlsx 库未提供异步版本；此处保持同步实现，但不应在高频路径调用，且用 try/catch 防止崩溃
+    // batch186: 原子写 —— XLSX.writeFile 会先截断教师原文件,写盘失败(磁盘满/
+    // 被占用)时原文件被毁、只剩半份打不开的 xlsx。先写 buffer 再原子落盘。
+    // 注:XLSX.write 仍是同步阻塞调用(xlsx 库未提供异步版本),不在高频路径用。
     try {
-      XLSX.writeFile(workbook, resolvedPath)
+      const buf = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+      await atomicWrite(resolvedPath, buf)
     } catch (err) {
       throw new Error(`写入 Excel 文件失败: ${resolvedPath} - ${(err as Error).message}`)
     }

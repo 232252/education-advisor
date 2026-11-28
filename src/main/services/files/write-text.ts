@@ -8,6 +8,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
+import { atomicWrite } from '../../utils/atomic-write'
 import { isDevRuntime, resolveAgentOutputsDir } from '../paths'
 import { validateFilePath } from './security'
 import { textResult } from './shared'
@@ -81,7 +82,10 @@ export const writeFileTool: AgentTool<typeof writeFileParams> = {
     }
 
     try {
-      await fsp.writeFile(resolvedPath, params.content, 'utf-8')
+      // batch186: 原子写 —— write_file 会覆盖教师原文件,直接 writeFile 是先截断
+      // 再写:磁盘满/被占用/中途崩溃时原文件被毁、只剩半份(且回执是"失败",
+      // 教师以为没动过)。原子写失败时原文件保持原样。
+      await atomicWrite(resolvedPath, params.content)
     } catch (err) {
       throw new Error(`写入文件失败: ${resolvedPath} - ${(err as Error).message}`)
     }
