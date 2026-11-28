@@ -52,6 +52,7 @@ const mocks = vi.hoisted(() => ({
   invalidateOnExamsWrite: vi.fn(),
   invalidateOnGradesWrite: vi.fn(),
   writeFile: vi.fn(async () => {}),
+  atomicWrite: vi.fn(async () => {}),
 }))
 
 vi.mock('electron', () => ({
@@ -97,6 +98,11 @@ vi.mock('../../src/main/ipc/academic/cache', () => ({
 }))
 vi.mock('node:fs/promises', () => ({
   default: { writeFile: mocks.writeFile },
+}))
+// batch185: 导出改为原子写 —— 直接 writeFile 会先截断目标文件,写盘失败时
+// 教师原来的好文件被毁、只剩半份 CSV/PDF。这里断言导出走 atomicWrite。
+vi.mock('../../src/main/utils/atomic-write', () => ({
+  atomicWrite: mocks.atomicWrite,
 }))
 
 import { registerGradingHandlers } from '../../src/main/ipc/grading-handlers'
@@ -234,7 +240,9 @@ describe('grading-handlers IPC 边界', () => {
     )
     expect(r.success).toBe(true)
     expect(r.data.bytes).toBeGreaterThan(0)
-    expect(mocks.writeFile).toHaveBeenCalledWith('C:/out/summary.csv', expect.any(String), 'utf-8')
+    // batch185: 必须走原子写(写失败不毁原文件),而不是直接 writeFile
+    expect(mocks.atomicWrite).toHaveBeenCalledWith('C:/out/summary.csv', expect.any(String))
+    expect(mocks.writeFile).not.toHaveBeenCalled()
   })
 
   // 防呆: fullMark=0/负数/null 经 Number() 都是"有限数"被放行,
@@ -265,5 +273,8 @@ describe('grading-handlers IPC 边界', () => {
       filePath: 'C:/out/annotated.pdf',
     })
     expect(r.success).toBe(true)
+    // batch185: PDF 同样走原子写
+    expect(mocks.atomicWrite).toHaveBeenCalledWith('C:/out/annotated.pdf', expect.anything())
+    expect(mocks.writeFile).not.toHaveBeenCalled()
   })
 })

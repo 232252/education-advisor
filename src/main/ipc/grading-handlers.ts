@@ -4,7 +4,6 @@
 // grading:run 为异步作业: 启动即返回,进度经 IPC_GRADING_PROGRESS 推送。
 // =============================================================
 
-import fsp from 'node:fs/promises'
 import {
   type PageQuad,
   paperSpecById,
@@ -28,6 +27,7 @@ import { extractRubricFromSamples } from '../services/grading/rubric-extract'
 import { refineRubricStandards } from '../services/grading/rubric-refine'
 import { buildSummaryCsv } from '../services/grading/summary-export'
 import { calibrateOverlayTemplate } from '../services/grading/template-calibrate'
+import { atomicWrite } from '../utils/atomic-write'
 import { validatePathSafety } from '../utils/sanitize'
 import { invalidateOnExamsWrite, invalidateOnGradesWrite } from './academic/cache'
 import { handleIpc } from './handle'
@@ -374,7 +374,9 @@ export function registerGradingHandlers(win: BrowserWindow): void {
     if (csvPathErr) throw new Error(csvPathErr)
     const task = await gradingService.getTask(taskId)
     const csv = buildSummaryCsv(task)
-    await fsp.writeFile(filePath, csv, 'utf-8')
+    // batch185: 原子写 —— 直接 writeFile 会先在目标文件上截断,写盘失败(磁盘满/
+    // 被占用/退出)时教师原来的好文件已被毁、只剩半份 CSV(少了学生却看不出来)。
+    await atomicWrite(filePath, csv)
     return { success: true, data: { bytes: Buffer.byteLength(csv, 'utf-8') } }
   })
 
@@ -403,7 +405,8 @@ export function registerGradingHandlers(win: BrowserWindow): void {
       pageSize: paperSpecToPdfPageSize(paperSpecById(specId)),
       ...(duplexMode ? { duplexMode } : {}),
     })
-    await fsp.writeFile(o.filePath, pdf)
+    // batch185: 同上,PDF 也走原子写(半份 PDF 打不开,但原文件不能被毁)
+    await atomicWrite(o.filePath, pdf)
     return { success: true, data: { bytes: pdf.length } }
   })
 }

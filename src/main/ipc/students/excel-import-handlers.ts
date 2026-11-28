@@ -23,6 +23,7 @@ import {
   isAlreadyExistsError,
   registerRosterPrivacy,
 } from '../../services/profile-import'
+import { atomicWrite } from '../../utils/atomic-write'
 import { errText } from '../../utils/err-text'
 import { sanitizeClassId, sanitizeName } from '../../utils/sanitize'
 import { invalidateStudentsCacheNow } from '../eaa/cache'
@@ -218,7 +219,10 @@ export function registerStudentExcelHandlers(): void {
       const worksheet = XLSX.utils.aoa_to_sheet([[...TEMPLATE_HEADERS]])
       worksheet['!cols'] = TEMPLATE_HEADERS.map((h) => ({ wch: Math.max(12, h.length + 4) }))
       XLSX.utils.book_append_sheet(workbook, worksheet, TEMPLATE_SHEET_NAME)
-      XLSX.writeFile(workbook, filePath)
+      // batch185: 原子写 —— XLSX.writeFile 会先截断目标文件,写盘失败(磁盘满/
+      // 被占用)时教师原文件被毁、只剩半份 xlsx(打不开也看不出原因)。
+      const buf = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+      await atomicWrite(filePath, buf)
       return { success: true, filePath }
     },
     {
