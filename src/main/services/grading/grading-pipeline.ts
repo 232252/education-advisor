@@ -762,14 +762,14 @@ export async function regradePapers(
   win: BrowserWindow | null,
 ): Promise<void> {
   if (activeRuns.has(taskId)) throw new Error('该任务已在批改中')
-  const ids = [...new Set(paperIds)].filter((id) => typeof id === 'string' && id.length > 0)
-  if (ids.length === 0) throw new Error('没有要重改的试卷')
-  const task = await gradingService.getTask(taskId)
-  if (task.status === 'grading') throw new Error('任务正在批改中,不能重改')
-  if (task.rubric.length === 0) throw new Error('量规为空,无法重改')
-
-  // 模型与鉴权(同步失败直接抛,不改任务状态)
-  const { model, apiKey, model2, apiKey2 } = resolveGradingExecution(task)
+  // batch175: 与 startGrading 同一竞态修正 —— 检查与占位必须同步原子区。
+  // 原实现 activeRuns.set 在 await(getTask)/重置/ setStatus 之后,双击"重改"
+  // 或"重改与批量批改同时到达"时两条作业并行:每卷 AI 批两遍、进度乱跳,
+  // 更糟的是第二份快照可能拍到第一份已重置后的空 ai,回滚时把旧分抹掉。
+  // 另外"重置旧结果 → setStatus"整段失败都要回滚已重置的卷(原实现只回滚
+  // reset 循环内的失败,setStatus 抛错时旧分与教师复核已被清空且不恢复)。
+  const controller = new AbortController()
+  activeRuns.set(taskId, controller)
 
   // 重置前快照旧结果: 重改失败/中止时回滚,不因一次模型抽风丢掉旧分数与复核
   const snapshots = new Map<
@@ -783,28 +783,44 @@ export async function regradePapers(
       status: GradingPaper['status']
     }
   >()
-  for (const paperId of ids) {
-    const paper = task.papers.find((p) => p.id === paperId)
-    if (!paper) throw new Error(`试卷不存在: ${paperId}`)
-    snapshots.set(paperId, {
-      ai: paper.ai,
-      aiSecondary: paper.aiSecondary,
-      disputedQuestions: paper.disputedQuestions,
-      review: paper.review,
-      error: paper.error,
-      status: paper.status,
-    })
-  }
-  // 重置在状态迁移前逐份完成(无扫描件等校验失败直接抛,不进作业)
-  // batch64: 中途失败回滚已重置卷 — resetPaperForRegrade 清空 ai/review
-  // 并落盘,第二份抛错时第一份旧分与教师复核已永久清空;快照已建,
-  // 此路径须用之(逐份恢复,回滚失败仅记日志不掩盖原始错误)。
   const resetDone: string[] = []
+  let ids: string[] = []
+  let model: ReturnType<typeof resolveGradingExecution>['model']
+  let apiKey: string | undefined
+  let model2: ReturnType<typeof resolveGradingExecution>['model2']
+  let apiKey2: string | undefined
   try {
+    ids = [...new Set(paperIds)].filter((id) => typeof id === 'string' && id.length > 0)
+    if (ids.length === 0) throw new Error('没有要重改的试卷')
+    const task = await gradingService.getTask(taskId)
+    if (task.status === 'grading') throw new Error('任务正在批改中,不能重改')
+    if (task.rubric.length === 0)
+      throw new Error('量规为空,无法重改')
+
+      // 模型与鉴权(同步失败直接抛,不改任务状态)
+    ;({ model, apiKey, model2, apiKey2 } = resolveGradingExecution(task))
+
+    for (const paperId of ids) {
+      const paper = task.papers.find((p) => p.id === paperId)
+      if (!paper) throw new Error(`试卷不存在: ${paperId}`)
+      snapshots.set(paperId, {
+        ai: paper.ai,
+        aiSecondary: paper.aiSecondary,
+        disputedQuestions: paper.disputedQuestions,
+        review: paper.review,
+        error: paper.error,
+        status: paper.status,
+      })
+    }
+    // 重置在状态迁移前逐份完成(无扫描件等校验失败直接抛,不进作业)
+    // batch64: 中途失败回滚已重置卷 — resetPaperForRegrade 清空 ai/review
+    // 并落盘,第二份抛错时第一份旧分与教师复核已永久清空;快照已建,
+    // 此路径须用之(逐份恢复,回滚失败仅记日志不掩盖原始错误)。
     for (const paperId of ids) {
       await gradingService.resetPaperForRegrade(taskId, paperId)
       resetDone.push(paperId)
     }
+    await gradingService.setStatus(taskId, 'grading')
   } catch (err) {
     for (const paperId of resetDone) {
       const snap = snapshots.get(paperId)
@@ -819,11 +835,9 @@ export async function regradePapers(
         )
       }
     }
+    if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
     throw err
   }
-  await gradingService.setStatus(taskId, 'grading')
-  const controller = new AbortController()
-  activeRuns.set(taskId, controller)
   log('info', 'grading', `regrade started: ${taskId} (papers=${ids.length})`)
 
   /** 回滚一份卷: 保留旧 ai/复核;本轮有新错误则标 failed 留错误信息,否则恢复原状态 */
