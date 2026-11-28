@@ -4,6 +4,9 @@ name: Sync Release to Gitee
 # - Release 工作流成功结束时自动触发（workflow_run）
 # - 也可手动指定 tag 触发（补同步历史版本）
 #
+# 同步的不只是附件：建 Gitee Release 之前先把 tag 原样推到 Gitee。否则 Gitee 会把新 tag
+# 打在它自己 main 的头提交上（比主线落后几百个），按 tag 下载源码就是错的代码。
+#
 # Gitee 免费版单附件 100MB 上限：超限安装包会被跳过（预检），
 # 并在 Gitee release 描述中自动追加官网/GitHub 下载指引。
 on:
@@ -62,6 +65,29 @@ jobs:
           fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "Syncing release $TAG to Gitee"
+
+      - name: Check out full history (the tag is mirrored to Gitee before the release is created)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      # Gitee 建 Release 时若 tag 还不存在,会把它打在默认分支当前的头提交上;gitee 的 main
+      # 比主线落后几百个提交,v3.3.4 … v3.3.7-beta.8 九个 tag 就因此指到了同一个旧提交。
+      # 所以先把 GitHub 上的 tag 原样推过去(强制更新:已经错标的也一并纠正)。
+      - name: Mirror the tag to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 凭证走 credential.helper,不拼进 URL(URL 会进日志)
+          HELPER='!f() { echo username=oauth2; echo "password=${GITEE_TOKEN}"; }; f'
+          GITEE_GIT="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
+          git -c "credential.helper=$HELPER" push "$GITEE_GIT" "+refs/tags/${TAG}:refs/tags/${TAG}"
+          # 顺手把 main 快进过去(不强推;推不动只告警,不影响本次同步)
+          git -c "credential.helper=$HELPER" push "$GITEE_GIT" "refs/remotes/origin/main:refs/heads/main" \
+            || echo "::warning::gitee main 未能快进,请人工核对"
 
       - name: Download GitHub release assets
         env:
@@ -185,3 +211,24 @@ jobs:
             fi
             echo "- 镜像地址: https://gitee.com/$GITEE_OWNER/$GITEE_REPO/releases/tag/$TAG"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # 放在最后:tag 指错不该拦住附件同步,但必须让 job 失败、被人看见。
+      - name: Verify the Gitee tag points at the same commit as on GitHub
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          HELPER='!f() { echo username=oauth2; echo "password=${GITEE_TOKEN}"; }; f'
+          GITEE_GIT="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
+          EXPECTED=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          # 带注释的 tag 在远端是 tag 对象,^{} 那一行才是它指向的提交
+          REMOTE=$(git -c "credential.helper=$HELPER" ls-remote "$GITEE_GIT" "refs/tags/${TAG}^{}" | awk '{print $1}')
+          if [ -z "$REMOTE" ]; then
+            REMOTE=$(git -c "credential.helper=$HELPER" ls-remote "$GITEE_GIT" "refs/tags/${TAG}" | awk '{print $1}')
+          fi
+          echo "GitHub ${TAG} → ${EXPECTED:0:12}; Gitee → ${REMOTE:0:12}"
+          if [ "$REMOTE" != "$EXPECTED" ]; then
+            echo "::error::Gitee 上的 ${TAG} 指向 ${REMOTE:0:12},与 GitHub 的 ${EXPECTED:0:12} 不一致"
+            exit 1
+          fi

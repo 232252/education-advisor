@@ -401,6 +401,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 在共用的系统临时目录上做「前后差集」测量 | 量「哪个测试文件留了目录」时数的是跑前跑后的差集——本机另一个项目的测试同时在跑（每秒建 3 个目录），一个只漏 1 个的文件被算成 15 个 | 只数以该测试文件自己的前缀开头的目录（前缀从它传给 `mkdtemp` 的字面量取）；前缀认不出的文件单独标明、退回数全部新目录（`scripts/lib/temp-leak-report.mjs`） |
 | 判「测试有没有清理临时目录」靠看源码 | 有 `rm` 调用不等于都删了：`atomic-write` 的测试有删除调用却漏了 321 个目录；反过来静态判「没清理」的 5 个文件实测是 0 | 静态判断只用来选候选，结论以实测为准（`npm run test:leaks`）；文档里的数字写明是哪个口径量出来的 |
 | 把 `file:` 链接进来的本地包（`vendor/*`）当成普通依赖升 | 根 `package.json` 升了 `typebox`，`vendor/pi-ai/package.json` 没动 → npm 给 pi-ai 单独再装一份，两份都进 `app.asar`；根上 `npm ls` 一切正常，文档里的「必须一致」没人查（batch209） | 升级后看 `vendor/<pkg>/node_modules/` 下有没有多出运行时依赖；门禁同时查锁文件与产物；dependabot 只会升根，成组钉死的依赖要进 ignore |
+| 用第三方 API 建 Release，却没先把 tag 推过去 | Gitee：tag 不存在就打在它自己 `main` 的头提交上，而镜像的 `main` 落后几百个提交 → 九个 tag 全指到同一个旧提交，工作流照样全绿，没有任何一步对比过两边的 tag（batch210） | 建 Release 之前先把 tag 原样推过去（强制更新，顺带纠正存量）；同步结束后校验「两边 tag 指向同一个提交」，放在附件传完之后——校验失败不拦附件同步，但要让 job 失败；凭证走 `credential.helper` 不进 URL |
 
 ---
 

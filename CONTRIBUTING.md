@@ -540,6 +540,13 @@ The maintainer team follows a monthly release cadence:
 Hotfix releases (`v0.x.Y`) ship on demand for security or data-integrity
 issues.
 
+After a GitHub Release is published, the **Sync Release to Gitee** workflow
+mirrors the installable assets to the Gitee mirror (free tier: 100 MB per
+attachment). It pushes the tag to Gitee *before* creating the Gitee release —
+otherwise Gitee pins a new tag to the head of its own, lagging `main` — and
+verifies at the end that both remotes point at the same commit
+(`tests/main/gitee-sync-tag-mirror.test.ts` keeps that contract).
+
 ---
 
 ## Questions?
