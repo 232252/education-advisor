@@ -6,15 +6,15 @@
 // 目录名、或用固定名字的目录,全都不清理 —— 每跑一轮全量往系统临时目录留二十多个目录,
 // 固定名字的还让两轮测试之间隔着上一轮留下的文件。逐个改 202 个文件不现实,也拦不住新的。
 //
-// 修法:从根上断 —— 跑测试时把 TEMP / TMP / TMPDIR 指到一个私有目录,跑完整个删掉。
-// 顺带得到一个不靠名单的棘轮:跑完数一数私有目录里还剩多少条目,超过预算就失败;
+// 修法:从根上断 —— 跑测试时把系统临时目录指到一个私有目录(Windows 改 TEMP / TMP,其余平台改 TMPDIR),
+// 跑完整个删掉。顺带得到一个不靠名单的棘轮:跑完数一数私有目录里还剩多少条目,超过预算就失败;
 // 每迁一批测试到 tests/main/helpers/temp-dir.ts 就把预算压低。
 //
 // 契约:
 //   - privateTmpRoot(env, tmpdir, pid):私有目录;调用方指定了 EA_TEST_TMP_ROOT 就用它
 //     (跑完由调用方处理,用于逐文件的泄漏报告);
-//   - childEnv(env, root):子进程环境 —— 三个变量都指过去,并先去掉大小写变体
-//     (Windows 下环境变量名不分大小写,留着 Temp / tmp 会与 TEMP 撞名);
+//   - childEnv(env, root, platform):子进程环境 —— 只改这个平台上 os.tmpdir() 真正读的变量
+//     (Windows:TEMP / TMP,并去掉大小写变体;其余:TMPDIR),别的原样保留;
 //   - leftovers(root):私有目录顶层条目名(目录不存在 → 空);
 //   - judge(count, budget):是否超预算与文案;
 //   - sweepStale(tmpdir, now, { maxAgeMs }):清掉早先崩溃留下的私有目录(按名字、按修改时间)。
@@ -39,12 +39,20 @@ export function privateTmpRoot(env, tmpdir, pid) {
   return env?.EA_TEST_TMP_ROOT || join(tmpdir, `ea-t${pid}`)
 }
 
-export function childEnv(env, root) {
-  const next = {}
-  for (const [name, value] of Object.entries(env ?? {})) {
-    if (!TEMP_VARS.has(name.toUpperCase())) next[name] = value
-  }
-  return { ...next, TEMP: root, TMP: root, TMPDIR: root, EA_TEST_TMP_ROOT: root }
+/**
+ * 子进程环境:只改这个平台上 os.tmpdir() 真正读的变量 —— Windows 读 TEMP / TMP,其余平台只读 TMPDIR。
+ * 别的变量一律原样保留,测试环境要像真实环境:macOS 上本来没有 TEMP / TMP,硬塞一个会把「读 TEMP
+ * 的代码」从 /tmp 挪到 /var/folders 下(2026-11-29 四个日志导出用例在 macOS 的 CI 上就这么红过)。
+ * Windows 下环境变量名不分大小写,Temp / tmp 会与 TEMP / TMP 撞名,先去掉。
+ * @param {Record<string, string>} env
+ * @param {string} root 私有目录
+ * @param {NodeJS.Platform} [platform] 默认当前平台
+ */
+export function childEnv(env, root, platform = process.platform) {
+  const swapped = platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR']
+  const collides = (name) => (platform === 'win32' ? TEMP_VARS.has(name.toUpperCase()) : swapped.includes(name))
+  const next = Object.fromEntries(Object.entries(env ?? {}).filter(([name]) => !collides(name)))
+  return { ...next, ...Object.fromEntries(swapped.map((name) => [name, root])), EA_TEST_TMP_ROOT: root }
 }
 
 export function leftovers(root) {

@@ -4,11 +4,12 @@
 // 缺陷形态:batch208 / 211 清掉了直接 mkdtemp 的那一类,但还有 202 个测试文件不走 mkdtemp:
 // electron 的 mock 把 userData 指到 os.tmpdir()、或用「时间戳 + 随机数」拼目录名、或用固定
 // 名字的目录,全都不清理 —— 每跑一轮全量往系统临时目录留二十多个目录,固定名字的还让两轮
-// 测试之间隔着上一轮留下的文件。修法是从根上断:跑测试时把 TEMP / TMP / TMPDIR 指到私有目录。
+// 测试之间隔着上一轮留下的文件。修法是从根上断:跑测试时把系统临时目录指到私有目录。
 //
 // 契约:
 //   - 私有目录默认是 <系统临时目录>/ea-t<pid>,调用方指定 EA_TEST_TMP_ROOT 时就用它;
-//   - 子进程环境三个变量都指过去,且不留大小写变体(Windows 下会撞名);
+//   - 子进程环境里只改这个平台上 os.tmpdir() 真正读的变量(Windows:TEMP / TMP;其余:TMPDIR),
+//     Windows 下不留大小写变体(会撞名)—— 其余变量原样保留,环境要像真实环境;
 //   - 跑完数私有目录顶层条目,超过预算判失败并给出下一步;
 //   - 早先崩溃留下的私有目录按名字 + 修改时间清,不动正在跑的那一轮。
 //
@@ -36,17 +37,33 @@ describe('privateTmpRoot', () => {
 })
 
 describe('childEnv', () => {
-  it('points TEMP, TMP and TMPDIR at the private root and keeps everything else', () => {
-    const env = childEnv({ PATH: '/bin', HOME: '/home/t', TEMP: '/real', TMP: '/real' }, '/private')
-    expect(env).toEqual({ PATH: '/bin', HOME: '/home/t', TEMP: '/private', TMP: '/private', TMPDIR: '/private', EA_TEST_TMP_ROOT: '/private' })
+  it('on Windows points TEMP and TMP at the private root and keeps everything else', () => {
+    const env = childEnv({ PATH: '/bin', HOME: '/home/t', TEMP: '/real', TMP: '/real' }, '/private', 'win32')
+    expect(env).toEqual({ PATH: '/bin', HOME: '/home/t', TEMP: '/private', TMP: '/private', EA_TEST_TMP_ROOT: '/private' })
   })
 
-  it('drops case variants — on Windows Temp/tmp would collide with TEMP/TMP', () => {
-    const env = childEnv({ Temp: '/real', tmp: '/real', TmPdIr: '/real', Path: '/bin' }, '/private')
-    const names = Object.keys(env)
-    expect(names.filter((name) => ['Temp', 'tmp', 'TmPdIr'].includes(name))).toEqual([])
-    expect(names.filter((name) => ['TEMP', 'TMP', 'TMPDIR'].includes(name))).toHaveLength(3)
-    expect(env.Path).toBe('/bin')
+  it('drops Windows case variants — Temp/tmp would collide with TEMP/TMP', () => {
+    const env = childEnv({ Temp: '/real', tmp: '/real', Path: '/bin' }, '/private', 'win32')
+    expect(env).toEqual({ Path: '/bin', TEMP: '/private', TMP: '/private', EA_TEST_TMP_ROOT: '/private' })
+  })
+
+  it('on macOS / Linux swaps only TMPDIR, the one os.tmpdir() reads — TEMP / TMP stay as they were', () => {
+    // macOS 的系统临时目录在 /var/folders 下。把 TEMP / TMP 也指过去,「读 TEMP 的代码」就会落进
+    // exportLog 拦掉的 /var —— 四个日志导出用例在 macOS 的 CI 上就这么红过(batch215)。
+    const env = childEnv({ PATH: '/bin', HOME: '/home/t', TMPDIR: '/real' }, '/private', 'darwin')
+    expect(env).toEqual({ PATH: '/bin', HOME: '/home/t', TMPDIR: '/private', EA_TEST_TMP_ROOT: '/private' })
+    expect(childEnv({ TEMP: '/set-by-someone' }, '/private', 'linux')).toEqual({
+      TEMP: '/set-by-someone',
+      TMPDIR: '/private',
+      EA_TEST_TMP_ROOT: '/private',
+    })
+  })
+
+  it('defaults to the platform it runs on', () => {
+    const swapped = Object.keys(childEnv({ TEMP: '/real', TMP: '/real', TMPDIR: '/real' }, '/private')).filter((name) =>
+      ['TEMP', 'TMP', 'TMPDIR'].includes(name),
+    )
+    expect(swapped).toEqual(process.platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR'])
   })
 })
 

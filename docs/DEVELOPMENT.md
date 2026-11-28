@@ -713,10 +713,12 @@ real Electron process. It's a good integration check.
   reports which leave entries behind.
 - Run tests through the npm scripts. `npm test`, `test:watch`,
   `test:coverage` and `test:stress` start vitest through
-  `scripts/test-private-tmp.mjs`: `TEMP` / `TMP` / `TMPDIR` point
-  at a private dir that is removed when the run ends, and whatever
-  is left there is counted against `LEAK_BUDGET` (80; a full run
-  leaves 51–52, depending on timing).
+  `scripts/test-private-tmp.mjs`: the variable `os.tmpdir()` reads on
+  that platform (`TEMP` / `TMP` on Windows, `TMPDIR` elsewhere)
+  points at a private dir that is removed when the run ends, and
+  whatever is left there is counted against `LEAK_BUDGET` (80; a full
+  run leaves 51–52, depending on timing). No other variable is
+  touched — the environment stays as the real one.
   A bare `npx vitest run` skips that and writes into the real
   system temp dir.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC

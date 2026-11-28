@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // =============================================================
 // scripts/test-private-tmp.mjs
-// 用私有的临时目录跑 vitest:测试往 os.tmpdir() / process.env.TEMP 下写的东西不再落到
-// 真正的系统临时目录里;跑完整个删掉,并数一数还剩多少(= 测试没清理的),超过预算就失败。
+// 用私有的临时目录跑 vitest:测试往 os.tmpdir() 下写的东西不再落到真正的系统临时目录里;
+// 跑完整个删掉,并数一数还剩多少(= 测试没清理的),超过预算就失败。
+// 只改该平台 os.tmpdir() 读的那个变量(Windows:TEMP / TMP;其余:TMPDIR),别的环境变量不动。
 //
 //   npm test                              # = node scripts/test-private-tmp.mjs run
 //   npm run test:coverage                 # = … run --coverage

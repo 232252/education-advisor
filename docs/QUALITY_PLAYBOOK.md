@@ -114,7 +114,12 @@
   每次启动重建链接——真实缺陷；③ 测试手拼 `file:///` 在 POSIX 上多一个斜杠——
   测试缺陷。`main` 最后一次推送（2026-11-13）的 CI 三平台全红，之后的两百多个提交
   都留在开发分支上：Windows 一路转绿，Linux / macOS 的红要到推 `main` 前跑一次
-  分支 CI 才被发现）。
+  分支 CI 才被发现）；
+  batch215（测试基础设施自身的平台差异：私有临时目录的包装脚本在 macOS 上也设
+  `TEMP` / `TMP`，四个读 `process.env.TEMP` 的日志导出用例因此被挪进 `exportLog`
+  按设计拦掉的 `/var`——Windows / Linux 全绿。修法是只改该平台 `os.tmpdir()` 真正
+  读的变量，并给 `childEnv` 加平台参数，让 win32 / darwin / linux 三种取值都能在
+  本机的用例里覆盖）。两次都是推 `main` 前的三平台分支 CI 拦下的。
 
 ### 1.11 重复实现漂移
 
@@ -279,7 +284,7 @@
   逐个都试完再报错）；② 名单棘轮——还直接建目录的测试文件列在名单里，新增就红，
   迁完必须从名单删掉（名单只许变短）；③ **实测**优先级——`npm run test:leaks`（把每个测试
   文件单独跑在一个私有临时目录里，跑完看剩下什么），先迁真漏的，不为「看起来没清」的文件白忙；
-  ④ 写法太多、名单追不过来时**从根上断**：跑测试时把 `TEMP` / `TMP` / `TMPDIR` 指到私有目录，
+  ④ 写法太多、名单追不过来时**从根上断**：跑测试时把系统临时目录指到私有目录（只改该平台 `os.tmpdir()` 真正读的那个变量），
   跑完整个删掉，并数残留、超预算就失败（`scripts/test-private-tmp.mjs`，`LEAK_BUDGET` 只许往下调）。
 - **实例**：batch208（助手 + 门禁 + 报告工具；迁 11 个文件，其中 6 个实测在漏；
   清空临时目录后跑一轮全量，已迁移的 7 类前缀零新增）；batch211（剩下 8 个实测在漏的全部迁走，
@@ -419,7 +424,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 拿 Electron 的可执行文件当 Node 跑脚本却没设 `ELECTRON_RUN_AS_NODE=1` | Electron 当成启动应用，弹出默认窗口直到被杀（batch207 的探针踩到） | 一律 `ELECTRON_RUN_AS_NODE=1 electron.exe -e …`，调用处写注释 |
 | 一个脚本里连做多次字符串替换再一并落盘 | 某一处断言失败时，前面已写的文件回不去；靠拼接挪括号层级容易错位（batch206 改测试时弄乱过一次，靠重读文件手工改回） | 一份脚本只改一个文件；失败后先 `git diff` 看已落盘的改动；结构性增删用编辑工具做 |
 | 按文本查源码的门禁连注释一起查 | 「测试里不许直接 `mkdtemp`」的门禁把只在注释里提到它的文件也数了进去（`log-handler-utils.test.ts`），这种文件永远「迁移」不了；门禁自己写了那个正则也得把自己排除掉 | 查之前先去注释（`scripts/lib/test-temp-hygiene.mjs` 的 `stripComments`），扫描逻辑放进库里让门禁自己也不用排除自己；给这种门禁写测试时，夹具里别直接写出被查的文本（用 `['mkd', 'temp'].join('')` 拼），否则测试文件自己先红 |
-| 在共用的系统临时目录上做「前后差集」测量 | 量「哪个测试文件留了目录」时数的是跑前跑后的差集——本机另一个项目的测试同时在跑（每秒建 3 个目录），一个只漏 1 个的文件被算成 15 个 | 给每个测试文件一个**私有临时目录**（`TEMP` / `TMP` / `TMPDIR` 都指过去），跑完看剩下什么：不受别的程序干扰，也不漏任何写法。中间版「只数以该文件前缀开头的目录」比差集准，但量不到 electron mock 建的固定名目录（batch208 → batch212） |
+| 在共用的系统临时目录上做「前后差集」测量 | 量「哪个测试文件留了目录」时数的是跑前跑后的差集——本机另一个项目的测试同时在跑（每秒建 3 个目录），一个只漏 1 个的文件被算成 15 个 | 给每个测试文件一个**私有临时目录**（`os.tmpdir()` 读的那个变量指过去），跑完看剩下什么：不受别的程序干扰，也不漏任何写法。中间版「只数以该文件前缀开头的目录」比差集准，但量不到 electron mock 建的固定名目录（batch208 → batch212） |
 | 靠静态名单追一种写法 | 「不许直接 mkdtemp」的门禁立住了，可不走 mkdtemp 的写法还有 202 个文件（userData 指到临时目录根、固定名字、时间戳随机名），名单永远追不完，也拦不住新写法（batch212） | 写法发散的问题在**环境**上收口，不在源码上：跑测试时把临时目录换成私有的，跑完整个删；用「残留条目数 ≤ 预算」做棘轮，预算只许往下调 |
 | 判「测试有没有清理临时目录」靠看源码 | 有 `rm` 调用不等于都删了：`atomic-write` 的测试有删除调用却漏了 321 个目录；反过来静态判「没清理」的 5 个文件实测是 0 | 静态判断只用来选候选，结论以实测为准（`npm run test:leaks`）；文档里的数字写明是哪个口径量出来的 |
 | 把 `file:` 链接进来的本地包（`vendor/*`）当成普通依赖升 | 根 `package.json` 升了 `typebox`，`vendor/pi-ai/package.json` 没动 → npm 给 pi-ai 单独再装一份，两份都进 `app.asar`；根上 `npm ls` 一切正常，文档里的「必须一致」没人查（batch209） | 升级后看 `vendor/<pkg>/node_modules/` 下有没有多出运行时依赖；门禁同时查锁文件与产物；dependabot 只会升根，成组钉死的依赖要进 ignore |
@@ -429,6 +434,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 多个构建任务各带一份同名文件，一起交给上传动作 | mac 的 x64、arm64 各有一份 `latest-mac.yml`。动作按文件名建资产、「先删旧的再传新的」，两路并发时一路 `Not Found`：Release 少了这个文件、工作流判失败、下游同步被跳过；没撞上时谁后传谁赢也是随机的，x64 机器读到只列 arm64 的那份就没有文件可挑（batch213） | 上传前把要发布的文件平铺到一个目录：文件名就是资产名，天然唯一；同名的更新描述**合并**（更新器自己按架构挑文件，所以一份列全才是对的），别的撞名直接报错。合并是否正确别靠读源码推断——直接加载仓库里更新器挑文件的函数来验 |
 | 把一段流程从「工具自带」改成「自己写」时，清单凭印象重列 | 发布从打包器自己上传改成中转后手工上传，上传范围按 Windows 的产物写，mac 的 zip 没了——而更新器在 mac 上只从 zip 安装。v3.3.3 有、之后三个版本都没有，期间没有任何一步对比过「该有哪些资产」（batch213） | 换实现时先列出旧实现的**全部输出**再对照（`gh release view <旧tag> --json assets`）；发布范围只写在一处（整理脚本），用测试钉住；上传后逐个核对，缺一个就红 |
 | 用另一个库重新序列化别人的产物文件 | 合并 `latest-mac.yml` 时用 `yaml` 写出，`releaseDate` 不带引号——写的人看是同一个值，读的人（更新器用的 js-yaml）拿到的却是 Date 对象，不再是字符串（batch213，靠真实文件跑一遍才看见，夹具里都是 `yaml` 自己写的） | 能原样搬的就原样搬（逐字节），只对不得不改写的部分重新序列化；必须重写时用**读的那一方自己的解析器**验一遍类型（`electron-updater/out/providers/Provider.js` 的 `parseUpdateInfo`） |
+| 改环境变量时「所有平台的写法都设一遍，保险」 | 私有临时目录的包装脚本在 macOS 上也设了 `TEMP` / `TMP`。macOS 本来没有这两个变量，于是读 `process.env.TEMP` 的测试从 `/tmp` 被挪到 `/var/folders/…`，撞上应用自己「不往系统目录写」的规则；Windows / Linux 全绿，本机怎么跑都看不见（batch215） | 只改**这个平台上真正被读到**的那个变量，其余原样保留——测试环境越像真实环境越好。涉及平台差异的函数把平台做成参数（`childEnv(env, root, platform)`），让三种取值都能在任一平台的用例里覆盖 |
 
 ---
 
@@ -450,7 +456,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
-| 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm test` 跑在私有临时目录里，残留超过 `LEAK_BUDGET` 即失败 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本） |
+| 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm test` 跑在私有临时目录里（Windows 改 `TEMP` / `TMP`，其余平台只改 `TMPDIR`），残留超过 `LEAK_BUDGET` 即失败 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本；`tests/main/test-private-tmp.test.ts` 把 win32 / darwin / linux 三种取值都覆盖到） |
 | 发布资产（同名 / 漏发） | `tests/main/release-assets.test.ts`（合并规则 + release.yml 的上传范围与步骤顺序；在 `npm run test` 内） | ✅（release.yml 发布任务：`stage-release-assets.mjs` 撞名即失败，上传后 `Verify release assets` 逐个核对） |
 | dsh 家族的 pin（四个直接依赖 / `allowScripts` 版本键 / 兜底版本 / dependabot ignore） | `tests/main/dsh-pins.test.ts`（在 `npm run test` 内） | ✅ |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |

@@ -501,10 +501,12 @@ without spawning a real Electron process.
   test files one by one, each in its own private temp dir, and reports
   which leave entries behind (`-- --all` for every file).
 - Run tests through the npm scripts. `npm test` starts vitest through
-  `scripts/test-private-tmp.mjs`, which points `TEMP` / `TMP` / `TMPDIR` at
-  a private dir, counts what is left there when the run ends, and fails
-  past `LEAK_BUDGET` (it may only go down). A bare `npx vitest run`
-  bypasses that and writes into the real system temp dir.
+  `scripts/test-private-tmp.mjs`, which points the temp-dir variable
+  `os.tmpdir()` reads on that platform (`TEMP` / `TMP` on Windows,
+  `TMPDIR` elsewhere) at a private dir, counts what is left there when
+  the run ends, and fails past `LEAK_BUDGET` (it may only go down).
+  A bare `npx vitest run` bypasses that and writes into the real
+  system temp dir.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC boundary,
   not deep in the service layer.
 
