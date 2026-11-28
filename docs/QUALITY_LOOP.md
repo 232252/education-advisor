@@ -88,7 +88,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 178 | dsh 子进程泄漏(dispose 竞态) | `DshRuntime.start` 握手异步，`dispose` 在窗口期看不到 client 直接返回 → 握手成功后 client 赋给已关闭实例、进程无人 close（切模型路由累积孤儿 dsh 进程）。dispose 置标志并等在途 start；start 握手后见 disposed 立即 close 并拒绝；disposed 后 start 明确拒绝；补 3 例 | 已提交 `d4353255` |
 | batch 179 | ollama serve 停止名存实亡 | `stopServe` 只 kill 当前进程、不通知在途 start：spawn 前停止 → 进程随后拉起成孤儿占 11434；健康等待期停止 → `doStartServe` 仍返回 true（界面"已启动"、实际已停）。加 `stopRequested` 标记，spawn 前与等待后都检查并自杀进程；新一轮启动清除意图；补 3 例 | 已提交 `dbe83b6e` |
 | batch 180 | 备份产出 × 恢复 未互斥 | 恢复中仍可"立即备份"（读到新旧混合文件、产出可疑包还参与保留策略），自动备份任务同样会到点；反向：备份在途时恢复读到半份数据。加 `backupInFlight` 与 `restoring` 双向互斥，安全备份走内部实现绕闸；补 3 例 | 已提交 `ff512f35` |
-| batch 181 | WebUI 关停后仍监听 | `stop()` 不等在途 `start`：启动窗口里改回 off/定时结束 → stop 先返回"没在监听"，start 随后赋 handle，网关留在监听而界面显示已关闭（lan/all 绑定 = 端口仍暴露）。改用 `startPromise`：并发 start 共享、stop 先等启动落定；sync 比对在途启动的配置键，旧令牌起的先关再按新键重启（守住 batch62）；补 2 例 | 已提交（见 git log） |
+| batch 181 | WebUI 关停后仍监听 | `stop()` 不等在途 `start`：启动窗口里改回 off/定时结束 → stop 先返回"没在监听"，start 随后赋 handle，网关留在监听而界面显示已关闭（lan/all 绑定 = 端口仍暴露）。改用 `startPromise`：并发 start 共享、stop 先等启动落定；sync 比对在途启动的配置键，旧令牌起的先关再按新键重启（守住 batch62）；补 2 例 | 已提交 `79b0f347` |
+| batch 182 | EAA 关停后仍 spawn | `shutdown()` 只杀在途进程、不设终态：退出/重置/恢复窗口里后续 execute 照常 spawn → 应用退出留孤儿（持 .lock）、重置窗口继续写数据。shutdown 先置终态，之后 execute/initialize 明确拒绝（"EAA 已关闭(应用即将重启)"）；状态在实例内；补 3 例 | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---

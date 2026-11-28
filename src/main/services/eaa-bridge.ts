@@ -80,6 +80,14 @@ export class EAABridge {
    * 导致下次启动时 stale lock 阻塞。shutdown() 时遍历此 Set 终止所有 in-flight 进程。
    */
   private activeProcesses: Set<ReturnType<typeof spawn>> = new Set()
+  /**
+   * batch182: 已关停标记。shutdown() 后不得再 spawn —— 退出路径上排队的页面
+   * 加载/工厂重置后仍在跑的定时任务/恢复收尾刷新都会在关停后调 execute,
+   * 原实现照常拉进程:应用退出时留下孤儿(eaa 子进程持有数据目录 .lock,
+   * 下次启动要清 stale lock),重置/恢复窗口里还会往"正要被 relaunch 的数据"写入。
+   * 关停是终态(应用会重启),所以这里是硬闸:调用方得到明确失败而不是静默延期。
+   */
+  private shutDown = false
 
   /**
    * F1: 写命令成功回调(可选)。
@@ -165,6 +173,10 @@ export class EAABridge {
 
   /** 初始化：创建数据目录及内部结构，运行 doctor 检查 */
   async initialize(): Promise<{ healthy: boolean; message: string }> {
+    // batch182: 关停后不再做目录写入 / doctor 预热
+    if (this.shutDown) {
+      return { healthy: false, message: 'EAA 已关闭(应用即将重启),请重启后再试' }
+    }
     // RISK 3 修复: dataDir 只读时 fs 操作会抛异常阻塞 app 启动,
     // 这里用 try/catch 包裹所有目录/文件初始化操作,失败时降级返回 unhealthy。
     // 注意: parentDir/schemaDir 在 try 外声明,因为后续 seedReasonCodes 还要使用 schemaDir。
@@ -231,6 +243,15 @@ export class EAABridge {
     cmd: EAACommand,
     opts?: { signal?: AbortSignal },
   ): Promise<EAAResult<T>> {
+    // batch182: 关停后不再 spawn(见 shutDown 注释)
+    if (this.shutDown) {
+      return {
+        success: false,
+        data: null,
+        stderr: 'EAA 已关闭(应用即将重启),请重启后再试',
+        exitCode: -1,
+      }
+    }
     // High 1.1 修复: ENOENT 后 binaryPath 永久 null,此处尝试重新 resolve
     // 之前一旦发生 ENOENT(如二进制被杀软临时隔离),binaryPath 被置 null,
     // 即使二进制后来恢复,也必须重启 app 才能继续使用 EAA 功能。
@@ -428,6 +449,8 @@ export class EAABridge {
    *   3. 清空隐私密码(安全)
    */
   shutdown(): void {
+    // batch182: 置终态后再杀在途进程 —— 之后任何 execute/initialize 直接拒绝
+    this.shutDown = true
     shutdownActiveProcesses(this.activeProcesses)
     this.readCache.clear()
     this.clearPrivacyPassword()
