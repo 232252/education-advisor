@@ -20,7 +20,12 @@
 
 import type { McpServerConfig } from '@shared/types'
 import { mcpService } from '../../mcp-service'
-import { type AnyAgentTool, mcpToolToAgentTool } from './adapter'
+import {
+  type AnyAgentTool,
+  clampAgentToolName,
+  mcpAgentToolName,
+  mcpToolToAgentTool,
+} from './adapter'
 
 /**
  * 获取指定 Agent 可用的所有 MCP 工具(已适配为 AgentTool)
@@ -42,14 +47,42 @@ export async function getMcpToolsForAgent(
     const mcpTools = await mcpService.listToolsForAgent(agentId, agentMcpServers, skillMcpServers)
     if (mcpTools.length === 0) return []
 
-    // 适配为 AgentTool,按 serverId+toolName 去重(技能级覆盖全局同名)
-    const seen = new Set<string>()
+    // 适配为 AgentTool。
+    // 两层去重(batch163):
+    //  1) 原始 `serverId::toolName` 精确重复 → 丢弃后者(技能级覆盖全局的同名工具);
+    //  2) **净化后**的最终工具名仍需唯一 —— 不同配置可能净化成同一个名字
+    //     (my-server / my_server, a-b / a_b),同名工具会让部分 provider 直接
+    //     400(duplicate function name)、或让模型调用被派发到另一个工具。
+    //     碰撞时按稳定顺序加 __2/__3 后缀,并保留各自原始 serverId/toolName
+    //     供 execute 调用(见下面的 nameOverride)。
+    const seenRaw = new Set<string>()
+    const usedName = new Set<string>()
     const agentTools: AnyAgentTool[] = []
     for (const mcpTool of mcpTools) {
-      const key = `${mcpTool.serverId}::${mcpTool.name}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      agentTools.push(mcpToolToAgentTool(mcpTool.serverId, mcpTool))
+      const rawKey = `${mcpTool.serverId}::${mcpTool.name}`
+      if (seenRaw.has(rawKey)) continue
+      seenRaw.add(rawKey)
+
+      const baseName = mcpAgentToolName(mcpTool.serverId, mcpTool.name)
+      let finalName = baseName
+      let suffix = 2
+      while (usedName.has(finalName)) {
+        // 加后缀后再压长度 —— 原名已顶到 64 时 "__2" 会超限被 provider 拒
+        finalName = clampAgentToolName(`${baseName}__${suffix}`)
+        suffix += 1
+      }
+      if (finalName !== baseName) {
+        console.warn(
+          `[mcp-tools] 工具名净化后撞名,已改名为 ${finalName}` +
+            `(原始 ${mcpTool.serverId}::${mcpTool.name} → ${baseName})`,
+        )
+      }
+      usedName.add(finalName)
+      agentTools.push(
+        mcpToolToAgentTool(mcpTool.serverId, mcpTool, {
+          ...(finalName !== baseName ? { name: finalName } : {}),
+        }),
+      )
     }
     return agentTools
   } catch (err) {
