@@ -78,9 +78,15 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 6. **依赖第二批**：评估 vendored pi-ai 的四个钉死 SDK（anthropic/genai/aws-sdk/
    smithy）与 dsh 运行时成组升级；需要重建 vendor 快照并在有 API Key 的环境做
    真实 provider 冒烟，条件不具备时保持现状（已在 CHANGELOG 说明）。
-7. **文档收尾**：`docs/PROBLEMS.md`（约 2600 行历史问题日志）归档到
-   `docs/archive/` 并在索引中标注；`ROADMAP.md` / `BACKLOG.md` 的状态列与
-   实际发布版本对齐。
+7. **历史问题复核（PROBLEMS.md 归档已完成，剩复核）**：`docs/PROBLEMS.md` 已收成索引页，
+   2700 行流水账归档到 `docs/archive/PROBLEMS-round-log.md`。索引页里「未复核的历史待办」
+   4 条（R23-W1 并发写、R21-M1 内存增长、R20b-A1 React key、R20b-S1 设置页按钮）
+   需在当前构建上重测后定性；重测方法：并发写用 eaaBridge 并发 addEvent 脚本，
+   内存增长用 DevTools heap snapshot + 长时操作，React key 用渲染告警收集。
+8. **`grading-service` 巨石二次拆分**：`grading-service.ts` 仍约 1000 行（batch148 已把
+   守卫抽出）。下一步把「试卷文件与套打存储」（`paperFilePath` / `templateDirPath` /
+   `readPaperFile` / overlay 模板与九宫格落盘）拆成独立模块，service 只留任务状态机与
+   发布落库；要求纯搬运 + 全量测试绿。
 
 ---
 
