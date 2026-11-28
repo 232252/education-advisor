@@ -187,7 +187,7 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 | 依赖组 | 钉死位置 | 为什么不能单独升 |
 | --- | --- | --- |
 | `@anthropic-ai/sdk` `@google/genai` `@aws-sdk/client-bedrock-runtime` `@smithy/node-http-handler` `typebox` | 根 `package.json` 与 `vendor/pi-ai/package.json`：前四个**字面一致**；`typebox` 的 pi-ai 钉点必须落在根的区间内 | 这些是 vendored pi-ai 1.4.0 自己的运行时 `dependencies`，由 npm **单独解析**：根里同一个包一旦升到 pi-ai 的声明之外，npm 就在 `vendor/pi-ai/node_modules/` 下再装一份——应用与 pi-ai 各用一份，打包后两份都进 `app.asar`（batch209 查实 `typebox` 就这么漂过：根 `^1.4.7`、pi-ai 一份 `1.4.3`）。`npm run verify:vendor` 把关：四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本；`verify:dsh --dist` 再查一遍产物。要升就一起升两份清单 → `npm install` → `node scripts/update-vendor-pi-provenance.mjs`，重跑 `verify:vendor` + 全量测试 + `verify:dsh`。这五个依赖列在 `.github/dependabot.yml` 的 ignore 里（dependabot 只会升根），`tests/main/vendor-pins.test.ts` 守住 ignore 与两份清单同步。 |
-| `@deepseek-ai/dsh-*` `@deepseek-ai/cordis-plugin-group` | 根 `package.json` | 必须与随包 dsh 运行时（`dsh-runtime.zip`）同版本；版本漂移由 `verify:dsh` 与安全门禁三件套守卫。 |
+| `@deepseek-ai/dsh-*` `@deepseek-ai/cordis-plugin-group` | 根 `package.json` | 必须与随包 dsh 运行时（`dsh-runtime.zip`）同版本；版本漂移由 `verify:dsh` 与安全门禁三件套守卫。四个直接依赖彼此用精确的 peer 版本钉死：`tests/main/dsh-pins.test.ts` 守住「四个 pin、`allowScripts` 的版本键、`dsh-version.ts` 的兜底值是同一个版本」。这四个列在 `.github/dependabot.yml` 的 ignore 里——dependabot 逐个升，每个 PR 都在 `npm ci` 因 peer 冲突倒下；升级按下面的「dsh 小升级实操」整组走。 |
 | `better-sqlite3` `@napi-rs/canvas` `sharp` 等原生包 | 根 `package.json` | 升级后需要重新验证原生二进制可加载（N-API 预编译包通常免重编，但 `electron-rebuild` 路径要在打包机验证）。 |
 | `electron` | 根 `package.json` + `allowScripts` | 同 major 内升级（如 45.3→45.5）ABI 不变；跨 major 必须重跑 `npm run rebuild` 与真机收发冒烟。`allowScripts` 里的版本键要同步改，否则安装脚本被门禁挡住（症状：`node_modules/electron/dist` 缺失、`patch-electron-icon` 报 electron.exe not found）。 |
 
@@ -715,7 +715,8 @@ real Electron process. It's a good integration check.
   `test:coverage` and `test:stress` start vitest through
   `scripts/test-private-tmp.mjs`: `TEMP` / `TMP` / `TMPDIR` point
   at a private dir that is removed when the run ends, and whatever
-  is left there is counted against `LEAK_BUDGET` (80; measured 51).
+  is left there is counted against `LEAK_BUDGET` (80; a full run
+  leaves 51–52, depending on timing).
   A bare `npx vitest run` skips that and writes into the real
   system temp dir.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC

@@ -302,7 +302,10 @@
   就有 9.1.0 / 7.0.6 / 5.0.1 三份分属 pi-ai / gaxios / axios；第一版规则按包名判，在新包上误报）；
   ③ 让自动工具知道这条约束：`dependabot.yml` 的 ignore 里列出来并写原因，再用测试守住
   ignore 与两份清单同步；④ 先让门禁在现状下红一次，证明它查得到，再修。
-- **实例**：batch209（`typebox` 就是这么漂的：门禁先红，钉点对齐后转绿）。
+- **实例**：batch209（`typebox` 就是这么漂的：门禁先红，钉点对齐后转绿）；
+  batch214（同一类：dsh 的升级规程写着「四个 pin + `allowScripts` 版本键 + 兜底值一起改」，
+  其中只有「兜底值 = 已安装版本」一处有测试 → 补齐其余断言 + dependabot ignore。这组包的现状
+  本来就是对的，没有「先红后绿」可看：用假清单的用例证明门禁查得到范围写法、漏声明、版本不一致）。
 
 ---
 
@@ -354,6 +357,9 @@ npm test                            # 每跑一轮都会数私有临时目录里
 
 # 发布资产:同名的更新描述合并成一份、mac 的 zip 进产物、上传后逐个核对(见 1.6 / 1.11)
 npx vitest run tests/main/release-assets.test.ts
+
+# dsh 家族的 pin:四个直接依赖、allowScripts 版本键、兜底版本、dependabot ignore 是同一个版本(见 1.24)
+npx vitest run tests/main/dsh-pins.test.ts
 
 # vendored pi-ai 与应用共用同一份依赖(见 1.24):四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本
 npm run verify:vendor
@@ -446,6 +452,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
 | 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm test` 跑在私有临时目录里，残留超过 `LEAK_BUDGET` 即失败 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本） |
 | 发布资产（同名 / 漏发） | `tests/main/release-assets.test.ts`（合并规则 + release.yml 的上传范围与步骤顺序；在 `npm run test` 内） | ✅（release.yml 发布任务：`stage-release-assets.mjs` 撞名即失败，上传后 `Verify release assets` 逐个核对） |
+| dsh 家族的 pin（四个直接依赖 / `allowScripts` 版本键 / 兜底版本 / dependabot ignore） | `tests/main/dsh-pins.test.ts`（在 `npm run test` 内） | ✅ |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |
 
 > 新增门禁时两侧必须同时接入，否则"本地绿、CI 红"或反之。

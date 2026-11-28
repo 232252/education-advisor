@@ -61,6 +61,16 @@ updates:
       - dependency-name: "@google/genai"
       - dependency-name: "@smithy/node-http-handler"
       - dependency-name: "typebox"
+      # The @deepseek-ai/dsh-* family peer-pins each other to one exact version (about 330
+      # packages in the lockfile move together). Dependabot bumps these four one at a time, and
+      # every such PR fails at `npm ci` with conflicting peer dependencies — it can never merge.
+      # To upgrade, follow docs/DEVELOPMENT.md → "dsh 小升级实操": all four pins + the
+      # allowScripts key + the FALLBACK_VERSION in dsh-version.ts, at once.
+      # tests/main/dsh-pins.test.ts keeps this list in sync.
+      - dependency-name: "@deepseek-ai/dsh-llm"
+      - dependency-name: "@deepseek-ai/dsh-sdk-client"
+      - dependency-name: "@deepseek-ai/dsh-sdk-protocol"
+      - dependency-name: "@deepseek-ai/dsh-session"
 
   # ----------------------------------------------------------------
   # GitHub Actions — CI / release workflows
