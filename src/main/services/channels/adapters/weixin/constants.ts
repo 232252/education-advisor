@@ -56,3 +56,12 @@ export const WEIXIN_POLL_BACKOFF_MS = [
 
 export const RECEIVED_FILES_DIR_NAME = 'channels/weixin/files'
 export const STATE_DIR_NAME = 'channels/weixin/state'
+
+/**
+ * 单次媒体下载/上传字节上限(100MB,与飞书 adapters/feishu/constants 的
+ * MAX_DOWNLOAD_BYTES 同口径)。
+ * 原 weixin/media 没有任何上限:CDN 返回多大就 `arrayBuffer()` 进内存,
+ * 一段超大视频/恶意响应可直接把主进程内存打满(教师端表现为整窗卡死或
+ * 被系统杀掉);上传侧同理,`readFileSync` 整文件入内存。
+ */
+export const WEIXIN_MAX_MEDIA_BYTES = 100 * 1024 * 1024

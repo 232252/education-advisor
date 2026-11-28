@@ -10,6 +10,7 @@ import {
   WEIXIN_CDN_BASE,
   WEIXIN_ITEM_TYPE_FILE,
   WEIXIN_ITEM_TYPE_IMAGE,
+  WEIXIN_MAX_MEDIA_BYTES,
   WEIXIN_MEDIA_TYPE_FILE,
   WEIXIN_MEDIA_TYPE_IMAGE,
   WEIXIN_MSG_STATE_FINISH,
@@ -23,6 +24,21 @@ export interface UploadedMedia {
   /** sendmessage 用: base64(hex_string) */
   aesKeyForMsg: string
   filesize: number
+}
+
+/** 人类可读字节数(报错文案用,教师看得懂"多大"才知道该换什么文件) */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function assertWithinLimit(bytes: number, action: '下载' | '上传', what: string): void {
+  if (bytes > WEIXIN_MAX_MEDIA_BYTES) {
+    throw new Error(
+      `微信媒体${action}超过上限: ${what} ${formatBytes(bytes)} > ${formatBytes(WEIXIN_MAX_MEDIA_BYTES)}`,
+    )
+  }
 }
 
 export async function downloadILinkMedia(
@@ -48,7 +64,16 @@ export async function downloadILinkMedia(
     const t = await res.text().catch(() => '')
     throw new Error(`CDN download HTTP ${res.status}: ${t.slice(0, 160)}`)
   }
+  // batch145: 先看声明长度再读正文 — 超大响应在读进内存前就拒掉
+  // (无 content-length 时下面按实际字节再兜一次)
+  const declared = Number(res.headers.get('content-length') ?? 0)
+  if (Number.isFinite(declared) && declared > 0) {
+    assertWithinLimit(declared, '下载', '响应声明长度')
+  }
   let buf: Buffer = Buffer.from(await res.arrayBuffer())
+  if (buf.byteLength > WEIXIN_MAX_MEDIA_BYTES) {
+    assertWithinLimit(buf.byteLength, '下载', '响应实际长度')
+  }
   if (opts.aesKey) {
     buf = Buffer.from(aesEcbDecrypt(buf, opts.aesKey))
   }
@@ -63,6 +88,10 @@ export async function uploadILinkMedia(
   mediaType: number,
   toUserId: string,
 ): Promise<UploadedMedia> {
+  // batch145: 读文件前先按 stat 判上限 — 原实现 readFileSync 整文件入内存
+  // 再加密(加密本身又复制一份),几十 MB 的作业照片连续发送可撑爆主进程。
+  const stat = fs.statSync(filePath)
+  assertWithinLimit(stat.size, '上传', path.basename(filePath))
   const rawData = fs.readFileSync(filePath)
   const rawfilemd5 = createHash('md5').update(rawData).digest('hex')
   const aesKeyRaw = Buffer.from(generateRawAesKeyB64(), 'base64')

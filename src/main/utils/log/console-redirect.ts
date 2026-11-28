@@ -23,6 +23,27 @@ type TaggedFn = ((...args: unknown[]) => void) & {
   [LOGGER_ORIG_KEY]?: (...args: unknown[]) => void
 }
 
+// batch145: EPIPE 护栏的幂等标记。initLogger 每次都会装一个 no-op 'error'
+// 监听,原实现无幂等判断 —— 重复初始化(设置项变更后重新 init、测试里多次
+// init、热重载)会在同一个 stdout/stderr 流上叠加监听,最终触发
+// `MaxListenersExceededWarning: 11 error listeners added to [Socket]`。
+// 本应用会在长会话中多次读设置,泄漏会随运行时间累积。
+// 用固定字符串 key 记在流对象上(与上方 double-wrap 标记同思路,跨模块重载可识别)。
+const EPIPE_GUARD_KEY = '__loggerEpipeGuard'
+
+function installEpipeGuard(stream: NodeJS.WriteStream | undefined): void {
+  if (!stream || typeof stream.on !== 'function') return
+  const tagged = stream as unknown as Record<string, unknown>
+  if (tagged[EPIPE_GUARD_KEY]) return
+  try {
+    // 管道断裂时写入触发的异步 'error' 不处理会变成未捕获异常;no-op 监听即护栏。
+    stream.on('error', () => {})
+    tagged[EPIPE_GUARD_KEY] = true
+  } catch {
+    /* 只读/异常流对象:跳过护栏,不影响日志主链路 */
+  }
+}
+
 function getBuiltin(fn: (...args: unknown[]) => void): (...args: unknown[]) => void {
   const tagged = fn as TaggedFn
   // 如果已被我们包裹,取回它委托的原始函数
@@ -46,16 +67,8 @@ export function initLogger(level: LogLevel, dir?: string): void {
   // Suppress EPIPE errors on stdout/stderr. When running as a subprocess with a
   // broken pipe, writes to stdout emit async 'error' events that become uncaught
   // exceptions. Adding a no-op 'error' listener prevents this.
-  try {
-    process.stdout?.on?.('error', () => {})
-  } catch {
-    /* ignore */
-  }
-  try {
-    process.stderr?.on?.('error', () => {})
-  } catch {
-    /* ignore */
-  }
+  installEpipeGuard(process.stdout)
+  installEpipeGuard(process.stderr)
   // Bug fix: console.log is a separate function reference from console.info in Node.js.
   // Previously only console.info/warn/error/debug were wrapped, so all console.log calls
   // throughout the codebase bypassed the file logger entirely. Now wrap console.log too.

@@ -52,22 +52,23 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 143 | 陈旧测试契约收回 + MQTT 发布永挂 | weixin 解析（msg_id 去重）、空密钥附件、`useExamGradeSheet` 失败信封三处测试断言停在旧行为；`publishChecked` 补 10s 超时闸（离线排队/无 PUBACK 会永挂） | 已提交 `3fd3c1e8` |
 | deps 2026-11-28 | 依赖升级 20 个包 | vite 8.4 / vitest 5.1.2 / electron 45.5 / biome 2.6.9 等；验证口径与"四组不可单独升"写入 `docs/DEVELOPMENT.md` | 已提交 `3cd64e14` |
 | batch 144 | 批改域公共件收口 + 围栏剥离缺陷 | 新增 `llm-json` / `prompt-shared` / `llm-message` 三个公共模块，消除 5 处解析阶梯与 2 处逐字重复函数；修掉「评语含 ``` 被全局 replace 剥坏」（batch81 同型漏网）；文档补模块地图、校准 Electron/Vite/React/TS 版本声明 | 已提交（见 git log） |
+| batch 145 | 日志监听泄漏 + 微信媒体无字节上限 | ①`initLogger` EPIPE 护栏补幂等标记（原重复 init 叠加监听 → `MaxListenersExceededWarning`）；②`weixin/media` 下载/上传补 `WEIXIN_MAX_MEDIA_BYTES`(100MB) 双检（原整体读入内存无上限，可打满主进程）；新增 `logger-epipe-guard-idempotent` / `weixin-media-size-guard` 两个测试文件（11 例），把这两个 0% 覆盖模块纳入回归 | 已提交（见 git log） |
 
 ---
 
 ## 下一批候选（按优先级）
 
-1. **主进程健壮性 TDD 批次**：继续在 `src/main/services/**` 扫确定性缺陷
+1. **覆盖率驱动的补测与缺陷挖掘**：`npm run test:coverage` 后按模块看未覆盖分支，
+   优先补「主进程 service 的失败/异常路径」与「IPC 边界脏输入」，测出来的缺陷
+   按 TDD 修（本轮已确认 CLI/日志/通道类模块覆盖率偏低）。
+2. **主进程健壮性 TDD 批次**：继续在 `src/main/services/**` 扫确定性缺陷
    （静默 catch、信封与异常混用、超时缺失、脏值穿透）。方法：对每个 service
    的 IPC 入口做「脏输入/断连/超时」三态审计，先写测试。
-2. **渲染端健壮性 TDD 批次**：`src/renderer/pages/**` 的 hook 在 IPC reject /
+3. **渲染端健壮性 TDD 批次**：`src/renderer/pages/**` 的 hook 在 IPC reject /
    组件卸载 / 快切竞态下的表现（batch142 只覆盖了 grading/models/skills 三处）。
-3. **巨石拆分（第二批）**：`grading-service.ts`（1083 行）按「任务 CRUD /
+4. **巨石拆分（第二批）**：`grading-service.ts`（1083 行）按「任务 CRUD /
    试卷文件与套打存储 / 发布落库」再拆；`OverlayPrintDocument.tsx`（1091 行）
    把布局数学与渲染分离。要求：纯搬运 + 测试全绿，行为零变化。
-4. **资源泄漏排查**：测试运行期出现 `MaxListenersExceededWarning: 11 error
-   listeners added to [Socket]`，疑似长连接/HTTP agent 复用缺陷，需定位到具体
-   模块（邮件/IMAP、飞书长连接、WebUI bridge 之一）。
 5. **契约漂移自动化**：把「源码契约演进、老测试断言未同步」这类长期红灯
    变成可发现的信号（当前靠全量跑测试才暴露）。可做一个脚本：对每个测试文件
    记录最近修改时间 vs 其被测源文件修改时间，差异过大时输出待复核清单。
