@@ -248,7 +248,30 @@ export const importGradesTool: AgentTool<typeof importGradesParams> = {
         })
       }
     }
-    const written = await academicService.batchSetGrades(records)
+    // batch172: 建考试已落盘,写成绩失败会留下**孤儿空考试** —— 教师按提示重试
+    // 又建一个同名考试,成绩表反复导入就累积一串空考试污染学业页,batch67 只挡了
+    // 建考试前的校验失败,没挡写入阶段。这里失败即回滚刚建的考试(级联删掉可能
+    // 已写入的部分成绩);回滚也失败时把残留考试 id 交给教师手动清理。
+    let written: number
+    try {
+      written = await academicService.batchSetGrades(records)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      try {
+        await academicService.deleteExam(exam.id)
+      } catch (rollbackErr) {
+        const rollbackMsg = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)
+        invalidateOnExamsWrite()
+        throw new Error(
+          `写入成绩失败,且回滚考试也失败(${rollbackMsg})。` +
+            `残留考试「${exam.name}」id=${exam.id},请在学业页手动删除后重试。原因: ${msg}`,
+        )
+      }
+      invalidateOnExamsWrite()
+      throw new Error(
+        `写入成绩失败,已回滚本次创建的考试「${exam.name}」,数据未变。原因: ${msg}。请核对后重试。`,
+      )
+    }
     // 与 IPC 路径同口径: 写后失效学业缓存,否则 UI 5s TTL 内读旧数据
     invalidateOnExamsWrite()
     invalidateOnGradesWrite(records.map((r) => r.studentName))
