@@ -98,6 +98,7 @@
 | `storage-layout.ts` | **公共件**：存储目录布局与落盘名安全（`<appData>/grading/{tasks,files}` 派生、`isSafeStoredName` 字面闸、预览 MIME 统一映射）；纯函数，不触碰文件系统 |
 | `overlay-store.ts` | **公共件**：套打字段落库（四点归一 `sanitizeQuad`、打印设置/校准钳制、母版模板逐题框校验）；依赖注入 `getTask/saveTask/withTaskLock`，可纯内存测试 |
 | `publish-task.ts` | **公共件**：发布进学业管线（建考试 → 回填 examId 立即落盘 → 幽灵成绩对账清理 → 批量 upsert → 终态）；依赖注入，可纯内存测试。历史 batch74/84/105 的语义已在此固化并有测试 |
+| `paper-store.ts` | **公共件**：试卷级字段写入（教师复核校验、快照回滚、身份留痕）；依赖注入，可纯内存测试。batch103/132 的复核校验锚点已在此固化 |
 | `grading-pipeline.ts` | 执行编排：模型解析、单份批改（fast）、策略分派（standard/dual/extreme）、中止与进度 |
 | `staged-pipeline.ts` | 标准/双评档引擎：版面定位 → 按题裁剪 → 分批（客观题转写+规则判分 / 主观题逐题聚焦）→ 条件复验 |
 | `extreme-pipeline.ts` | 极致档引擎：初评 → 双独立核验 → 重裁 → 仲裁 |

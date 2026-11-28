@@ -28,6 +28,7 @@ import { log } from '../../utils/logger'
 import { getAppPaths } from '../paths'
 import { expandImportBatches, withTempDir } from './archive-import'
 import { createOverlayStore, type OverlayStore, type OverlayTemplateInput } from './overlay-store'
+import { createPaperStore, type PaperSnapshotInput, type PaperStore } from './paper-store'
 import { createPublishStore, type PublishStore, type PublishTaskResult } from './publish-task'
 import {
   createGradingStoragePaths,
@@ -77,6 +78,8 @@ class GradingService {
   private readonly overlay: OverlayStore
   /** 发布落学业管线(建考试/对账/upsert),依赖注入便于单测 */
   private readonly publish: PublishStore
+  /** 试卷级字段写入(身份/快照/复核),依赖注入便于单测 */
+  private readonly papers: PaperStore
   /** 按任务串行化的写队列 */
   private writeQueues: Map<string, Promise<unknown>> = new Map()
 
@@ -91,6 +94,11 @@ class GradingService {
       withTaskLock: (id, fn) => this.withTaskLock(id, fn),
     })
     this.publish = createPublishStore({
+      getTask: (id) => this.getTask(id),
+      saveTask,
+      withTaskLock: (id, fn) => this.withTaskLock(id, fn),
+    })
+    this.papers = createPaperStore({
       getTask: (id) => this.getTask(id),
       saveTask,
       withTaskLock: (id, fn) => this.withTaskLock(id, fn),
@@ -625,49 +633,18 @@ class GradingService {
     })
   }
 
-  /**
-   * 重改失败回滚: 恢复重置前的 AI 结果/复核,不让一次模型抽风把旧结果丢掉。
-   * 仅 grading/review 态可写(重改作业失败/中止路径专用)。
-   */
+  /** 回滚单份试卷到给定快照(批改重试链路用) — 校验/落盘在 paper-store */
   async applyPaperSnapshot(
     taskId: string,
     paperId: string,
-    snap: {
-      ai?: GradingPaper['ai']
-      aiSecondary?: GradingPaper['aiSecondary']
-      disputedQuestions?: GradingPaper['disputedQuestions']
-      review?: GradingPaper['review']
-      error?: string
-      status: GradingPaper['status']
-    },
+    snap: PaperSnapshotInput,
   ): Promise<GradingTask> {
     assertTaskId(taskId)
     assertPaperId(paperId)
-    if (!['unassigned', 'pending', 'graded', 'failed'].includes(snap.status)) {
-      throw new Error(`非法试卷状态: ${String(snap.status)}`)
-    }
-    return this.withTaskLock(taskId, async () => {
-      const task = await this.getTask(taskId)
-      if (task.status !== 'grading' && task.status !== 'review') {
-        throw new Error(`任务状态 ${task.status} 不可回滚试卷`)
-      }
-      const paper = this.findPaper(task, paperId)
-      paper.ai = snap.ai
-      paper.aiSecondary = snap.aiSecondary
-      paper.disputedQuestions = snap.disputedQuestions
-      paper.review = snap.review
-      paper.error = snap.error
-      paper.status = snap.status
-      task.updatedAt = new Date().toISOString()
-      await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
-      return task
-    })
+    return this.papers.applySnapshot(taskId, paperId, snap)
   }
 
-  /**
-   * 卷面身份识别留痕:读到什么记什么(归组成功与否都写),
-   * 供复核台/试卷表回显与排查;不影响 status/studentName。
-   */
+  /** 卷面身份识别留痕(不改 status/studentName) — 校验/落盘在 paper-store */
   async savePaperIdentity(
     taskId: string,
     paperId: string,
@@ -675,32 +652,8 @@ class GradingService {
   ): Promise<GradingTask> {
     assertTaskId(taskId)
     assertPaperId(paperId)
-    if (!identity || typeof identity !== 'object') throw new Error('identity 必须是对象')
-    for (const key of ['name', 'number'] as const) {
-      if (typeof identity[key] !== 'string') throw new Error(`identity.${key} 必须是字符串`)
-    }
-    if (
-      !Array.isArray(identity.candidates) ||
-      identity.candidates.some((c) => typeof c !== 'string')
-    ) {
-      throw new Error('identity.candidates 必须是字符串数组')
-    }
-    return this.withTaskLock(taskId, async () => {
-      const task = await this.getTask(taskId)
-      const paper = this.findPaper(task, paperId)
-      paper.identity = {
-        name: identity.name,
-        number: identity.number,
-        candidates: identity.candidates,
-        ...(identity.matched ? { matched: identity.matched } : {}),
-        readAt: identity.readAt || new Date().toISOString(),
-      }
-      task.updatedAt = new Date().toISOString()
-      await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
-      return task
-    })
+    return this.papers.saveIdentity(taskId, paperId, identity)
   }
-
   // ===== 套打回写(定位四点/设置) =====
 
   /** 套打定位四点落库(页下标对齐;自动检测/人工四点共用)。
@@ -723,59 +676,12 @@ class GradingService {
     assertTaskId(taskId)
     return this.overlay.savePrintSettings(taskId, patch)
   }
-  /** 教师复核落库(分数越界拒收,口径同 AI 结果) */
+  /** 教师复核落库(分数越界拒收,口径同 AI 结果) — 校验/落盘在 paper-store */
   async saveReview(taskId: string, paperId: string, review: TeacherReview): Promise<GradingTask> {
     assertTaskId(taskId)
     assertPaperId(paperId)
-    return this.withTaskLock(taskId, async () => {
-      const task = await this.getTask(taskId)
-      const paper = this.findPaper(task, paperId)
-      if (!paper.ai) throw new Error('该试卷尚无 AI 结果,无需复核')
-      if (task.status !== 'review' && task.status !== 'published') {
-        throw new Error(`任务状态 ${task.status} 不可保存复核`)
-      }
-      // batch103: 评语必须是字符串 — 原只校验 score/marks,overallComment:42
-      // 或 comment:{} 照存,summary-export/打印 .trim() 崩、复核台崩。
-      if (review.overallComment !== undefined && typeof review.overallComment !== 'string') {
-        throw new Error('复核总评语 overallComment 必须是字符串')
-      }
-      const fullMarkById = new Map(task.rubric.map((q) => [q.id, q.fullMark]))
-      for (const [questionId, override] of Object.entries(review.questions ?? {})) {
-        // batch132: 元素级守卫 — IPC 只校验容器 isRecord,questions:{q1:null}
-        // 时 override.comment 对 null 取属性 TypeError,教师看到裸异常。
-        if (!override || typeof override !== 'object' || Array.isArray(override)) {
-          throw new Error(`复核逐题必须是对象: ${questionId}`)
-        }
-        if (override.comment !== undefined && typeof override.comment !== 'string') {
-          throw new Error(`复核逐题评语 comment 必须是字符串: ${questionId}`)
-        }
-        const qdef = task.rubric.find((q) => q.id === questionId)
-        const full = qdef ? fullMarkById.get(questionId) : undefined
-        if (full === undefined || !qdef) throw new Error(`复核含未知题目: ${questionId}`)
-        if (
-          override.score !== undefined &&
-          (!Number.isFinite(override.score) || override.score < 0 || override.score > full)
-        ) {
-          throw new Error(`复核分数越界 [0, ${full}]: ${questionId} = ${override.score}`)
-        }
-        if (override.marks !== undefined) {
-          if (!Array.isArray(override.marks))
-            throw new Error(`复核 marks 必须是数组: ${questionId}`)
-          const n = qdef.presetMarks?.length ?? 0
-          for (const idx of override.marks) {
-            if (!Number.isInteger(idx) || idx < 0 || idx >= n) {
-              throw new Error(`复核评分点下标越界: ${questionId} = ${idx}`)
-            }
-          }
-        }
-      }
-      paper.review = { ...review, reviewedAt: new Date().toISOString() }
-      task.updatedAt = paper.review.reviewedAt
-      await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
-      return task
-    })
+    return this.papers.saveReview(taskId, paperId, review)
   }
-
   /** 母版样卷目录(files/<taskId>/template/) */
   templateDirPath(taskId: string): string {
     assertTaskId(taskId)
