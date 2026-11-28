@@ -75,6 +75,8 @@ function sha1Hex(data: string): string {
 
 /** Parse PNG/JPEG dimensions from raw bytes. Returns [width, height]. */
 export function parseImageSize(data: Uint8Array): [number, number] {
+  // 各读取点都已由 length 守卫保证在范围内;?? 0 只为满足类型,不改变结果
+  const byteAt = (i: number): number => data[i] ?? 0
   if (
     data.length >= 24 &&
     data[0] === 0x89 &&
@@ -82,8 +84,8 @@ export function parseImageSize(data: Uint8Array): [number, number] {
     data[2] === 0x4e &&
     data[3] === 0x47
   ) {
-    const width = (data[16]! << 24) | (data[17]! << 16) | (data[18]! << 8) | data[19]!
-    const height = (data[20]! << 24) | (data[21]! << 16) | (data[22]! << 8) | data[23]!
+    const width = (byteAt(16) << 24) | (byteAt(17) << 16) | (byteAt(18) << 8) | byteAt(19)
+    const height = (byteAt(20) << 24) | (byteAt(21) << 16) | (byteAt(22) << 8) | byteAt(23)
     return [width >>> 0, height >>> 0]
   }
   if (data.length >= 4 && data[0] === 0xff && data[1] === 0xd8) {
@@ -93,14 +95,14 @@ export function parseImageSize(data: Uint8Array): [number, number] {
         i += 1
         continue
       }
-      const marker = data[i + 1]!
+      const marker = byteAt(i + 1)
       if (marker === 0xc0 || marker === 0xc2) {
-        const height = (data[i + 5]! << 8) | data[i + 6]!
-        const width = (data[i + 7]! << 8) | data[i + 8]!
+        const height = (byteAt(i + 5) << 8) | byteAt(i + 6)
+        const width = (byteAt(i + 7) << 8) | byteAt(i + 8)
         return [width, height]
       }
       if (i + 3 < data.length) {
-        const segLen = (data[i + 2]! << 8) | data[i + 3]!
+        const segLen = (byteAt(i + 2) << 8) | byteAt(i + 3)
         i += 2 + segLen
       } else {
         break
@@ -122,16 +124,12 @@ export function signCosRequest(opts: {
 }): string {
   const keyTime = `${opts.startTime};${opts.expiredTime}`
   const signKey = hmacSha1Hex(opts.secretKey, keyTime)
-  const sortedHeaderKeys = Object.keys(opts.headers)
-    .map((k) => k.toLowerCase())
-    .sort()
-  const headerList = sortedHeaderKeys.join(';')
-  const httpHeaders = sortedHeaderKeys
-    .map((k) => {
-      const orig = Object.keys(opts.headers).find((h) => h.toLowerCase() === k)!
-      return `${k}=${encodeURIComponent(opts.headers[orig]!).replace(/%20/g, '%20')}`
-    })
-    .join('&')
+  // 参与签名的表头按小写键名排序
+  const signedHeaders = Object.entries(opts.headers)
+    .map(([name, value]) => ({ key: name.toLowerCase(), value }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+  const headerList = signedHeaders.map((h) => h.key).join(';')
+  const httpHeaders = signedHeaders.map((h) => `${h.key}=${encodeURIComponent(h.value)}`).join('&')
   const httpString = `${opts.method.toLowerCase()}\n${opts.pathname}\n\n${httpHeaders}\n`
   const stringToSign = `sha1\n${keyTime}\n${sha1Hex(httpString)}\n`
   const signature = hmacSha1Hex(signKey, stringToSign)
@@ -255,7 +253,7 @@ export function parseDataUrl(mediaPath: string): ParsedDataUrl | null {
   const m = /^data:([^;,]+)?(?:;[^,]*)?;base64,(.+)$/i.exec(mediaPath)
   if (!m) return null
   const mediaType = (m[1] || 'application/octet-stream').toLowerCase()
-  const data = Buffer.from(m[2]!, 'base64')
+  const data = Buffer.from(m[2] ?? '', 'base64')
   const suffix =
     Object.entries(MIME_MAP).find(([, v]) => v === mediaType)?.[0] ??
     (mediaType.startsWith('image/') ? `.${mediaType.slice(6)}` : '.bin')

@@ -142,7 +142,7 @@ export function encodeConnMsg(head: ConnHead, inner?: Buffer | null): Buffer | n
         status: head.status ?? 0,
       },
     }
-    if (inner && inner.length) payload.data = inner
+    if (inner?.length) payload.data = inner
     const msg = T.create(payload)
     return Buffer.from(T.encode(msg).finish())
   } catch {

@@ -75,8 +75,8 @@ export class InboundDebouncer<T> {
 
 /** Merge consecutive text chunks: join with newline, keep last as base meta. */
 export function mergeTextMessages<T extends { text?: string }>(existing: T[], incoming: T): T[] {
-  if (existing.length === 0) return [incoming]
-  const last = existing[existing.length - 1]!
+  const last = existing.at(-1)
+  if (last === undefined) return [incoming]
   const merged = {
     ...last,
     ...incoming,
