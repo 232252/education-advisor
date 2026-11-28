@@ -258,7 +258,9 @@
 - **模板**：每个可注入的 IO 依赖至少留一例走真实实现（真解压、回环 http 真下载、真
   `node --version`）；夹具覆盖真实产物的形态；版本名 / 包名 / 校验值对着官方清单取
   （`nodejs.org/dist/index.json`、`SHASUMS256.txt`），不手拼；负向用例让「下载物」与
-  「清单声称的内容」各自独立给出。
+  「清单声称的内容」各自独立给出。夹具还要和真实数据**同量级**：旧依赖的挂死阈值是
+  32 KiB，几十字节的夹具在哪个 Node 上都是绿的；修缺陷时先把夹具改成能复现的、确认红，
+  再动实现（batch207）。
 - **实例**：batch206（`extractNodeBinary` 真实解压用例、`downloadToFile` 回环下载用例、
   `tests/main/helpers/zip-fixture.ts` 能拼 DEFLATE / zip64 夹具）。
 
@@ -349,6 +351,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 照 `process.platform` 拼官方包名 | Node 官方 Windows 包是 `node-v26.13.1-win-x64.zip`，拼成 `win32-x64` 真实下载 404，替身测试照样绿 | 包名与校验值对着官方清单取，断言里写真实文件名 |
 | 一份字节既当「下载物」又当「清单来源」 | 篡改归档的用例里校验值是从同一份字节算的，该 reject 的地方 resolve 了 | 负向用例让两者独立给出（夹具分别提供归档与清单声称的内容） |
 | 把「加载原生插件」写成 require 所在的包 | `@img/sharp-win32-x64` 这类二进制包的 `exports` 不暴露包根，按包名 require 直接 `ERR_PACKAGE_PATH_NOT_EXPORTED`；注入替身的测试全绿，直到在真实产物上跑才暴露（batch206 门禁第一版） | 加载 `.node` 文件本身；新门禁先在真实产物上跑一次再提交 |
+| 测试夹具比真实数据小几个量级 | `extract-zip` 在 Node 26 上对压缩数据超过 32 KiB 的条目必挂，既有夹具只有几十字节 → 服务层测试全绿（batch207） | 夹具按真实产物的形态与量级造（真实 kit 全是几十 KiB 以上的二进制）；修缺陷时先把夹具改成能复现的、确认红，再改实现 |
+| 拿 Electron 的可执行文件当 Node 跑脚本却没设 `ELECTRON_RUN_AS_NODE=1` | Electron 当成启动应用，弹出默认窗口直到被杀（batch207 的探针踩到） | 一律 `ELECTRON_RUN_AS_NODE=1 electron.exe -e …`，调用处写注释 |
 | 一个脚本里连做多次字符串替换再一并落盘 | 某一处断言失败时，前面已写的文件回不去；靠拼接挪括号层级容易错位（batch206 改测试时弄乱过一次，靠重读文件手工改回） | 一份脚本只改一个文件；失败后先 `git diff` 看已落盘的改动；结构性增删用编辑工具做 |
 
 ---
@@ -369,6 +373,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | dsh 装配 | `npm run verify:dsh` | ✅ |
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
+| 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |
 
 > 新增门禁时两侧必须同时接入，否则"本地绿、CI 红"或反之。

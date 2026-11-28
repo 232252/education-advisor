@@ -368,6 +368,7 @@ never opens the 7z.
 | backup/temp files or a second Electron executable at the app root | none | `afterPack` removes them (`strayAppRootFiles` in `scripts/lib/pack-budget.mjs`) |
 | `app.asar.unpacked` file count | 800 | `afterPack` |
 | bundled Node | reports `DSH_NODE_VERSION` (26.13.1), satisfies dsh's `engines.node`, boots `dsh --version`, loads every `.node` of the runtime closure | `stage-dsh-node.mjs` (prepackage) and `verify-dsh-package.mjs --dist` |
+| `extract-zip` in `app.asar` | none | `verify-dsh-package.mjs --dist` (it stalls on Node 26 for entries over 32 KiB; the runtime extracts with `src/main/utils/zip-extract.ts`) |
 | 7z left uncompressed | forbidden | `verify-dsh-package.mjs` reads `electron-builder.yml`; the wrapper refuses the override |
 
 Bytes are decimal (287,550,146 bytes is ~287.6 MB). Windows Explorer

@@ -6,7 +6,18 @@
 
 import { crc32, deflateRawSync } from 'node:zlib'
 
-export type ZipSpec = { name: string; data: Buffer; method?: number; flags?: number; crc?: number; zip64?: boolean }
+export type ZipSpec = {
+  name: string
+  data: Buffer
+  method?: number
+  flags?: number
+  crc?: number
+  zip64?: boolean
+  /** unix 权限位(写进外部属性的高 16 位);默认 0o755 */
+  mode?: number
+  /** 只加在本地头上的扩展字段(中央目录里没有它,数据起点因此顺延) */
+  localExtra?: Buffer
+}
 
 export function buildZip(specs: ZipSpec[], { zip64Eocd = false, descriptor = false } = {}): Buffer {
   const parts: Buffer[] = []
@@ -17,7 +28,8 @@ export function buildZip(specs: ZipSpec[], { zip64Eocd = false, descriptor = fal
     const method = spec.method ?? 0
     const data = method === 8 ? deflateRawSync(spec.data) : spec.data
     const crc = spec.crc ?? (crc32(spec.data) >>> 0)
-    const local = Buffer.alloc(30 + name.length)
+    const extra = spec.localExtra ?? Buffer.alloc(0)
+    const local = Buffer.alloc(30 + name.length + extra.length)
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt16LE(20, 4)
     local.writeUInt16LE(spec.flags ?? 0x0800, 6)
@@ -26,7 +38,9 @@ export function buildZip(specs: ZipSpec[], { zip64Eocd = false, descriptor = fal
     local.writeUInt32LE(descriptor ? 0 : data.length, 18)
     local.writeUInt32LE(descriptor ? 0 : spec.data.length, 22)
     local.writeUInt16LE(name.length, 26)
+    local.writeUInt16LE(extra.length, 28)
     name.copy(local, 30)
+    extra.copy(local, 30 + name.length)
     const central = Buffer.alloc(46 + name.length + (spec.zip64 ? 20 : 0))
     central.writeUInt32LE(0x02014b50, 0)
     central.writeUInt16LE((3 << 8) | 45, 4)
@@ -37,7 +51,7 @@ export function buildZip(specs: ZipSpec[], { zip64Eocd = false, descriptor = fal
     central.writeUInt32LE(spec.zip64 ? 0xffffffff : spec.data.length, 24)
     central.writeUInt16LE(name.length, 28)
     central.writeUInt16LE(spec.zip64 ? 20 : 0, 30)
-    central.writeUInt32LE((0o755 << 16) >>> 0, 38)
+    central.writeUInt32LE(((spec.mode ?? 0o755) << 16) >>> 0, 38)
     central.writeUInt32LE(offset, 42)
     name.copy(central, 46)
     if (spec.zip64) {

@@ -6,8 +6,17 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { crc32 as zlibCrc32 } from 'node:zlib'
 import { deflateRawSync } from 'node:zlib'
-import { createZip, isSafeEntryName, readZipBuffer, readZipFile } from '../../../src/main/utils/zip'
+import {
+  createCrc32,
+  createZip,
+  isSafeEntryName,
+  parseCentralEntry,
+  readZipBuffer,
+  readZipFile,
+} from '../../../src/main/utils/zip'
+import { buildZip } from '../helpers/zip-fixture'
 
 describe('isSafeEntryName', () => {
   it.each([
@@ -179,5 +188,73 @@ describe('损坏/恶意 zip 拒绝', () => {
       ]),
     )
     expect(out).toHaveLength(2)
+  })
+})
+
+describe('createCrc32 / parseCentralEntry（内存读取与磁盘解压共用的两块）', () => {
+  it('流式 CRC-32 与一次性结果一致,与切块方式无关', () => {
+    const data = Buffer.alloc(300_000)
+    let state = 0x9e3779b9
+    for (let i = 0; i < data.length; i++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+      data[i] = state >>> 24
+    }
+    const expected = zlibCrc32(data) >>> 0
+    for (const size of [1, 7, 1000, 64 * 1024, 1 << 20]) {
+      const crc = createCrc32()
+      for (let at = 0; at < data.length; at += size) crc.update(data.subarray(at, at + size))
+      expect(crc.digest(), '块大小 ' + size).toBe(expected)
+    }
+    expect(createCrc32().digest()).toBe(0)
+  })
+
+  /** buildZip 产出的归档里,中央目录的起点(EOCD 偏移 16 处)。 */
+  function centralOf(zip: Buffer): { central: Buffer; offset: number } {
+    const offset = zip.readUInt32LE(zip.length - 22 + 16)
+    const size = zip.readUInt32LE(zip.length - 22 + 12)
+    return { central: zip.subarray(offset, offset + size), offset }
+  }
+
+  it('经典条目:名称、方法、CRC、大小、偏移、权限位', () => {
+    const data = Buffer.from('hello')
+    const zip = buildZip([{ name: 'a.bin', data, mode: 0o640 }])
+    const { central, offset } = centralOf(zip)
+    const { entry, next } = parseCentralEntry(central, 0, 0)
+    expect(entry).toEqual({
+      name: 'a.bin',
+      flags: 0x0800,
+      method: 0,
+      crc: zlibCrc32(data) >>> 0,
+      compressedSize: 5,
+      uncompressedSize: 5,
+      localOffset: 0,
+      mode: 0o640,
+    })
+    expect(next).toBe(central.length)
+    // next 指向的地方必须正是 EOCD:偏移链对得上
+    expect(zip.readUInt32LE(offset + next)).toBe(0x06054b50)
+  })
+
+  it('条目级 zip64:未压缩大小与压缩大小的顺序不能反', () => {
+    const text = Buffer.from('console.log("x")'.repeat(4000))
+    const zip = buildZip([{ name: 'bin/node', data: text, method: 8, zip64: true }])
+    const { entry } = parseCentralEntry(centralOf(zip).central, 0, 0)
+    expect(entry.uncompressedSize).toBe(text.length)
+    expect(entry.compressedSize).toBeLessThan(text.length / 4)
+  })
+
+  it('签名不对 / 名称越界 / zip64 缺值时抛错', () => {
+    expect(() => parseCentralEntry(Buffer.alloc(46), 0, 3)).toThrow('bad central directory entry #3')
+    const zip = buildZip([
+      { name: 'a', data: Buffer.from('x') },
+      { name: 'truncated-name.bin', data: Buffer.from('y') },
+    ])
+    const { central } = centralOf(zip)
+    const second = parseCentralEntry(central, 0, 0).next
+    expect(() => parseCentralEntry(central.subarray(0, second + 50), second, 1)).toThrow('entry name out of range #1')
+    // 固定槽位是占位符,扩展字段里却没有对应值
+    const lying = Buffer.from(central.subarray(0, 46 + 1))
+    lying.writeUInt32LE(0xffffffff, 20)
+    expect(() => parseCentralEntry(lying, 0, 0)).toThrow('zip64 extra field is missing a value #0')
   })
 })

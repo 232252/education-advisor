@@ -5,11 +5,15 @@
 // one zip; the first launch (or the startup warmup) expands it to a real
 // directory. A matching sha256 stamp skips that rewrite on later launches
 // and on upgrades that did not change the archive.
+//
+// 解压走 utils/zip-extract(不用 extract-zip:它在 Node 26 上解「压缩数据超过 32 KiB」的
+// DEFLATE 条目会挂死,见 zip-extract 的头注释)。
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { atomicWriteSync } from '../../utils/atomic-write'
+import { extractZipTo } from '../../utils/zip-extract'
 
 export interface BundledArchiveManifest {
   asset: string
@@ -122,8 +126,7 @@ async function extractArchive(opts: EnsureArchiveOptions): Promise<EnsureArchive
   const staging = join(tmpdir(), `eaa-archive-${process.pid}-${Date.now()}`)
   try {
     mkdirSync(staging, { recursive: true })
-    const { default: extractZip } = await import('extract-zip')
-    await extractZip(zipPath, { dir: staging })
+    await extractZipTo(zipPath, staging)
     const stagedMarker = join(staging, opts.marker)
     if (!existsSync(stagedMarker)) {
       return { ok: false, error: `组件包结构异常（缺 ${opts.marker}）` }

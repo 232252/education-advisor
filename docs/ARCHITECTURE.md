@@ -670,7 +670,9 @@ The dependency footprint is intentionally small:
 - The dsh subprocess tree ships as one STORE zip,
   `resources/dsh-runtime/dsh-runtime.zip`, extracted under userData on
   first launch. `asarUnpack` is only native binaries. The teacher pack
-  does not include pnpm.
+  does not include pnpm. The extraction is in-house
+  (`src/main/utils/zip-extract.ts`): the third-party `extract-zip` it
+  replaced stalls on Node 26 for entries over 32 KiB.
 - Everything else is pure JS / TS.
 
 ---

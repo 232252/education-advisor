@@ -13,6 +13,7 @@ import {
   walkPackages,
 } from '../../scripts/lib/install-layout.mjs'
 import { listZipEntries, writeStoreZip } from '../../scripts/lib/store-zip.mjs'
+import { buildZip, noise } from './helpers/zip-fixture'
 
 const root = join(import.meta.dirname, '../..')
 const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')) as {
@@ -118,5 +119,41 @@ describe('store zip and first-launch extract', () => {
     })
     expect(second.ok && second.skipped).toBe(true)
     expect(statSync(markerPath).mtimeMs).toBe(mtime)
+  })
+
+  it('DEFLATE zip（office 组件的形态，带目录条目）同样首启解出来', async () => {
+    // 同一条解压路径要处理两种包:自产的 STORE 与 bsdtar 打的 DEFLATE。
+    // 只有 STORE 夹具时,「DEFLATE 条目解不出来」这类缺陷盖不住。
+    const dir = mkdtempSync(join(tmpdir(), 'eaa-zip-'))
+    dirs.push(dir)
+    const zipPath = join(dir, 'bundle.zip')
+    const bin = '#!/usr/bin/env node\n'.repeat(50)
+    // 一个超过 32 KiB 的不可压缩条目:压缩数据超过 32 KiB 正是旧解压依赖在 Node 26 上挂死的条件
+    const native = noise(64 * 1024)
+    writeFileSync(
+      zipPath,
+      buildZip([
+        { name: 'node_modules/@deepseek-ai/dsh-scope/', data: Buffer.alloc(0) },
+        { name: 'node_modules/@deepseek-ai/dsh-scope/package.json', data: Buffer.from('{"name":"x"}\n'), method: 8 },
+        { name: 'node_modules/@deepseek-ai/dsh-scope/prebuilds/blob.node', data: native, method: 8 },
+        { name: 'node_modules/@deepseek-ai/dsh/lib/bin.js', data: Buffer.from(bin), method: 8 },
+      ]),
+    )
+    const manifestPath = join(dir, 'manifest.json')
+    const sha = (await import('node:crypto')).createHash('sha256').update(readFileSync(zipPath)).digest('hex')
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({ asset: 'bundle.zip', sha256: sha, bytes: statSync(zipPath).size }),
+    )
+    const dest = join(dir, 'out')
+    const result = await ensureExtractedArchive({
+      manifestPath,
+      zipDir: dir,
+      destDir: dest,
+      marker: join('node_modules', '@deepseek-ai', 'dsh-scope', 'package.json'),
+    })
+    expect(result.ok).toBe(true)
+    expect(readFileSync(join(dest, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), 'utf8')).toBe(bin)
+    expect(readFileSync(join(dest, 'node_modules/@deepseek-ai/dsh-scope/prebuilds/blob.node')).equals(native)).toBe(true)
   })
 })

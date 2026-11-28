@@ -12,7 +12,8 @@
 // 安装目录，应用升级不丢。
 //
 // 本模块不 import electron（单测跑在纯 node 里），路径由 bootstrap 注入。
-import { atomicWriteSync } from '../../utils/atomic-write'
+// 解压走 utils/zip-extract（不用 extract-zip：它在 Node 26 上解「压缩数据超过 32 KiB」的
+// DEFLATE 条目会挂死，而这份 zip 全是这种条目）。
 // =============================================================
 
 import { createHash } from 'node:crypto'
@@ -31,6 +32,8 @@ import { dirname, join } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
+import { atomicWriteSync } from '../../utils/atomic-write'
+import { extractZipTo } from '../../utils/zip-extract'
 
 export const OFFICE_KIT_PKG = '@deepseek-ai/libreoffice-kit-win32-x64'
 /** Windows 平台包里的主二进制（存在即视为就绪）。资产布局是 bin/ 子目录
@@ -255,8 +258,7 @@ async function verifyAndExtract(
   report('正在解压组件…')
   const staging = mkdtempSync(join(tmpdir(), 'office-kit-'))
   try {
-    const { default: extractZip } = await import('extract-zip')
-    await extractZip(zipPath, { dir: staging })
+    await extractZipTo(zipPath, staging)
     const extracted = join(staging, ZIP_ROOT_DIR)
     const target = join(cfg.extraModulesDir, OFFICE_KIT_PKG)
     if (!existsSync(extracted)) {

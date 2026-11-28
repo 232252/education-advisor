@@ -547,8 +547,11 @@ function verifyDist(entry, binRel) {
         }
         return node
       }
-      const zipped = inAsar('node_modules/extract-zip/package.json')
-      check(Boolean(zipped && !zipped.unpacked), '主进程专用包已收进 app.asar（extract-zip 无 unpacked 标记）')
+      const mainOnly = inAsar('node_modules/electron-updater/package.json')
+      check(Boolean(mainOnly && !mainOnly.unpacked), '主进程专用包已收进 app.asar（electron-updater 无 unpacked 标记）')
+      // extract-zip 在 Node 26 上解「压缩数据超过 32 KiB」的 DEFLATE 条目会挂死,运行时解压
+      // 已改走 src/main/utils/zip-extract 并移除了该依赖;它重新出现(哪怕是间接带入)要有人看一眼。
+      check(!inAsar('node_modules/extract-zip/package.json'), 'extract-zip 不在 app.asar（运行时解压已不依赖它）')
       const pdf = inAsar('node_modules/pdfjs-dist/package.json')
       check(Boolean(pdf && !pdf.unpacked), 'pdfjs-dist 在 app.asar 内')
       const mainEntry = inAsar('dist/main/index.cjs')
