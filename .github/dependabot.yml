@@ -50,6 +50,17 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "better-sqlite3"
         update-types: ["version-update:semver-major"]
+      # Pinned together with vendor/pi-ai/package.json (all update types). Dependabot only
+      # bumps the root manifest, and npm then installs a second copy under vendor/pi-ai —
+      # the app and pi-ai run on different versions and both copies ship in app.asar.
+      # `npm run verify:vendor` fails on that. To upgrade, move both manifests together per
+      # docs/DEVELOPMENT.md → "vendor/pi-ai 的本地补丁清单与升级手册".
+      # tests/main/vendor-pins.test.ts keeps this list in sync with the two manifests.
+      - dependency-name: "@anthropic-ai/sdk"
+      - dependency-name: "@aws-sdk/client-bedrock-runtime"
+      - dependency-name: "@google/genai"
+      - dependency-name: "@smithy/node-http-handler"
+      - dependency-name: "typebox"
 
   # ----------------------------------------------------------------
   # GitHub Actions — CI / release workflows

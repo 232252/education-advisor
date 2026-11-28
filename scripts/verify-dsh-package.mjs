@@ -35,6 +35,7 @@ import { listZipEntries } from './lib/store-zip.mjs'
 import { LIVE_MISSING_PEERS, dependencyShipSet, filesToExclude, runtimeArchivePackages } from './lib/install-layout.mjs'
 import { DSH_NODE_VERSION, bootsDsh, probeNodeVersion, satisfiesNodeRange } from './lib/node-runtime.mjs'
 import { checkNativeAddons } from './lib/dsh-native-check.mjs'
+import { asarCoPinnedNested } from './lib/vendor-pins.mjs'
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -557,6 +558,16 @@ function verifyDist(entry, binRel) {
       const mainEntry = inAsar('dist/main/index.cjs')
       check(Boolean(mainEntry && !mainEntry.unpacked), '主进程产物在 app.asar 归档内')
       check(!inAsar('node_modules/@deepseek-ai/dsh-scope/package.json'), 'dsh-scope 不在 app.asar')
+      // vendored pi-ai 不得对「成组钉死」的依赖用自己的一份:根里升了某个依赖而 pi-ai 清单没动时,
+      // npm 会给 pi-ai 单独再装一份,打包后 pi-ai 用旧的那份(typebox 就这么漂过:根 1.4.7、pi-ai 一份 1.4.3)。
+      // 只按「包名重复」判不行:同一个包不同版本各就各位是常态。源码级的同一约束见 verify:vendor。
+      const vendorPkg = JSON.parse(readFileSync(join(ROOT, 'vendor', 'pi-ai', 'package.json'), 'utf8'))
+      const own = asarCoPinnedNested(header, pkg, vendorPkg, 'node_modules/@earendil-works/pi-ai')
+      check(
+        own.length === 0,
+        'vendored pi-ai 用的是应用那一份成组钉死的依赖（没有自带副本进 app.asar）',
+        own.length ? `${own.join(', ')} —— 见 npm run verify:vendor` : '',
+      )
     } catch (err) {
       check(false, 'app.asar 头可解析', err instanceof Error ? err.message : String(err))
     }

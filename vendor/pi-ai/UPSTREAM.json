@@ -5,10 +5,10 @@
   "upstreamDir": "packages/ai",
   "license": "MIT",
   "licenseFile": "LICENSE",
-  "note": "Vendored @earendil-works/pi-ai 1.4.0, satisfying the ^1.1.0 range declared by @deepseek-ai/dsh-llm-pi-ai@0.2.1-rc.5. dist/ comes from the published npm tarball; package.json is the published manifest with dependency pins raised to current SDKs (anthropic 1.3.0, bedrock 3.1157.0, genai 2.31.0, smithy 4.13.0, openai 7.41.0, typebox 1.4.3, pi-telemetry ^1.3.0) so the vendored dist shares the app tree instead of carrying stale copies. scripts/patches/earendil-works__pi-ai@1.4.0.dsh-toolcall.patch (DeepSeek Harness) removes per-delta re-parsing of streamed tool-call arguments. dist/api/bedrock-converse-stream.lazy.js uses a static import so the Electron bundle emits the Bedrock chunk. LICENSE is the upstream MIT license.",
+  "note": "Vendored @earendil-works/pi-ai 1.4.0, satisfying the ^1.1.0 range declared by @deepseek-ai/dsh-llm-pi-ai@0.2.1-rc.5. dist/ comes from the published npm tarball; package.json is the published manifest with dependency pins raised to current SDKs (anthropic 1.3.0, bedrock 3.1157.0, genai 2.31.0, smithy 4.13.0, openai 7.41.0, typebox 1.4.7, pi-telemetry ^1.3.0) so the vendored dist shares the app tree instead of carrying stale copies (enforced by npm run verify:vendor: the four SDKs must match root package.json literally and package-lock.json must not nest a runtime copy under vendor/pi-ai). scripts/patches/earendil-works__pi-ai@1.4.0.dsh-toolcall.patch (DeepSeek Harness) removes per-delta re-parsing of streamed tool-call arguments. dist/api/bedrock-converse-stream.lazy.js uses a static import so the Electron bundle emits the Bedrock chunk. LICENSE is the upstream MIT license.",
   "fileCount": 846,
   "totalBytes": 4304797,
-  "manifestSha256": "1973048b0a004f19c7f6f33567cd52be4d6a4b0ae04873c22ad92e751c489bbd",
+  "manifestSha256": "25af6f7f1a194b1c291931de894f293f514814740f4ce23905dac0d312a407f8",
   "files": [
     {
       "path": "LICENSE",
@@ -4237,7 +4237,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "5f67872203861f8e70862d940ded1c1133a8f5d8347f3534a33f29eff2e081ff",
+      "sha256": "52a8fe30060c3b092b3075b4f9bbf4cd7f12dbf79eae142e2621e5033f6f9842",
       "bytes": 2718
     }
   ]

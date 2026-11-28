@@ -76,7 +76,7 @@
 		"https-proxy-agent": "9.1.0",
 		"openai": "7.41.0",
 		"partial-json": "0.1.7",
-		"typebox": "1.4.3"
+		"typebox": "1.4.7"
 	},
 	"keywords": [
 		"ai",

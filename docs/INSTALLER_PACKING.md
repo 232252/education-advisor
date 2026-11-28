@@ -369,6 +369,7 @@ never opens the 7z.
 | `app.asar.unpacked` file count | 800 | `afterPack` |
 | bundled Node | reports `DSH_NODE_VERSION` (26.13.1), satisfies dsh's `engines.node`, boots `dsh --version`, loads every `.node` of the runtime closure | `stage-dsh-node.mjs` (prepackage) and `verify-dsh-package.mjs --dist` |
 | `extract-zip` in `app.asar` | none | `verify-dsh-package.mjs --dist` (it stalls on Node 26 for entries over 32 KiB; the runtime extracts with `src/main/utils/zip-extract.ts`) |
+| co-pinned dependencies the vendored pi-ai carries its own copy of | none | `verify-vendor.mjs` on the lockfile (`vendor/pi-ai/node_modules/<dep>` must not exist for runtime deps) and `verify-dsh-package.mjs --dist` on `app.asar`; the co-pinned set (four SDKs + `typebox`) is on dependabot's ignore list so only the root manifest never moves on its own |
 | 7z left uncompressed | forbidden | `verify-dsh-package.mjs` reads `electron-builder.yml`; the wrapper refuses the override |
 
 Bytes are decimal (287,550,146 bytes is ~287.6 MB). Windows Explorer
@@ -385,8 +386,10 @@ the ceiling.
 
 The bundled Node is part of the Setup budget. The v26.13.1 `node.exe` is
 100,089,160 bytes against 86,997,320 for the v22.23.2 it replaced; the
-local clean pack measured 292,507,111 bytes on 2026-11-28
-(287,948,424 before the upgrade), 17.5 MB under the ceiling.
+local clean pack measured 292,113,562 bytes on 2026-11-29
+(287,948,424 before the Node upgrade; batch209 then stopped the vendored
+pi-ai from carrying a second copy of `typebox`, −0.4 MB), 17.9 MB under
+the ceiling.
 
 To raise a ceiling because a feature legitimately grew the pack:
 

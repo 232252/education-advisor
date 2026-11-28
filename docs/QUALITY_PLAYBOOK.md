@@ -278,6 +278,22 @@
 - **实例**：batch208（助手 + 门禁 + 报告工具；迁 11 个文件，其中 6 个实测在漏；
   清空临时目录后跑一轮全量，已迁移的 7 类前缀零新增）。
 
+### 1.24 成文约束没有门禁在查（文档写了「必须一致」，没人把关）
+
+- **症状**：文档写着「根与 vendored pi-ai 的依赖字面一致、共用应用树」，实际锁文件里 pi-ai
+  自己带了一份 `typebox@1.4.3`（根是 `^1.4.7`），打包产物里两份都进了 `app.asar`；
+  没有任何检查变红，dependabot 每周照常开「只升根」的 PR。
+- **成因**：约束只存在于文档和 `UPSTREAM.json` 的说明文字里；dependabot 只改根 `package.json`；
+  npm 对 `file:` 链接进来的本地包**单独解析**依赖，分叉是静默的（`npm ls` 在根上看着一切正常）。
+- **模板**：① 把文档里的一句话翻译成可机检的不变量（两边声明字面相等；锁文件里
+  `vendor/<pkg>/node_modules/` 下没有运行时依赖）；② 源码级放进已有门禁（`verify:vendor`），
+  产物级再查一遍（`app.asar` 头：成组钉死的依赖不得以 pi-ai 自带副本的形态出现。不能按
+  「包名重复」判——同名不同版本各就各位是 node_modules 的常态，打包出的包里 `https-proxy-agent`
+  就有 9.1.0 / 7.0.6 / 5.0.1 三份分属 pi-ai / gaxios / axios；第一版规则按包名判，在新包上误报）；
+  ③ 让自动工具知道这条约束：`dependabot.yml` 的 ignore 里列出来并写原因，再用测试守住
+  ignore 与两份清单同步；④ 先让门禁在现状下红一次，证明它查得到，再修。
+- **实例**：batch209（`typebox` 就是这么漂的：门禁先红，钉点对齐后转绿）。
+
 ---
 
 ## 2. 巡检命令清单
@@ -323,6 +339,15 @@ npm run verify:dsh -- --dist release-v11/win-unpacked      # 再查一遍,含用
 # 测试临时目录:还在直接建目录的测试文件只许在名单里(见 1.23)
 npx vitest run tests/main/test-temp-dir-hygiene.test.ts
 npm run test:leaks -- weixin        # 逐个运行名单里的文件(可按路径关键词筛),报告谁还留目录;约 3 分钟
+
+# vendored pi-ai 与应用共用同一份依赖(见 1.24):四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本
+npm run verify:vendor
+node -e "const l=require('./package-lock.json');console.log(Object.keys(l.packages).filter((k)=>k.startsWith('vendor/pi-ai/node_modules/')&&!l.packages[k].dev))"
+npm run verify:dsh -- --dist release-v11/win-unpacked   # 产物里 pi-ai 对成组钉死的依赖用的是应用那一份
+
+# 历史改写是否收口:远端上还有没有 tag 钉在主线历史之外(改写之前打的);--scan 再用门禁扫这些 tag 的顶层树
+npm run privacy:stale-refs            # 加 --scan 约 3 分钟;只输出计数与文件路径
+npm run privacy:stale-refs -- --check # 有非留档的 tag 在主线之外 → 退出码 1(收口之前恒红,见 QUALITY_LOOP 候选 13)
 
 # 门禁全跑（提交前）
 npm run typecheck && npm run lint && npm run test && npm run build \
@@ -375,6 +400,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 按文本查源码的门禁连注释一起查 | 「测试里不许直接 `mkdtemp`」的门禁把只在注释里提到它的文件也数了进去（`log-handler-utils.test.ts`），这种文件永远「迁移」不了；门禁自己写了那个正则也得把自己排除掉 | 查之前先去注释（`scripts/lib/test-temp-hygiene.mjs` 的 `stripComments`），扫描逻辑放进库里让门禁自己也不用排除自己；给这种门禁写测试时，夹具里别直接写出被查的文本（用 `['mkd', 'temp'].join('')` 拼），否则测试文件自己先红 |
 | 在共用的系统临时目录上做「前后差集」测量 | 量「哪个测试文件留了目录」时数的是跑前跑后的差集——本机另一个项目的测试同时在跑（每秒建 3 个目录），一个只漏 1 个的文件被算成 15 个 | 只数以该测试文件自己的前缀开头的目录（前缀从它传给 `mkdtemp` 的字面量取）；前缀认不出的文件单独标明、退回数全部新目录（`scripts/lib/temp-leak-report.mjs`） |
 | 判「测试有没有清理临时目录」靠看源码 | 有 `rm` 调用不等于都删了：`atomic-write` 的测试有删除调用却漏了 321 个目录；反过来静态判「没清理」的 5 个文件实测是 0 | 静态判断只用来选候选，结论以实测为准（`npm run test:leaks`）；文档里的数字写明是哪个口径量出来的 |
+| 把 `file:` 链接进来的本地包（`vendor/*`）当成普通依赖升 | 根 `package.json` 升了 `typebox`，`vendor/pi-ai/package.json` 没动 → npm 给 pi-ai 单独再装一份，两份都进 `app.asar`；根上 `npm ls` 一切正常，文档里的「必须一致」没人查（batch209） | 升级后看 `vendor/<pkg>/node_modules/` 下有没有多出运行时依赖；门禁同时查锁文件与产物；dependabot 只会升根，成组钉死的依赖要进 ignore |
 
 ---
 
@@ -391,6 +417,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 打包形状 | `npm run build && npm run check:bundle`（懒加载分割 / ESM-only require / `dist/main` 残留） | ✅ |
 | 安装包残留产物 | `node scripts/run-electron-builder.mjs` 启动前自检 | ✅（release.yml 同一包装脚本） |
 | vendor 补丁 | `npm run verify:vendor` | ✅ |
+| pi-ai 与应用共用同一份依赖 | `npm run verify:vendor`（四个 SDK 两边字面一致 + 锁文件无嵌套副本）与 `tests/main/vendor-pins.test.ts`（含 dependabot ignore 同步） | ✅（均在 `verify:vendor` / `npm run test` 内） |
 | dsh 装配 | `npm run verify:dsh` | ✅ |
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |

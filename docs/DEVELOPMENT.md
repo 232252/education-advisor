@@ -186,7 +186,7 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 
 | 依赖组 | 钉死位置 | 为什么不能单独升 |
 | --- | --- | --- |
-| `@anthropic-ai/sdk` `@google/genai` `@aws-sdk/client-bedrock-runtime` `@smithy/node-http-handler` | 根 `package.json` 与 `vendor/pi-ai/package.json` 字面一致 | 这四个是 vendored pi-ai 1.4.0 自己的 `dependencies`，pi-ai 的 provider 代码按这些版本的类型/运行时契约编写。只升根会让「应用侧解析到的版本」与「vendor 代码预期版本」分叉，症状是某个 provider 在打包后才炸、本地测试全绿。要升就一起升 vendor 快照 + 根，并重跑 `verify:vendor` + 全量测试 + `verify:dsh`。 |
+| `@anthropic-ai/sdk` `@google/genai` `@aws-sdk/client-bedrock-runtime` `@smithy/node-http-handler` `typebox` | 根 `package.json` 与 `vendor/pi-ai/package.json`：前四个**字面一致**；`typebox` 的 pi-ai 钉点必须落在根的区间内 | 这些是 vendored pi-ai 1.4.0 自己的运行时 `dependencies`，由 npm **单独解析**：根里同一个包一旦升到 pi-ai 的声明之外，npm 就在 `vendor/pi-ai/node_modules/` 下再装一份——应用与 pi-ai 各用一份，打包后两份都进 `app.asar`（batch209 查实 `typebox` 就这么漂过：根 `^1.4.7`、pi-ai 一份 `1.4.3`）。`npm run verify:vendor` 把关：四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本；`verify:dsh --dist` 再查一遍产物。要升就一起升两份清单 → `npm install` → `node scripts/update-vendor-pi-provenance.mjs`，重跑 `verify:vendor` + 全量测试 + `verify:dsh`。这五个依赖列在 `.github/dependabot.yml` 的 ignore 里（dependabot 只会升根），`tests/main/vendor-pins.test.ts` 守住 ignore 与两份清单同步。 |
 | `@deepseek-ai/dsh-*` `@deepseek-ai/cordis-plugin-group` | 根 `package.json` | 必须与随包 dsh 运行时（`dsh-runtime.zip`）同版本；版本漂移由 `verify:dsh` 与安全门禁三件套守卫。 |
 | `better-sqlite3` `@napi-rs/canvas` `sharp` 等原生包 | 根 `package.json` | 升级后需要重新验证原生二进制可加载（N-API 预编译包通常免重编，但 `electron-rebuild` 路径要在打包机验证）。 |
 | `electron` | 根 `package.json` + `allowScripts` | 同 major 内升级（如 45.3→45.5）ABI 不变；跨 major 必须重跑 `npm run rebuild` 与真机收发冒烟。`allowScripts` 里的版本键要同步改，否则安装脚本被门禁挡住（症状：`node_modules/electron/dist` 缺失、`patch-electron-icon` 报 electron.exe not found）。 |
@@ -313,8 +313,12 @@ import 的源码被提交了多少次**，按次数排序，并排除 `en.json` 
    1.4.0→1.7.0 就新增了 `@earendil-works/pi-schema`、`@aws-sdk/credential-provider-node`，
    删掉了 `typebox`，并把 `@google/genai` 2→**3**(major)、`openai` 7.19→7.59、
    `pi-telemetry` 1.4→1.7），再同步根 `package.json` 里一一对应的钉死版本。
-4. `npm install` → `npm run verify:vendor` → `npm run typecheck` → `npm run test`
-   → `npm run build` → `npm run check:bundle` → `npm run verify:dsh`。
+   成组钉死的依赖变了（新增 / 删除）时同步 `.github/dependabot.yml` 的 ignore——
+   `tests/main/vendor-pins.test.ts` 会点名漏掉的那个。
+4. `npm install` → `node scripts/update-vendor-pi-provenance.mjs`（清单 `package.json` 的哈希变了）
+   → `npm run verify:vendor`（含「pi-ai 与应用共用同一份依赖」两项）→ `npm run typecheck`
+   → `npm run test` → `npm run build` → `npm run check:bundle` → `npm run verify:dsh`
+   → 打包后 `npm run verify:dsh -- --dist <win-unpacked>`（产物里 pi-ai 不得对成组钉死的依赖用自己的一份）。
 5. **必须补一步真机冒烟**（否则不要合入）：至少对 Anthropic / OpenAI / Google /
    Bedrock 各跑一次真实流式对话 + 工具调用，确认 tool call 参数与增量输出正常。
    1.4.0→1.7.0 涉及 `@google/genai` major 升级，单测全打桩，覆盖不到真实流式解码。

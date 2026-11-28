@@ -78,6 +78,7 @@
     "test:drift": "node scripts/test-contract-drift.mjs",
     "test:drift:check": "node scripts/test-contract-drift.mjs --check",
     "test:leaks": "node scripts/temp-leak-report.mjs",
+    "privacy:stale-refs": "node scripts/privacy-stale-refs.mjs",
     "clean": "rimraf dist release"
   },
   "dependencies": {

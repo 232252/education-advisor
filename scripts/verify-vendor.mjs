@@ -4,7 +4,9 @@
 //
 // 校验 vendor（pi-ai）当前状态，升级前后均可跑。
 // Agent 循环已改走 DeepSeek Harness，不再校验已删除的 pi-agent-core。
-// 检查项：版本号、dist/index.js 存在性、关键 API 可 import、Node 版本兼容警告。
+// 检查项：版本号、dist/index.js 存在性、关键 API 可 import、Node 版本兼容警告、
+// pi-ai 与应用共用同一份依赖（四个 SDK 两边字面一致、锁文件里 pi-ai 没有自己再装一份，batch209）、
+// 本地补丁完整性。
 //
 // 用法: npm run verify:vendor
 // 退出码: 0 全部通过 / 1 有失败项
@@ -14,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { nestedRuntimeDeps, sdkPinMismatches } from './lib/vendor-pins.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dirname, '..')
@@ -75,6 +78,37 @@ for (const v of VENDORS) {
 
   const distEntry = join(ROOT, v.dir, 'dist', 'index.js')
   check(`${v.dir}/dist/index.js 存在`, existsSync(distEntry))
+}
+
+console.log('\n--- pi-ai 与应用共用同一份依赖 (batch209) ---')
+// 2b. vendor/pi-ai 是 file: 链接进来的本地包,依赖由 npm 单独解析。根里同一个包升到它的声明
+//     之外,npm 就在 vendor/pi-ai/node_modules 下再装一份:应用与 pi-ai 各用一份,打包后两份都
+//     进 app.asar(typebox 就这么漂过:根 1.4.7、pi-ai 一份 1.4.3)。文档写了「字面一致」,
+//     这里才是查它的地方。
+{
+  const readJsonOr = (file) => {
+    try {
+      return JSON.parse(readFileSync(join(ROOT, file), 'utf-8'))
+    } catch {
+      return null
+    }
+  }
+  const rootPkg = readJsonOr('package.json')
+  const vendorPkg = readJsonOr('vendor/pi-ai/package.json')
+  const mismatches = sdkPinMismatches(rootPkg, vendorPkg)
+  check(
+    'pi-ai 的四个 SDK 与根 package.json 字面一致',
+    mismatches.length === 0,
+    mismatches.map((m) => `${m.name}（根 ${m.root ?? '未声明'} / pi-ai ${m.vendor ?? '未声明'}）`).join('; '),
+  )
+  const nested = nestedRuntimeDeps(readJsonOr('package-lock.json'))
+  check(
+    'pi-ai 没有自己再装一份运行时依赖（与应用共用 node_modules）',
+    nested.length === 0,
+    nested.length
+      ? `${nested.map((n) => `${n.name}@${n.version}`).join(', ')} —— 把 vendor/pi-ai/package.json 的钉点与根对齐后重新 npm install`
+      : '',
+  )
 }
 
 console.log('\n--- API 可 import 性（dynamic import）---')
