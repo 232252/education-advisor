@@ -77,8 +77,23 @@ describe('printSheet 成功链路', () => {
     expect(chinese).toMatchObject({ count: 3, average: 83.3 })
   })
 
-  it('success:false → 全空成绩行(无排名),仍出表', async () => {
+  // 契约演进(batch100): 失败信封原按空成绩继续出表 → 教师拿到全空打印件
+  // 误以为全班缺考。现契约: 告警并终止,不出表。
+  it('success:false → toast 告警且不出表(防全空打印件)', async () => {
     mocks.getClassGrades.mockResolvedValue({ success: false })
+    const { result } = hook()
+    await act(async () => {
+      await result.current.printSheet(exam)
+    })
+    expect(toastMocks.error).toHaveBeenCalled()
+    expect(result.current.sheet).toBeNull()
+    expect(result.current.loading).toBe(false)
+  })
+
+  // 与上一条互补: 真·空成绩(success:true + 无记录)仍出全空表 ——
+  // 行结构齐全(3 行)、无总分无排名,供教师确认「全班未录入」。
+  it('success:true 但无成绩记录 → 仍出全空成绩行(无总分无排名)', async () => {
+    mocks.getClassGrades.mockResolvedValue({ success: true, data: {} })
     const { result } = hook()
     await act(async () => {
       await result.current.printSheet(exam)

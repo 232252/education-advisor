@@ -20,6 +20,11 @@ type MqttClientLike = {
   end(force: boolean, opts: Record<string, unknown>, cb?: () => void): void
 }
 
+/** batch143: 发布回调上限。mqtt.js 在离线队列(queueQoSZero)下不回调,
+ *  broker 不回 PUBACK 时也不回调;无上限则 sendReply/push 永挂,
+ *  通道停止/重连时整条回复管线被死连接拖住。 */
+export const MQTT_PUBLISH_TIMEOUT_MS = 10_000
+
 export class MqttChannelAdapter implements ChannelAdapter {
   readonly id = MQTT_MANIFEST_ID
   readonly manifest = mqttManifest
@@ -188,15 +193,32 @@ export class MqttChannelAdapter implements ChannelAdapter {
   }
 
   /** batch109: 等发布回调 — 原 publish 后直接返回 {},broker 拒发/断线
-   *  竞态窗口内发布失败异步走 error 事件,回复已报成功但实际丢失。 */
+   *  竞态窗口内发布失败异步走 error 事件,回复已报成功但实际丢失。
+   *  batch143: 回调可能永不发生(离线排队 / 无 PUBACK / 客户端已死),
+   *  无上限会永挂;超时即拒绝,并保证只落定一次。 */
   private publishChecked(topic: string, text: string): Promise<void> {
     const client = this.client
     if (!client) return Promise.reject(new Error('MQTT 未连接'))
     return new Promise<void>((resolve, reject) => {
-      client.publish(topic, text, (err) => {
-        if (err) reject(err instanceof Error ? err : new Error(String(err)))
+      let settled = false
+      const finish = (err?: Error): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (err) reject(err)
         else resolve()
-      })
+      }
+      const timer = setTimeout(() => {
+        finish(new Error('MQTT 发布超时'))
+      }, MQTT_PUBLISH_TIMEOUT_MS)
+      try {
+        client.publish(topic, text, (err) => {
+          finish(err ? (err instanceof Error ? err : new Error(String(err))) : undefined)
+        })
+      } catch (err) {
+        // 同步抛出(客户端已销毁/参数非法)同样落定,不留给超时兜底
+        finish(err instanceof Error ? err : new Error(String(err)))
+      }
     })
   }
 

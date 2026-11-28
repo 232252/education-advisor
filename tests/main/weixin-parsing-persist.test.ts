@@ -87,7 +87,11 @@ describe('weixin parsing', () => {
     expect(parseWeixinMessage({ message_type: 1, from_user_id: 'u1@x', item_list: [] })).toBeNull()
   })
 
-  it('parseWeixinMessage: 正常消息归一;msg_id 缺省时退位 context_token 再退位 user+时间', () => {
+  // 契约演进: 原设计 msg_id 缺省时退位 context_token,再退位 user+时间。
+  // 但 context_token 是**会话级稳定值**,退位后同会话第二条起 providerMessageId
+  // 完全相同,connection 去重会静默吞掉后续消息(commit 80e5ff4c 修复)。
+  // 现契约: 缺 id 时合成**逐条唯一** id,绝不复用 context_token。
+  it('parseWeixinMessage: 正常消息归一;msg_id 缺省时合成逐条唯一 id(不退位 context_token)', () => {
     const withId = parseWeixinMessage({
       message_type: 1,
       from_user_id: ' u1@wx ',
@@ -111,25 +115,49 @@ describe('weixin parsing', () => {
       context_token: 'ctx-8',
       item_list: [textItem('hi')],
     }, 999)
-    expect(noId?.inbound.providerMessageId).toBe('ctx-8')
+    const noIdValue = noId?.inbound.providerMessageId ?? ''
+    expect(noIdValue).not.toBe('ctx-8')
+    expect(noIdValue.startsWith('u2@wx_999_')).toBe(true)
+
+    // 去重防呆: 同参数(同会话同毫秒)连续解析必须产生不同 id,
+    // 否则第二条仍会被 providerMessageId 去重丢弃。
+    const noIdAgain = parseWeixinMessage({
+      message_type: 1,
+      from_user_id: 'u2@wx',
+      context_token: 'ctx-8',
+      item_list: [textItem('hi again')],
+    }, 999)
+    expect(noIdAgain?.inbound.providerMessageId).not.toBe(noIdValue)
 
     const nothing = parseWeixinMessage({
       message_type: 1,
       from_user_id: 'u3@wx',
       item_list: [textItem('x')],
     }, 777)
-    expect(nothing?.inbound.providerMessageId).toBe('u3@wx_777')
+    expect(nothing?.inbound.providerMessageId.startsWith('u3@wx_777_')).toBe(true)
   })
 
-  it('parseWeixinMessage: 纯附件消息文本占位 [收到 N 个附件]', () => {
+  it('parseWeixinMessage: 纯附件消息文本占位 [收到 N 个附件];空密钥附件不入列', () => {
     const r = parseWeixinMessage({
       message_type: 1,
       from_user_id: 'u@wx',
       msg_id: 'm-1',
-      item_list: [{ type: 2, image_item: { media: { encrypt_query_param: 'E' } } }],
+      // batch77: 附件必须有 AES 密钥,否则下载只能拿到密文冒充图片
+      item_list: [
+        { type: 2, image_item: { aeskey: '0011ff', media: { encrypt_query_param: 'E' } } },
+      ],
     })
     expect(r?.inbound.text).toBe('[收到 1 个附件]')
     expect(r?.inbound.attachments).toHaveLength(1)
+
+    // batch77 回归锚: 无密钥附件被拒绝,本就不是可投递消息 → null
+    const keyless = parseWeixinMessage({
+      message_type: 1,
+      from_user_id: 'u@wx',
+      msg_id: 'm-2',
+      item_list: [{ type: 2, image_item: { media: { encrypt_query_param: 'E' } } }],
+    })
+    expect(keyless).toBeNull()
   })
 
   it('extractUpdatesPayload: msgs 非数组归空;游标缺省空串;ret 归一数字', () => {

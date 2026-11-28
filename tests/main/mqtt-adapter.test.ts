@@ -7,7 +7,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'mqtt'
-import { createMqttAdapter } from '../../src/main/services/channels/adapters/mqtt/index'
+import {
+  createMqttAdapter,
+  MQTT_PUBLISH_TIMEOUT_MS,
+} from '../../src/main/services/channels/adapters/mqtt/index'
 
 const mocks = vi.hoisted(() => ({ connect: vi.fn() }))
 
@@ -23,14 +26,17 @@ class FakeMqttClient {
   subscribed: string[] = []
   published: Array<[string, string]> = []
   ended = 0
+  /** batch143: 模拟 mqtt.js 离线排队/无 PUBACK — publish 回调永不发生 */
+  neverAck = false
   on(event: string, cb: Handler): void {
     this.handlers.set(event, [...(this.handlers.get(event) ?? []), cb])
   }
   subscribe(topic: string): void {
     this.subscribed.push(topic)
   }
-  publish(topic: string, payload: string): void {
+  publish(topic: string, payload: string, cb?: (err?: Error | null) => void): void {
     this.published.push([topic, payload])
+    if (!this.neverAck) queueMicrotask(() => cb?.(null))
   }
   end(_force: boolean, _opts: Record<string, unknown>, cb?: () => void): void {
     this.ended += 1
@@ -194,5 +200,24 @@ describe('MqttChannelAdapter', () => {
     await expect(adapter.push({} as never, { text: 'x' } as never)).rejects.toThrow(
       'MQTT 未连接',
     )
+  })
+
+  // batch143: mqtt.js 在离线排队(或 broker 不回 PUBACK)时不调用 publish 回调,
+  // 原实现 sendReply/push 永挂 → 通道停止/重连被死连接拖住。须超时拒绝。
+  it('publish 回调永不发生: 超时拒绝不永挂(离线排队/无 PUBACK)', async () => {
+    const adapter = createMqttAdapter()
+    const { ctx } = makeCtx(CFG)
+    const p = adapter.connect(ctx as never)
+    await waitForConnectCalled()
+    client.trigger('connect')
+    await p
+
+    vi.useFakeTimers()
+    client.neverAck = true
+    const reply = adapter.sendReply({} as never, { text: '回复' } as never)
+    const expectation = expect(reply).rejects.toThrow('MQTT 发布超时')
+    await vi.advanceTimersByTimeAsync(MQTT_PUBLISH_TIMEOUT_MS)
+    await expectation
+    expect(client.published).toEqual([['out/t', '回复']])
   })
 })
