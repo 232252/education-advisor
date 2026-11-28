@@ -10,7 +10,7 @@ import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
 import { atomicWrite } from '../../utils/atomic-write'
 import { isDevRuntime, resolveAgentOutputsDir } from '../paths'
-import { validateFilePath } from './security'
+import { assertWritableTarget, validateFilePath } from './security'
 import { textResult } from './shared'
 
 // =============================================================
@@ -72,6 +72,8 @@ export const writeFileTool: AgentTool<typeof writeFileParams> = {
     // agent 写的周报在报告中心不可见。打包态另归一化安装目录前缀的绝对
     // 路径(模型按 cwd 拼出的 <安装目录>/data_archive/... 写只读目录必失败)。
     const resolvedPath = resolveWritePath(params.path)
+    // batch195: 拒绝写应用自己的数据/安装目录(模型幻觉或「帮我改下配置」会覆盖 settings 等)
+    assertWritableTarget(resolvedPath)
 
     // 确保父目录存在
     const dir = path.dirname(resolvedPath)

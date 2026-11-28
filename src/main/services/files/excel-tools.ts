@@ -12,7 +12,7 @@ import { findRosterHeaderRow, isPiiRosterHeader } from '@shared/roster-profile'
 import { Type } from 'typebox'
 import * as XLSX from 'xlsx'
 import { atomicWrite } from '../../utils/atomic-write'
-import { checkFileSize, MAX_EXCEL_ROWS, validateFilePath } from './security'
+import { assertWritableTarget, checkFileSize, MAX_EXCEL_ROWS, validateFilePath } from './security'
 import { textResult, truncateForResult } from './shared'
 
 // =============================================================
@@ -193,6 +193,8 @@ export const writeExcelTool: AgentTool<typeof writeExcelParams> = {
     if (signal?.aborted) return textResult('已取消')
     validateFilePath(params.path)
     const resolvedPath = path.resolve(params.path)
+    // batch195: 与 write_file 同口径,拒绝写应用数据/安装目录
+    assertWritableTarget(resolvedPath)
 
     // 确保父目录存在
     const dir = path.dirname(resolvedPath)

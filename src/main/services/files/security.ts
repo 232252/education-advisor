@@ -5,6 +5,8 @@
 
 import type fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import path from 'node:path'
+import { resolveAgentOutputsDir, resolveAppDataDir } from '../paths'
 
 // =============================================================
 // 安全限制
@@ -44,5 +46,55 @@ export function validateFilePath(filePath: string): void {
   const segments = filePath.split(/[\\/]/)
   if (segments.includes('..')) {
     throw new Error(`路径不安全，包含 ".." 段（疑似 path traversal 攻击）: ${filePath}`)
+  }
+}
+
+/** 判断 target 是否位于 dir 之下(含相等) */
+function isWithin(dir: string, target: string): boolean {
+  const rel = path.relative(path.resolve(dir), path.resolve(target))
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+/**
+ * batch195: 写入路径防呆 —— 拒绝覆盖「应用自己管理的文件」。
+ *
+ * 背景:write_file / write_csv / write_excel 是模型可调工具,路径来自模型/教师
+ * 自然语言。`validateFilePath` 只挡 `..`,因此模型幻觉(或教师说"帮我改一下
+ * 配置")时可以直接写 `<userData>/settings.json`、`agents.user.yaml`、
+ * `mcp.user.yaml`、`cron.user.json`、备份目录等 —— 应用数据被非结构化文本
+ * 覆盖后:设置/定时任务/渠道凭证配置损坏,且教师与日志都很难定位原因。
+ *
+ * 放行范围:agent 产物目录(`agent_outputs`)之下;其余 userData / 安装目录内的
+ * 路径一律拒绝(教师数据应经应用 UI/IPC 写入,而不是被文件工具直写)。
+ */
+export function assertWritableTarget(resolvedPath: string): void {
+  const target = path.resolve(resolvedPath)
+  // 产物目录解析同样要防御(单测/非 Electron 环境下 resolveAgentOutputsDir 会抛)
+  let outputsDir: string | null = null
+  try {
+    const dir = resolveAgentOutputsDir()
+    if (typeof dir === 'string' && dir.length > 0) outputsDir = dir
+  } catch {
+    /* 无 app 环境:按未知处理 */
+  }
+  if (outputsDir && isWithin(outputsDir, target)) return
+  const protectedRoots: string[] = []
+  // 防呆: 解析不了应用数据目录(单测/非 Electron 环境)时不能因此崩掉写文件 ——
+  // 保护范围退化为安装目录(生产环境两者都可用,保护完整)。
+  try {
+    const appData = resolveAppDataDir()
+    if (typeof appData === 'string' && appData.length > 0) protectedRoots.push(appData)
+  } catch {
+    /* 无 app 环境:跳过该根 */
+  }
+  const resources = process.resourcesPath || ''
+  if (resources) protectedRoots.push(path.dirname(resources)) // 安装目录
+  for (const root of protectedRoots) {
+    if (root && isWithin(root, target)) {
+      throw new Error(
+        `路径受保护,不能写入应用数据/安装目录: ${target}` +
+          `(请写到教师指定的普通目录;应用自己的数据请用界面完成)`,
+      )
+    }
   }
 }

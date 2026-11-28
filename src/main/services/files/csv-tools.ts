@@ -9,7 +9,7 @@ import path from 'node:path'
 import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
 import { atomicWrite } from '../../utils/atomic-write'
-import { validateFilePath } from './security'
+import { assertWritableTarget, validateFilePath } from './security'
 import { textResult } from './shared'
 
 // =============================================================
@@ -43,6 +43,8 @@ export const writeCsvTool: AgentTool<typeof writeCsvParams> = {
     if (signal?.aborted) return textResult('已取消')
     validateFilePath(params.path)
     const resolvedPath = path.resolve(params.path)
+    // batch195: 与 write_file 同口径,拒绝写应用数据/安装目录
+    assertWritableTarget(resolvedPath)
     const dir = path.dirname(resolvedPath)
     try {
       await fsp.mkdir(dir, { recursive: true })
