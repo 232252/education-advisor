@@ -6,11 +6,11 @@
 // stop 语义与 pushText 弱主动。
 // =============================================================
 
-import { mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { tempDir } from './helpers/temp-dir'
 
 const mocks = vi.hoisted(() => ({
   getUpdates: vi.fn(),
@@ -18,16 +18,24 @@ const mocks = vi.hoisted(() => ({
   onPlaceholder: vi.fn(),
   onBatch: vi.fn(async () => {}),
   onDrop: vi.fn(async () => {}),
-  // 模块加载期(utils/log/rotation 顶层)就会被调用,须有默认实现
-  getPath: vi.fn((n: string) => join(tmpdir(), 'wx-engine-default', n)),
+  // 模块加载期(utils/log/rotation 顶层)就会被调用;默认实现指向哪,见下面 electron 的 mock 工厂
+  getPath: vi.fn(),
   runAgentStreaming: vi.fn(),
 }))
 
+// 模块加载期就会调 getPath,所以工厂里就把默认目录建好:整个文件共用、文件跑完再删。
+// 以前它是系统临时目录里一个固定名字的目录(wx-engine-default),每跑一轮留一轮。
+vi.mock('electron', async () => {
+  const [{ tempDir }, { join: joinPath }] = await Promise.all([import('./helpers/temp-dir'), import('node:path')])
+  const logDir = tempDir('wx-engine-default-', { scope: 'file' })
+  mocks.getPath.mockImplementation((n: string) => joinPath(logDir, n))
+  return {
+    app: { getPath: mocks.getPath, isPackaged: false },
+  }
+})
+
 let userDataDir = ''
 
-vi.mock('electron', () => ({
-  app: { getPath: mocks.getPath, isPackaged: false },
-}))
 vi.mock('../../src/main/services/channels/adapters/weixin/ilink-client', () => ({
   ILinkClient: class {
     getUpdates = mocks.getUpdates
@@ -71,7 +79,7 @@ function park() {
 describe('weixinBotService 长轮询引擎', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    userDataDir = mkdtempSync(join(tmpdir(), 'wx-engine-'))
+    userDataDir = tempDir('wx-engine-')
     mocks.getPath.mockImplementation((n: string) =>
       n === 'userData' ? userDataDir : join(userDataDir, n),
     )

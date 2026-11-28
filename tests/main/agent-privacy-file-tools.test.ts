@@ -5,10 +5,10 @@
 //       (c) save_memory 落盘前化名→真名
 // =============================================================
 
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
+import { tempDir } from './helpers/temp-dir'
 
 const bridgeMock = vi.hoisted(() => ({
   execute: vi.fn(),
@@ -29,13 +29,18 @@ vi.mock('../../src/main/services/agent/memory-service', () => ({
   memoryService: memoryMock,
 }))
 
-// tools.ts → privacy-guard → settings-service 顶层构造需要 app.getPath
-vi.mock('electron', () => ({
-  app: {
-    getPath: () => path.join(os.tmpdir(), 'privacy-file-tools-electron'),
-    isPackaged: false,
-  },
-}))
+// tools.ts → privacy-guard → settings-service 顶层构造需要 app.getPath —— 在 import 阶段就会被调用,
+// 所以工厂里直接把目录建好;整个文件都在用,要到文件跑完才删(默认作用域第一个用例后就没了)。
+vi.mock('electron', async () => {
+  const { tempDir } = await import('./helpers/temp-dir')
+  const userData = tempDir('privacy-file-tools-electron-', { scope: 'file' })
+  return {
+    app: {
+      getPath: () => userData,
+      isPackaged: false,
+    },
+  }
+})
 
 import { PrivacyGuard, invalidatePrivacyGuardCache } from '../../src/main/services/agent/privacy-guard'
 import { buildAgentTools } from '../../src/main/services/agent/tools'
@@ -53,7 +58,10 @@ async function makeGuard(): Promise<PrivacyGuard> {
 }
 
 describe('R2-07 只读文件工具纳入脱敏', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'privacy-file-tools-'))
+  let tmpDir = ''
+  beforeEach(() => {
+    tmpDir = tempDir('privacy-file-tools-')
+  })
 
   it('read_file 结果中的真名被替换为化名', async () => {
     const file = path.join(tmpDir, 'roster.txt')

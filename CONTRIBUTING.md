@@ -492,7 +492,10 @@ without spawning a real Electron process.
 - Test names read as sentences: `it('returns null when the student does not exist')`.
 - Use real SQLite (in-memory or `node:os.tmpdir()`) for DB tests, not mocks.
 - Temp dirs in tests come from `tests/main/helpers/temp-dir.ts` (`tempDir` /
-  `tempDirAsync`); they are removed after each test. Do not call `mkdtemp`
+  `tempDirAsync`); they are removed after each test. A dir shared by the
+  whole file — created at `describe` level or reached during import (the
+  `electron` mock's `getPath`) — uses `{ scope: 'file' }` and is removed
+  after the last test. Do not call `mkdtemp`
   directly — `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and the
   files still on its allowlist must only shrink. `npm run test:leaks` reports
   which of them still leave directories behind.

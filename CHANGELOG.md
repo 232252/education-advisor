@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **实测仍往系统临时目录留目录的 8 个测试文件全部迁到共享助手（batch211）**：batch208 的实测名单里剩下这 8 个，每跑一轮全量就留下 35–38 个目录。其中 4 个不是「忘了删」，而是 electron 的 mock 把应用目录指向系统临时目录里一个**固定名字**的目录（`wx-engine-default` / `wx-cursor-default` / `wx-parse-test` / `privacy-file-tools-electron`），测试之间还隔着上一轮留下的文件。助手新增 `scope: 'file'`：在 `describe` 顶层建、多个用例共用，或在 import 阶段（模块顶层的 logger）就被用到的目录，整个文件跑完再删；默认仍是「当前用例结束即删」。**验证**：`npm run test:leaks` 逐个运行名单里剩下的 43 个文件——零残留；迁移后的 8 个文件单独跑一遍，系统临时目录零新增；全量 1011 文件 / 7767 例全过。名单 51 → 43，补 2 例。
+
 ## [3.3.7-beta.9] — 2026-11-29
 
 > 预发布版。三个收尾批次：测试不再往系统临时目录留垃圾、给「vendored pi-ai 与应用共用同一份

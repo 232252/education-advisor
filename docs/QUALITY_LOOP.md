@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1011 文件 / 7765 用例；退出码必须为 0——
+npm run test             # 全量 vitest（当前 1011 文件 / 7767 用例；退出码必须为 0——
                          # "用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积 + dist/main 残留产物
@@ -130,6 +130,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 208 | 测试在系统临时目录留垃圾（每跑一轮全量都留下新目录，只等系统清理） | 取证：全仓 63 个测试文件直接 `mkdtemp`，清理各写各的；本机系统临时目录里本仓库测试留下的目录有 **6,138 个**（`im-host-test-` 1,199、`ea-scheduler-` 963、`wx-engine-` 889、`wx-media-` 824、`ea-app-protocol-*` 321、`ea-atomic-` 321……，抽样确认都是测试造的假数据，已清）。静态看「有没有 rm 调用」判不准（有的文件有删除调用却只删了一部分），改为实测：逐个运行测试文件、数临时目录多出的目录。修法三层：① 共享助手 `tests/main/helpers/temp-dir.ts`（`tempDir` / `tempDirAsync`：建了就登记，当前测试文件的每个用例结束后统一删除，逐个都试完再报错）；② 棘轮门禁 `tests/main/test-temp-dir-hygiene.test.ts`——先去注释再查（`scripts/lib/test-temp-hygiene.mjs`；`log-handler-utils.test.ts` 曾只因一句注释被数进去），注释之外直接建目录的测试文件只许在 `NOT_YET_MIGRATED` 名单里，迁完必须同步从名单删掉；③ `npm run test:leaks`（`scripts/temp-leak-report.mjs`）——逐个运行名单里的文件并报告谁还留目录，**只数以该文件传给 mkdtemp 的前缀开头的目录**：临时目录是全机器共用的，本机实测另一个项目的测试同时在跑时会把一个文件「多算 14 个目录」。本批迁移 11 个文件（6 个实测在漏：`agent-scheduler` / `atomic-write` / `image-tools` / `grading-archive-import` / `app-protocol` / `im-web-tools`；5 个是 206 / 207 新写的，去掉各自一份样板）。**验证**：清空临时目录后跑一轮全量（1006 文件 / 7725 例全过），只剩未迁移的 8 个文件留下的 38 个目录，已迁移的 7 类前缀零新增；`test:leaks` 实测名单剩 51 个，其中仍会留目录的 8 个（每轮 35–38 个：`dsh-im-host` 11、`weixin-connection-engine` 8–9、`weixin-media-size-guard` 8、`weixin-cursor-order` 3–4、`mcp-spawn-env` 2、`agent-privacy-file-tools` 1–2、`dingtalk-reply-session` 1、`weixin-parsing-persist` 1），其余 43 个自己会清。门禁两个方向各用探针验证会红（新增直接调用的文件被点名；名单残留已迁移文件被要求删掉）。补 22 例（助手 3、源码扫描 7、泄漏报告 11、门禁 1）。另查明不走 mkdtemp、用「时间戳 + 随机数」拼路径的另一类测试目录每轮约 22 个（`cron-guard-test-…`、`settings-proto-…` 等），列为候选 12 | 本轮提交 |
 | batch 209 | 打好的应用里有两份 `typebox`（vendored pi-ai 自带一份旧的）；「与 pi-ai 字面一致、共用应用树」只写在文档里，没有任何检查 | 取证：应用代码与 vendored pi-ai 都直接用 `typebox`；dependabot 把根升到 `^1.4.7` 后 pi-ai 清单仍是 `1.4.3`，npm 给 `file:` 链接进来的 pi-ai 单独再装一份（锁文件里有 `vendor/pi-ai/node_modules/typebox@1.4.3`），electron-builder 原样打进 `app.asar`——根 1,552,297 字节 / 1,418 文件，pi-ai 下 1,551,123 字节 / 1,420 文件。每次推 `main` dependabot 还会重开「只升根」的 PR（#63 / #64），合进去同样会让 pi-ai 多带一份。修法三层：① 源码级门禁进 `verify:vendor`（`scripts/lib/vendor-pins.mjs`）——四个 SDK 在根与 pi-ai 两处字面一致；锁文件里 pi-ai 下不得有运行时依赖；② 产物级门禁进 `verify:dsh --dist`——成组钉死的依赖不得以 pi-ai 自带副本进 `app.asar`；第一版按「pi-ai 下有任何嵌套」判，在新包上误报 `https-proxy-agent`（electron-builder 给链接包就近放置的依赖，全包根上那份是别的版本），第二版按「包名重复」判，又误报（同名不同版本各就一位是常态），最终按「成组钉死集合 ∩ pi-ai 下嵌套」判；③ `vendor/pi-ai/package.json` 的 `typebox` 钉到 `1.4.7`（与应用同一份、也是最新）→ `npm install`（锁文件只少那一条嵌套）→ 刷新 `UPSTREAM.json`；`.github/dependabot.yml` 把五个成组钉死的依赖列进 ignore 并写原因，测试守住 ignore 与两份清单同步。**验证**：门禁先在现状下红（`verify:vendor` 退出码 1 点名 `typebox@1.4.3`；旧产物 `--dist` 74/75 点名 `typebox`），修后 `verify:vendor` 28/28；产物级检查在真实 `app.asar` 头上做变异验证（原样为空，塞回嵌套 `typebox` 后被点名）；九项门禁全绿，全量 1010 文件 / 7761 例；完整打包 `Setup.exe` 292,113,562 字节（修前 292,493,853），`verify:dsh --dist` 75/75，启动冒烟无错误输出。补 18 例（vendor-pins 13、privacy-stale-refs 5）。**顺带盘出的待办（未动，见候选 13）**：远端上仍有 tag 钉在主线历史之外的旧提交上（origin 11 个、gitee 41 个）；盘点脚本 `npm run privacy:stale-refs` 随本批入库 | 本轮提交 |
 | batch 210 | Gitee 镜像上的 Release tag 全部指错了提交，而工作流一直报成功 | 取证：对比 origin 与 gitee 的同名 tag，`v3.3.4` … `v3.3.7-beta.8` 九个全指向 gitee 旧 `main` 的头提交 `29c2d053`。成因：`gitee-sync.yml` 用 Gitee API 建 Release 时只给 tag 名（`target_commitish` 写的是 `main`），Gitee 上没有这个 tag 就打在默认分支的头提交上，而 gitee 的 `main` 落后主线几百个提交。国内用户按 tag 下载源码拿到的是错的代码（附件不受影响），没有任何校验。修法：建 Release 之前先 checkout 完整历史并把 GitHub 上的 tag 原样推到 Gitee（`+refs/tags/<tag>` 强制更新，已错标的也纠正），顺手把 `main` 快进过去（不强推，推不动只告警）；附件传完、Summary 之后加一步校验 Gitee 上的 tag（带注释的取 `^{}` 剥壳行）与 GitHub 指向同一个提交，不一致 `::error::` 退出 1——放在最后，校验失败不拦附件同步，但要让 job 失败。凭证走 `credential.helper`，不拼进 URL。`tests/main/gitee-sync-tag-mirror.test.ts` 钉住步骤顺序与内容。**验证**：在临时分支上实跑工作流两次——已对齐的 `v3.3.7-beta.8`：9 步全绿，校验输出「GitHub 与 Gitee 都指向 6e23f3c01c06」；再把 gitee 上的 `v3.3.7-beta.6` 故意改回错标形态（轻量 tag 指到 `29c2d053`）后跑：镜像步骤输出 `+ 29c2d053...88a39acf (forced update)`，校验通过，gitee 与 origin 的 tag 对象与剥壳提交逐位一致。存量九个错标 tag 已手工对齐；临时分支已删。补 4 例 | 本轮提交 |
+| batch 211 | 实测仍往系统临时目录留目录的 8 个测试文件（batch208 名单里剩下的全部） | 取证：`npm run test:leaks` 逐个运行，8 个文件每轮合计 35–38 个目录。8 个都有建了不删的 mkdtemp 目录（`dsh-im-host` 每次 `makeLayout()` 建一个根目录、11 个用例 11 个；`weixin-connection-engine` / `weixin-cursor-order` 的 `beforeEach` 每个用例建一个 `userDataDir`；`weixin-media-size-guard` / `mcp-spawn-env` / `dingtalk-reply-session` / `weixin-parsing-persist` / `agent-privacy-file-tools` 在各自建目录处不删）；其中 4 个另有 electron mock 把应用目录指向系统临时目录里一个**固定名字**的目录（`wx-engine-default` / `wx-cursor-default` / `wx-parse-test` / `privacy-file-tools-electron`）——不仅每轮留文件，测试之间还隔着上一轮留下的东西。修法：全部改走 `tests/main/helpers/temp-dir.ts`；助手新增 `scope: 'file'`（`describe` 顶层建、多个用例共用，或在 import 阶段就被用到的目录，整个文件跑完再删；`afterAll` 收尾）。踩到两处：① electron 的 `getPath` 在 import 阶段（`utils/log/rotation` 模块顶层）就被调用，模块体里的 `let` 变量还在暂时性死区 → 目录必须在 `vi.mock('electron', async () => {…})` 工厂里用 `await import('./helpers/temp-dir')` 建；② 改 mock 时漏删了原来的同步 `vi.mock('electron')`，后注册的覆盖前者，`getPath` 返回 undefined。**验证**：`test:leaks` 对名单里剩下的 43 个文件逐个实测——零残留（此前 8 个）；迁移后的 8 个文件 + 助手测试单独跑，系统临时目录零新增；名单 51 → 43；全量 1011 文件 / 7767 例全过。补 2 例（file 作用域：之后的用例里目录与文件都还在、默认作用域的对照目录已删） | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -185,12 +186,10 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     警告逐条消失，每条配「启动后未触达的功能不加载」的产物级断言。同时清掉
     `vite.config.main.ts` 里已无引用的 `noExternal`（`http-proxy-agent` / `https-proxy-agent` /
     `agent-base`，产物里已不再出现）。
-11. **测试临时目录名单收缩（batch208 的后续，按实测排优先级）**：`npm run test:leaks` 实测
-    `NOT_YET_MIGRATED` 剩 51 个文件，其中每跑一轮仍会留目录的 8 个先迁（`dsh-im-host` 11、
-    `weixin-connection-engine` 8–9、`weixin-media-size-guard` 8、`weixin-cursor-order` 3–4、
-    `mcp-spawn-env` 2、`agent-privacy-file-tools` 1–2、`dingtalk-reply-session` 1、
-    `weixin-parsing-persist` 1），每迁一个就从名单删一个；其余 43 个自己会清，迁移只为去掉
-    各写一套的样板（失败路径上仍可能漏）。
+11. **测试临时目录名单收缩（batch208 / 211 的后续）**：`NOT_YET_MIGRATED` 剩 43 个文件，
+    batch211 之后 `npm run test:leaks` 对它们逐个实测——**零残留**。所以迁移它们不再有
+    「止漏」价值，只剩去掉各写一套样板的价值（失败路径上仍可能漏、每个文件少十几行）：
+    低优先级，顺手做——改到哪个测试文件时就把它迁掉，并从名单删掉。
 12. **不走 mkdtemp 的另一类测试临时目录（batch208 盘点时查明，未动）**：用
     「`os.tmpdir()` + 时间戳 + `Math.random()`」拼路径再 `mkdirSync`、从不清理的测试
     （`cron-service-bitable-guard` / `keystore-service` / `staged-pipeline` /

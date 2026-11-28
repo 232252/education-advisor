@@ -10,11 +10,11 @@
 // 契约:声明长度超限或实际长度超限一律拒绝且不落盘;上传在读文件前拒绝。
 // =============================================================
 
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { tempDir } from './helpers/temp-dir'
 import {
   WEIXIN_MAX_MEDIA_BYTES,
   WEIXIN_MEDIA_TYPE_IMAGE,
@@ -31,7 +31,7 @@ import {
 import type { ILinkClient } from '../../src/main/services/channels/adapters/weixin/ilink-client'
 
 function dir(): string {
-  return mkdtempSync(join(tmpdir(), 'wx-media-'))
+  return tempDir('wx-media-')
 }
 
 /** 最小 Response 桩:只实现 media.ts 用到的部分 */

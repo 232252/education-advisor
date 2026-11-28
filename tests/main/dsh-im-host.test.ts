@@ -7,10 +7,10 @@
 // =============================================================
 
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { tempDir } from './helpers/temp-dir'
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -80,7 +80,7 @@ function flushHelpers(): Promise<void> {
 }
 
 function makeLayout() {
-  const root = mkdtempSync(join(tmpdir(), 'im-host-test-'))
+  const root = tempDir('im-host-test-')
   const home = join(root, 'home')
   const imDir = join(root, 'dsh-im')
   const panelDir = join(imDir, 'integrations', 'eaa-panel')

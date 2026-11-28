@@ -11,11 +11,8 @@
 //   - 名单里的文件迁完之后必须同时从这里删掉 → 否则同样变红(名单不是摆设)。
 //
 // 迁移优先级看实测(npm run test:leaks),不看「有没有 rm 调用」:2026-11-29 逐个运行名单里的
-// 文件并对比系统临时目录,51 个里仍会留目录的只有 8 个(一轮全量合计 35–38 个):
-//   dsh-im-host 11、weixin-connection-engine 8–9、weixin-media-size-guard 8、
-//   weixin-cursor-order 3–4、mcp-spawn-env 2、agent-privacy-file-tools 1–2、
-//   channels/dingtalk-reply-session 1、weixin-parsing-persist 1;其余 43 个自己会清,
-//   迁它们只是为了去掉各写一套的样板(失败路径上仍可能漏)。
+// 文件并对比系统临时目录,51 个里有 8 个每跑一轮都留目录(一轮全量合计 35–38 个),已在 batch211
+// 迁走;剩下 43 个自己会清,实测零残留 —— 迁它们只是为了去掉各写一套的样板(失败路径上仍可能漏)。
 // =============================================================
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -50,20 +47,16 @@ const NOT_YET_MIGRATED = new Set([
   'src/main/services/dsh/__tests__/welcome-notice.test.ts',
   'tests/e2e/user-flow-simulation.test.tsx',
   'tests/main/agent-memory-service.test.ts',
-  'tests/main/agent-privacy-file-tools.test.ts',
   'tests/main/archive-zip-pdf-logical-name.test.ts',
-  'tests/main/channels/dingtalk-reply-session.test.ts',
   'tests/main/channels/weixin-persist-corrupt.test.ts',
   'tests/main/channels/yuanbao-fetch-attachment.test.ts',
   'tests/main/dist-orphans.test.ts',
-  'tests/main/dsh-im-host.test.ts',
   'tests/main/empty-dir.test.ts',
   'tests/main/feishu-bot-streaming.test.ts',
   'tests/main/grading-batch-from-files.test.ts',
   'tests/main/grading-expand-batch-collision.test.ts',
   'tests/main/grading-logical-name-collision.test.ts',
   'tests/main/image-tool-read.test.ts',
-  'tests/main/mcp-spawn-env.test.ts',
   'tests/main/memory-createdat-range.test.ts',
   'tests/main/memory-dedup-fullcontent.test.ts',
   'tests/main/memory-dedup-longcontent.test.ts',
@@ -78,10 +71,6 @@ const NOT_YET_MIGRATED = new Set([
   'tests/main/webui-tls-expiry.test.ts',
   'tests/main/webui-tls-key-match.test.ts',
   'tests/main/webui-upload.test.ts',
-  'tests/main/weixin-connection-engine.test.ts',
-  'tests/main/weixin-cursor-order.test.ts',
-  'tests/main/weixin-media-size-guard.test.ts',
-  'tests/main/weixin-parsing-persist.test.ts',
 ])
 
 const toPosix = (p: string): string => p.split('\\').join('/')

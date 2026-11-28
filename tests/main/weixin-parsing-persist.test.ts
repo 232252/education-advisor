@@ -4,16 +4,20 @@
 // 媒体引用编码可逆,附件缺 encrypt_query_param 丢弃,游标落盘可恢复。
 // =============================================================
 
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
-import path from 'node:path'
+import { tempDir } from './helpers/temp-dir'
 
-vi.mock('electron', () => ({
-  app: { getPath: vi.fn((n: string) => path.join(os.tmpdir(), 'wx-parse-test', n)), isPackaged: false },
-}))
+// electron 的各目录:整个文件共用,文件跑完再删。以前是系统临时目录里一个固定名字的目录,每跑一轮留一轮。
+// getPath 在 import 阶段(logger 的模块顶层)就会被调用,所以工厂里直接把目录建好。
+vi.mock('electron', async () => {
+  const [{ tempDir }, { join }] = await Promise.all([import('./helpers/temp-dir'), import('node:path')])
+  const appDir = tempDir('wx-parse-test-', { scope: 'file' })
+  return {
+    app: { getPath: vi.fn((n: string) => join(appDir, n)), isPackaged: false },
+  }
+})
 import {
   decodeWeixinMediaKey,
   encodeWeixinMediaKey,
@@ -170,7 +174,7 @@ describe('weixin parsing', () => {
 
 describe('weixin persist', () => {
   it('cursor 与 context_tokens 落盘后可恢复;坏 JSON 静默归零', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'wx-persist-'))
+    const dir = tempDir('wx-persist-')
     // 空目录: 全空状态
     expect(loadWeixinPersist(dir)).toEqual({ cursor: '', contextByUser: {} })
 

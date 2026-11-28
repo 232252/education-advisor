@@ -11,10 +11,10 @@
 //   表现为"明明加了 PATH 却还 ENOENT",且**清空 server.env 也无法复现**。
 // =============================================================
 
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { tempDir } from './helpers/temp-dir'
 import {
   buildSpawnEnv,
   resolveSpawnCommand,
@@ -146,7 +146,7 @@ describe('resolveSpawnCommand — Windows npx/npm 解析', () => {
 
   it('Windows + PATH 中有 npx.cmd: 返回绝对路径', () => {
     stubPlatform('win32')
-    const dir = mkdtempSync(join(tmpdir(), 'mcp-spawn-'))
+    const dir = tempDir('mcp-spawn-')
     writeFileSync(join(dir, 'npx.cmd'), '@echo off')
     const resolved = resolveSpawnCommand('npx', { Path: dir })
     expect(resolved).toBe(join(dir, 'npx.cmd'))
@@ -154,7 +154,7 @@ describe('resolveSpawnCommand — Windows npx/npm 解析', () => {
 
   it('Windows + 找不到: 原样返回(保留原 spawn 行为)', () => {
     stubPlatform('win32')
-    const dir = mkdtempSync(join(tmpdir(), 'mcp-spawn-empty-'))
+    const dir = tempDir('mcp-spawn-empty-')
     expect(resolveSpawnCommand('npm', { Path: dir })).toBe('npm')
   })
 

@@ -1,8 +1,9 @@
 // =============================================================
 // batch 208 — 测试临时目录助手:建了就登记,用例结束即删
+// batch 211 — 加 scope: 'file':整组共用、或 import 阶段就被用到的目录,文件跑完再删
 // =============================================================
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -28,5 +29,27 @@ describe('tempDir 助手', () => {
 
   it('每个用例结束都清理一次', () => {
     expect(made.filter((dir) => existsSync(dir))).toEqual([])
+  })
+})
+
+describe('scope: file(在 describe 顶层建、多个用例共用)', () => {
+  // 收集阶段就建好,相当于「import 阶段就被用到」的目录
+  const shared = tempDir('ea-helper-shared-', { scope: 'file' })
+  let asyncShared = ''
+  let perTest = ''
+
+  it('第一个用例:两个 file 作用域的目录都建出来,往里写文件;再建一个默认作用域的作对照', async () => {
+    asyncShared = await tempDirAsync('ea-helper-shared-async-', { scope: 'file' })
+    perTest = tempDir('ea-helper-contrast-')
+    writeFileSync(join(shared, 'a.txt'), 'x')
+    writeFileSync(join(asyncShared, 'b.txt'), 'y')
+    expect(existsSync(join(shared, 'a.txt'))).toBe(true)
+  })
+
+  it('之后的用例里它们还在、文件也在 —— 默认作用域的那个已经没了', () => {
+    expect(existsSync(join(shared, 'a.txt'))).toBe(true)
+    expect(readFileSync(join(shared, 'a.txt'), 'utf8')).toBe('x')
+    expect(existsSync(join(asyncShared, 'b.txt'))).toBe(true)
+    expect(existsSync(perTest)).toBe(false)
   })
 })

@@ -276,7 +276,9 @@
   迁完必须从名单删掉（名单只许变短）；③ **实测**优先级——逐个运行名单里的文件、数临时目录
   多出的目录（`npm run test:leaks`），先迁真漏的，不为「看起来没清」的文件白忙。
 - **实例**：batch208（助手 + 门禁 + 报告工具；迁 11 个文件，其中 6 个实测在漏；
-  清空临时目录后跑一轮全量，已迁移的 7 类前缀零新增）。
+  清空临时目录后跑一轮全量，已迁移的 7 类前缀零新增）；batch211（剩下 8 个实测在漏的全部迁走，
+  名单里 43 个实测零残留；助手加 `scope: 'file'`——整组共用、或在 import 阶段就被 mock 用到的目录，
+  文件跑完再删）。
 
 ### 1.24 成文约束没有门禁在查（文档写了「必须一致」，没人把关）
 
@@ -402,6 +404,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 判「测试有没有清理临时目录」靠看源码 | 有 `rm` 调用不等于都删了：`atomic-write` 的测试有删除调用却漏了 321 个目录；反过来静态判「没清理」的 5 个文件实测是 0 | 静态判断只用来选候选，结论以实测为准（`npm run test:leaks`）；文档里的数字写明是哪个口径量出来的 |
 | 把 `file:` 链接进来的本地包（`vendor/*`）当成普通依赖升 | 根 `package.json` 升了 `typebox`，`vendor/pi-ai/package.json` 没动 → npm 给 pi-ai 单独再装一份，两份都进 `app.asar`；根上 `npm ls` 一切正常，文档里的「必须一致」没人查（batch209） | 升级后看 `vendor/<pkg>/node_modules/` 下有没有多出运行时依赖；门禁同时查锁文件与产物；dependabot 只会升根，成组钉死的依赖要进 ignore |
 | 用第三方 API 建 Release，却没先把 tag 推过去 | Gitee：tag 不存在就打在它自己 `main` 的头提交上，而镜像的 `main` 落后几百个提交 → 九个 tag 全指到同一个旧提交，工作流照样全绿，没有任何一步对比过两边的 tag（batch210） | 建 Release 之前先把 tag 原样推过去（强制更新，顺带纠正存量）；同步结束后校验「两边 tag 指向同一个提交」，放在附件传完之后——校验失败不拦附件同步，但要让 job 失败；凭证走 `credential.helper` 不进 URL |
+| 测试目录用模块级 `let` 懒建，而它会在 import 阶段被用到 | electron 的 mock 在 `utils/log/rotation` 模块顶层就调 `app.getPath`，这时模块体的 `let` 还在暂时性死区 → `Cannot access before initialization`；改成在 mock 工厂里建之后又漏删了原来的同步 `vi.mock('electron')`，后注册的覆盖前者，`getPath` 返回 undefined（batch211） | 这类目录在 `vi.mock('electron', async () => { const { tempDir } = await import('./helpers/temp-dir'); … })` 工厂里建，`scope: 'file'`；改完 `grep -c "vi.mock('electron'"` 必须是 1 |
+| 把「describe 顶层建、整组共用」的目录换成默认作用域的助手 | 第一个用例结束后目录就被删，第二个用例找不到文件 | 共用目录用 `scope: 'file'`；`tests/main/temp-dir-helper.test.ts` 有用例钉住「之后的用例里目录与文件都还在」 |
 
 ---
 

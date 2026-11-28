@@ -702,6 +702,9 @@ real Electron process. It's a good integration check.
   tests, not mocks.
 - Temp dirs in tests come from `tests/main/helpers/temp-dir.ts`
   (`tempDir` / `tempDirAsync`); they are removed after each test.
+  A dir shared by the whole file — created at `describe` level or
+  reached during import (the `electron` mock's `getPath`) — uses
+  `{ scope: 'file' }` and is removed after the last test.
   Do not call `mkdtemp` directly —
   `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and
   its allowlist may only shrink. `npm run test:leaks` (optionally
