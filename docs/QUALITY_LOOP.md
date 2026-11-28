@@ -83,7 +83,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 173 | 试卷导入抽出 paper-intake | 最后一个文件摄入巨石（展开/校验/拷贝/登记/落库）抽到 `grading/paper-intake.ts`（依赖注入可用临时目录测），service 712→620 行；batch51/106/169 语义集中；补 6 例边界（空批/类型/超限/300 份上限/状态闸/同名碰撞/mime 登记） | 已提交 `bbb46c6a` |
 | batch 174 | 开始批改 TOCTOU 竞态 | `startGrading` 把 `activeRuns.set` 放在 await getTask/setStatus 之后，两次并发 start 都能过检查 → 同任务两条管线（每卷批两遍、费用翻倍、写覆盖）。检查+占位收成同步原子区，失败退回占位，finally 只清自己的 controller；补 2 例（并发第二次被拒且仅一条管线 / 校验失败后占位释放可重试） | 已提交 `beea9931` |
 | batch 175 | 重改竞态 + 重置后失败丢分 | `regradePapers` 同型 TOCTOU（双击重改/与批量批改并发 → 两作业并跑，第二份快照可能拍到已重置空 ai，回滚抹掉旧分）；且 batch64 只回滚 reset 循环内失败，`setStatus('grading')` 抛错时旧分/复核已被清空不恢复。现检查+占位原子化，"重置→setStatus"整段同回滚范围；补 3 例（并发被拒/两卷回滚恢复旧分/快照失败不重置且占位释放） | 已提交 `7a9896d8` |
-| batch 176 | 三种作业互斥(运行槽) | 「识别归属」无在途保护、三作业间无互斥（双击识别并跑、识别与批改/重改交错 → 同卷两次钱、assignPaper 覆盖）。新增 `grading/run-guard.ts` 统一运行槽（同步占位+所有权释放），批改/重改/识别都走它，冲突文案按作业类型，批改内部识别用 allowKinds 放行；补 6 例 | 已提交（见 git log） |
+| batch 176 | 三种作业互斥(运行槽) | 「识别归属」无在途保护、三作业间无互斥（双击识别并跑、识别与批改/重改交错 → 同卷两次钱、assignPaper 覆盖）。新增 `grading/run-guard.ts` 统一运行槽（同步占位+所有权释放），批改/重改/识别都走它，冲突文案按作业类型，批改内部识别用 allowKinds 放行；补 6 例 | 已提交 `9d709469` |
+| batch 177 | 渠道连接/断开在途竞态 | `ChannelManager.start` 无在途保护（双击连接 → 双长连接、重复收消息/回复）；`stop` 不等在途 connect（点连接立刻点断开 → 界面已断开、长连接仍活着）。Manager 层统一：重复 start 明确拒绝，stop 先等 start 落定再 disconnect，失败不留残影；补 4 例 | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---

@@ -49,6 +49,13 @@ class ChannelManager extends EventEmitter {
   private adapters = new Map<string, ChannelAdapter>()
   /** 仅注册 manifest 的占位渠道(comingSoon,UI 可见不可连) */
   private pendingManifests = new Map<string, ChannelManifest>()
+  /**
+   * 在途连接(渠道 id → connect Promise)。
+   * batch177: 统一在 Manager 层兜住"双击连接"与"连完立刻断开"两类竞态 ——
+   * 15 个适配器各自实现的 generation/stopRequested 只管本渠道内部重连,漏一个
+   * 就是双长连接(重复收消息/重复回复)或"界面已断开、长连接还活着"。
+   */
+  private startingRuns = new Map<string, Promise<void>>()
   private win: import('electron').BrowserWindow | null = null
 
   constructor() {
@@ -189,14 +196,36 @@ class ChannelManager extends EventEmitter {
     if (!this.isConfigured(id)) {
       throw new Error('渠道未配置完整(缺必填凭证),请先在连接中心完成配置')
     }
+    // batch177: 同一渠道在途连接期间重复 start 直接拒绝 —— 双击"连接"、
+    // 渲染层重试与开机自启同时到达都只会有一次真实 connect。
+    if (this.startingRuns.has(id)) {
+      throw new Error('渠道正在连接中,请稍候再试')
+    }
     log('info', 'channels', `starting channel '${id}'`)
-    await adapter.connect(this.buildContext(id))
+    const run = adapter.connect(this.buildContext(id))
+    this.startingRuns.set(id, run)
+    try {
+      await run
+    } finally {
+      // 只清自己那份,避免误删后续 start
+      if (this.startingRuns.get(id) === run) this.startingRuns.delete(id)
+    }
   }
 
   /** 停止渠道(排空收尾由 adapter.disconnect 负责) */
   async stop(id: string, opts?: { userInitiated?: boolean }): Promise<void> {
     const adapter = this.adapters.get(id)
     if (!adapter) throw new Error(`未知渠道: ${id}`)
+    // batch177: 先等在途 connect 落定再断开。否则用户"点了连接立刻点断开"时
+    // disconnect 先跑、connect 后成功,界面显示已断开而长连接仍然活着。
+    const pending = this.startingRuns.get(id)
+    if (pending) {
+      try {
+        await pending
+      } catch {
+        // 连接失败无需处理:下面照常走 disconnect 收尾
+      }
+    }
     log(
       'info',
       'channels',
