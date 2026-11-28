@@ -27,9 +27,9 @@ export const emailManifest: ChannelManifest = {
   },
   configSchema: [
     { name: 'imapHost', label: 'IMAP 主机', type: 'string', required: true },
-    { name: 'imapPort', label: 'IMAP 端口', type: 'number', default: 993, required: true },
+    { name: 'imapPort', label: 'IMAP 端口', type: 'number', default: 993 },
     { name: 'smtpHost', label: 'SMTP 主机', type: 'string', required: true },
-    { name: 'smtpPort', label: 'SMTP 端口', type: 'number', default: 465, required: true },
+    { name: 'smtpPort', label: 'SMTP 端口', type: 'number', default: 465 },
     { name: 'username', label: '邮箱账号', type: 'string', required: true },
     { name: 'password', label: '授权码/密码', type: 'secret', required: true },
     { name: 'mailbox', label: '收件箱名', type: 'string', default: 'INBOX' },

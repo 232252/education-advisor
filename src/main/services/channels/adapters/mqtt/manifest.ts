@@ -25,7 +25,7 @@ export const mqttManifest: ChannelManifest = {
   },
   configSchema: [
     { name: 'host', label: 'Broker 主机', type: 'string', required: true },
-    { name: 'port', label: '端口', type: 'number', default: 1883, required: true },
+    { name: 'port', label: '端口', type: 'number', default: 1883 },
     { name: 'username', label: '用户名', type: 'string' },
     { name: 'password', label: '密码', type: 'secret' },
     { name: 'subscribeTopic', label: '订阅 Topic', type: 'string', required: true },

@@ -120,4 +120,88 @@ describe.each(CHANNELS)('通道出站一致性 — $id', ({ create }) => {
     expect(adapter.id).toBe(adapter.manifest.id)
     expect(typeof adapter.manifest.displayName === 'string' || true).toBe(true)
   })
+
+  // batch159: 配置校验也必须"说人话" —— 空配置下不得抛出(连接中心用返回值渲染
+  // 表单错误),不得返回 ok:true(会显示"凭证有效"却在连接时才炸),且失败必须带
+  // 可显示文案与定位字段。
+  it('空配置下 validateConfig 不抛错、返回 ok:false + 文案', async () => {
+    const adapter = create()
+    const ctx = {
+      config: {} as Record<string, unknown>,
+      getSecret: async () => '',
+      bridge: { onStatus: vi.fn(), onMessage: vi.fn() },
+    }
+    let result: { ok: boolean; message?: string; field?: string }
+    try {
+      result = (await adapter.validateConfig(ctx as never)) as never
+    } catch (err) {
+      throw new Error(`validateConfig 不应抛错(应在返回值里给出可读失败): ${String(err)}`)
+    }
+    expect(result.ok).toBe(false)
+    expect(typeof result.message === 'string' && result.message.length > 0).toBe(true)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  // batch159: manifest 与 validateConfig 必须同源 —— manifest 标了 required 的
+  // 字段,validateConfig 在它为空时必须判失败(且能定位到该字段)。两者不一致时
+  // 连接中心会显示"必填"却放行保存,或显示"凭证有效"却在连接时才炸。
+  // 注:带 default 的字段不算必填(默认值兜底),manifest 侧已按此口径收敛。
+  it('manifest required 字段: 缺失时 validateConfig 必须失败并定位该字段', async () => {
+    const adapter = create()
+    const fields = adapter.manifest.configSchema ?? []
+    const required = fields.filter((f) => f.required)
+    if (required.length === 0) return
+    // 基线:所有必填字段用占位值填满时能否通过。若因格式校验(pattern/枚举)
+    // 无法构造合法占位(如飞书 appId 的 cli_ 正则),逐字段断言不可信 —— 跳过并
+    // 由各渠道自己的 validateConfig 测试覆盖。
+    const allFilled = (skip?: string) => {
+      const config: Record<string, unknown> = {}
+      const secrets: Record<string, string> = {}
+      for (const f of fields) {
+        const value = f.name === skip ? '' : placeholderFor(f.type, f.options)
+        if (f.type === 'secret') secrets[f.name] = value as string
+        else config[f.name] = value
+      }
+      return {
+        config,
+        getSecret: async (name: string) => secrets[name] ?? '',
+        bridge: { onStatus: vi.fn(), onMessage: vi.fn() },
+      }
+    }
+    const baseline = (await adapter.validateConfig(allFilled() as never)) as { ok: boolean }
+    if (!baseline.ok) return
+    for (const target of required) {
+      const result = (await adapter.validateConfig(allFilled(target.name) as never)) as {
+        ok: boolean
+        message?: string
+        field?: string
+      }
+      expect(
+        result.ok,
+        `${adapter.id}: manifest 标注 ${target.name} 为必填,但空值仍校验通过`,
+      ).toBe(false)
+      const located =
+        result.field === target.name ||
+        String(result.message ?? '').includes(target.label) ||
+        String(result.message ?? '').includes(target.name)
+      expect(located, `${adapter.id}: 缺 ${target.name} 的失败未定位到该字段`).toBe(true)
+    }
+  })
 })
+
+/** 按字段类型造一个"非空但合法"的占位值(用于只让目标字段为空) */
+function placeholderFor(
+  type: 'string' | 'secret' | 'select' | 'boolean' | 'number',
+  options?: { value: string }[],
+): unknown {
+  switch (type) {
+    case 'number':
+      return 1
+    case 'boolean':
+      return true
+    case 'select':
+      return options?.[0]?.value ?? 'a'
+    default:
+      return 'placeholder-value'
+  }
+}
