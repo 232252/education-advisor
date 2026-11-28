@@ -221,7 +221,13 @@ class WeixinBotService extends EventEmitter {
       sendText: async (messageId, text) => {
         const delivery = this.getDelivery(messageId)
         if (!delivery) throw new Error(`消息 ${messageId} 的投递信息已失效`)
-        await sendWeixinOutbound(client, delivery, text)
+        try {
+          await sendWeixinOutbound(client, delivery, text)
+        } finally {
+          // batch201: 斜杠命令回复、会话建不出来时的兜底发送都走这里,不经过
+          // ReplySession —— 原先没人停 typing,5 秒一次的刷新对该用户常驻。
+          this.typing.stopForUser(delivery.toUserId, true)
+        }
       },
       createSession: async (messageId, _placeholder) => {
         const delivery = this.getDelivery(messageId)

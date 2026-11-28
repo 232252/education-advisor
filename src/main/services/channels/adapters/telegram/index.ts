@@ -66,6 +66,10 @@ export class TelegramChannelAdapter implements ChannelAdapter {
     delaysMs: [1_000, 2_000, 5_000, 10_000, 30_000],
     maxAttempts: 100,
   })
+  // batch201: 退避睡眠的句柄 —— disconnect() 立即唤醒,不必等循环睡完最长 60s
+  // (ChannelManager.stop 也在等这个 disconnect)。
+  private sleepTimer: ReturnType<typeof setTimeout> | null = null
+  private sleepWake: (() => void) | null = null
 
   async validateConfig(
     ctx: Pick<ChannelRuntimeContext, 'config' | 'getSecret'>,
@@ -106,8 +110,31 @@ export class TelegramChannelAdapter implements ChannelAdapter {
       detail: this.detail,
     })
     const gen = ++this.connGeneration
+    // batch201: 新连接是新一轮,退避从头算(原实现断开重连后接着上次的档位)
+    resetBackoff(this.pollBackoff)
     this.loopPromise = this.pollLoop(ctx, gen)
     log('info', 'telegram', 'long-poll started')
+  }
+
+  /** 退避睡眠:disconnect() 可立即唤醒。 */
+  private sleepInterruptible(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const done = (): void => {
+        this.sleepTimer = null
+        this.sleepWake = null
+        resolve()
+      }
+      this.sleepWake = done
+      this.sleepTimer = setTimeout(done, ms)
+    })
+  }
+
+  private wakeSleep(): void {
+    if (this.sleepTimer) clearTimeout(this.sleepTimer)
+    this.sleepTimer = null
+    const wake = this.sleepWake
+    this.sleepWake = null
+    wake?.()
   }
 
   private async pollLoop(ctx: ChannelRuntimeContext, gen: number): Promise<void> {
@@ -166,7 +193,7 @@ export class TelegramChannelAdapter implements ChannelAdapter {
           lastErrorAt: Date.now(),
           reconnectAttempt: this.pollBackoff.attempts,
         })
-        await new Promise((r) => setTimeout(r, delay))
+        await this.sleepInterruptible(delay)
         continue
       }
       resetBackoff(this.pollBackoff)
@@ -177,6 +204,8 @@ export class TelegramChannelAdapter implements ChannelAdapter {
     this.stopRequested = true
     this.ctx = null
     this.status = 'disabled'
+    // batch201: 先打断退避睡眠,否则下面这次 await 要等循环睡完(最长 60s)
+    this.wakeSleep()
     // batch80: 按句柄身份收尾 — 等待期间可能已 reconnect(新循环句柄),
     // 旧 disconnect 迟到收尾不得抹掉新句柄,否则下次 disconnect 不等待新循环。
     const pending = this.loopPromise
