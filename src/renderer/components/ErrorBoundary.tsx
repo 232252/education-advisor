@@ -5,6 +5,7 @@
 
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { t } from '../i18n'
+import { reloadRendererApp } from '../lib/reload-app'
 import { Button } from './Button'
 
 interface Props {
@@ -71,9 +72,27 @@ export class ErrorBoundary extends Component<Props, State> {
         <p className="text-sm text-gray-500 dark:text-gray-400 max-w-md mb-4">
           {this.state.error?.message || t('error.boundary.unknown', '发生了未知错误')}
         </p>
-        <Button size="lg" onClick={() => this.setState({ hasError: false, error: null })}>
-          {t('error.boundary.retry', '重试')}
-        </Button>
+        {/*
+          batch170: 外层边界(App 级)出错时整个 Router 都被替换掉 —— 教师没有任何
+          导航手段,若错误是确定性复现的,"重试"只会反复回到这个页面(实测过连环
+          报错)。这里补一个"重新加载应用":重载渲染进程会带着当前 hash 重建界面,
+          既能清掉坏状态,又能让教师回到可用界面而不是卡死在错误页。
+        */}
+        <p className="text-xs text-gray-400 dark:text-gray-500 max-w-md mb-4">
+          {t('error.boundary.reloadHint', '若重试后仍无法恢复,重新加载会把整个界面重置到首页。')}
+        </p>
+        <div className="flex items-center gap-3">
+          <Button size="lg" onClick={() => this.setState({ hasError: false, error: null })}>
+            {t('error.boundary.retry', '重试')}
+          </Button>
+          <Button
+            size="lg"
+            variant="secondary"
+            onClick={() => reloadRendererApp(() => this.setState({ hasError: false, error: null }))}
+          >
+            {t('error.boundary.reload', '重新加载应用')}
+          </Button>
+        </div>
       </div>
     )
   }

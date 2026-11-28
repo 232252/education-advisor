@@ -1725,6 +1725,8 @@
   "error.boundary.title": "页面渲染出错了",
   "error.boundary.unknown": "发生了未知错误",
   "error.boundary.retry": "重试",
+  "error.boundary.reload": "重新加载应用",
+  "error.boundary.reloadHint": "若重试后仍无法恢复,重新加载会把整个界面重置到首页。",
   "common.select": "请选择...",
   "page.models.local.title": "本地模型",
   "page.models.local.notDetected": "未检测到 Ollama",

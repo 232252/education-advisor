@@ -129,3 +129,30 @@ describe('ErrorBoundary — componentDidCatch 记录错误', () => {
     consoleSpy.mockRestore()
   })
 })
+// batch170: App 级外层边界出错时整个 Router 被替换,教师没有导航手段。
+// 默认错误 UI 补"重新加载应用"出口(行为在 lib/reload-app 单测覆盖)。
+describe('ErrorBoundary — 重新加载出口(batch170)', () => {
+  it('默认错误 UI 同时提供"重试"与"重新加载应用",并给出提示文案', () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(
+      <ErrorBoundary>
+        <ThrowOnRender error={new Error('卡死态')} />
+      </ErrorBoundary>,
+    )
+    expect(screen.getByText('重试')).toBeDefined()
+    expect(screen.getByText('重新加载应用')).toBeDefined()
+    expect(screen.getByText(/若重试后仍无法恢复,重新加载会把整个界面重置到首页/)).toBeDefined()
+    consoleSpy.mockRestore()
+  })
+
+  it('自定义 fallback 时不注入这两个出口(不改变既有语义)', () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(
+      <ErrorBoundary fallback={<div>自定义错误页面</div>}>
+        <ThrowOnRender error={new Error('x')} />
+      </ErrorBoundary>,
+    )
+    expect(screen.queryByText('重新加载应用')).toBeNull()
+    consoleSpy.mockRestore()
+  })
+})

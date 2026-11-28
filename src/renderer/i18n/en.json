@@ -1725,6 +1725,8 @@
   "error.boundary.title": "Page render error",
   "error.boundary.unknown": "Unknown error",
   "error.boundary.retry": "Retry",
+  "error.boundary.reload": "Reload app",
+  "error.boundary.reloadHint": "If retrying does not recover, reloading resets the whole UI back to the home page.",
   "common.select": "Select...",
   "page.models.local.title": "Local models",
   "page.models.local.notDetected": "Ollama not detected",
