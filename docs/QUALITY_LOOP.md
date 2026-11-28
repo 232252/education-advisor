@@ -119,7 +119,8 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 202 | 访问控制 fail-open + 飞书合并缓冲丢消息 + 表情默认开启 + 小艺会话表/静默（合并带入） | ① ACL 模式解析对非法值回落默认 `open`，而表单是自由文本框 → 教师手输 “AllowList”/“白名单” 被静默当成不限制。改为大小写不敏感 + 非法值按 deny 处理并经 `onInvalid` 上报；五渠道 manifest 字段改 select，选项引用共享常量 `ACL_MODE_OPTIONS`。② 飞书合并窗口内的消息在 stop() 时被 `clear()` 静默丢弃 → 先 `flushAll()` 进队列再统一收尾；冲刷遇队列满补 `dedup.forget`（batch96 同型漏网）。③ Typing/DONE 表情默认开启（每条消息两次 API、Typing 不移除、与占位卡片重复）→ 改 `typingReaction` 显式开启。④ 小艺会话表无上限 → `LruMap`(512)；流式会话发送失败静默 → 占位失败拒绝建会话、终稿/错误提示失败收尾拒绝。补 23 例 | 已提交 `25f20289` |
 | style | 清零合并带入的 biome 警告 | 23 → 0：全部是「用非空断言绕过类型」（`parseImageSize` 字节读取、COS 签名的表头取值、`mergeTextMessages`、`parseDataUrl`）；签名输出由既有用例逐字锁定 | 已提交 `08d06e11` |
 | docs | 合并后文档同步 + QwenPaw 归属许可随包分发 | 合入的渠道代码注明「Protocol port from QwenPaw」(Apache-2.0) 却没有归属条目：上游 LICENSE 逐字入库（`THIRD-PARTY-LICENSES/`，sha256 钉住、`.gitattributes` 强制 LF），`scripts/lib/repo-notices.mjs` 在 afterPack 并入 `resources/THIRD-PARTY-NOTICES.txt`（仓库自带的移植代码没有包内 LICENSE 可扫），缺失或被改动即打包失败；计划索引/横幅、ARCHITECTURE 渠道层、CONFIGURATION 新渠道字段同步。补 6 例防漂移 | 已提交 `a3b4532a` |
-| deps 第二批 | protobufjs 7→8、lucide-react 1.83、GitHub Actions 对齐 | `protobufjs` 用**线格式金样本**把关（往返断言证明不了字节没变）：16 个字段类型全覆盖样本，升级后 8 个变短且全为「7.x 把显式默认值也编上线、8.x 按 proto3 省略」——无取值/顺序变化，语义等价；金样本重生成并把原因记入样本历史。Actions：`setup-node` v7、`labeler` v7、`privacy-gate` 的 `checkout` v7（取代 dependabot PR #43）。全量 998 文件 / 7619 用例 + 全门禁绿 | 见本批提交 |
+| deps 第二批 | protobufjs 7→8、lucide-react 1.83、GitHub Actions 对齐 | `protobufjs` 用**线格式金样本**把关（往返断言证明不了字节没变）：16 个字段类型全覆盖样本，升级后 8 个变短且全为「7.x 把显式默认值也编上线、8.x 按 proto3 省略」——无取值/顺序变化，语义等价；金样本重生成并把原因记入样本历史。Actions：`setup-node` v7、`labeler` v7、`privacy-gate` 的 `checkout` v7（取代 dependabot PR #43）。全量 998 文件 / 7619 用例 + 全门禁绿 | 已提交 `501a52a4` |
+| deps 复核 | dsh rc.1 → rc.5：验证通过但**未合入**（体积预算） | 兼容性干净：只改 pin + 重解析锁文件（直接 `npm install` 会 ERESOLVE，须先从旧锁摘掉整个 dsh 家族再 `--package-lock-only`）+ 四处名单同步（新官方工具行 `tool-agent-team` / `tool-office` 关闭、`LIVE_MISSING_PEERS` 15→19、兜底版本、欢迎说明常量正则）；全量 998 / 7619 含真实拉起 dsh 子进程的集成测试全绿。卡在 `prepackage`：运行时归档 240,455,687 字节 / 21,588 文件 > 预算 230,000,000（rc.1 为 173.8 MB / 15,299 文件）；+66.7 MB 来自 rc.2 把官方网页撑大（web-frontend +14.7 MiB、文档预览 +7.9 MiB），低风险可裁项仅 6.5 MiB。保持 rc.1，实验留在本地分支 `wip/dsh-rc.5-blocked-by-budget` | 未合入（已记录） |
 | 稳定性 | 连续 2 次全量跑测（batch191 后） | 973 文件 / 7436 用例 × 2 次全绿 —— 本轮新增大量时序测试（gate 计时/原子写/并发闸门）后无 flake，作为基线记录 | 已记录 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
@@ -141,11 +142,12 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 5. **契约漂移自动化**：把「源码契约演进、老测试断言未同步」这类长期红灯
    变成可发现的信号（当前靠全量跑测试才暴露）。可做一个脚本：对每个测试文件
    记录最近修改时间 vs 其被测源文件修改时间，差异过大时输出待复核清单。
-6. **依赖第二批（已备好手册，待真机冒烟）**：vendored pi-ai 上游 1.4.0 → 最新 1.7.0
-   的补丁点与依赖 delta 已查明并写入 `docs/DEVELOPMENT.md`「vendor/pi-ai 的本地补丁
-   清单与升级手册」；升级涉及 `@google/genai` major，**必须先有真实 provider 流式
-   冒烟环境**（Anthropic/OpenAI/Google/Bedrock 各跑一次工具调用），否则单测全打桩
-   无法证明不破坏功能。dsh 运行时 0.2.2-rc.1 → rc.5 同理需随包重建 + `verify:dsh`。
+6. **依赖升级的两组硬约束（2026-11-28 复核，均已查明卡点）**：
+   - vendored pi-ai 1.4.0 → 1.7.0：补丁点与依赖 delta 已写入 `docs/DEVELOPMENT.md`
+     「vendor/pi-ai 的本地补丁清单与升级手册」；涉及 `@google/genai` major，**必须先有真实
+     provider 流式冒烟环境**（Anthropic/OpenAI/Google/Bedrock 各跑一次工具调用）。
+   - dsh 运行时 0.2.2-rc.1 → rc.5：兼容性已验证通过（实验在本地分支
+     `wip/dsh-rc.5-blocked-by-budget`），卡在运行时归档 240.5MB > 预算 230MB。前置条件见第 9 条。
 7. **历史待办复核（进展：5/6 已闭环）**：`docs/PROBLEMS.md` 索引页已给出证据化结论——
    R24-S1/S2/S3（注入/穿越/`--` 前缀）由 sanitize 层闭环；R23-W1（并发写）由
    `eaa-bridge` 写队列 + 写命令不重试闭环（用例 `eaa-bridge-writequeue` 等）；
@@ -157,6 +159,18 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
    守卫抽出）。下一步把「试卷文件与套打存储」（`paperFilePath` / `templateDirPath` /
    `readPaperFile` / overlay 模板与九宫格落盘）拆成独立模块，service 只留任务状态机与
    发布落库；要求纯搬运 + 全量测试绿。
+9. **连接中心宿主瘦身 + 运行时归档启动门禁**（dsh rc.5 合入的前置条件）：官方 web 宿主
+   把整套界面闭包带进运行时归档（rc.1 已占 `dsh-web-frontend` 5.3 MiB、文档预览侧栏
+   14 MiB，rc.5 分别涨到 20 / 22 MiB），而 `docs/DSH_CORE_RUNTIME.md` §3.2 要求显示层
+   必去。先补门禁——解压 `dsh-runtime.zip` 后用随包 node 真实拉起 `sdk` profile 与 IM
+   web 宿主（目前 `verify:dsh --dist` 只跑 `dsh --version`）——再逐包判断面板真正依赖
+   哪些 `client-ui-*`，把确定不需要的进 `NOT_SHIPPED`。有这道门禁后才能安全地裁，
+   也才能让后续 dsh 小升级回到「改 pin 跑 CI」。
+10. **CI 随包 Node 版本与 dsh 引擎要求对齐**：`release.yml` 用 Node 22 跑 `prepackage`，
+    `stage-dsh-node.mjs` 随包的是当前 node，而 dsh 声明 `engines.node >= 24.9`（本机
+    Node 26，本地包看不出）。dsh 入口暂不强制校验，但 CI 与本地产物跑在不同 Node 上；
+    应让 CI 打包 job 用满足引擎要求的 Node，并在 `stage-dsh-node.mjs` 里按 dsh 的
+    `engines` 校验随包 node（不满足即打包失败）。
 
 ---
 

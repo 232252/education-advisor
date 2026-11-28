@@ -190,6 +190,40 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 | `better-sqlite3` `@napi-rs/canvas` `sharp` 等原生包 | 根 `package.json` | 升级后需要重新验证原生二进制可加载（N-API 预编译包通常免重编，但 `electron-rebuild` 路径要在打包机验证）。 |
 | `electron` | 根 `package.json` + `allowScripts` | 同 major 内升级（如 45.3→45.5）ABI 不变；跨 major 必须重跑 `npm run rebuild` 与真机收发冒烟。`allowScripts` 里的版本键要同步改，否则安装脚本被门禁挡住（症状：`node_modules/electron/dist` 缺失、`patch-electron-icon` 报 electron.exe not found）。 |
 
+### dsh 小升级实操（2026-11-28 实测到 0.2.2-rc.5，未合入）
+
+规程见 [DSH_CORE_RUNTIME.md §4](./DSH_CORE_RUNTIME.md)。实测结论：**兼容性这关是干净的，
+卡在打包体积预算**。实验完整保留在本地分支 `wip/dsh-rc.5-blocked-by-budget`（未合并、
+未推送），日后再升可直接从它接着做。
+
+| 步骤 | 实测情况 |
+| --- | --- |
+| 改 pin | `package.json` 四个 `dsh-*` + `allowScripts` 键 + `dsh-version.ts` 的 `FALLBACK_VERSION`。 |
+| 解析锁文件 | **直接 `npm install` 会 `ERESOLVE`**：这组包彼此用 peer 依赖锁死，解析器会把现有 `node_modules` 里的旧版当成候选，与新版冲突（报错形如 `Found: dsh-sdk-client@旧版 … Conflicting peer dependency`）。`--package-lock-only` 同样会撞。**解法**：从旧锁里删掉整个 `node_modules/@deepseek-ai/dsh*` 家族的条目，再 `npm install --package-lock-only` 让 npm 只重解析这一族；不要删掉整份锁从零解析——那会顺带把 100 多个无关传递依赖升到区间内最新（包括 vendored pi-ai 的 `pi-telemetry`）。之后 `npm install` 增量同步即可。 |
+| 名单同步 | 守卫测试会指出全部要改的地方，都是「名单 / pin」类：`dsh-tool-row-audit`（新增的模型可见官方工具行必须显式关或留）、`LIVE_MISSING_PEERS`（仅 peer 的包集合随版本变）、`dsh-version-pin` / `sys-runtime-versions`（兜底版本）、`welcome-notice`（官方常量的引号写法）。 |
+| 验证 | typecheck、biome、全量测试（含真实拉起 dsh 子进程的 `sdk-integration` / `im-web-tools`）、build、`verify:vendor` 全绿。 |
+| **体积门禁** | `npm run prepackage` 失败：rc.5 的 `dsh-runtime.zip` 为 **240,455,687 字节 / 21,588 文件**，预算 230,000,000。对比 rc.1 的 173.8 MB / 15,299 文件多了 66.7 MB——新包本身很小（15 个合计约 2.7 MiB），增长来自 rc.2 功能版把官方网页整体撑大（`dsh-web-frontend` +14.7 MiB、`dsh-client-ui-sidebar-documentpreview` +7.9 MiB、其余 `client-ui-*` 各 +0.5~2 MiB），由连接中心依赖的官方 web 宿主带进来。只被官方启动器当可选功能束引用的低风险可裁项合计仅 6.5 MiB，不够。 |
+
+所以合入 rc.5 之前要先二选一，**都不是「改 pin 跑 CI」能覆盖的**：
+
+- (a) 给连接中心宿主瘦身：判断面板真正依赖哪些官方界面包，并把「解压后的运行时能
+  拉起 sdk + IM web 宿主」做成门禁（目前归档只跑 `dsh --version`）；
+- (b) 重新核定运行时预算，并在 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) 写明理由。
+
+升级 dsh 时另外留意一个与版本无关的隐患：CI 的 `release.yml` 用 **Node 22** 跑
+`prepackage`，`scripts/stage-dsh-node.mjs` 随包的是「当前跑 npm 的那个 node」，而 dsh
+声明 `engines.node >= 24.9`（本机是 Node 26，所以本地出的包看不出来）。dsh 入口目前不强制
+校验版本，但 CI 产物与本地产物跑在不同版本的 Node 上。
+
+### 线格式类依赖升级用金样本把关
+
+`protobufjs` 这类负责**线上字节**的库，「编码后再解码等于原值」的往返断言证明不了字节没变
+（写法变了往返照样成立）。做法：升级前先用旧版生成覆盖全部字段类型的样本并钉住
+（`tests/main/channels/__fixtures__/yuanbao-wire-golden.json`），升级后逐字节比对，并一次性
+列出**全部**不一致样本的字段级差异（遇到第一个就停会漏看后面的）。`protobufjs` 7→8 的实测：
+16 个样本里 8 个变短，全部是「7.x 把显式默认值也编上线、8.x 按 proto3 省略」——语义等价，
+省略才是 canonical 写法；差异原因记在样本文件的 `history` 里。
+
 ### 国内网络的两个已知坑
 
 - **Electron 二进制**：`node_modules/electron/install.js` 走 GitHub
@@ -251,6 +285,10 @@ import 的源码被提交了多少次**，按次数排序，并排除 `en.json` 
 > 当前状态（2026-11-28 复核）：上游最新 1.7.0，仓库停在 1.4.0。**刻意不升级** ——
 > 升级需要上表第 5 步的真实 provider 冒烟，本机没有可用 key/额度，无法证明"升级不
 > 破坏现有功能"。补丁清单与依赖 delta 已在此固化，具备条件时按手册执行即可。
+> 注意 1.7.0 自己钉的 `@anthropic-ai/sdk` 是 0.129.0（不是 registry 的 `latest` 1.14.0）、
+> `@smithy/node-http-handler` 4.12.1 与 `@aws-sdk/client-bedrock-runtime` 3.1127.0 都比根
+> 现在的版本旧：这四个 SDK 的「最新」以 vendored pi-ai 的声明为准，`npm outdated` 对它们
+> 报的不是可直接升的版本。
 
 ---
 
