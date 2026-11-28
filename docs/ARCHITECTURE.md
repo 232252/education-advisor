@@ -301,11 +301,13 @@ convention and review):
 
 ## The channel layer (connection hub)
 
-Chat platforms (Feishu, DingTalk, and WeCom today) reach the app
-through a four-layer pipeline so that adding a channel means writing
-one adapter directory plus one manifest — queueing, agent dispatch, streaming
-cards, dedup, file handling, status reporting, and settings UI are all
-shared. Everything lives under `src/main/services/channels/`:
+Chat platforms reach the app through a four-layer pipeline so that adding
+a channel means writing one adapter directory plus one manifest —
+queueing, agent dispatch, streaming cards, dedup, file handling, status
+reporting, and settings UI are all shared. Fourteen adapters ship today:
+Feishu, DingTalk, WeCom, QQ, WeChat, Tencent Yuanbao and Huawei Xiaoyi
+(domestic), Telegram, Slack, Discord, Matrix, Mattermost, Email and MQTT.
+Everything lives under `src/main/services/channels/`:
 
 ```
 Renderer 连接中心 (Settings/channels/*: card wall, SchemaForm)
@@ -370,6 +372,41 @@ and AES-256-CBC decrypted on receipt because their URL expires in 5
 minutes). The legacy `src/main/services/feishu-bot/` files,
 `feishu-bot-service.ts`, and the `feishu:bot-*` IPC were retired with
 stage 2.
+
+**Cross-adapter guard rails (`adapters/_shared/`, `runtime/`).** Every
+long-connection adapter goes through the same helpers, and a table-driven
+contract test (`tests/main/channels/outbound-contract-all-adapters.test.ts`)
+applies each rule to all adapters, so a new channel cannot opt out:
+
+- `ws-teardown.ts` — closing a socket always leaves exactly one no-op
+  `error` listener on it. `ws` can still emit errors during the closing
+  handshake; without a listener they surface as uncaught exceptions.
+- `outbound-media.ts` — outbound media sources come from model output
+  (`[IMAGE: …]` / `[FILE: …]` markers and `content.media`). Local paths go
+  through the same guard as the file-reading tools (`assertReadableTarget`),
+  URLs fetched by this machine must be public http(s), byte limits are
+  checked before reading, and one failed attachment never fails the reply.
+- `acl.ts` — DM / group access control (`open` / `allowlist` / `deny`).
+  Parsed fail-closed: an unknown mode is `deny`, never `open`. The
+  manifests render these fields as dropdowns from `ACL_MODE_OPTIONS`.
+- `debounce.ts` / `reconnect.ts` / `health.ts` — inbound merge window,
+  shared backoff table, diagnostics counters.
+- `runtime/lru-map.ts` — bounded, access-recency cache for per-user /
+  per-session bookkeeping.
+- Lifecycle convention (batches 178–182, 197, 200): every client has a
+  connection generation and an interruptible open phase, so `stop()` /
+  `disconnect()` always settles promptly and a late `open` never revives
+  a stopped connection.
+
+Yuanbao (`adapters/yuanbao/`, beta) speaks the protobuf `ConnMsg`
+protocol over WebSocket (`protobufjs`, sign-token auth, COS media upload).
+Xiaoyi (`adapters/xiaoyi/`, beta) is an A2A client with a primary link and
+an opt-in backup link (the documented backup is a bare IP and skips TLS
+verification, so it is off until a teacher enters it). Protocol logic in
+these adapters is ported from QwenPaw (Apache-2.0); see
+`THIRD-PARTY-NOTICES.md`. New behaviour merged from that work is opt-in
+or equivalent to the previous behaviour (ACL `open`, debounce `0`, Feishu
+reactions off, group @-mention still required).
 
 ---
 

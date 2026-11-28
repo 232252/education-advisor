@@ -1,4 +1,13 @@
 
+> **状态（2026-11-28）：已合入主线，本文件是合并前的实现进度记录。**
+> 合入后经过加固（`docs/QUALITY_LOOP.md` batch 198–202），下列各项的**默认值**与正文不同，
+> 以代码与 `THIRD-PARTY-NOTICES.md`「QwenPaw channel logic」条目为准：
+> - 飞书 Typing / DONE 表情：默认关闭，需 `channels.feishu.typingReaction` 显式开启；
+> - 小艺备份链路（裸 IP、跳过 TLS 证书校验）：默认不启用，需显式填写 `wsUrlBackup`；
+> - ACL 模式字段（`aclDm` / `aclGroup`）：下拉选择，非法值按“不响应”处理（不再回落成开放）；
+> - 新增行为（ACL、入站合并窗口、typing）默认关闭或与合并前等价。
+> 正文其余内容保留当时状态，未改写。
+
 ### Sprint 4 — QwenPaw-parity 统一层 + 元宝/小艺全功能(本轮)
 
 > 更新：2026-09-15（Asia/Shanghai）

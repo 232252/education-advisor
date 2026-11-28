@@ -81,6 +81,42 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
 
+## Derived code (ported from third-party projects)
+
+Unlike `vendor/`, the code below is **not** a verbatim copy: protocol and
+parity logic was studied from the upstream project and rewritten in
+TypeScript for this codebase. It is still a derivative work of the
+upstream, so the upstream license and attribution travel with it. The
+license text is committed byte-for-byte under `THIRD-PARTY-LICENSES/`, and
+`scripts/lib/repo-notices.mjs` folds it into the installer's
+`resources/THIRD-PARTY-NOTICES.txt`. The build fails if that file is missing
+or its SHA-256 no longer matches the value registered in the script.
+
+### QwenPaw channel logic — Apache-2.0
+
+- **Upstream**: <https://github.com/agentscope-ai/QwenPaw>
+- **Copyright**: Copyright 2025 The QwenPaw Authors
+- **License file**: [`THIRD-PARTY-LICENSES/QwenPaw/LICENSE`](./THIRD-PARTY-LICENSES/QwenPaw/LICENSE)
+  — verbatim copy of the upstream `LICENSE`, SHA-256
+  `5906ce05514e804061d128a8b8cfb2c4743b62c934fa580f795fffd1efe96c49`.
+- **Used by**: `src/main/services/channels/adapters/_shared/` (`acl.ts`,
+  `debounce.ts`, `reconnect.ts`, `health.ts`) and the `yuanbao/`, `xiaoyi/`,
+  `feishu/`, `qq/` and `weixin/` adapters.
+- **Derived from**: the upstream channel `BaseChannel` helpers (ACL gate,
+  inbound debounce, reconnect backoff, health diagnostics); `yuanbao/`
+  (protobuf descriptors under `proto/`, `ConnMsg` codec, sign-token auth,
+  COS media upload); `xiaoyi/` (A2A dual-WebSocket client, AK/SK headers);
+  `media.py`-style send-image / send-file parity for Feishu, QQ text
+  sanitising, and the WeChat typing-ticket flow.
+- **Modifications**: rewritten in TypeScript; the protobuf descriptors are
+  kept as JSON descriptor files. Lifecycle hardening added in this
+  repository: connection generations and an interruptible open phase,
+  shared socket teardown, outbound-media source guards, fail-closed ACL
+  parsing, bounded session caches, and opt-in defaults for new behaviour
+  (see `docs/QUALITY_LOOP.md`, batches 198–202).
+
+---
+
 ## npm dependencies
 
 Installed via npm; license texts are available in each package under
@@ -93,6 +129,7 @@ Installed via npm; license texts are available in each package under
 | MIT | `@deepseek-ai/dsh-sdk-client`, `@larksuiteoapi/node-sdk`, `better-sqlite3`, `cross-spawn`, `electron-updater`, `imapflow`, `lxgw-wenkai-webfont`, `mqtt`, `pinyin-pro`, `selfsigned`, `typebox`, `uqr`, `ws`, `react`, `react-dom`, `react-router-dom`, `@napi-rs/canvas`, and build tooling (46 total) |
 | Apache-2.0 | `pdfjs-dist`, `xlsx`, `echarts`, `sharp`, `typescript` (5 total) |
 | BSD-2-Clause | `mammoth` |
+| BSD-3-Clause | `protobufjs` (yuanbao `ConnMsg` codec) |
 | ISC | `node-cron`, `yaml`, `lucide-react` |
 | MIT-0 | `nodemailer` |
 | BlueOak-1.0.0 | `rimraf` |
@@ -146,4 +183,6 @@ is redistributed here.
 ```bash
 npm run verify:vendor                       # vendored packages + provenance
 node scripts/update-vendor-pi-provenance.mjs --check   # vendored file hashes
+node -e "import('./scripts/lib/repo-notices.mjs').then(m => m.collectRepoNotices(process.cwd()))"
+                                           # derived-code license text (QwenPaw): present + SHA-256 matches
 ```

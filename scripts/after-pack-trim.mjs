@@ -25,7 +25,9 @@
 //     dsh-im 树删"非运行文件"——*.d.ts、非 README/CHANGELOG 的 *.md、
 //     构建配置散件、examples/、非声明 *.ts；LICENSE/COPYING/NOTICE 先
 //     聚合进 resources/THIRD-PARTY-NOTICES.txt 再删（法律合规保留文本），
-//     根目录 LICENSES.chromium.html（5.4MB，运行时无进程读）同样并入。
+//     根目录 LICENSES.chromium.html（5.4MB，运行时无进程读）同样并入；
+//     仓库内移植代码的归属许可（lib/repo-notices.mjs 登记，如 QwenPaw 的
+//     Apache-2.0，没有包内 LICENSE 可扫）也并入同一文件。
 //     @deepseek-ai（黑盒 SDK 运行时读自己的 yml/md/docs）等保护树一刀不碰。
 //  4. 守卫断言（配置改坏在这里拦，别等装到教师机）：
 //     - runtime / dsh-im / office-kit 归档落位，且 runtime zip 不含工具链
@@ -41,6 +43,7 @@
 import { closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { assertMainProcessModulesPresent } from './lib/asar-main-requires.mjs'
 import { inspectResources, logInventory, RUNTIME_ZIP_MAX_BYTES, toolchainZipHits } from './lib/pack-budget.mjs'
+import { collectRepoNotices } from './lib/repo-notices.mjs'
 import { firstZipMethod } from './lib/store-zip.mjs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -451,6 +454,11 @@ export default async function afterPack(context) {
   }
 
   sweepTree(unpacked, 'node_modules')
+
+  // 仓库内移植代码(非 npm 包,没有包内 LICENSE 可扫)的归属许可:
+  // 渠道适配器里的 QwenPaw 移植部分是 Apache-2.0,要求随分发包附许可全文。
+  // 文件缺失或被改动时 collectRepoNotices 直接抛错 —— 合规文本不许静默漏发。
+  notices.push(...collectRepoNotices(ROOT))
 
   if (notices.length > 0) {
     const target = join(resourcesDir, 'THIRD-PARTY-NOTICES.txt')

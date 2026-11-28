@@ -1,6 +1,6 @@
 # 设计文档：连接中心「更多」— 对齐 QwenPaw 全量频道目录
 
-> **状态（2026-11-28 复核）：已落地（目录级）** —— feishu/dingtalk/wecom/weixin/qq 适配器均在仓库中，未实现项以 `comingSoon` 呈现；正文保留当时设计，现状请看 [计划索引](./README.md)。
+> **状态（2026-11-28 复核并更新）：已落地** —— feishu / dingtalk / wecom / weixin / qq / yuanbao / xiaoyi 等 14 个适配器均在仓库中，未实现项按 `src/shared/channel-catalog.ts` 的占位 manifest 呈现为“敬请期待”。原 `feat/connection-center-more-channels` 分支的 Sprint 4（元宝 / 小艺完整客户端、共享 ACL·防抖·退避·健康层、飞书 / 微信 / QQ 对齐项）已于当日合入主线，并在 batch 198–202 完成加固；**合并后的默认值与本文件正文有两处不同**：飞书表情提示（Typing / DONE）改为 `channels.feishu.typingReaction` 显式开启；群聊 `requireMention` 仅在显式设为 `false` 时放宽，默认仍是“必须 @到机器人本人”。正文保留当时设计，现状请看 [计划索引](./README.md)。
 
 > 日期：2026-09-14 ｜ 分支：`feat/connection-center-more-channels` ｜ 性质：**设计 + 实现进度**  
 > 上游调研：[QwenPaw 频道全量目录](../research/2026-09-14-qwenpaw-channel-catalog.md)  

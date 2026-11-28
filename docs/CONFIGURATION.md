@@ -469,6 +469,11 @@ the connection hub (`Settings → 连接中心`) from each channel's manifest
 | `channels.feishu.appSecret` | (empty, in keystore) | App secret. **Stored encrypted in the OS keystore** (key `feishu-app-secret`, unchanged); written via the `__keystore__` placeholder protocol. |
 | `channels.feishu.allowGroups` | `true` | Whether the bot responds in group chats. |
 | `channels.feishu.agentId` | `main` | Which agent answers channel messages. |
+| `channels.feishu.allowFrom` | (empty) | Comma/semicolon-separated allow-list of `open_id` / `chat_id`. Only enforced when an ACL mode below is `allowlist`. |
+| `channels.feishu.aclDm` / `channels.feishu.aclGroup` | `open` | Access control for direct chats / group chats: `open`, `allowlist`, `deny` (dropdown). **An invalid value is treated as `deny`**, never as `open`. |
+| `channels.feishu.requireMention` | `true` | Whether a group message must @mention the bot itself. Leave on unless the bot owns a dedicated group. |
+| `channels.feishu.debounceMs` | `0` | Inbound merge window in milliseconds (messages from the same chat sent within the window are merged before reaching the agent). `0` disables it. |
+| `channels.feishu.typingReaction` | `false` | Add a Typing reaction on receipt and a DONE reaction when the reply finishes. Off by default: Feishu already shows the streaming placeholder card, and the app needs the "add message reaction" scope. |
 
 Legacy `feishu.appId`/`feishu.domain` values are migrated forward on
 first run (one-time `.bak-channels-migration` backup;
@@ -503,6 +508,30 @@ finish flag ends the stream, 10-minute hard window guarded 30s early);
 attachments are downloaded and AES-256-CBC decrypted immediately on
 receipt (URL valid for 5 minutes). Proactive push requires the user to
 have messaged the bot first (`pushPolicy: require-prior-message`).
+
+Tencent Yuanbao bot (protobuf WebSocket, beta):
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `channels.yuanbao.appId` | (empty) | Bot AppID / App Key from the Yuanbao open platform. |
+| `channels.yuanbao.appSecret` | (empty, in keystore) | AppSecret, stored encrypted via the `__keystore__` placeholder protocol. |
+| `channels.yuanbao.apiDomain` / `channels.yuanbao.wsUrl` | official endpoints | Leave at the defaults unless the platform documents otherwise. |
+| `channels.yuanbao.allowFrom`, `aclDm`, `aclGroup` | (empty), `open`, `open` | Same access-control fields as Feishu (allow-list + per-chat-type mode). |
+
+Huawei Xiaoyi A2A (dual WebSocket, beta):
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `channels.xiaoyi.accessKey` / `channels.xiaoyi.agentId` | (empty) | AK and agent_id from the Xiaoyi developer platform. |
+| `channels.xiaoyi.secretKey` | (empty, in keystore) | SK, stored encrypted via the `__keystore__` placeholder protocol. |
+| `channels.xiaoyi.wsUrl` | official endpoint | Primary WebSocket link. |
+| `channels.xiaoyi.wsUrlBackup` | (empty) | Optional backup link. **Off by default**: the documented backup is a bare IP, so connecting to it skips TLS certificate verification. Only fill this in when the primary link is unreachable. |
+
+QQ and WeChat expose the same `allowFrom` / `aclDm` / `aclGroup` fields
+(WeChat also has `debounceMs`). Access control is **fail-closed** in every
+channel: a value other than `open` / `allowlist` / `deny` is treated as
+`deny` and logged as a warning, so a typo can never silently open the bot
+to everyone.
 
 ### Feishu (data-source integrations)
 
