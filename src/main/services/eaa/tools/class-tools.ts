@@ -566,7 +566,12 @@ export const importStudentsTool: AgentTool<typeof importStudentsParams> = {
 
     const unassigned: string[] = []
     if (params.replace_class) {
-      const keep = new Set([...imported, ...assignedExisting])
+      // batch164: keep 必须取**本次名单解析出的全部姓名**(含失败/跳重者)。
+      // 原实现只取成功者(imported + assignedExisting),名单内因瞬时错误失败
+      // (add-student 失败/分班失败/档案写入失败)的学生会被当成"名单外"移出班级 ——
+      // 教师只看到失败计数,班级成员却被悄悄改动;纠正错导名单时一次抖动就能
+      // 把几个学生踢出班。`seen` 在循环里对每个通过姓名清洗的条目登记。
+      const keep = new Set(seen)
       const current = await listActiveStudents()
       for (const s of current) {
         if (s.class_id !== classId) continue
