@@ -9,6 +9,9 @@ export const UPLOAD_INFO_PATH = '/api/resource/genUploadInfo'
 export const DOWNLOAD_INFO_PATH = '/api/resource/v1/download'
 export const MAX_UPLOAD_MB = 20
 
+/** 收附件上限(声明长度与实际字节双检;batch199)。出站上传上限见 MAX_UPLOAD_MB。 */
+export const YUANBAO_MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
+
 export const RETRYABLE_SIGN_CODE = 10099
 export const SIGN_MAX_RETRIES = 3
 export const SIGN_RETRY_DELAY_MS = 1_000

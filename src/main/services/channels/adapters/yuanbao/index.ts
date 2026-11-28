@@ -3,10 +3,7 @@
 // Protocol port from QwenPaw yuanbao/ (Apache-2.0 study → TS rewrite)
 // =============================================================
 
-import { randomBytes } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+// =============================================================
 import type {
   ChannelConfigValidation,
   ChannelFetchedAttachment,
@@ -19,11 +16,17 @@ import type {
 } from '@shared/types'
 import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
+import { formatBytes, writeAttachmentBytes } from '../../runtime/attachment-store'
 import type { ChannelAdapter, ChannelRuntimeContext } from '../../types'
 import { type AclPolicy, checkAcl, policyFromConfig } from '../_shared/acl'
 import { outboundText } from '../_shared/bot-http'
 import { HealthTracker } from '../_shared/health'
-import { appendMediaFailureNote, describeMediaFailure } from '../_shared/outbound-media'
+import {
+  appendMediaFailureNote,
+  assertFetchableOutboundUrl,
+  describeMediaFailure,
+  isHttpUrl,
+} from '../_shared/outbound-media'
 import { YuanbaoTokenManager } from './auth'
 import {
   buildSendC2cMsg,
@@ -33,7 +36,12 @@ import {
   type InboundYuanbaoMessage,
   initYuanbaoProto,
 } from './codec'
-import { DEFAULT_API_DOMAIN, DEFAULT_WS_URL, TEXT_CHUNK_LIMIT } from './constants'
+import {
+  DEFAULT_API_DOMAIN,
+  DEFAULT_WS_URL,
+  TEXT_CHUNK_LIMIT,
+  YUANBAO_MAX_ATTACHMENT_BYTES,
+} from './constants'
 import { YUANBAO_MANIFEST_ID, yuanbaoManifest } from './manifest'
 import {
   buildFileMsgBody,
@@ -64,11 +72,6 @@ export class YuanbaoChannelAdapter implements ChannelAdapter {
   private botId = ''
   private apiDomain = DEFAULT_API_DOMAIN
   private fetchImpl: FetchLike = (url, init) => fetch(url, init)
-  private mediaDir: string
-
-  constructor() {
-    this.mediaDir = join(tmpdir(), 'ea-yuanbao-media')
-  }
 
   async validateConfig(
     ctx: Pick<ChannelRuntimeContext, 'config' | 'getSecret'>,
@@ -95,9 +98,6 @@ export class YuanbaoChannelAdapter implements ChannelAdapter {
     const routeEnv = String(ctx.config.routeEnv ?? '').trim() || undefined
     const wsUrl = String(ctx.config.wsUrl ?? DEFAULT_WS_URL).trim() || DEFAULT_WS_URL
     this.apiDomain = apiDomain || DEFAULT_API_DOMAIN
-    if (typeof ctx.config.mediaDir === 'string' && ctx.config.mediaDir.trim()) {
-      this.mediaDir = ctx.config.mediaDir.trim()
-    }
 
     initYuanbaoProto()
     this.tokenManager = new YuanbaoTokenManager(appKey, appSecret, apiDomain)
@@ -343,32 +343,61 @@ export class YuanbaoChannelAdapter implements ChannelAdapter {
     return this.sendOutbound(toAccount, content, groupCode)
   }
 
-  /** Resolve CDN/resourceId URL and download to mediaDir (QQ-style fileKey=URL). */
+  /**
+   * 收附件:解析 CDN/resourceId 真实地址后下载,存进连接上下文给的渠道目录
+   * (userData/channels/yuanbao/files,fileKey=URL 的 QQ 式约定)。
+   *
+   * batch199:
+   * - 落盘走渠道通用件 writeAttachmentBytes —— 文件名清洗 + 目录边界校验 +
+   *   时间戳/随机段防覆盖。原实现把入站 fileName 直接拼路径 writeFile,远端发送者
+   *   可用 "..\\..\\x" 把内容写到任意位置;
+   * - 附件地址同样来自入站消息,本机抓取前过公网校验(与本机抓取的出站媒体同口径);
+   * - 大小上限双检:声明长度超限不读正文,无声明长度按实际字节兜底;
+   * - 失败一律返回 { ok:false },不抛、不落半份文件。
+   */
   async fetchAttachment(
     _msg: InboundMessage,
     att: InboundAttachment,
   ): Promise<ChannelFetchedAttachment> {
     try {
-      let url = att.fileKey
-      if (!/^https?:\/\//i.test(url)) {
-        return { ok: false, error: '元宝附件 fileKey 不是 http(s) URL' }
-      }
+      const ctx = this.ctx
+      if (!ctx) return { ok: false, error: '元宝未连接,无法接收附件' }
+      const raw = String(att.fileKey ?? '').trim()
+      if (!isHttpUrl(raw)) return { ok: false, error: '元宝附件 fileKey 不是 http(s) URL' }
+      let url = raw
       if (this.tokenManager) {
         const headers = await this.tokenManager.getAuthHeaders()
-        url = await resolveDownloadUrl(url, this.fetchImpl, this.apiDomain, headers)
+        url = await resolveDownloadUrl(raw, this.fetchImpl, this.apiDomain, headers)
       }
-      const res = await this.fetchImpl(url)
+      url = assertFetchableOutboundUrl(url)
+      const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(60_000) })
       if (!res.ok) return { ok: false, error: `下载失败 HTTP ${res.status}` }
-      const buf = Buffer.from(await res.arrayBuffer())
-      await mkdir(this.mediaDir, { recursive: true })
-      const name = att.fileName || `yb-${randomBytes(8).toString('hex')}`
-      const path = join(this.mediaDir, name)
-      await writeFile(path, buf)
+      const declared = Number(res.headers?.get?.('content-length') ?? 0)
+      if (Number.isFinite(declared) && declared > YUANBAO_MAX_ATTACHMENT_BYTES) {
+        return {
+          ok: false,
+          error: `附件过大: 声明 ${formatBytes(declared)},上限 ${formatBytes(YUANBAO_MAX_ATTACHMENT_BYTES)}`,
+        }
+      }
+      const bytes = Buffer.from(await res.arrayBuffer())
+      if (bytes.byteLength > YUANBAO_MAX_ATTACHMENT_BYTES) {
+        return {
+          ok: false,
+          error: `附件过大: ${formatBytes(bytes.byteLength)},上限 ${formatBytes(YUANBAO_MAX_ATTACHMENT_BYTES)}`,
+        }
+      }
+      const saved = await writeAttachmentBytes({
+        bytes,
+        fileName: att.fileName,
+        kind: att.kind,
+        dir: ctx.filesDir,
+        logScope: 'yuanbao',
+      })
+      if (!saved.ok) return saved
       this.health.inc('fetch_attachment')
-      return { ok: true, path, bytes: buf.byteLength }
+      return { ok: true, path: saved.saved.path, bytes: saved.saved.bytes }
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err)
-      return { ok: false, error }
+      return { ok: false, error: errText(err) }
     }
   }
 }
