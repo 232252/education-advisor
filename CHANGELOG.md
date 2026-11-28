@@ -14,6 +14,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- **测试契约漂移巡检脚本（batch155）**：`npm run test:drift`（`scripts/test-contract-drift.mjs`）用 git 历史找出「测试停更之后、被测源码又被改过多次」的测试并排序，专治本仓库反复出现的「源码契约已演进、测试断言仍停在旧行为」（batch143 一次性收回三处，长期红灯）。与单纯文件年龄差不同，它统计**测试停更后被触碰的提交次数**，并把 `en.json`/`ipc-channels.ts` 这类中枢热点文件排除（否则全是噪音）。纯巡检默认退出 0，`--check` 供发布前人工巡检。落成当天即用它发现 Slack 适配器 18 次改动无对应运行时测试，据此补测并修出下文两个缺陷。
 - **测试期 console 违规门禁（batch152–153）**：`tests/setup.ts` 原本把 `console.error`/`console.warn` 全量静默（只为压噪音），React 的高危告警——列表 key 重复、列表缺 key、更新死循环（Maximum update depth）、渲染期更新其他组件、非法 DOM 嵌套（`validateDOMNesting`）——就此隐身，出现“全量绿但页面在报警”。现在被静默的消息会按违规清单检查，命中即让对应测试失败；`CONSOLE_VIOLATIONS=warn` 可临时降级为只打印。开启当日即抓出 2 个真实缺陷（见下），修完全量在严格模式绿。
 
 ### Changed
@@ -23,6 +24,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- **Slack 适配器握手期状态与停止响应（batch155）**：① 握手阶段失败（hello 前 close/error、超时、token 无效后的 WS 建连失败）只 reject 不改状态——`getStatus()` 停在 `connecting`，渠道管理与连接中心徽标永远显示“连接中”（mattermost/telegram/discord 同位置都上报 error，口径不一致）；现握手失败统一上报 `error` 并带文案，主动停用则不算错误（状态落 `disabled`）。② 握手期间调用 `disconnect()` 只关 ws 不落定 Promise，调用方（设置页保存即重连、渠道停止）要等满 20s 超时才拿到 reject，期间停不干净；现 disconnect 主动中断握手并立即拒绝。补 14 例运行时测试（成功/失败/中断/入站过滤/envelope ack/运行期断线/push），原测试仅覆盖 validateConfig。
 - **Ollama 模型名零校验直写 HTTP body（batch153）**：`ollama:pull-model` / `ollama:delete-model` 的 modelName 由渲染端传入却没有任何校验——`undefined` 会被 `JSON.stringify` 整个丢掉（变成“无名字”的 pull/delete），数字/对象/空白名/带空格/控制字符同样只在服务端 4xx 后才暴露，教师看到的是泛化失败；非法名进 pull 还会先占用唯一 pull 槽再失败，把后续合法下载挡在“已有下载任务在进行中”。现新增 `ollama/validation.ts` 的 `normalizeOllamaModelName`（字符串/非空/≤200/无控制字符/字符集 `字母数字._:/@+-`/不以 `-` 开头，首尾空白 trim），pull/delete 在联网与占槽之前校验并回可读文案。补 11 例测试（合法命名形态、五类非法输入、不发起请求、不占 pull 槽、在途守卫回归）。
 - **学生档案事件页筛选按钮撞 key（batch152）**：类型筛选与时间筛选共用同一渲染器且都用 `key={val}`，两个「全部(all)」落在同一父节点——React 判定 key 重复，会复用/漏渲染子节点（按钮错位，或点「时间:全部」时高亮到「类型:全部」）。改为 `key{group}-{val}` 形式的分组键，并补行为测试（两个「全部」各自回调各自分组）。
 - **套打母版重复内容撞 key（batch152）**：母版页 key 取 `master-${url.slice(-16)}`，两页内容完全相同（典型：第二页空白页）时 data URL 一致 → 同父下重复 key，React 复用/漏渲染页面，打印件缺页或多出重复页。改为 key 带页序号（静态页序，渲染期不会重排）；补两页同内容的回归测试。

@@ -74,6 +74,8 @@
     "doc:check": "node scripts/doc-stats.mjs --check",
     "check:bundle": "node scripts/bundle-shape-check.mjs && node scripts/main-cjs-exports-check.mjs",
     "doc:stats": "node scripts/doc-stats.mjs --write",
+    "test:drift": "node scripts/test-contract-drift.mjs",
+    "test:drift:check": "node scripts/test-contract-drift.mjs --check",
     "clean": "rimraf dist release"
   },
   "dependencies": {

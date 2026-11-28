@@ -31,6 +31,10 @@ export class SlackChannelAdapter implements ChannelAdapter {
   // batch109: 连接代数 — connect/disconnect 递增,fetch/握手 await 后复查,
   // 停用期间完成的旧协程不得建 WS/改状态(mattermost batch96 同型)。
   private connGeneration = 0
+  // batch155: 握手期中断钩子 — connect 的 WS 握手在等 hello,disconnect() 时
+  // 若只关 ws 而不落定 Promise,调用方(渠道管理/设置页保存即重连)要等满
+  // 20s 超时才拿到 reject,期间状态停在"连接中"。disconnect 时主动 abort。
+  private abortHandshake: ((err: Error) => void) | null = null
 
   async validateConfig(
     ctx: Pick<ChannelRuntimeContext, 'config' | 'getSecret'>,
@@ -97,10 +101,15 @@ export class SlackChannelAdapter implements ChannelAdapter {
       let dead = false
       // batch109: 失败路径统一收尾 — 原 reject 不 close 不清引用,
       // 迟到 hello 把状态翻回 connected 并继续投递幽灵入站。
+      // batch155: 同时上报 error 状态 — 原只 reject 不改状态,握手失败后
+      // getStatus() 停在 'connecting',渠道管理/连接中心状态徽标永远显示"连接中"
+      // (mattermost/telegram/discord 都在同位置上报,口径不一致)。
+      // 主动停用(stopRequested)不算错误:此时状态由 disconnect() 落为 disabled。
       const failConnect = (err: Error): void => {
         if (settled) return
         settled = true
         dead = true
+        this.abortHandshake = null
         clearTimeout(timer)
         if (this.ws === ws) this.ws = null
         try {
@@ -108,8 +117,15 @@ export class SlackChannelAdapter implements ChannelAdapter {
         } catch {
           /* ignore */
         }
+        if (!this.stopRequested) {
+          this.status = 'error'
+          this.detail = err.message
+          ctx.bridge.onStatus({ status: 'error', detail: err.message, lastErrorAt: Date.now() })
+        }
         reject(err)
       }
+      // 供 disconnect() 中断正在等待 hello 的握手
+      this.abortHandshake = (err: Error) => failConnect(err)
       const timer = setTimeout(() => {
         failConnect(new Error('Slack Socket Mode 连接超时'))
       }, 20_000)
@@ -141,6 +157,7 @@ export class SlackChannelAdapter implements ChannelAdapter {
             }
             ready = true
             settled = true
+            this.abortHandshake = null
             clearTimeout(timer)
             this.status = 'connected'
             this.connectedAt = Date.now()
@@ -222,8 +239,13 @@ export class SlackChannelAdapter implements ChannelAdapter {
   }
 
   async disconnect(): Promise<void> {
+    // batch155: 先标记停用并中断握手,再关连接 —— 顺序反过来会让
+    // failConnect 把"主动停用"误报成 error(mattermost batch96 同型顺序问题)。
     this.stopRequested = true
     this.connGeneration++
+    const abort = this.abortHandshake
+    this.abortHandshake = null
+    abort?.(new Error('Slack 连接已取消'))
     try {
       this.ws?.close()
     } catch {
