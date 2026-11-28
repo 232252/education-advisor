@@ -708,8 +708,16 @@ real Electron process. It's a good integration check.
   Do not call `mkdtemp` directly —
   `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and
   its allowlist may only shrink. `npm run test:leaks` (optionally
-  with a path keyword) runs the allowlisted files one by one and
-  reports which still leave directories in the system temp dir.
+  with a path keyword, or `-- --all` for every test file) runs
+  the files one by one, each in its own private temp dir, and
+  reports which leave entries behind.
+- Run tests through the npm scripts. `npm test`, `test:watch`,
+  `test:coverage` and `test:stress` start vitest through
+  `scripts/test-private-tmp.mjs`: `TEMP` / `TMP` / `TMPDIR` point
+  at a private dir that is removed when the run ends, and whatever
+  is left there is counted against `LEAK_BUDGET` (80; measured 51).
+  A bare `npx vitest run` skips that and writes into the real
+  system temp dir.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC
   boundary, not deep in the service layer.
 

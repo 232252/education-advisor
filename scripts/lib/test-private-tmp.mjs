@@ -1,0 +1,90 @@
+// =============================================================
+// 用私有的临时目录跑测试(batch212)
+//
+// 缺陷形态:batch208 / 211 清掉了直接 mkdtemp 的那一类,但还有 202 个测试文件不走 mkdtemp:
+// electron 的 mock 把 userData 指到 os.tmpdir()(临时目录的根)、或用「时间戳 + 随机数」拼
+// 目录名、或用固定名字的目录,全都不清理 —— 每跑一轮全量往系统临时目录留二十多个目录,
+// 固定名字的还让两轮测试之间隔着上一轮留下的文件。逐个改 202 个文件不现实,也拦不住新的。
+//
+// 修法:从根上断 —— 跑测试时把 TEMP / TMP / TMPDIR 指到一个私有目录,跑完整个删掉。
+// 顺带得到一个不靠名单的棘轮:跑完数一数私有目录里还剩多少条目,超过预算就失败;
+// 每迁一批测试到 tests/main/helpers/temp-dir.ts 就把预算压低。
+//
+// 契约:
+//   - privateTmpRoot(env, tmpdir, pid):私有目录;调用方指定了 EA_TEST_TMP_ROOT 就用它
+//     (跑完由调用方处理,用于逐文件的泄漏报告);
+//   - childEnv(env, root):子进程环境 —— 三个变量都指过去,并先去掉大小写变体
+//     (Windows 下环境变量名不分大小写,留着 Temp / tmp 会与 TEMP 撞名);
+//   - leftovers(root):私有目录顶层条目名(目录不存在 → 空);
+//   - judge(count, budget):是否超预算与文案;
+//   - sweepStale(tmpdir, now, { maxAgeMs }):清掉早先崩溃留下的私有目录(按名字、按修改时间)。
+// =============================================================
+
+import { readdirSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+
+/**
+ * 跑完之后私有目录里允许剩下的条目数(测试没清理的)。只许往下调。
+ * 2026-11-29 Windows 上一轮全量实测 51 个;留出近六成余量,免得偶发的时序抖动把 CI 打红。
+ */
+export const LEAK_BUDGET = 80
+/** 早先崩溃留下的私有目录超过这个时间没人认领就清掉(并发的另一轮不会这么久) */
+export const STALE_AGE_MS = 24 * 60 * 60 * 1000
+
+const TEMP_VARS = new Set(['TEMP', 'TMP', 'TMPDIR'])
+export const PRIVATE_ROOT_NAME = /^ea-t\d+$/
+export const REPORT_ROOT_NAME = /^ea-leak-\d+(?:-\d+)?$/
+
+export function privateTmpRoot(env, tmpdir, pid) {
+  return env?.EA_TEST_TMP_ROOT || join(tmpdir, `ea-t${pid}`)
+}
+
+export function childEnv(env, root) {
+  const next = {}
+  for (const [name, value] of Object.entries(env ?? {})) {
+    if (!TEMP_VARS.has(name.toUpperCase())) next[name] = value
+  }
+  return { ...next, TEMP: root, TMP: root, TMPDIR: root, EA_TEST_TMP_ROOT: root }
+}
+
+export function leftovers(root) {
+  try {
+    return readdirSync(root).sort()
+  } catch {
+    return []
+  }
+}
+
+export function judge(count, budget) {
+  if (count <= budget) {
+    return { ok: true, text: `测试私有临时目录残留 ${count} 个条目(预算 ${budget})` }
+  }
+  return {
+    ok: false,
+    text:
+      `测试私有临时目录残留 ${count} 个条目,超过预算 ${budget}:有测试往 os.tmpdir() 下写了东西没清理。` +
+      '新写的测试请用 tests/main/helpers/temp-dir.ts;存量的用 npm run test:leaks 找出来迁走,' +
+      '迁完把 scripts/lib/test-private-tmp.mjs 的 LEAK_BUDGET 压低(只许往下调)。',
+  }
+}
+
+/** 清掉 tmpdir 下名字像私有目录、且修改时间早于 maxAgeMs 的目录。返回清掉的个数。 */
+export function sweepStale(
+  tmpdir,
+  now,
+  { maxAgeMs = STALE_AGE_MS, remove = (dir) => rmSync(dir, { recursive: true, force: true }), stat = statSync, list = readdirSync } = {},
+) {
+  let swept = 0
+  for (const name of list(tmpdir)) {
+    if (!PRIVATE_ROOT_NAME.test(name) && !REPORT_ROOT_NAME.test(name)) continue
+    const full = join(tmpdir, name)
+    try {
+      if (now - stat(full).mtimeMs < maxAgeMs) continue
+      remove(full)
+      swept += 1
+    } catch {
+      // 别的进程正占着 / 已经没了:不管
+    }
+  }
+  return swept
+}

@@ -1,42 +1,74 @@
 #!/usr/bin/env node
-// 测试临时目录泄漏报告:逐个运行门禁名单里尚未迁移的测试文件,报告谁在系统临时目录留了目录。
+// 测试临时目录泄漏报告:把每个测试文件单独跑在一个私有的临时目录里,报告谁往里写了东西没清理。
 //
-//   npm run test:leaks                 # 全部名单(串行,每个文件一次 vitest 启动,约 3 分钟)
-//   npm run test:leaks -- weixin       # 只跑路径里含这个词的文件
+//   npm run test:leaks                   # 门禁名单里的文件(还在直接建目录的那些),串行约 3 分钟
+//   npm run test:leaks -- weixin         # 只跑路径里含这个词的文件
+//   npm run test:leaks -- --all          # 全部测试文件,默认 4 路并行,约 10 分钟
+//   npm run test:leaks -- --all --jobs 6
 //
-// 纯巡检,退出码恒为 0:名单归 tests/main/test-temp-dir-hygiene.test.ts 管,这里只给出
-// 「先迁谁」的实测依据。跑完会把留下的目录留在系统临时目录里(那正是被测行为)。
+// 纯巡检,退出码恒为 0:哪个文件先迁,看这份报告;迁完把 scripts/lib/test-private-tmp.mjs 的
+// LEAK_BUDGET 压低(每跑一轮 npm test 都会数一遍)。
 import { spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allowlistedTestFiles, formatLeakReport, measureLeaks } from './lib/temp-leak-report.mjs'
+import { listTestFiles } from './lib/test-temp-hygiene.mjs'
+import { childEnv, leftovers } from './lib/test-private-tmp.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const GATE = join(ROOT, 'tests', 'main', 'test-temp-dir-hygiene.test.ts')
 const VITEST = join(ROOT, 'node_modules', 'vitest', 'vitest.mjs')
 
-const result = measureLeaks({
-  files: allowlistedTestFiles(readFileSync(GATE, 'utf8')),
-  filter: process.argv.slice(2).filter((arg) => !arg.startsWith('-')),
-  // 只数目录:同一段时间里别的程序往临时目录写文件,不应算到测试头上
-  listDirs: () => readdirSync(tmpdir(), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name),
-  // 按前缀归因:别的程序同时在临时目录建目录时,只数这个文件自己的前缀
-  readSource: (file) => readFileSync(join(ROOT, file), 'utf8'),
+const args = process.argv.slice(2)
+const flag = (name, fallback) => {
+  const index = args.indexOf(name)
+  return index >= 0 ? args[index + 1] : fallback
+}
+const all = args.includes('--all')
+const jobs = Math.max(1, Number(flag('--jobs', all ? 4 : 1)))
+const filter = args.filter((arg, index) => !arg.startsWith('--') && args[index - 1] !== '--jobs')
+
+const files = all
+  ? listTestFiles(ROOT)
+  : allowlistedTestFiles(readFileSync(GATE, 'utf8'))
+let counter = 0
+const started = Date.now()
+
+const result = await measureLeaks({
+  files,
+  filter,
+  jobs,
+  onResult: (row) => {
+    const elapsed = ((Date.now() - started) / 1000).toFixed(0)
+    console.log(`${String(row.added.length).padStart(5)}  ${row.status.padEnd(12)}${row.file}   [${elapsed}s]`)
+  },
   run: (file) => {
-    const out = spawnSync(process.execPath, [VITEST, 'run', file, '--reporter=dot'], {
-      cwd: ROOT,
-      stdio: 'ignore',
-      timeout: 180_000,
-      env: { ...process.env, CI: '1', NO_COLOR: '1' },
-    })
-    if (out.error) throw out.error
-    if (out.status !== 0) {
-      const error = new Error(`vitest ${out.status ?? out.signal}`)
-      error.status = out.status
-      error.signal = out.signal
-      throw error
+    // 每个文件各有自己的私有临时目录,并行时互不干扰;跑完看剩下什么,然后整个删掉
+    const root = join(tmpdir(), `ea-leak-${process.pid}-${counter++}`)
+    mkdirSync(root, { recursive: true })
+    try {
+      const out = spawnSync(process.execPath, [VITEST, 'run', file, '--reporter=dot'], {
+        cwd: ROOT,
+        stdio: 'ignore',
+        timeout: 180_000,
+        env: childEnv(process.env, root),
+      })
+      if (out.error) throw out.error
+      if (out.status !== 0) {
+        const error = new Error(`vitest ${out.status ?? out.signal}`)
+        error.status = out.status
+        error.signal = out.signal
+        throw error
+      }
+      return { added: leftovers(root) }
+    } finally {
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      } catch {
+        console.warn(`私有目录没删掉,下次跑 npm test 时会清:${root}`)
+      }
     }
   },
 })

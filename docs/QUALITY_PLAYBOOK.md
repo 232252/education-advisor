@@ -273,12 +273,16 @@
   新写的测试要么照抄一份、要么忘写；没有任何门禁知道「谁没清」。
 - **模板**：① 一个共享助手（`tests/main/helpers/temp-dir.ts`：建了就登记，用例结束统一删，
   逐个都试完再报错）；② 名单棘轮——还直接建目录的测试文件列在名单里，新增就红，
-  迁完必须从名单删掉（名单只许变短）；③ **实测**优先级——逐个运行名单里的文件、数临时目录
-  多出的目录（`npm run test:leaks`），先迁真漏的，不为「看起来没清」的文件白忙。
+  迁完必须从名单删掉（名单只许变短）；③ **实测**优先级——`npm run test:leaks`（把每个测试
+  文件单独跑在一个私有临时目录里，跑完看剩下什么），先迁真漏的，不为「看起来没清」的文件白忙；
+  ④ 写法太多、名单追不过来时**从根上断**：跑测试时把 `TEMP` / `TMP` / `TMPDIR` 指到私有目录，
+  跑完整个删掉，并数残留、超预算就失败（`scripts/test-private-tmp.mjs`，`LEAK_BUDGET` 只许往下调）。
 - **实例**：batch208（助手 + 门禁 + 报告工具；迁 11 个文件，其中 6 个实测在漏；
   清空临时目录后跑一轮全量，已迁移的 7 类前缀零新增）；batch211（剩下 8 个实测在漏的全部迁走，
-  名单里 43 个实测零残留；助手加 `scope: 'file'`——整组共用、或在 import 阶段就被 mock 用到的目录，
-  文件跑完再删）。
+  名单里 43 个按前缀实测零残留；助手加 `scope: 'file'`——整组共用、或在 import 阶段就被 mock
+  用到的目录，文件跑完再删）；batch212（细查出 202 个文件不走 mkdtemp：userData 指到临时目录根、
+  固定名字、时间戳随机名——改成私有 TEMP + 残留预算棘轮；同一口径重测，名单里又量出 2 个按前缀
+  量不到的残留）。
 
 ### 1.24 成文约束没有门禁在查（文档写了「必须一致」，没人把关）
 
@@ -340,7 +344,9 @@ npm run verify:dsh -- --dist release-v11/win-unpacked      # 再查一遍,含用
 
 # 测试临时目录:还在直接建目录的测试文件只许在名单里(见 1.23)
 npx vitest run tests/main/test-temp-dir-hygiene.test.ts
-npm run test:leaks -- weixin        # 逐个运行名单里的文件(可按路径关键词筛),报告谁还留目录;约 3 分钟
+npm run test:leaks -- weixin        # 逐个运行名单里的文件(可按路径关键词筛),报告谁还留东西;约 3 分钟
+npm run test:leaks -- --all         # 全部测试文件,4 路并行约 15 分钟:每个文件单独跑在私有临时目录里
+npm test                            # 每跑一轮都会数私有临时目录里的残留,超过 LEAK_BUDGET 就失败
 
 # vendored pi-ai 与应用共用同一份依赖(见 1.24):四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本
 npm run verify:vendor
@@ -400,7 +406,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 拿 Electron 的可执行文件当 Node 跑脚本却没设 `ELECTRON_RUN_AS_NODE=1` | Electron 当成启动应用，弹出默认窗口直到被杀（batch207 的探针踩到） | 一律 `ELECTRON_RUN_AS_NODE=1 electron.exe -e …`，调用处写注释 |
 | 一个脚本里连做多次字符串替换再一并落盘 | 某一处断言失败时，前面已写的文件回不去；靠拼接挪括号层级容易错位（batch206 改测试时弄乱过一次，靠重读文件手工改回） | 一份脚本只改一个文件；失败后先 `git diff` 看已落盘的改动；结构性增删用编辑工具做 |
 | 按文本查源码的门禁连注释一起查 | 「测试里不许直接 `mkdtemp`」的门禁把只在注释里提到它的文件也数了进去（`log-handler-utils.test.ts`），这种文件永远「迁移」不了；门禁自己写了那个正则也得把自己排除掉 | 查之前先去注释（`scripts/lib/test-temp-hygiene.mjs` 的 `stripComments`），扫描逻辑放进库里让门禁自己也不用排除自己；给这种门禁写测试时，夹具里别直接写出被查的文本（用 `['mkd', 'temp'].join('')` 拼），否则测试文件自己先红 |
-| 在共用的系统临时目录上做「前后差集」测量 | 量「哪个测试文件留了目录」时数的是跑前跑后的差集——本机另一个项目的测试同时在跑（每秒建 3 个目录），一个只漏 1 个的文件被算成 15 个 | 只数以该测试文件自己的前缀开头的目录（前缀从它传给 `mkdtemp` 的字面量取）；前缀认不出的文件单独标明、退回数全部新目录（`scripts/lib/temp-leak-report.mjs`） |
+| 在共用的系统临时目录上做「前后差集」测量 | 量「哪个测试文件留了目录」时数的是跑前跑后的差集——本机另一个项目的测试同时在跑（每秒建 3 个目录），一个只漏 1 个的文件被算成 15 个 | 给每个测试文件一个**私有临时目录**（`TEMP` / `TMP` / `TMPDIR` 都指过去），跑完看剩下什么：不受别的程序干扰，也不漏任何写法。中间版「只数以该文件前缀开头的目录」比差集准，但量不到 electron mock 建的固定名目录（batch208 → batch212） |
+| 靠静态名单追一种写法 | 「不许直接 mkdtemp」的门禁立住了，可不走 mkdtemp 的写法还有 202 个文件（userData 指到临时目录根、固定名字、时间戳随机名），名单永远追不完，也拦不住新写法（batch212） | 写法发散的问题在**环境**上收口，不在源码上：跑测试时把临时目录换成私有的，跑完整个删；用「残留条目数 ≤ 预算」做棘轮，预算只许往下调 |
 | 判「测试有没有清理临时目录」靠看源码 | 有 `rm` 调用不等于都删了：`atomic-write` 的测试有删除调用却漏了 321 个目录；反过来静态判「没清理」的 5 个文件实测是 0 | 静态判断只用来选候选，结论以实测为准（`npm run test:leaks`）；文档里的数字写明是哪个口径量出来的 |
 | 把 `file:` 链接进来的本地包（`vendor/*`）当成普通依赖升 | 根 `package.json` 升了 `typebox`，`vendor/pi-ai/package.json` 没动 → npm 给 pi-ai 单独再装一份，两份都进 `app.asar`；根上 `npm ls` 一切正常，文档里的「必须一致」没人查（batch209） | 升级后看 `vendor/<pkg>/node_modules/` 下有没有多出运行时依赖；门禁同时查锁文件与产物；dependabot 只会升根，成组钉死的依赖要进 ignore |
 | 用第三方 API 建 Release，却没先把 tag 推过去 | Gitee：tag 不存在就打在它自己 `main` 的头提交上，而镜像的 `main` 落后几百个提交 → 九个 tag 全指到同一个旧提交，工作流照样全绿，没有任何一步对比过两边的 tag（batch210） | 建 Release 之前先把 tag 原样推过去（强制更新，顺带纠正存量）；同步结束后校验「两边 tag 指向同一个提交」，放在附件传完之后——校验失败不拦附件同步，但要让 job 失败；凭证走 `credential.helper` 不进 URL |
@@ -427,7 +434,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
-| 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm run test:leaks` 按需实测谁还漏 | ✅（门禁在 `npm run test` 内） |
+| 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm test` 跑在私有临时目录里，残留超过 `LEAK_BUDGET` 即失败 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本） |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |
 
 > 新增门禁时两侧必须同时接入，否则"本地绿、CI 红"或反之。

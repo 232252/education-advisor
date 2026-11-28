@@ -497,17 +497,22 @@ without spawning a real Electron process.
   `electron` mock's `getPath`) — uses `{ scope: 'file' }` and is removed
   after the last test. Do not call `mkdtemp`
   directly — `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and the
-  files still on its allowlist must only shrink. `npm run test:leaks` reports
-  which of them still leave directories behind.
+  files still on its allowlist must only shrink. `npm run test:leaks` runs
+  test files one by one, each in its own private temp dir, and reports
+  which leave entries behind (`-- --all` for every file).
+- Run tests through the npm scripts. `npm test` starts vitest through
+  `scripts/test-private-tmp.mjs`, which points `TEMP` / `TMP` / `TMPDIR` at
+  a private dir, counts what is left there when the run ends, and fails
+  past `LEAK_BUDGET` (it may only go down). A bare `npx vitest run`
+  bypasses that and writes into the real system temp dir.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC boundary,
   not deep in the service layer.
 
 ### Running
 
 ```bash
-npm test                 # run all
-npm run test:watch       # re-run on change
-npx vitest --run eaa     # run a specific file
+npm test -- tests/main/eaa   # run the files matching a path keyword
+npm run test:watch           # re-run on change
 ```
 
 ---

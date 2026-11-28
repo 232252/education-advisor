@@ -15,10 +15,10 @@
 // 迁走;剩下 43 个自己会清,实测零残留 —— 迁它们只是为了去掉各写一套的样板(失败路径上仍可能漏)。
 // =============================================================
 
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { directTempDirCalls } from '../../scripts/lib/test-temp-hygiene.mjs'
+import { directTempDirCalls, listTestFiles } from '../../scripts/lib/test-temp-hygiene.mjs'
 
 const root = join(import.meta.dirname, '../..')
 const HELPER = 'tests/main/helpers/temp-dir.ts'
@@ -73,26 +73,13 @@ const NOT_YET_MIGRATED = new Set([
   'tests/main/webui-upload.test.ts',
 ])
 
-const toPosix = (p: string): string => p.split('\\').join('/')
-const isTestFile = (p: string): boolean =>
-  /\.(test|spec)\.(ts|tsx|mjs)$/.test(p) || /__tests__\/[^/]+\.(ts|tsx|mjs)$/.test(p)
-
-function testFilesUnder(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) testFilesUnder(full, out)
-    else if (isTestFile(toPosix(full))) out.push(toPosix(full))
-  }
-  return out
-}
-
 describe('测试临时目录', () => {
   it('直接调用 mkdtemp 的测试文件只许在未迁移名单里,且名单里的每一个确实还没迁移', () => {
-    const files = [...testFilesUnder(join(root, 'tests')), ...testFilesUnder(join(root, 'src'))]
+    const files = listTestFiles(root)
     expect(files.length).toBeGreaterThan(1000)
-    const offenders = files
-      .map((file) => toPosix(file.slice(root.length + 1)))
-      .filter((file) => file !== HELPER && directTempDirCalls(readFileSync(join(root, file), 'utf8')) > 0)
+    const offenders = files.filter(
+      (file) => file !== HELPER && directTempDirCalls(readFileSync(join(root, file), 'utf8')) > 0,
+    )
     const unexpected = offenders.filter((file) => !NOT_YET_MIGRATED.has(file))
     const migrated = [...NOT_YET_MIGRATED].filter((file) => !offenders.includes(file))
     expect(unexpected, '新的直接 mkdtemp:请改用 tests/main/helpers/temp-dir.ts 的 tempDir / tempDirAsync').toEqual([])

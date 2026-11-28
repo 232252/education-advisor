@@ -14,6 +14,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- **跑测试不再往系统临时目录里写东西（batch212）**：batch208 / 211 清掉了「直接 mkdtemp」那一类，但还有 202 个测试文件不走 mkdtemp——electron 的 mock 把应用目录指到 `os.tmpdir()`（整个临时目录的根）、用「时间戳 + 随机数」拼目录名、或用固定名字的目录，全都不清理：每跑一轮全量往系统临时目录留 50 来个条目，固定名字的还让两轮测试之间隔着上一轮留下的文件。逐个改 202 个文件不现实，也拦不住新的，所以从根上断：`npm test` / `test:coverage` / `test:watch` / `test:stress` 都先经过 `scripts/test-private-tmp.mjs` 再起 vitest，把 `TEMP` / `TMP` / `TMPDIR` 指到一个私有目录，跑完整个删掉（早先崩溃留下的按名字和修改时间清扫）。顺带得到一个不靠名单的棘轮：每跑一轮都数私有目录里还剩多少条目，超过预算（当前 80，实测 51）就让 `npm test` 失败并点名——预算只许往下调。泄漏报告 `npm run test:leaks` 改成同一口径：把每个测试文件单独跑在一个私有临时目录里，跑完看剩下什么，任何写法的残留都算得进来、不受别的程序干扰；新增 `--all`（全部测试文件，多路并行）——全量审计（1013 个文件，5 路并行 27 分钟；`stress-long` 要 `EA_STRESS=1`、单跑失败不计）：**64 个测试文件留下条目，合计 80 个**（整轮一起跑时 `settings.json` / `logs` 这类固定名字的目录共用，所以是 51）。**验证**：全量 1012 文件 / 7773 例全过，私有目录里残留 51 个条目，真正的系统临时目录零新增；`test:leaks` 对门禁名单 43 个文件实测出 2 个此前按前缀量不到的残留（electron mock 的固定名目录）。直接 `npx vitest run` 不经过这层，仍会写系统临时目录——请用 `npm test -- <路径>`。
 - **实测仍往系统临时目录留目录的 8 个测试文件全部迁到共享助手（batch211）**：batch208 的实测名单里剩下这 8 个，每跑一轮全量就留下 35–38 个目录。其中 4 个不是「忘了删」，而是 electron 的 mock 把应用目录指向系统临时目录里一个**固定名字**的目录（`wx-engine-default` / `wx-cursor-default` / `wx-parse-test` / `privacy-file-tools-electron`），测试之间还隔着上一轮留下的文件。助手新增 `scope: 'file'`：在 `describe` 顶层建、多个用例共用，或在 import 阶段（模块顶层的 logger）就被用到的目录，整个文件跑完再删；默认仍是「当前用例结束即删」。**验证**：`npm run test:leaks` 逐个运行名单里剩下的 43 个文件——零残留；迁移后的 8 个文件单独跑一遍，系统临时目录零新增；全量 1011 文件 / 7767 例全过。名单 51 → 43，补 2 例。
 
 ## [3.3.7-beta.9] — 2026-11-29
