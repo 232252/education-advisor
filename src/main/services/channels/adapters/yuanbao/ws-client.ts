@@ -1,9 +1,20 @@
 // =============================================================
 // yuanbao/ws-client — binary protobuf WS (AuthBind / Ping / Push)
 // =============================================================
+// 生命周期(batch200,与 wecom ws-client / 钉钉 stream-client 同口径):
+//   - 连接代数:每次 openOnce 自增并记下自己的代数,stop() 也自增;各 await 之后
+//     复查,代数失配的续体一律作废 —— 关掉之后才连上 = 僵尸连接 + 心跳复活;
+//   - 「打开阶段」(握手 / 认证)可被 stop() 中断:等待立即落定,不再干等超时,
+//     更不会让 connect() 永不返回(教师点「断开」后渠道永远卡在连接中);
+//   - 任何收尾都走 _shared/ws-teardown:摘业务监听后保留一个 no-op error 汇,
+//     关闭期迟到的 error 不再是 uncaughtException;
+//   - 打开阶段任一步失败都先收尾本次套接字,不留无监听的死连接。
+// =============================================================
 
 import { EventEmitter } from 'node:events'
-import type { WsFactory, WsLike } from '../dingtalk/stream-client'
+import WebSocket from 'ws'
+import { detachAndCloseWs } from '../_shared/ws-teardown'
+import type { WsLike } from '../dingtalk/stream-client'
 import type { YuanbaoTokenManager } from './auth'
 import {
   buildAuthBindMsg,
@@ -32,7 +43,9 @@ import {
   DEFAULT_WS_URL,
   HEARTBEAT_INTERVAL_MS,
   HEARTBEAT_TIMEOUT_THRESHOLD,
+  MAX_HEARTBEAT_INTERVAL_MS,
   MAX_RECONNECT_ATTEMPTS,
+  MIN_HEARTBEAT_INTERVAL_MS,
   MODULE_BIZ,
   NO_RECONNECT_CLOSE_CODES,
   RECONNECT_DELAYS_MS,
@@ -48,6 +61,20 @@ export type BinaryWsLike = WsLike & {
 export type YuanbaoWsFactory = (url: string) => BinaryWsLike
 
 const WS_OPEN = 1
+
+/** stop() 打断了在途的打开阶段 —— 不是错误,connect() 静默返回。 */
+class OpenAborted extends Error {
+  constructor() {
+    super('连接已关闭')
+  }
+}
+
+/** 把服务端下发的心跳间隔(秒)钳到定时器安全区间;非法值回落默认。 */
+export function clampHeartbeatIntervalMs(seconds: number): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) return HEARTBEAT_INTERVAL_MS
+  const ms = seconds * 1000
+  return Math.min(Math.max(MIN_HEARTBEAT_INTERVAL_MS, Math.trunc(ms)), MAX_HEARTBEAT_INTERVAL_MS)
+}
 
 export interface YuanbaoWsOptions {
   tokenManager: YuanbaoTokenManager
@@ -65,12 +92,14 @@ export class YuanbaoWsClient extends EventEmitter {
   private connected = false
   private botId = ''
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
-  private heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS
+  private heartbeatMs = HEARTBEAT_INTERVAL_MS
   private heartbeatAck = true
   private heartbeatMisses = 0
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private noReconnect = false
+  private connGeneration = 0
+  private abortOpen: ((err: Error) => void) | null = null
   private readonly opts: YuanbaoWsOptions
   private readonly log: (level: 'info' | 'warn' | 'error', msg: string) => void
 
@@ -84,33 +113,45 @@ export class YuanbaoWsClient extends EventEmitter {
     return this.connected
   }
 
+  get isStopped(): boolean {
+    return this.stopped
+  }
+
   get currentBotId(): string {
     return this.botId
+  }
+
+  /** 当前采用的心跳间隔(诊断/测试用) */
+  get heartbeatIntervalMs(): number {
+    return this.heartbeatMs
   }
 
   async connect(): Promise<void> {
     this.stopped = false
     this.noReconnect = false
+    // 手动连接是全新一轮:重连计数与残留定时器都从头算
+    this.reconnectAttempts = 0
+    this.clearTimers()
     this.opts.onStatus?.('connecting')
     await this.openOnce()
   }
 
   stop(): void {
     this.stopped = true
+    // 先作废在途的打开阶段,再清定时器、收尾套接字
+    this.connGeneration++
+    this.abortOpen?.(new OpenAborted())
+    this.abortOpen = null
     this.clearTimers()
     this.teardownWs()
-    this.connected = false
   }
 
   sendRaw(buf: Buffer): boolean {
-    if (!this.ws || (this.ws.readyState != null && this.ws.readyState !== WS_OPEN)) {
-      if (!this.ws) return false
-    }
-    if (!this.connected && this.ws.readyState != null && this.ws.readyState !== WS_OPEN) {
-      return false
-    }
+    const ws = this.ws
+    if (!ws || !this.connected) return false
+    if (ws.readyState != null && ws.readyState !== WS_OPEN) return false
     try {
-      this.ws.send(buf)
+      ws.send(buf)
       return true
     } catch (err) {
       this.log('error', `send failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -118,57 +159,61 @@ export class YuanbaoWsClient extends EventEmitter {
     }
   }
 
+  // ===========================================================
+  // 内部
+  // ===========================================================
+
   private createSocket(url: string): BinaryWsLike {
     if (this.opts.wsFactory) return this.opts.wsFactory(url)
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const WS = require('ws') as unknown as new (url: string) => BinaryWsLike
-    return new WS(url)
+    // 静态 import 而非运行时 require:只有 ESM 导入能被 vi.mock('ws') 替换,
+    // 与其它长连接适配器一致(batch197)。
+    return new WebSocket(url) as unknown as BinaryWsLike
   }
 
   private async openOnce(): Promise<void> {
     if (this.stopped) return
     this.teardownWs()
-    const tokenData = await this.opts.tokenManager.getToken()
+    const gen = ++this.connGeneration
+    let tokenData: Awaited<ReturnType<YuanbaoTokenManager['getToken']>>
+    try {
+      tokenData = await this.opts.tokenManager.getToken()
+    } catch (err) {
+      throw new Error(`取元宝 token 失败: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (this.stopped || gen !== this.connGeneration) return
     this.botId = tokenData.botId
     const url = this.opts.wsUrl ?? DEFAULT_WS_URL
     const ws = this.createSocket(url)
     this.ws = ws
 
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        cleanup()
-        reject(new Error('yuanbao WS open timeout'))
-      }, CONNECTION_TIMEOUT_MS)
-      const onOpen = (): void => {
-        cleanup()
-        resolve()
-      }
-      const onError = (err: Error): void => {
-        cleanup()
-        reject(err)
-      }
-      const cleanup = (): void => {
-        clearTimeout(timer)
-        ws.off('open', onOpen)
-        ws.off('error', onError)
-      }
-      ws.on('open', onOpen)
-      ws.on('error', onError)
-    })
+    try {
+      await this.awaitSocketOpen(ws)
+      if (gen !== this.connGeneration) return
+      // 握手已过:此后直到收尾,socket 上始终有一个 error 监听(认证期也在内)
+      ws.on('error', (err: Error) => {
+        this.log('error', `ws error: ${err instanceof Error ? err.message : String(err)}`)
+      })
 
-    this.log('info', `WS connected, AuthBind bot=${this.botId}`)
-    const authBinary = buildAuthBindMsg({
-      bizId: 'ybBot',
-      uid: this.botId,
-      source: tokenData.source,
-      token: tokenData.token,
-      routeEnv: this.opts.routeEnv,
-    })
-    if (!authBinary) throw new Error('Failed to encode AuthBind')
-    ws.send(authBinary)
+      this.log('info', `WS connected, AuthBind bot=${this.botId}`)
+      const authBinary = buildAuthBindMsg({
+        bizId: 'ybBot',
+        uid: this.botId,
+        source: tokenData.source,
+        token: tokenData.token,
+        routeEnv: this.opts.routeEnv,
+      })
+      if (!authBinary) throw new Error('Failed to encode AuthBind')
+      ws.send(authBinary)
 
-    const authOk = await this.waitAuth(ws)
-    if (!authOk) throw new Error('AuthBind failed')
+      const authOk = await this.waitAuth(ws)
+      if (gen !== this.connGeneration) return
+      if (!authOk) throw new Error('AuthBind failed')
+    } catch (err) {
+      if (err instanceof OpenAborted) return
+      // 打开阶段任一步失败:先收尾本次套接字(保留 error 汇),再把错误交给调用方
+      if (this.ws === ws) this.teardownWs()
+      throw err
+    }
 
     this.connected = true
     this.reconnectAttempts = 0
@@ -177,56 +222,82 @@ export class YuanbaoWsClient extends EventEmitter {
     this.opts.onStatus?.('connected', `bot_id=${this.botId}`)
     this.log('info', `authenticated bot=${this.botId}`)
 
-    ws.on('message', (data: Buffer) => {
+    ws.on('message', (data: Buffer | string) => {
       const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as unknown as ArrayBuffer)
-      void this.handleBinary(buf)
+      this.handleBinary(buf)
     })
-    ws.on('close', (code: number, _reason: Buffer) => {
-      this.onClose(typeof code === 'number' ? code : 0)
-    })
-    ws.on('error', (err: Error) => {
-      this.log('error', `ws error: ${err instanceof Error ? err.message : String(err)}`)
-    })
+    ws.on('close', (code: number) => this.onClose(ws, typeof code === 'number' ? code : 0))
 
     this.startHeartbeat()
   }
 
-  private waitAuth(ws: BinaryWsLike): Promise<boolean> {
-    return new Promise((resolve) => {
+  /** 等握手;open / error / 超时 / stop() 任一发生即落定,并摘掉自己的监听。 */
+  private awaitSocketOpen(ws: BinaryWsLike): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
       let settled = false
-      const timer = setTimeout(() => {
-        cleanup()
-        resolve(false)
-      }, SEND_TIMEOUT_MS)
-      const onMsg = (data: Buffer): void => {
+      const finish = (err: Error | null): void => {
         if (settled) return
+        settled = true
+        clearTimeout(timer)
+        ws.off('open', onOpen)
+        ws.off('error', onError)
+        if (this.abortOpen === abort) this.abortOpen = null
+        if (err) reject(err)
+        else resolve()
+      }
+      const onOpen = (): void => finish(null)
+      const onError = (err: Error): void => finish(err)
+      const abort = (err: Error): void => finish(err)
+      const timer = setTimeout(
+        () => finish(new Error('yuanbao WS open timeout')),
+        CONNECTION_TIMEOUT_MS,
+      )
+      this.abortOpen = abort
+      ws.on('open', onOpen)
+      ws.on('error', onError)
+    })
+  }
+
+  /** 发订阅帧后等认证结果;对端断开 / 超时 / stop() 都立即落定为 false。 */
+  private waitAuth(ws: BinaryWsLike): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let settled = false
+      const finish = (ok: boolean): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        // 认证期 socket 上只有本函数挂的 message 监听(WsLike 未声明 off('message'))
+        ws.removeAllListeners('message')
+        ws.off('close', onClose)
+        if (this.abortOpen === abort) this.abortOpen = null
+        resolve(ok)
+      }
+      const onMsg = (data: Buffer | string): void => {
         const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as unknown as ArrayBuffer)
         const conn = decodeConnMsg(buf)
         if (!conn || conn.head.cmd !== CMD_AUTH_BIND) return
-        cleanup()
         const statusCode = conn.head.status ?? 0
         const rsp = conn.data.length ? decodeAuthBindRsp(conn.data) : {}
         const code = Number((rsp as { code?: number } | null)?.code ?? statusCode)
         if (code === 0 || code === AUTH_ALREADY_CODE) {
-          resolve(true)
+          finish(true)
           return
         }
         if (AUTH_FAILED_CODES.has(code)) {
           void this.opts.tokenManager.forceRefresh().catch(() => undefined)
         }
         this.log('error', `auth failed code=${code}`)
-        resolve(false)
+        finish(false)
       }
-      const cleanup = (): void => {
-        settled = true
-        clearTimeout(timer)
-        try {
-          ws.removeAllListeners('message')
-        } catch {
-          /* ignore */
-        }
+      const onClose = (): void => {
+        this.log('warn', 'socket closed during AuthBind')
+        finish(false)
       }
+      const abort = (): void => finish(false)
+      const timer = setTimeout(() => finish(false), SEND_TIMEOUT_MS)
+      this.abortOpen = abort
       ws.on('message', onMsg)
+      ws.on('close', onClose)
     })
   }
 
@@ -234,7 +305,7 @@ export class YuanbaoWsClient extends EventEmitter {
     this.clearHeartbeat()
     this.heartbeatTimer = setInterval(() => {
       void this.tickHeartbeat()
-    }, this.heartbeatIntervalMs)
+    }, this.heartbeatMs)
   }
 
   private clearHeartbeat(): void {
@@ -261,7 +332,16 @@ export class YuanbaoWsClient extends EventEmitter {
     if (ping) this.sendRaw(ping)
   }
 
-  private async handleBinary(raw: Buffer): Promise<void> {
+  /** 一律不抛:任何解码异常只记日志,连接保持 */
+  private handleBinary(raw: Buffer): void {
+    try {
+      this.dispatchBinary(raw)
+    } catch (err) {
+      this.log('warn', `frame handling failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  private dispatchBinary(raw: Buffer): void {
     const conn = decodeConnMsg(raw)
     if (!conn) {
       this.log('warn', 'failed to decode ConnMsg')
@@ -277,10 +357,13 @@ export class YuanbaoWsClient extends EventEmitter {
     if (head.cmd === CMD_PING && head.cmdType === CMD_TYPE_RESPONSE) {
       this.heartbeatAck = true
       const rsp = data.length ? decodePingRsp(data) : null
-      const interval = Number((rsp as { heartInterval?: number } | null)?.heartInterval ?? 0)
-      if (interval > 0) {
-        this.heartbeatIntervalMs = interval * 1000
-        this.startHeartbeat()
+      const intervalSec = Number((rsp as { heartInterval?: number } | null)?.heartInterval ?? 0)
+      if (intervalSec > 0) {
+        const next = clampHeartbeatIntervalMs(intervalSec)
+        if (next !== this.heartbeatMs) {
+          this.heartbeatMs = next
+          this.startHeartbeat()
+        }
       }
       return
     }
@@ -297,33 +380,7 @@ export class YuanbaoWsClient extends EventEmitter {
     if (head.module === MODULE_BIZ && head.cmdType === CMD_TYPE_PUSH) {
       let inbound = decodeInboundMessage(data)
       if (!inbound && data.length) {
-        try {
-          const asJson = JSON.parse(data.toString('utf8')) as Record<string, unknown>
-          if (asJson.fromAccount || asJson.from_account) {
-            inbound = {
-              callback_command: String(asJson.callbackCommand ?? ''),
-              from_account: String(asJson.fromAccount ?? asJson.from_account ?? ''),
-              to_account: String(asJson.toAccount ?? asJson.to_account ?? ''),
-              sender_nickname: String(asJson.senderNickname ?? ''),
-              group_code: String(asJson.groupCode ?? asJson.group_code ?? ''),
-              group_name: String(asJson.groupName ?? ''),
-              msg_seq: Number(asJson.msgSeq ?? 0),
-              msg_time: Number(asJson.msgTime ?? 0),
-              msg_key: String(asJson.msgKey ?? ''),
-              msg_id: String(asJson.msgId ?? asJson.msg_id ?? ''),
-              msg_body: Array.isArray(asJson.msgBody)
-                ? (asJson.msgBody as Array<{
-                    msg_type: string
-                    msg_content: Record<string, unknown>
-                  }>)
-                : [],
-              bot_owner_id: String(asJson.botOwnerId ?? ''),
-              claw_msg_type: Number(asJson.clawMsgType ?? 0),
-            }
-          }
-        } catch {
-          /* binary only */
-        }
+        inbound = this.decodeJsonFallback(data)
       }
       if (inbound) this.opts.onInbound(inbound, head)
       return
@@ -338,8 +395,41 @@ export class YuanbaoWsClient extends EventEmitter {
     }
   }
 
-  private onClose(code: number): void {
+  /** 平台偶发以 JSON 文本下发同一结构(非 protobuf):尽量解析,失败按二进制处理。 */
+  private decodeJsonFallback(data: Buffer): InboundYuanbaoMessage | null {
+    try {
+      const asJson = JSON.parse(data.toString('utf8')) as Record<string, unknown>
+      if (!asJson.fromAccount && !asJson.from_account) return null
+      const str = (v: unknown) => String(v ?? '')
+      const num = (v: unknown) => Number(v ?? 0)
+      const body = asJson.msgBody
+      return {
+        callback_command: str(asJson.callbackCommand),
+        from_account: str(asJson.fromAccount ?? asJson.from_account),
+        to_account: str(asJson.toAccount),
+        sender_nickname: str(asJson.senderNickname),
+        group_code: str(asJson.groupCode ?? asJson.group_code),
+        group_name: str(asJson.groupName),
+        msg_seq: num(asJson.msgSeq),
+        msg_time: num(asJson.msgTime),
+        msg_key: str(asJson.msgKey),
+        msg_id: str(asJson.msgId ?? asJson.msg_id),
+        msg_body: Array.isArray(body)
+          ? (body as Array<{ msg_type: string; msg_content: Record<string, unknown> }>)
+          : [],
+        bot_owner_id: str(asJson.botOwnerId),
+        claw_msg_type: num(asJson.clawMsgType),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private onClose(ws: BinaryWsLike, code: number): void {
+    // 只处理当前连接的 close(已被换下的旧连接迟到事件不算)
+    if (this.ws !== ws) return
     this.connected = false
+    this.ws = null
     this.clearHeartbeat()
     this.log('info', `ws closed code=${code}`)
     if (this.stopped) return
@@ -357,30 +447,28 @@ export class YuanbaoWsClient extends EventEmitter {
       return
     }
     const idx = Math.min(this.reconnectAttempts, RECONNECT_DELAYS_MS.length - 1)
-    const delay = RECONNECT_DELAYS_MS[idx]!
+    const delay = RECONNECT_DELAYS_MS[idx] ?? 5_000
     this.reconnectAttempts += 1
     this.opts.onStatus?.('connecting', `reconnect in ${delay}ms (#${this.reconnectAttempts})`)
+    const gen = this.connGeneration
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      void this.openOnce().catch((err) => {
+      if (this.stopped || gen !== this.connGeneration) return
+      void this.openOnce().catch((err: unknown) => {
+        if (err instanceof OpenAborted) return
         this.log('error', `reconnect failed: ${err instanceof Error ? err.message : String(err)}`)
         this.scheduleReconnect()
       })
     }, delay)
   }
 
+  /** 摘业务监听 → 保留一个 no-op error 汇 → 关闭;引用与连接态一并清掉。 */
   private teardownWs(): void {
     this.clearHeartbeat()
-    if (this.ws) {
-      try {
-        this.ws.removeAllListeners()
-        this.ws.close(1000, 'client-stop')
-      } catch {
-        /* ignore */
-      }
-      this.ws = null
-    }
+    const ws = this.ws
+    this.ws = null
     this.connected = false
+    if (ws) detachAndCloseWs(ws, 1000, 'client-stop')
   }
 
   private clearTimers(): void {
@@ -390,5 +478,4 @@ export class YuanbaoWsClient extends EventEmitter {
   }
 }
 
-// silence unused WsFactory import for type docs
-export type { WsFactory }
+export type { WsFactory } from '../dingtalk/stream-client'

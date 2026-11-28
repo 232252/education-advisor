@@ -100,18 +100,24 @@ export class YuanbaoChannelAdapter implements ChannelAdapter {
     this.apiDomain = apiDomain || DEFAULT_API_DOMAIN
 
     initYuanbaoProto()
-    this.tokenManager = new YuanbaoTokenManager(appKey, appSecret, apiDomain)
-    this.client = new YuanbaoWsClient({
-      tokenManager: this.tokenManager,
+    // batch200: 未 disconnect 就再连(「保存即重连」等)先收掉上一轮的客户端与 token
+    // 管理器 —— 原实现直接覆盖引用,旧长连接成了没人管的僵尸。
+    this.client?.stop()
+    this.tokenManager?.close()
+    const tokenManager = new YuanbaoTokenManager(appKey, appSecret, apiDomain)
+    const client = new YuanbaoWsClient({
+      tokenManager,
       wsUrl,
       routeEnv,
       onInbound: (msg) => this.handleInbound(msg),
       onStatus: (s, detail) => {
+        // 只接受当前这一轮客户端的状态(已被换下的旧客户端迟到回调不算)
+        if (this.client !== client) return
         this.status = s
         this.detail = detail
         if (s === 'connected') {
           this.health.markConnected(detail)
-          this.botId = this.client?.currentBotId ?? this.botId
+          this.botId = client.currentBotId || this.botId
         } else if (s === 'error') {
           this.health.setError(detail ?? 'error')
         }
@@ -126,29 +132,38 @@ export class YuanbaoChannelAdapter implements ChannelAdapter {
       log: (level, msg) =>
         log(level === 'warn' ? 'warn' : level === 'error' ? 'error' : 'info', 'yuanbao', msg),
     })
+    this.tokenManager = tokenManager
+    this.client = client
 
     try {
-      await this.client.connect()
-      this.botId = this.client.currentBotId
-      this.status = 'connected'
-      this.detail = `protobuf WS OK, bot_id=${this.botId}`
-      this.health.markConnected(this.detail)
-      ctx.bridge.onStatus({
-        status: 'connected',
-        connectedAt: this.health.connectedAt,
-        detail: this.detail,
-      })
-      log('info', 'yuanbao', this.detail)
+      await client.connect()
     } catch (err) {
+      // 已被新一轮连接或 disconnect() 接管:错误归属旧协程,不上报
+      if (this.client !== client) return
       const msg = err instanceof Error ? err.message : String(err)
       this.status = 'error'
       this.detail = msg
       this.health.setError(msg)
-      this.client?.stop()
-      this.tokenManager?.close()
+      client.stop()
+      tokenManager.close()
       ctx.bridge.onStatus({ status: 'error', detail: msg, lastErrorAt: Date.now() })
       throw err
     }
+    // batch200: 连接在途时教师已断开(客户端静默返回)—— 不得标成已连接
+    if (this.client !== client || !client.isConnected) {
+      if (this.client === client) this.status = 'disabled'
+      return
+    }
+    this.botId = client.currentBotId
+    this.status = 'connected'
+    this.detail = `protobuf WS OK, bot_id=${this.botId}`
+    this.health.markConnected(this.detail)
+    ctx.bridge.onStatus({
+      status: 'connected',
+      connectedAt: this.health.connectedAt,
+      detail: this.detail,
+    })
+    log('info', 'yuanbao', this.detail)
   }
 
   private handleInbound(native: InboundYuanbaoMessage): void {

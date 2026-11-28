@@ -19,6 +19,13 @@ export const TOKEN_REFRESH_MARGIN_MS = 300_000
 
 export const HEARTBEAT_INTERVAL_MS = 5_000
 export const HEARTBEAT_TIMEOUT_THRESHOLD = 2
+/**
+ * batch200: 服务端下发的心跳间隔(PingRsp.heartInterval,秒)换算成定时器时的钳制区间。
+ * 上限 = Node 定时器上限(2^31-1 ms);uint32 上限值 ×1000ms 会被 setInterval 截成
+ * 1ms,心跳帧洪泛。下限 1s 防脏值。
+ */
+export const MIN_HEARTBEAT_INTERVAL_MS = 1_000
+export const MAX_HEARTBEAT_INTERVAL_MS = 2 ** 31 - 1
 export const CONNECTION_TIMEOUT_MS = 15_000
 export const SEND_TIMEOUT_MS = 30_000
 export const TEXT_CHUNK_LIMIT = 2800

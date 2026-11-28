@@ -6,7 +6,7 @@ export const xiaoyiManifest: ChannelManifest = {
   id: XIAOYI_MANIFEST_ID,
   label: '华为小艺',
   description:
-    '华为小艺云 A2A：AK/SK + agent_id → 双 WebSocket(主域名+备份 IP)客户端；平台经 message/stream 下发，本机以 agent_response 回传',
+    '华为小艺云 A2A：AK/SK + agent_id → WebSocket 客户端(可选备份链路)；平台经 message/stream 下发，本机以 agent_response 回传',
   icon: 'xiaoyi',
   category: 'assistant',
   region: 'domestic',
@@ -39,9 +39,10 @@ export const xiaoyiManifest: ChannelManifest = {
     },
     {
       name: 'wsUrlBackup',
-      label: '备份 WebSocket URL(可选)',
+      label: '备份 WebSocket URL(可选,留空则不启用)',
       type: 'string',
-      default: 'wss://116.63.174.231/openclaw/v1/ws/link',
+      description: 'IP 直连的备份链路会跳过 TLS 证书校验,仅在主链路不可用时才建议填写',
+      default: '',
     },
     {
       name: 'allowFrom',

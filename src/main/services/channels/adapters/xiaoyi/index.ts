@@ -18,14 +18,8 @@ import { type AclPolicy, checkAcl, policyFromConfig } from '../_shared/acl'
 import { outboundText } from '../_shared/bot-http'
 import { HealthTracker } from '../_shared/health'
 import { createBackoffState, nextBackoffDelay, resetBackoff } from '../_shared/reconnect'
-import { XiaoyiConnection } from './connection'
-import {
-  DEFAULT_WS_URL,
-  DEFAULT_WS_URL_BACKUP,
-  MAX_RECONNECT_ATTEMPTS,
-  RECONNECT_DELAYS_MS,
-  TEXT_CHUNK_LIMIT,
-} from './constants'
+import { resolveXiaoyiEndpoints, XiaoyiConnection, type XiaoyiEndpoint } from './connection'
+import { MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAYS_MS, TEXT_CHUNK_LIMIT } from './constants'
 import { XIAOYI_MANIFEST_ID, xiaoyiManifest } from './manifest'
 
 function chunkText(text: string, limit = TEXT_CHUNK_LIMIT): string[] {
@@ -84,9 +78,16 @@ export class XiaoyiChannelAdapter implements ChannelAdapter {
     this.health.status = 'connecting'
 
     const ok = await this.startConnections()
+    // batch200: 连接在途时教师已断开 —— 不是「连不上」,不报 error、不抛,
+    // 状态保持 disabled(否则界面在已断开的渠道上闪一下红色错误)。
+    if (this.stopping) {
+      this.status = 'disabled'
+      this.detail = undefined
+      return
+    }
     if (!ok) {
       const msg =
-        '小艺 A2A 双链路均未连上(primary+backup)。请检查 AK/SK/agentId 与网络；IP 备份链路会跳过 TLS CN 校验。'
+        '小艺 A2A 链路均未连上。请检查 AK/SK/agentId 与网络;若填写了备份地址,IP 直连的备份链路会跳过 TLS 证书校验。'
       this.status = 'error'
       this.detail = msg
       this.health.setError(msg)
@@ -106,45 +107,51 @@ export class XiaoyiChannelAdapter implements ChannelAdapter {
   }
 
   private connectionDetail(): string {
-    const p = this.primary?.connected ? 'primary✓' : 'primary✗'
-    const b = this.backup?.connected ? 'backup✓' : 'backup✗'
-    return `A2A dual-WS ${p} ${b}, agent=${this.agentId}`
+    const links: string[] = []
+    links.push(this.primary?.connected ? 'primary✓' : 'primary✗')
+    if (this.backup) links.push(this.backup.connected ? 'backup✓' : 'backup✗')
+    return `A2A WS ${links.join(' ')}, agent=${this.agentId}`
   }
 
   private async startConnections(): Promise<boolean> {
-    const wsUrl = String(this.ctx?.config.wsUrl ?? DEFAULT_WS_URL).trim() || DEFAULT_WS_URL
-    const backupUrl =
-      String(this.ctx?.config.wsUrlBackup ?? DEFAULT_WS_URL_BACKUP).trim() || DEFAULT_WS_URL_BACKUP
+    // batch200: 要建哪些链路由 resolveXiaoyiEndpoints 单点决定(备份链路需显式配置)
+    const endpoints = resolveXiaoyiEndpoints(this.ctx?.config ?? {})
 
     await this.primary?.disconnect()
     await this.backup?.disconnect()
+    this.primary = null
+    this.backup = null
+    // 等旧链路收尾期间可能已被 disconnect()
+    if (this.stopping) return false
 
     const logFn = (level: 'info' | 'warn' | 'error', msg: string) =>
       log(level === 'warn' ? 'warn' : level === 'error' ? 'error' : 'info', 'xiaoyi', msg)
 
-    this.primary = new XiaoyiConnection({
-      serverName: 'primary',
-      wsUrl,
-      ak: this.ak,
-      sk: this.sk,
-      agentId: this.agentId,
-      onMessage: (m, s) => this.handleIncoming(m, s),
-      onDisconnect: (s) => this.handleDisconnect(s),
-      log: logFn,
-    })
-    this.backup = new XiaoyiConnection({
-      serverName: 'backup',
-      wsUrl: backupUrl,
-      ak: this.ak,
-      sk: this.sk,
-      agentId: this.agentId,
-      onMessage: (m, s) => this.handleIncoming(m, s),
-      onDisconnect: (s) => this.handleDisconnect(s),
-      log: logFn,
-    })
+    const make = (ep: XiaoyiEndpoint) =>
+      new XiaoyiConnection({
+        serverName: ep.serverName,
+        wsUrl: ep.wsUrl,
+        tlsVerifyOff: ep.tlsVerifyOff,
+        ak: this.ak,
+        sk: this.sk,
+        agentId: this.agentId,
+        onMessage: (m, s) => this.handleIncoming(m, s),
+        onDisconnect: (s) => this.handleDisconnect(s),
+        log: logFn,
+      })
+    const primary = endpoints[0]
+    // resolveXiaoyiEndpoints 保证至少有主链路;这里的判断只为类型收窄
+    if (!primary) return false
+    this.primary = make(primary)
+    this.backup = endpoints[1] ? make(endpoints[1]) : null
 
-    const [a, b] = await Promise.all([this.primary.connect(), this.backup.connect()])
-    return a || b
+    const results = await Promise.all(
+      [this.primary, this.backup]
+        .filter((c): c is XiaoyiConnection => c !== null)
+        .map((c) => c.connect()),
+    )
+    if (this.stopping) return false
+    return results.some(Boolean)
   }
 
   private handleDisconnect(serverName: string): void {
