@@ -56,7 +56,21 @@ class WebUiService {
   private usingCustomCert = false
   private lastError: string | null = null
   private tick: ReturnType<typeof setInterval> | null = null
-  private starting = false
+  /**
+   * batch181: 网关启动在途的 promise(替代原 `starting` 布尔)。
+   * 用 promise 是为了让 stop 能"等启动落定再关" —— 原来 stop 只看 handle,
+   * 启动窗口里执行关闭(教师改回 off / 定时时段结束 / 重新生成令牌)会先返回
+   * "没在监听",随后 start 完成把 handle 赋上:网关留在监听,而界面显示已关闭
+   * (绑定 lan/all 时等于教师以为关了、实际端口仍暴露)。
+   */
+  private startPromise: Promise<void> | null = null
+  /**
+   * batch181: 在途启动所用的配置键(令牌/端口/协议/绑定)。
+   * sync 等在途启动后必须比对它:若在途那一次是用旧令牌起的,直接复用等于
+   * "换了令牌却仍在用旧令牌网关"(batch62 的静默 401)。命中不一致时先 stop
+   * (会等在途落定并关掉旧网关)再按新键重启。
+   */
+  private startingKey: string | null = null
   private lastStartKey: string | null = null
   private onStatus: (() => void) | null = null
 
@@ -172,6 +186,15 @@ class WebUiService {
     }
     if (this.handle && this.lastStartKey !== key) {
       await this.stop()
+    } else if (
+      !this.handle &&
+      this.startPromise &&
+      this.startingKey !== null &&
+      this.startingKey !== key
+    ) {
+      // batch181: 在途启动用的是旧配置(如刚换了令牌)→ 等它落定并关掉,
+      // 再按新键重启;直接复用会导致网关认旧令牌、界面显示新令牌(401)。
+      await this.stop()
     }
     await this.start()
     this.lastStartKey = key
@@ -210,12 +233,22 @@ class WebUiService {
     return path.join(__dirname, '..', 'renderer')
   }
 
-  private async start(): Promise<void> {
-    if (this.handle || this.starting) {
+  private start(): Promise<void> {
+    if (this.handle) {
       this.notify()
-      return
+      return Promise.resolve()
     }
-    this.starting = true
+    // batch181: 并发 start 共享同一次启动(与旧 `starting` 语义一致)
+    if (this.startPromise) return this.startPromise
+    this.startingKey = this.startKey()
+    this.startPromise = this.startInner().finally(() => {
+      this.startingKey = null
+      this.startPromise = null
+    })
+    return this.startPromise
+  }
+
+  private async startInner(): Promise<void> {
     this.lastError = null
     try {
       const s = settingsService.getSettings()
@@ -278,12 +311,21 @@ class WebUiService {
       this.lastError = errText(err)
       log('warn', 'webui', `gateway start failed: ${this.lastError}`)
     } finally {
-      this.starting = false
       this.notify()
     }
   }
 
   private async stop(): Promise<void> {
+    // batch181: 先在途启动落定,再关。否则"关掉网关"返回成功时它还没起来,
+    // 随后才监听 —— 教师以为已关闭、实际端口仍暴露。
+    const pending = this.startPromise
+    if (pending) {
+      try {
+        await pending
+      } catch {
+        // 启动失败无需处理:下面照常走关停收尾
+      }
+    }
     if (!this.handle) {
       this.notify()
       return
