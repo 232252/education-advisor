@@ -22,9 +22,9 @@
 因此**流水账里的具体复现步骤多数已不适用**，但缺陷的「形态」仍有参考价值
 （脏输入穿透、并发写竞争、监听器泄漏、渲染 key 重复都是反复出现的类型）。
 
-## 已复核的历史待办（2026-11-28）
+## 已复核的历史待办（2026-11-28 / 2026-11-28 复核轮 2）
 
-以下来自归档文件「已发现并记录的真实问题（待修复）」表，本轮逐一复核了
+以下来自归档文件「已发现并记录的真实问题（待修复）」表，逐一复核
 **当前代码是否仍存在**：
 
 | 历史编号 | 问题 | 当前结论 | 证据 |
@@ -32,19 +32,18 @@
 | R24-S1 | 命令注入未拦截（`addStudent('foo;rm -rf /')` 等 shell 元字符 payload 被接受） | **已闭环** | 姓名/参数统一走 `src/main/utils/sanitize.ts` 的 `sanitizeName`（拒绝 `` ` $ ; \| & < > { } \ ``）与 `src/main/services/eaa/tools/sanitize.ts` 的 `sanitizeArg`（拒绝 shell 元字符 + 控制字符）；用例见 `tests/main/sanitize-utils.test.ts`、`tests/main/eaa-tools-sanitize.test.ts` |
 | R24-S2 | 路径穿越未拦截（`../../../etc/passwd` 等被接受） | **已闭环** | `sanitizeName` 拒绝 `/` `\` 与 `..` 序列；班级编号另有 `sanitizeClassId`（拒绝 `..` 与 `--` 前缀）；批改链路 `assertTaskId`/`assertPaperId` 白名单 + `safeStoredName` 净化；用例见 `tests/main/sanitize-utils.test.ts`、`tests/main/class-id-sanitize-guards.test.ts`、`tests/main/grading-task-guards.test.ts` |
 | R24-S3 | `reasonCode` 传 `--help` / `--version` 未拒绝 | **已闭环** | 所有 EAA 参数经 `sanitizeArg`，显式拒绝 `--` 前缀；用例见 `tests/main/eaa-tools-sanitize.test.ts`（“拒绝 --开头”块） |
+| R23-W1 | 并发写同一学生 N=10 全部失败、且 history 出现数据不一致（写锁竞争） | **已闭环（应用层）** | `eaa-bridge` 的 `WRITE_COMMANDS` 经 `writeQueue` 串行化，读命令等写完成、读之间仍可并发；写命令的瞬态重试刻意跳过 `EAA_EMPTY_STDOUT`（空 stdout 可能已落盘，重试会重复加分/导入）。用例：`tests/main/eaa-bridge-writequeue.test.ts`（串行/读不阻塞/读等写/写集合完整性）、`tests/main/eaa-write-retry-idempotent.test.ts`、`tests/main/eaa-transient-retry.test.ts`。注意：绕过 bridge 直接 spawn EAA 的路径（外部 CLI、第二个应用实例）不在本层保护范围内——这是进程外并发，EAA 自身文件锁是最后防线 |
+| R20b-A1 | academics 页 React key 重复警告 | **已闭环（门禁化）** | 测试期 `console.error/warn` 不再被静默吞掉，命中「key 重复 / 缺 key / 更新死循环 / 渲染期更新他组件 / 非法 DOM 嵌套」即让测试失败（`tests/setup.ts`，`CONSOLE_VIOLATIONS=warn` 可降级）。门禁启用当天抓出并修掉两处真实撞 key：学生档案事件页「类型全部/时间全部」、套打母版两页同内容（batch152）。此类问题今后会在 CI 直接变红 |
 
-## 未复核的历史待办（候选，已进循环队列）
+## 仍未复核的历史待办（候选，已进循环队列）
 
-以下条目**没有**在 2026-11-28 这轮复核中确认是否仍存在——它们来自旧外壳的探测，
-必须先在当前构建上重测才能定性（避免“凭印象修”）。已列入
-`QUALITY_LOOP.md` 的「下一批候选」，重测后在此表更新结论：
+以下条目**没有**在复核中确认是否仍存在——它们来自旧外壳的探测，必须先在当前
+构建上重测才能定性（避免“凭印象修”）。已列入 `QUALITY_LOOP.md` 的「下一批候选」：
 
 | 历史编号 | 问题 | 复核状态 |
 | --- | --- | --- |
-| R23-W1 | 并发写同一学生 N=10 全部失败、且 history 出现数据不一致（写锁竞争） | 待重测 |
-| R21-M1 | 60s 持续操作 heapUsed 26→50MB（疑事件监听器/闭包未释放） | 待重测（batch145 已修一处真实监听泄漏：`initLogger` EPIPE 护栏；其余待查） |
-| R20b-A1 | academics 页 React key 重复警告 | 待重测 |
-| R20b-S1 | settings 页 13/24 按钮点击失败 | 待重测（设置页此后经过多轮重构，可疑点已变） |
+| R21-M1 | 60s 持续操作 heapUsed 26→50MB（疑事件监听器/闭包未释放） | **部分闭环**：batch145 修掉一处真实监听泄漏（`initLogger` 的 EPIPE 护栏重复安装）；剩余是否为真泄漏需 DevTools heap snapshot 复测（长会话操作后对比保留对象） |
+| R20b-S1 | settings 页 13/24 按钮点击失败 | 待重测（设置页此后经过多轮重构，可疑点已变；重测口径：Mock API 下逐节渲染 + 逐按钮点击断言各自回调/信封，而不是旧 CDP 点击计数） |
 
 ## 误报澄清（保留，避免重复排查）
 
