@@ -57,6 +57,11 @@ export const APP_KEEP_ROOTS = [
   // startup: Cannot find module 'cross-spawn' (and 'debug' is also required).
   'cross-spawn',
   'debug',
+  // The yuanbao channel codec (adapters/yuanbao/codec.ts) imports it from the
+  // main bundle, and the channel adapters are registered at startup. It is in
+  // the dsh archive closure too, so without a keep root it would only exist
+  // after the first-launch extract and the app would die on require().
+  'protobufjs',
 ]
 
 /** Present in node_modules for some builds, never shipped (size or on-demand zip). */

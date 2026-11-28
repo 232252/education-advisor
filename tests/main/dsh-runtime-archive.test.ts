@@ -39,6 +39,11 @@ describe('dsh runtime closure', () => {
     expect(excluded).not.toContain('@napi-rs/canvas')
     expect(excluded).not.toContain('cross-spawn')
     expect(excluded).not.toContain('debug')
+    // 元宝频道编解码器由主进程启动即 require(渠道适配器在启动期注册),
+    // protobufjs 同时在 dsh 归档闭包里 —— 必须显式留在 app 镜像,否则首启解压前
+    // 就 Cannot find module(与 cross-spawn 同型)。
+    expect(excluded).not.toContain('protobufjs')
+    expect(excluded).not.toContain('long')
     expect(excluded).not.toContain('js-yaml')
     expect(excluded).not.toContain('semver')
     expect(archive.has('pnpm')).toBe(false)

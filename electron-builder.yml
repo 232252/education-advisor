@@ -491,6 +491,7 @@ files:
   - "!node_modules/@pnpm/exe.freebsd-x64/**"
   - "!node_modules/@pnpm/exe.linux-arm64/**"
   - "!node_modules/@pnpm/exe.linux-arm64-musl/**"
+  - "!node_modules/@pnpm/exe.linux-loong64/**"
   - "!node_modules/@pnpm/exe.linux-ppc64/**"
   - "!node_modules/@pnpm/exe.linux-riscv64/**"
   - "!node_modules/@pnpm/exe.linux-s390x/**"

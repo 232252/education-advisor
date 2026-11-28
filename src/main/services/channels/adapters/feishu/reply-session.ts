@@ -18,6 +18,7 @@ import type { ReplySession } from '@shared/types'
 import { log } from '../../../../utils/logger'
 import { closeCardStream, createStreamingCard, sendCardReply, updateCardElement } from './api'
 import { STREAM_UPDATE_INTERVAL_MS } from './constants'
+import { addMessageReaction } from './reactions'
 import { sendReply } from './reply'
 
 // ReplySession 接口已提升为共享契约(@shared/types/channel)。
@@ -134,6 +135,7 @@ function createCardSession(
         await sendReply(deps.getSdkClient(), messageId, text)
       }
       log('info', 'feishu-bot', `streaming card finalized (${text.length} chars)`)
+      addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
     },
     async fail(errorText: string): Promise<void> {
       if (finished) return
@@ -164,6 +166,7 @@ function createCardSession(
       if (!putOk) {
         await sendReply(deps.getSdkClient(), messageId, text)
       }
+      addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
     },
   }
 }
@@ -182,11 +185,14 @@ function createTextFallbackSession(deps: ReplySessionDeps, messageId: string): R
       // batch129: 与卡片会话同口径 — 空终稿原样发空串被飞书拒收,
       // 用户只见占位无答案。
       await sendReply(deps.getSdkClient(), messageId, finalText || '(完成)')
+      addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
     },
     async fail(errorText: string): Promise<void> {
       if (finished) return
       finished = true
+      // batch130: 空错误文案回落 — 空串被飞书拒收
       await sendReply(deps.getSdkClient(), messageId, errorText || '(执行出错)')
+      addMessageReaction(deps.getSdkClient(), messageId, 'DONE', deps.getAccessToken)
     },
   }
 }

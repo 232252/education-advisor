@@ -13,6 +13,7 @@ import type {
 import { log } from '../../../../utils/logger'
 import type { ChannelAdapter, ChannelRuntimeContext } from '../../types'
 import { jsonFetch, outboundText, proxyHint } from '../_shared/bot-http'
+import { createBackoffState, nextBackoffDelay, resetBackoff } from '../_shared/reconnect'
 import { TELEGRAM_MANIFEST_ID, telegramManifest } from './manifest'
 
 type TgUpdate = {
@@ -59,6 +60,12 @@ export class TelegramChannelAdapter implements ChannelAdapter {
   // batch80: 连接代数 — 防 disconnect→connect 重置 stopRequested 后旧循环存活,
   // 两循环共享 offset 重复投递(同 matrix batch57)。
   private connGeneration = 0
+  // 合并自 feat/connection-center-more-channels:长轮询异常按共享退避表重试
+  // (1s→2s→5s→10s→30s,封顶后每 60s 一次),取代原先固定的 3s。
+  private pollBackoff = createBackoffState({
+    delaysMs: [1_000, 2_000, 5_000, 10_000, 30_000],
+    maxAttempts: 100,
+  })
 
   async validateConfig(
     ctx: Pick<ChannelRuntimeContext, 'config' | 'getSecret'>,
@@ -150,15 +157,19 @@ export class TelegramChannelAdapter implements ChannelAdapter {
         const msg = err instanceof Error ? err.message : String(err)
         log('warn', 'telegram', `poll error: ${msg}`)
         this.detail = `长轮询异常,将重试: ${msg}`
+        const delay = nextBackoffDelay(this.pollBackoff) ?? 60_000
         ctx.bridge.onStatus({
           status: 'connected',
           connectedAt: this.connectedAt,
           detail: this.detail,
           degraded: true,
           lastErrorAt: Date.now(),
+          reconnectAttempt: this.pollBackoff.attempts,
         })
-        await new Promise((r) => setTimeout(r, 3000))
+        await new Promise((r) => setTimeout(r, delay))
+        continue
       }
+      resetBackoff(this.pollBackoff)
     }
   }
 

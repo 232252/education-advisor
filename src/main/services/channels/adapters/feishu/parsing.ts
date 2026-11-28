@@ -26,6 +26,10 @@ export interface ParsedIncomingMessage {
   messageId: string
   chatId: string
   chatType: string
+  /** 发送者 open_id(优先) / user_id,供 ACL */
+  senderId: string
+  /** 群聊是否 @了机器人**本人**(按 botOpenId 比对;私聊恒为 true) */
+  mentioned: boolean
   attachments: IncomingAttachment[]
 }
 
@@ -108,15 +112,18 @@ function extractPostText(content: string): string {
 
 /**
  * 解析一条收到的飞书消息,不满足处理条件时返回 null。
- * 安全过滤:只响应 P2P 私聊,或群里 @了机器人的消息(对全部消息类型生效)。
+ * 安全过滤:私聊直通;群聊默认需 @机器人**本人**。
  * @param opts.allowGroups false 时忽略全部群聊消息(channels.feishu.allowGroups)
  * @param opts.botOpenId 机器人自身 open_id(连接层经 /bot/v3/info 获取)。
  *   群聊必须 mentions 里含该 id 才处理;未知时保守忽略群聊(fail-closed,
  *   防"只查 mentions 非空"把@他人也当@机器人误响应)。
+ * @param opts.requireMention 显式 false 时群聊不强制 @(QwenPaw require_mention /
+ *   group_at_only,合并自 feat/connection-center-more-channels),交给上层 ACL 细控。
+ *   缺省(非 false)严格沿用主线的「@本人」fail-closed 口径。
  */
 export function parseIncomingMessage(
   data: FeishuMessageEvent,
-  opts: { allowGroups?: boolean; botOpenId?: string } = {},
+  opts: { allowGroups?: boolean; botOpenId?: string; requireMention?: boolean } = {},
 ): ParsedIncomingMessage | null {
   const msg = data.message
   if (!msg) return null
@@ -125,17 +132,29 @@ export function parseIncomingMessage(
 
   // 安全过滤:群聊必须 @机器人本人;p2p 直接处理;allowGroups=false 时忽略全部群聊
   const chatType = msg.chat_type
+  let mentioned = true
   if (chatType !== 'p2p') {
     if (opts.allowGroups === false) return null
-    if (!opts.botOpenId) return null // 身份未就绪,无法确认@的是谁 → 保守忽略
     // batch120: 容器级守卫 — mentions 为 {}/字符串时 .some TypeError,
     // ?? [] 只兜 null/undefined(batch119 元素级守卫的容器层漏网)。
     const mentions = Array.isArray(msg.mentions) ? msg.mentions : []
     // batch119: 畸形元素守卫 — m=null 时读 id TypeError,先于 extractText
     // 执行且 dedup 已 remember,异常后重投被跳过消息永久丢(batch118 同型)。
-    if (!mentions.some((m) => m && typeof m === 'object' && m.id?.open_id === opts.botOpenId))
-      return null
+    mentioned = mentions.some(
+      (m) =>
+        m && typeof m === 'object' && Boolean(opts.botOpenId) && m.id?.open_id === opts.botOpenId,
+    )
+    if (opts.requireMention !== false) {
+      if (!opts.botOpenId) return null // 身份未就绪,无法确认@的是谁 → 保守忽略
+      if (!mentioned) return null
+    }
   }
+
+  const senderId =
+    data.sender?.sender_id?.open_id ||
+    data.sender?.sender_id?.user_id ||
+    data.sender?.sender_id?.union_id ||
+    ''
 
   let text = ''
   const attachments: IncomingAttachment[] = []
@@ -168,5 +187,13 @@ export function parseIncomingMessage(
   // 既无文字也无附件(如空 post / 内容解析失败) → 不处理
   if (!text.trim() && attachments.length === 0) return null
 
-  return { text, messageId: msg.message_id, chatId: msg.chat_id, chatType, attachments }
+  return {
+    text,
+    messageId: msg.message_id,
+    chatId: msg.chat_id,
+    chatType,
+    senderId,
+    mentioned,
+    attachments,
+  }
 }
