@@ -18,7 +18,6 @@ import type {
   GradingTask,
   GradingTaskStatus,
   OverlayPrintSettings,
-  PaperFile,
   PaperIdentityRecord,
   RubricQuestion,
   TeacherReview,
@@ -26,8 +25,8 @@ import type {
 import { atomicWrite } from '../../utils/atomic-write'
 import { log } from '../../utils/logger'
 import { getAppPaths } from '../paths'
-import { expandImportBatches, withTempDir } from './archive-import'
 import { createOverlayStore, type OverlayStore, type OverlayTemplateInput } from './overlay-store'
+import { createPaperIntake, type ImportBatch, type PaperIntake } from './paper-intake'
 import { createPaperStore, type PaperSnapshotInput, type PaperStore } from './paper-store'
 import { createPublishStore, type PublishStore, type PublishTaskResult } from './publish-task'
 import {
@@ -46,18 +45,9 @@ import {
   assertGradingStrategy,
   assertPaperId,
   assertTaskId,
-  mimeFromExt,
   newGradingId,
-  safeStoredName,
   validateRubric,
 } from './task-guards'
-
-/** 允许落盘的图片扩展名(zip/pdf 会先展开成这些) */
-const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp'])
-/** 单文件上限 25MB(扫描件留足余量) */
-const MAX_FILE_BYTES = 25 * 1024 * 1024
-/** 单任务试卷份数上限 */
-const MAX_PAPERS_PER_TASK = 300
 
 /** 状态机合法迁移 */
 const ALLOWED_TRANSITIONS: Record<GradingTaskStatus, GradingTaskStatus[]> = {
@@ -80,6 +70,8 @@ class GradingService {
   private readonly publish: PublishStore
   /** 试卷级字段写入(身份/快照/复核),依赖注入便于单测 */
   private readonly papers: PaperStore
+  /** 试卷扫描件导入(展开/校验/拷贝/登记),依赖注入便于单测 */
+  private readonly intake: PaperIntake
   /** 按任务串行化的写队列 */
   private writeQueues: Map<string, Promise<unknown>> = new Map()
 
@@ -102,6 +94,12 @@ class GradingService {
       getTask: (id) => this.getTask(id),
       saveTask,
       withTaskLock: (id, fn) => this.withTaskLock(id, fn),
+    })
+    this.intake = createPaperIntake({
+      getTask: (id) => this.getTask(id),
+      saveTask,
+      withTaskLock: (id, fn) => this.withTaskLock(id, fn),
+      taskFilesDir: (id) => this.taskFilesDir(id),
     })
     // 不在构造函数中创建目录,延迟到首次写入(口径同 academic-service)
   }
@@ -351,121 +349,11 @@ class GradingService {
 
   // ===== 试卷 =====
 
-  /**
-   * 导入试卷扫描件: 拷贝进 files/<taskId>/,每批文件合并为一份试卷。
-   * PDF(含 zip 内)经 archive-import 每页一批 —— 多学生合并 PDF 拆成
-   * N 份单页卷,同一学生的续页由 identify 管线按卷面身份归组
-   * (assignPaper / appendPaperPages)。归组建议由渲染层用
-   * matchPaperFilesToStudents 生成,人工确认后经 assignPaper 落库。
-   */
-  async importPapers(
-    taskId: string,
-    batches: Array<{ files: Array<{ path: string; name?: string }> }>,
-  ): Promise<GradingTask> {
+  /** 导入试卷扫描件(展开/校验/拷贝/登记) — 实现在 paper-intake.ts */
+  async importPapers(taskId: string, batches: ImportBatch[]): Promise<GradingTask> {
     assertTaskId(taskId)
-    if (!Array.isArray(batches) || batches.length === 0) {
-      throw new Error('导入批次不能为空')
-    }
-    return this.withTaskLock(taskId, async () => {
-      const task = await this.getTask(taskId)
-      // review 态允许补录:批改管线重跑时只批 pending/failed,已批结果不受影响
-      if (task.status !== 'draft' && task.status !== 'ready' && task.status !== 'review') {
-        throw new Error(`当前状态(${task.status})不可导入试卷(草稿/就绪/待复核可补录)`)
-      }
-      return withTempDir(async (tmpDir) => {
-        // batch106: 跨次补录批次序号接续 — 扫描既有文件逻辑名的 bN- 前缀
-        // 取最大值,新导入从 max+1 起,页键不与首次导入碰撞(串卷根治)。
-        let maxBatchSeq = 0
-        for (const p of task.papers) {
-          for (const f of p.files) {
-            const m = f.name.match(/^b(\d+)-/)
-            if (m) maxBatchSeq = Math.max(maxBatchSeq, Number(m[1]))
-          }
-        }
-        const expanded = await expandImportBatches(batches, tmpDir, maxBatchSeq)
-        if (task.papers.length + expanded.length > MAX_PAPERS_PER_TASK) {
-          throw new Error(`超出单任务试卷上限 ${MAX_PAPERS_PER_TASK}`)
-        }
-        const destDir = this.taskFilesDir(taskId)
-        await fsp.mkdir(destDir, { recursive: true })
-        const now = new Date().toISOString()
-        // batch169: 记录已拷贝的物理文件 —— 中途任一文件校验失败时整个导入抛错,
-        // 任务 JSON 不会落库(内存改动作废),这些文件就成了永久孤儿(重试生成新
-        // paper id/新文件名,再也对不上)。失败路径尽力回收。
-        const copiedFiles: string[] = []
-        try {
-          for (const batch of expanded) {
-            if (!Array.isArray(batch?.files) || batch.files.length === 0) {
-              throw new Error('每批必须包含至少一个文件')
-            }
-            const paper: GradingPaper = {
-              id: newGradingId('paper'),
-              studentName: null,
-              files: [],
-              uploadedAt: now,
-              status: 'unassigned',
-            }
-            for (const f of batch.files) {
-              if (typeof f?.path !== 'string' || f.path.length === 0) {
-                throw new Error('文件路径不能为空')
-              }
-              const ext = path.extname(f.path).toLowerCase()
-              if (!ALLOWED_IMAGE_EXTS.has(ext)) {
-                throw new Error(`不支持的文件类型 ${ext}(支持 jpg/png/webp/bmp/pdf/zip)`)
-              }
-              const stat = await fsp.stat(f.path)
-              if (!stat.isFile()) throw new Error(`不是文件: ${f.path}`)
-              if (stat.size > MAX_FILE_BYTES) {
-                throw new Error(
-                  `文件超过 ${MAX_FILE_BYTES / 1024 / 1024}MB 上限: ${path.basename(f.path)}`,
-                )
-              }
-              const original = f.name?.trim() || path.basename(f.path)
-              let storedName = `${paper.id}-${safeStoredName(original)}`
-              // batch51: 净化折叠空白/截断尾部可致同批同名 — 第二次 copyFile
-              // 会静默覆盖第一页(两条记录指向同一物理文件)。碰撞加序号后缀。
-              if (paper.files.some((pf) => pf.storedName === storedName)) {
-                const nameExt = path.extname(storedName)
-                const stem = storedName.slice(0, storedName.length - nameExt.length)
-                let n = 2
-                while (paper.files.some((pf) => pf.storedName === `${stem}-${n}${nameExt}`)) n++
-                storedName = `${stem}-${n}${nameExt}`
-              }
-              await fsp.copyFile(f.path, path.join(destDir, storedName))
-              copiedFiles.push(path.join(destDir, storedName))
-              const record: PaperFile = {
-                name: original,
-                storedName,
-                mime: mimeFromExt(ext),
-                bytes: stat.size,
-              }
-              paper.files.push(record)
-            }
-            if (paper.files.length === 0) throw new Error('每批至少一个文件')
-            task.papers.push(paper)
-          }
-          task.updatedAt = now
-          await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
-          log('info', 'grading', `papers imported: ${expanded.length} batches → ${task.id}`)
-          return task
-        } catch (err) {
-          // batch169: 失败路径回收本次已拷贝的文件(尽力而为,失败不掩盖原错误)
-          await Promise.all(
-            copiedFiles.map(async (p) => {
-              try {
-                await fsp.unlink(p)
-              } catch {
-                /* ignore */
-              }
-            }),
-          )
-          throw err
-        }
-      })
-    })
+    return this.intake.importPapers(taskId, batches)
   }
-
-  /** 归组: 指认/改派/取消试卷归属 */
   async assignPaper(
     taskId: string,
     paperId: string,
