@@ -515,28 +515,47 @@ export async function startGrading(
   if (activeRuns.has(taskId)) {
     throw new Error('该任务已在批改中')
   }
-  const task = await gradingService.getTask(taskId)
-  if (task.status !== 'ready' && task.status !== 'review') {
-    throw new Error(`任务状态 ${task.status} 不能开始批改(需先标记就绪)`)
-  }
-  if (task.rubric.length === 0) {
-    throw new Error('量规为空,请先录入题目与评分标准')
-  }
-  const unassigned = task.papers.filter((p) => p.studentName === null)
-  const pendingNow = task.papers.filter(
-    (p) => p.studentName !== null && (p.status === 'pending' || p.status === 'failed'),
-  )
-  const willIdentify = unassigned.length > 0 && roster.length > 0
-  if (pendingNow.length === 0 && !willIdentify) {
-    throw new Error('没有待批改的试卷(请先归组,或保证卷面姓名在班级名单中能唯一对上)')
-  }
-
-  // 模型与鉴权(同步失败直接抛给调用方,任务不进入 grading 态)
-  const { model, apiKey, strategy, secondIds, model2, apiKey2 } = resolveGradingExecution(task)
-
-  await gradingService.setStatus(taskId, 'grading')
+  // batch174: 检查与占位必须是同步原子区 —— 原实现把 activeRuns.set 放在
+  // await getTask / setStatus 之后,两次并发 start(双击"开始批改"、渲染层重试
+  // 与自动触发同时到达)都能通过检查,同一任务跑起两条管线:每份卷 AI 批两遍
+  // (费用翻倍)、进度乱跳、saveAiResult/终态/自动发布交替覆盖。
+  // 占位后任何一步校验失败都要退回(否则教师修好量规后永远"已在批改中")。
   const controller = new AbortController()
   activeRuns.set(taskId, controller)
+  let task: Awaited<ReturnType<typeof gradingService.getTask>>
+  let pendingNow: typeof task.papers
+  let unassigned: typeof task.papers
+  let willIdentify = false
+  let model: ReturnType<typeof resolveGradingExecution>['model']
+  let apiKey: string | undefined
+  let strategy: ReturnType<typeof resolveGradingExecution>['strategy']
+  let secondIds: ReturnType<typeof resolveGradingExecution>['secondIds']
+  let model2: ReturnType<typeof resolveGradingExecution>['model2']
+  let apiKey2: string | undefined
+  try {
+    task = await gradingService.getTask(taskId)
+    if (task.status !== 'ready' && task.status !== 'review') {
+      throw new Error(`任务状态 ${task.status} 不能开始批改(需先标记就绪)`)
+    }
+    if (task.rubric.length === 0) {
+      throw new Error('量规为空,请先录入题目与评分标准')
+    }
+    unassigned = task.papers.filter((p) => p.studentName === null)
+    pendingNow = task.papers.filter(
+      (p) => p.studentName !== null && (p.status === 'pending' || p.status === 'failed'),
+    )
+    willIdentify = unassigned.length > 0 && roster.length > 0
+    if (pendingNow.length === 0 && !willIdentify) {
+      throw new Error('没有待批改的试卷(请先归组,或保证卷面姓名在班级名单中能唯一对上)')
+    }
+    // 模型与鉴权(同步失败直接抛给调用方,任务不进入 grading 态)
+    ;({ model, apiKey, strategy, secondIds, model2, apiKey2 } = resolveGradingExecution(task))
+
+    await gradingService.setStatus(taskId, 'grading')
+  } catch (err) {
+    if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
+    throw err
+  }
   log(
     'info',
     'grading',
@@ -671,7 +690,8 @@ export async function startGrading(
         }
       }
     } finally {
-      activeRuns.delete(taskId)
+      // batch174: 只清自己那份占位,不误删后续运行的 controller
+      if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
       // 终态: 中止且无任何成功 → 回 ready; 识别后仍无试卷 → 回 ready; 否则进 review 复核
       try {
         if (
@@ -929,7 +949,8 @@ export async function regradePapers(
         }
       }
     } finally {
-      activeRuns.delete(taskId)
+      // batch174: 只清自己那份占位,不误删后续运行的 controller
+      if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
       try {
         // 回 review(中止/失败也如此): 回滚的卷保留旧结果可复核,已发布的重新发布
         await gradingService.setStatus(taskId, 'review')

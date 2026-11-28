@@ -80,7 +80,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 170 | 错误页无逃生出口 | App 级 `ErrorBoundary` 包在 Router 外：它一触发整个路由/侧边栏被替换，只剩「重试」——确定性错误下教师只能杀进程。默认错误页补「重新加载应用」（重载渲染进程带 hash 重建）+ 提示文案；受限环境 reload 抛错退回清错误态（`lib/reload-app.ts` 可注入）；补 4 例测试 | 已提交 `b9469b52` |
 | batch 171 | 恢复中途失败的报错不可操作 | `restoreFromZip` 逐文件替换中途失败会留"新旧混合"磁盘状态，settings/cron 内存重建被跳过，教师只看到 `ENOSPC/EBUSY` 泛化文案。错误文案改为「数据可能新旧混合 + 安全备份绝对路径 + 请重启后再用该备份恢复」；补 1 例（mock 第二次写入抛 ENOSPC，断言文案三要素 + 安全备份文件真实存在） | 已提交 `ebd62a81` |
 | batch 172 | 成绩导入写失败留孤儿考试 | `eaa_import_grades` 先建考试再写成绩：写阶段失败会留空考试，重试再建同名考试 → 累积空考试污染学业页（batch67 只挡了写前校验）。现失败即 `deleteExam` 回滚 + 失效缓存，文案"已回滚、数据未变"；回滚失败给残留 id 让教师手动删；补 3 例 | 已提交 `e77aebdb` |
-| batch 173 | 试卷导入抽出 paper-intake | 最后一个文件摄入巨石（展开/校验/拷贝/登记/落库）抽到 `grading/paper-intake.ts`（依赖注入可用临时目录测），service 712→620 行；batch51/106/169 语义集中；补 6 例边界（空批/类型/超限/300 份上限/状态闸/同名碰撞/mime 登记） | 已提交（见 git log） |
+| batch 173 | 试卷导入抽出 paper-intake | 最后一个文件摄入巨石（展开/校验/拷贝/登记/落库）抽到 `grading/paper-intake.ts`（依赖注入可用临时目录测），service 712→620 行；batch51/106/169 语义集中；补 6 例边界（空批/类型/超限/300 份上限/状态闸/同名碰撞/mime 登记） | 已提交 `bbb46c6a` |
+| batch 174 | 开始批改 TOCTOU 竞态 | `startGrading` 把 `activeRuns.set` 放在 await getTask/setStatus 之后，两次并发 start 都能过检查 → 同任务两条管线（每卷批两遍、费用翻倍、写覆盖）。检查+占位收成同步原子区，失败退回占位，finally 只清自己的 controller；补 2 例（并发第二次被拒且仅一条管线 / 校验失败后占位释放可重试） | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
