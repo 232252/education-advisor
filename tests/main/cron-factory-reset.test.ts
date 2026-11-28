@@ -150,4 +150,25 @@ describe('factoryResetAll — 定时任务状态', () => {
     await expect(factoryResetAll()).resolves.toBeUndefined()
     expect(mocks.resetSpy).toHaveBeenCalledTimes(1)
   })
+
+  // batch166: 出厂重置必须把"其余用户数据"也清掉,否则重置后仍残留
+  // MCP 服务器配置(含 env 密钥)、Agent 覆盖、渠道状态与收到的文件。
+  it('MCP 配置 / Agent 覆盖 / 渠道状态与收到的文件一并清除', async () => {
+    mocks.resetSpy.mockReturnValue(0)
+    const mcpFile = path.join(mocks.userDataDir, 'mcp.user.yaml')
+    const agentsFile = path.join(mocks.userDataDir, 'agents.user.yaml')
+    const weixinState = path.join(mocks.userDataDir, 'channels', 'weixin', 'state', 'cursor.json')
+    const channelFile = path.join(mocks.userDataDir, 'channels', 'qq', 'files', 'a.jpg')
+    const feishuFile = path.join(mocks.userDataDir, 'feishu-files', 'b.jpg')
+    for (const f of [mcpFile, agentsFile, weixinState, channelFile, feishuFile]) {
+      await fsp.mkdir(path.dirname(f), { recursive: true })
+      await fsp.writeFile(f, 'x')
+    }
+
+    await factoryResetAll()
+
+    for (const f of [mcpFile, agentsFile, weixinState, channelFile, feishuFile]) {
+      expect(existsSync(f), `重置后仍残留: ${f}`).toBe(false)
+    }
+  })
 })

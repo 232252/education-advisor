@@ -85,6 +85,19 @@ export async function factoryResetAll(): Promise<void> {
   // 阶段 3: 企微频道同上
   const { wecomBotService } = await import('./channels/adapters/wecom/connection')
   await wecomBotService.stop().catch(() => {})
+
+  // batch166: 其余属于"用户数据"的残留 —— 原实现只清了主数据目录与 cron 文件,
+  // 以下内容在"出厂重置"后仍留在 userData 里:
+  //   - mcp.user.yaml:MCP 服务器配置(含 env 里的第三方密钥)；
+  //   - agents.user.yaml:Agent 开关/模型覆盖；
+  //   - channels/:各渠道状态(如微信长轮询游标、context token)与收到的文件；
+  //   - feishu-files/:飞书渠道收到的附件。
+  // 放在**渠道全部停止之后**删,避免停止过程回写状态文件。
+  await unlinkIfExists(path.join(userData, 'mcp.user.yaml'))
+  await unlinkIfExists(path.join(userData, 'agents.user.yaml'))
+  await emptyDir(path.join(userData, 'channels'))
+  await emptyDir(path.join(userData, 'feishu-files'))
+
   app.setLoginItemSettings({ openAtLogin: false })
   const newSettings = settingsService.getSettings()
   updateTray(newSettings.general.minimizeToTray)

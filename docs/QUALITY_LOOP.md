@@ -72,7 +72,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 162 | vendor/pi-ai 补丁门禁 + 升级手册 | 用 `npm pack` 对比上游 1.4.0 与 vendor dist，**首次查明本地补丁实为两处共 6 文件**（流式 tool call delta 不做 O(n²) 重解析 ×5；Bedrock chunk 静态 import ×1）；把补丁逐字校验并入 `verify:vendor`（26 项）并接入 CI 质量门禁；`DEVELOPMENT.md` 固化升级手册（1.7.0 依赖 delta、补丁点复核清单、必须真机 provider 冒烟）。当前刻意停在 1.4.0（无真实 key 无法验证不破坏功能） | 已提交 `31e60d24` |
 | batch 163 | MCP 工具名净化碰撞 + 超长名 | 聚合层按**净化前**名去重，净化后撞名（my-server/my_server、a-b/a_b）→ 同 Agent 出现同名工具（provider 400 duplicate function name 使 Agent 起不来 / 调用被派发到别的工具）；另 provider 函数名上限 64 而 MCP 名可超长。现按最终名去重并加 `__2` 后缀（execute 仍指向各自原始 server/tool），新增 `clampAgentToolName` 确定性截断；补 6 例 | 已提交 `25400369` |
 | batch 164 | 花名册 replace_class 误伤失败学生 | `importStudentsTool` 的保留名单只取"导入成功者"，名单内因瞬时错误失败的学生被当"名单外"移出班级（教师只看到失败计数，成员被悄悄改动）。现保留名单取本次解析出的全部姓名（含失败/跳重），只有真正不在名单的才移出；补 2 例（失败不踢人 + 全成功回归锚） | 已提交 `640e9694` |
-| batch 165 | 出厂重置后定时任务复活 | `factoryResetAll` 只删 `cron.user.json`/`cron-logs.jsonl`：内存任务与 `agent-schedule` 覆盖仍在（任何 toggle/退出 flush 把旧任务写回→重启后复活），`cron.schedule-overrides.json` 从未删除。新增 `cronService.resetScheduleStateForFactoryReset()`（清内存+覆盖+取消挂起写盘），重置顺序改为「先清内存再删三文件」；补工厂重置顺序测试 + 内存侧契约测试 | 已提交（见 git log） |
+| batch 165 | 出厂重置后定时任务复活 | `factoryResetAll` 只删 `cron.user.json`/`cron-logs.jsonl`：内存任务与 `agent-schedule` 覆盖仍在（任何 toggle/退出 flush 把旧任务写回→重启后复活），`cron.schedule-overrides.json` 从未删除。新增 `cronService.resetScheduleStateForFactoryReset()`（清内存+覆盖+取消挂起写盘），重置顺序改为「先清内存再删三文件」；补工厂重置顺序测试 + 内存侧契约测试 | 已提交 `598f2f6e` |
+| batch 166 | 出厂重置残留其余用户数据 | 重置后仍留 `mcp.user.yaml`（含第三方密钥）、`agents.user.yaml`、`channels/`（渠道状态/收到文件）、`feishu-files/`。现于渠道全部停止后删除两 yaml 并清空两目录；补测试预置四类残留并断言清空 | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
