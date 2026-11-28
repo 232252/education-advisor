@@ -15,13 +15,16 @@ export function registerAcademicGradeHandlers(): void {
   handleIpc(IPC.IPC_ACADEMIC_GET_GRADES, async (_e: IpcMainInvokeEvent, studentName: string) => {
     const safeName = sanitizeName(studentName, 'name')
     // R136 优化: TTL 缓存按学生姓名 key, 避免重复 readFile grades/{name}.json
+    // batch142: 缓存存整文件,返回前按 studentName 过滤 — 清洗撞名
+    // (阿依·古丽/阿依 古丽)同落一文件(batch81 两条并存),整文件返回
+    // 会把他人分数串显给学生页/打印(batch66 getClassGrades 同型漏网)。
     const cached = academicCache.grades.get(safeName)
     if (cached) {
-      return { success: true, data: cached }
+      return { success: true, data: cached.filter((g) => g.studentName === safeName) }
     }
     const data = await academicService.getGrades(safeName)
     academicCache.grades.set(safeName, data)
-    return { success: true, data }
+    return { success: true, data: data.filter((g) => g.studentName === safeName) }
   })
 
   // 批量设置成绩

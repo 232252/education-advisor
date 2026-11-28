@@ -118,11 +118,13 @@ export function OverlayPrintDocument({
   }, [])
 
   const loadMaster = async () => {
-    // batch79: 空数组 [] 也是真值,原 `if (masterUrls) return` 让全失败后的
-    // 空结果永久闩死,教师再点不重试、母版区永远空白。空结果不算已加载。
-    if (masterUrls && masterUrls.length > 0) return
     const tpl = task.overlayTemplate
     if (!tpl || tpl.files.length === 0) return
+    // batch79: 空数组 [] 也是真值,原 `if (masterUrls) return` 让全失败后的
+    // 空结果永久闩死。batch142: 部分成功的真子集同样不算已加载 — 缺页
+    // 永不重试且无告警,教师打出缺页母版,复印后该页学生卷失去模板定位。
+    // 只有页数齐全才早退;缺页时重进母版视图重新读取补齐。
+    if (masterUrls && masterUrls.length >= tpl.files.length) return
     const urls: string[] = []
     for (const f of tpl.files) {
       try {
@@ -135,6 +137,15 @@ export function OverlayPrintDocument({
       }
     }
     setMasterUrls(urls)
+    if (urls.length < tpl.files.length) {
+      toast.warning(
+        tr(
+          'page.grading.overlay.masterPartial',
+          { missing: tpl.files.length - urls.length },
+          '母版有 {missing} 页读取失败,打印会缺页;请返回预览后重新进入母版重试',
+        ),
+      )
+    }
   }
 
   const silentPrint = async () => {

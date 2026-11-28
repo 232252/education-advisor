@@ -187,7 +187,9 @@ export function formatMissingRosterHeaderError(matrix: unknown[][], sheetLabel?:
 const PII_HEADER_RE =
   // batch80: 家长/父亲/母亲/监护人列含家长真名,须遮蔽 — 原正则漏这些列,
   // read_excel「家长姓名」明文给模型。学生「姓名」列仍非敏感(另走登记口)。
-  /身份证|证件号|电话|手机|住址|地址|家长|父亲|母亲|监护人|id[_\s-]?card|phone|mobile|address|e-?mail|邮箱/i
+  // batch142: 出生日期/生日(未成年人准 PII,与姓名组合可定位身份)与
+  // 宿舍/床位(人身安全敏感)同须遮蔽 — 寄宿制花名册真实列,原明文给模型。
+  /身份证|证件号|电话|手机|住址|地址|家长|父亲|母亲|监护人|出生|生日|宿舍|床位|id[_\s-]?card|phone|mobile|address|e-?mail|邮箱|birth|dorm/i
 
 export function isPiiRosterHeader(header: unknown): boolean {
   const h = String(header ?? '').trim()
@@ -370,5 +372,9 @@ export function collectPrivacyTexts(
   if (patch.motherPhone) out.push({ entityType: 'phone', text: patch.motherPhone })
   if (patch.address) out.push({ entityType: 'place', text: patch.address })
   if (patch.email) out.push({ entityType: 'email', text: patch.email })
+  // batch142: 生日(准 PII)与宿舍床位(人身安全敏感)同须登记脱敏 —
+  // 原只登记证件/电话/住址,这两字段明文发 LLM(batch80 家长姓名同型)。
+  if (patch.birthDate?.trim()) out.push({ entityType: 'id_card', text: patch.birthDate.trim() })
+  if (patch.dormNumber?.trim()) out.push({ entityType: 'place', text: patch.dormNumber.trim() })
   return out
 }

@@ -14,7 +14,7 @@ import type {
 } from '@shared/types'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { tr, useT } from '../../../i18n'
-import { getAPI } from '../../../lib/ipc-client'
+import { errText, getAPI } from '../../../lib/ipc-client'
 
 export interface RubricInput {
   name: string
@@ -39,15 +39,22 @@ export function useGradingData() {
   const [notice, setNotice] = useState<string | null>(null)
   const detailIdRef = useRef<string | null>(null)
 
+  // batch142: WebUI 断连时 invoke 立即 reject — 原无 catch,loading/busy
+  // 永真(骨架屏永挂/整页按钮禁用)且无任何提示。统一 try/catch/finally。
   const loadTasks = useCallback(async () => {
     setLoading(true)
-    const r = await getAPI().grading.listTasks()
-    if (r.success && r.data) {
-      setTasks(r.data)
-    } else {
-      setErrorMsg(r.error ?? 'grading.listTasks failed')
+    try {
+      const r = await getAPI().grading.listTasks()
+      if (r.success && r.data) {
+        setTasks(r.data)
+      } else {
+        setErrorMsg(r.error ?? 'grading.listTasks failed')
+      }
+    } catch (err) {
+      setErrorMsg(errText(err))
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }, [])
 
   const reloadDetail = useCallback(async (id: string | null) => {
@@ -55,14 +62,19 @@ export function useGradingData() {
       setDetail(null)
       return
     }
-    const r = await getAPI().grading.getTask(id)
-    // 竞态守卫: 快切 A→B 时 A 的迟到响应不得覆盖 B 详情/回写 ref
-    if (detailIdRef.current !== id) return
-    if (r.success && r.data) {
-      setDetail(r.data)
-      detailIdRef.current = r.data.id
-    } else {
-      setErrorMsg(r.error ?? 'grading.getTask failed')
+    try {
+      const r = await getAPI().grading.getTask(id)
+      // 竞态守卫: 快切 A→B 时 A 的迟到响应不得覆盖 B 详情/回写 ref
+      if (detailIdRef.current !== id) return
+      if (r.success && r.data) {
+        setDetail(r.data)
+        detailIdRef.current = r.data.id
+      } else {
+        setErrorMsg(r.error ?? 'grading.getTask failed')
+      }
+    } catch (err) {
+      if (detailIdRef.current !== id) return
+      setErrorMsg(errText(err))
     }
   }, [])
 
@@ -84,16 +96,22 @@ export function useGradingData() {
     async (fn: () => Promise<{ success: boolean; error?: string }>, okNotice?: string) => {
       setBusy(true)
       setErrorMsg(null)
-      const r = await fn()
-      setBusy(false)
-      if (!r.success) {
-        setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+      try {
+        const r = await fn()
+        if (!r.success) {
+          setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+          return false
+        }
+        setNotice(okNotice ?? null)
+        await loadTasks()
+        if (detailIdRef.current) await reloadDetail(detailIdRef.current)
+        return true
+      } catch (err) {
+        setErrorMsg(errText(err))
         return false
+      } finally {
+        setBusy(false)
       }
-      setNotice(okNotice ?? null)
-      await loadTasks()
-      if (detailIdRef.current) await reloadDetail(detailIdRef.current)
-      return true
     },
     [loadTasks, reloadDetail, t],
   )
@@ -163,14 +181,20 @@ export function useGradingData() {
     async (taskId: string, roster?: GradingRosterEntry[]) => {
       setBusy(true)
       setErrorMsg(null)
-      const r = await getAPI().grading.run(taskId, roster)
-      setBusy(false)
-      if (!r.success) {
-        setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+      try {
+        const r = await getAPI().grading.run(taskId, roster)
+        if (!r.success) {
+          setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+          return false
+        }
+        await refresh()
+        return true
+      } catch (err) {
+        setErrorMsg(errText(err))
         return false
+      } finally {
+        setBusy(false)
       }
-      await refresh()
-      return true
     },
     [refresh, t],
   )
@@ -180,14 +204,20 @@ export function useGradingData() {
     async (taskId: string, paperIds: string[]) => {
       setBusy(true)
       setErrorMsg(null)
-      const r = await getAPI().grading.regrade(taskId, paperIds)
-      setBusy(false)
-      if (!r.success) {
-        setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+      try {
+        const r = await getAPI().grading.regrade(taskId, paperIds)
+        if (!r.success) {
+          setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+          return false
+        }
+        await refresh()
+        return true
+      } catch (err) {
+        setErrorMsg(errText(err))
         return false
+      } finally {
+        setBusy(false)
       }
-      await refresh()
-      return true
     },
     [refresh, t],
   )
@@ -196,38 +226,49 @@ export function useGradingData() {
     async (taskId: string, roster: GradingRosterEntry[]) => {
       setBusy(true)
       setErrorMsg(null)
-      const r = await getAPI().grading.identifyPapers(taskId, roster)
-      setBusy(false)
-      if (!r.success) {
-        setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+      try {
+        const r = await getAPI().grading.identifyPapers(taskId, roster)
+        if (!r.success) {
+          setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+          return false
+        }
+        const assigned = r.data?.assigned ?? 0
+        const unresolved = r.data?.unresolved ?? 0
+        const merged = r.data?.merged ?? 0
+        const continuationMerged = r.data?.continuationMerged ?? 0
+        const duplicates = r.data?.duplicates ?? []
+        setNotice(
+          tr('page.grading.identify.done', { assigned, unresolved }) +
+            (merged > 0 ? tr('page.grading.identify.mergedSuffix', { merged }) : '') +
+            (continuationMerged > 0
+              ? tr('page.grading.identify.continuationSuffix', { merged: continuationMerged })
+              : '') +
+            (duplicates.length > 0
+              ? tr('page.grading.identify.duplicatesSuffix', { names: duplicates.join('、') })
+              : ''),
+        )
+        await refresh()
+        return true
+      } catch (err) {
+        setErrorMsg(errText(err))
         return false
+      } finally {
+        setBusy(false)
       }
-      const assigned = r.data?.assigned ?? 0
-      const unresolved = r.data?.unresolved ?? 0
-      const merged = r.data?.merged ?? 0
-      const continuationMerged = r.data?.continuationMerged ?? 0
-      const duplicates = r.data?.duplicates ?? []
-      setNotice(
-        tr('page.grading.identify.done', { assigned, unresolved }) +
-          (merged > 0 ? tr('page.grading.identify.mergedSuffix', { merged }) : '') +
-          (continuationMerged > 0
-            ? tr('page.grading.identify.continuationSuffix', { merged: continuationMerged })
-            : '') +
-          (duplicates.length > 0
-            ? tr('page.grading.identify.duplicatesSuffix', { names: duplicates.join('、') })
-            : ''),
-      )
-      await refresh()
-      return true
     },
     [refresh, t],
   )
 
   const abortGrading = useCallback(
     async (taskId: string) => {
-      const r = await getAPI().grading.abort(taskId)
-      if (!r.success) setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
-      return r.success
+      try {
+        const r = await getAPI().grading.abort(taskId)
+        if (!r.success) setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+        return r.success
+      } catch (err) {
+        setErrorMsg(errText(err))
+        return false
+      }
     },
     [t],
   )
@@ -237,15 +278,21 @@ export function useGradingData() {
     async (taskId: string, paperId: string, review: TeacherReview) => {
       setBusy(true)
       setErrorMsg(null)
-      const r = await getAPI().grading.saveReview(taskId, paperId, review)
-      setBusy(false)
-      if (!r.success) {
-        setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+      try {
+        const r = await getAPI().grading.saveReview(taskId, paperId, review)
+        if (!r.success) {
+          setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+          return false
+        }
+        setNotice(t('page.grading.review.saved', '复核已保存'))
+        await refresh()
+        return true
+      } catch (err) {
+        setErrorMsg(errText(err))
         return false
+      } finally {
+        setBusy(false)
       }
-      setNotice(t('page.grading.review.saved', '复核已保存'))
-      await refresh()
-      return true
     },
     [refresh, t],
   )
@@ -255,21 +302,27 @@ export function useGradingData() {
     async (taskId: string) => {
       setBusy(true)
       setErrorMsg(null)
-      const r = await getAPI().grading.publish(taskId)
-      setBusy(false)
-      if (!r.success) {
-        setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+      try {
+        const r = await getAPI().grading.publish(taskId)
+        if (!r.success) {
+          setErrorMsg(r.error ?? t('page.grading.error.mutationFailed', '操作失败'))
+          return false
+        }
+        // 防呆: IPC 响应跨进程边界,类型不保证运行时形状;skipped 缺失时
+        // ?.length 链不得抛 TypeError(对照本文件 identifyPapers 的安全写法)
+        const skipped = r.data?.skipped?.length ?? 0
+        setNotice(
+          tr('page.grading.publishDone', { n: r.data?.published ?? 0 }) +
+            (skipped > 0 ? tr('page.grading.publishSkipSuffix', { n: skipped }) : ''),
+        )
+        await refresh()
+        return true
+      } catch (err) {
+        setErrorMsg(errText(err))
         return false
+      } finally {
+        setBusy(false)
       }
-      // 防呆: IPC 响应跨进程边界,类型不保证运行时形状;skipped 缺失时
-      // ?.length 链不得抛 TypeError(对照本文件 identifyPapers 的安全写法)
-      const skipped = r.data?.skipped?.length ?? 0
-      setNotice(
-        tr('page.grading.publishDone', { n: r.data?.published ?? 0 }) +
-          (skipped > 0 ? tr('page.grading.publishSkipSuffix', { n: skipped }) : ''),
-      )
-      await refresh()
-      return true
     },
     [refresh, t],
   )

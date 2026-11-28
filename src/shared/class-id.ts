@@ -8,6 +8,10 @@
 /** 年级文本 → 年级数字（七年级 → 7，高一 → 10），无法识别返回 null */
 export function gradeToNumber(grade: string): string | null {
   if (!grade) return null
+  // batch142: 学段前缀+入学年份先排除 — 「高2024级5班」被 /高\s*2/ 抢先
+  // 判成高二(11),G11-5 与真实高二5班撞唯一键;「初2024级3班」同理判初二。
+  // batch118 的年份守卫排在别名之后永不可达,须前置于全部别名。
+  if (/(?:高|初)\s*中?\s*\d{2,}\s*[级届]/.test(grade)) return null
   // 高中先匹配：高一/高二/高三 含「一/二/三」，不能走下面的小学/初中表
   if (grade.includes('高三') || /高\s*3/.test(grade)) return '12'
   if (grade.includes('高二') || /高\s*2/.test(grade)) return '11'

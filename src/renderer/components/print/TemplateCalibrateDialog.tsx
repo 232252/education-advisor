@@ -4,7 +4,7 @@
 // 标定后全班痕迹位统一走模板坐标,学生卷无需逐份定位。
 // =============================================================
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useT } from '../../i18n'
 import { pickFiles } from '../../lib/dialog'
 import { getAPI } from '../../lib/ipc-client'
@@ -26,6 +26,20 @@ export function TemplateCalibrateDialog({ taskId, onClose, onDone }: TemplateCal
     pages: number
     quadsOk: number
   } | null>(null)
+
+  // batch142: Esc 只关本对话框 — 原无 Esc 处理,按键穿透到外层
+  // PrintOverlay 把整个打印浮层关掉(AI 标定中途界面消失)。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        e.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onClose])
 
   const pick = async () => {
     const picked = await pickFiles({
@@ -59,7 +73,7 @@ export function TemplateCalibrateDialog({ taskId, onClose, onDone }: TemplateCal
   }
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-gray-900/60 p-4 backdrop-blur-sm">
+    <div className="print-subdialog fixed inset-0 z-[90] flex items-center justify-center bg-gray-900/60 p-4 backdrop-blur-sm">
       <div className="w-full max-w-lg overflow-hidden rounded-xl bg-white shadow-2xl dark:bg-gray-900">
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-white/10">
           <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">

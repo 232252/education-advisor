@@ -58,6 +58,7 @@ export interface AiAPI {
     costPerOutputToken?: number
     api?: string
     baseUrl?: string
-  }) => Promise<{ success: boolean }>
+    // batch142: 主进程 handleIpc 失败信封带 error,类型补齐供前端透出原因
+  }) => Promise<{ success: boolean; error?: string }>
   onStream: (callback: (event: StreamEvent) => void) => () => void
 }

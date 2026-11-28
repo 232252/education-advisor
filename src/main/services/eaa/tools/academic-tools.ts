@@ -169,6 +169,8 @@ export const examGradesTool: AgentTool<typeof examGradesParams> = {
 
     if (params.student) {
       const records = (await academicService.getGrades(params.student))
+        // batch142: 清洗撞名同落一文件,按 studentName 过滤防他人分数混入
+        .filter((g) => g.studentName === params.student)
         .filter((g) => g.examId === params.exam_id)
         .filter((g) => !params.subject_id || g.subjectId === params.subject_id)
       if (records.length === 0) {
@@ -213,7 +215,11 @@ export const studentGradesTool: AgentTool<typeof studentGradesParams> = {
   execute: async (_toolCallId, params) => {
     const [exams, subjects] = await Promise.all([academicService.listExams(), subjectMetaMap()])
     const examMap = new Map(exams.map((e) => [e.id, e]))
-    let records = await academicService.getGrades(params.name)
+    // batch142: 清洗撞名同落一文件,按 studentName 过滤 — 否则他人分数
+    // 混入时间线,进退步分析被污染(batch66 getClassGrades 同口径)。
+    let records = (await academicService.getGrades(params.name)).filter(
+      (g) => g.studentName === params.name,
+    )
     if (params.semester) {
       records = records.filter((g) => examMap.get(g.examId)?.semester === params.semester)
     }

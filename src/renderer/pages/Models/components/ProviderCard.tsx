@@ -8,6 +8,7 @@ import { memo, useState } from 'react'
 import { EmptyState } from '../../../components/EmptyState'
 import { tr, useT } from '../../../i18n'
 import { btnStyle, CARD_BASE, cn, formatDateTime, INPUT_BASE } from '../../../lib/ui-utils'
+import { toast } from '../../../stores/toastStore'
 import type { ProviderTestState } from '../hooks/useModelsData'
 import { modelCostEditFields, modelCostUpdatesFromEdit } from '../lib/format'
 import { ModelRow } from './ModelRow'
@@ -42,7 +43,7 @@ interface ProviderCardProps {
     providerId: string,
     modelId: string,
     updates: Record<string, unknown>,
-  ) => void
+  ) => undefined | boolean | Promise<undefined | boolean>
   onDeleteCustomModel?: (providerId: string, modelId: string) => void
   refreshTime?: number
 }
@@ -280,24 +281,55 @@ export const ProviderCard = memo(function ProviderCard({
                         }}
                         onCancelEdit={() => setEditingModelId(null)}
                         onSaveEdit={() => {
-                          if (onUpdateCustomModel) {
-                            const updates: Record<string, unknown> = {}
-                            if (editForm.name !== m.name) updates.name = editForm.name
-                            if (editForm.api !== m.api) updates.api = editForm.api
-                            if (Number(editForm.contextWindow) !== m.contextWindow)
-                              updates.contextWindow = Number(editForm.contextWindow)
-                            if (Number(editForm.maxOutputTokens) !== m.maxOutputTokens)
-                              updates.maxOutputTokens = Number(editForm.maxOutputTokens)
-                            Object.assign(updates, modelCostUpdatesFromEdit(m, editForm))
-                            if ((editForm.supportsReasoning === 'true') !== m.supportsReasoning)
-                              updates.supportsReasoning = editForm.supportsReasoning === 'true'
-                            if ((editForm.supportsImage === 'true') !== (m.supportsImage ?? false))
-                              updates.supportsImage = editForm.supportsImage === 'true'
-                            if (editForm.baseUrl !== (m.baseUrl || ''))
-                              updates.baseUrl = editForm.baseUrl
-                            onUpdateCustomModel?.(p.id, m.id, updates)
-                          }
-                          setEditingModelId(null)
+                          void (async () => {
+                            if (onUpdateCustomModel) {
+                              // batch142: 空串/非正整数前端拒绝 — Number('')=0
+                              // 触发主进程整批拒收,原表单无条件关闭把名称/
+                              // BaseURL 等合法修改一并丢掉(batch68 同型)。
+                              const cw = Number(editForm.contextWindow)
+                              const mo = Number(editForm.maxOutputTokens)
+                              const badField =
+                                editForm.contextWindow.trim() === '' ||
+                                !Number.isInteger(cw) ||
+                                cw <= 0
+                                  ? t('page.models.provider.thContext', '上下文窗口')
+                                  : editForm.maxOutputTokens.trim() === '' ||
+                                      !Number.isInteger(mo) ||
+                                      mo <= 0
+                                    ? t('page.models.provider.thMaxOutput', '最大输出')
+                                    : null
+                              if (badField) {
+                                toast.warning(
+                                  tr(
+                                    'page.models.row.positiveIntRequired',
+                                    { field: badField },
+                                    '{field} 须为正整数',
+                                  ),
+                                )
+                                return // 保留编辑态
+                              }
+                              const updates: Record<string, unknown> = {}
+                              if (editForm.name !== m.name) updates.name = editForm.name
+                              if (editForm.api !== m.api) updates.api = editForm.api
+                              if (cw !== m.contextWindow) updates.contextWindow = cw
+                              if (mo !== m.maxOutputTokens) updates.maxOutputTokens = mo
+                              Object.assign(updates, modelCostUpdatesFromEdit(m, editForm))
+                              if ((editForm.supportsReasoning === 'true') !== m.supportsReasoning)
+                                updates.supportsReasoning = editForm.supportsReasoning === 'true'
+                              if (
+                                (editForm.supportsImage === 'true') !==
+                                (m.supportsImage ?? false)
+                              )
+                                updates.supportsImage = editForm.supportsImage === 'true'
+                              if (editForm.baseUrl !== (m.baseUrl || ''))
+                                updates.baseUrl = editForm.baseUrl
+                              const ok = await onUpdateCustomModel(p.id, m.id, updates)
+                              // 失败保留编辑态(修改不丢);旧 void 回调返回
+                              // undefined 视为已受理,保持原关闭行为。
+                              if (ok === false) return
+                            }
+                            setEditingModelId(null)
+                          })()
                         }}
                         onEditFormChange={setEditForm}
                         onDelete={

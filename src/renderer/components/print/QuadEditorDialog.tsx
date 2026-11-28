@@ -58,10 +58,17 @@ export function QuadEditorDialog({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        // batch142: 捕获阶段拦截 — 外层 PrintOverlay 也挂 window keydown,
+        // 冒泡监听互不阻断,Esc 会连带关掉整个打印浮层(未保存拖角+整个
+        // 工作台上下文丢失)。stopPropagation 阻断外层 window 冒泡监听。
+        e.stopPropagation()
+        e.preventDefault()
+        onClose()
+      }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
   const url = imageUrls[page]
@@ -101,11 +108,22 @@ export function QuadEditorDialog({
       const quad: PageQuad = normalizedQuadToPixels(pts, size, new Date().toISOString())
       // 读取现有四点数组,只替换当前页
       const taskRes = await getAPI().grading.getTask(taskId)
-      const paper = taskRes.data?.papers.find((p) => p.id === paperId)
-      const pageCount = paper?.files.length ?? page + 1
+      // batch142: 失败信封不得按 page+1 伪造数组 — 末页保存时 pageCount
+      // 恰等真实页数,绕过主进程长度守卫,[null,...,quad] 整体落盘把其他页
+      // 已存四角静默清空。读不到任务/卷一律拒存。
+      if (!taskRes.success || !taskRes.data) {
+        throw new Error(
+          taskRes.error || t('page.grading.overlay.taskReadFailed', '读取任务失败,请重试'),
+        )
+      }
+      const paper = taskRes.data.papers.find((p) => p.id === paperId)
+      if (!paper) {
+        throw new Error(t('page.grading.overlay.paperNotFound', '未找到该试卷,请刷新后重试'))
+      }
+      const pageCount = paper.files.length
       const quads: Array<PageQuad | null> = Array.from(
         { length: pageCount },
-        (_, i) => paper?.overlayQuads?.[i] ?? null,
+        (_, i) => paper.overlayQuads?.[i] ?? null,
       )
       quads[page] = quad
       const res = await getAPI().grading.saveQuads(taskId, paperId, quads)
@@ -125,7 +143,7 @@ export function QuadEditorDialog({
   })
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-gray-900/60 p-4 backdrop-blur-sm">
+    <div className="print-subdialog fixed inset-0 z-[90] flex items-center justify-center bg-gray-900/60 p-4 backdrop-blur-sm">
       <div className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl dark:bg-gray-900">
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-white/10">
           <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">

@@ -521,12 +521,33 @@ class AcademicService {
           }
         }
         const ranked = applyAutoClassRanks(merged)
+        // batch142: 删至组内仅剩 1 名有分学生时,共享纯函数的单人组保留
+        // 规则(保护单生保存的手工排名)会让幸存者带着陈旧名次(全班唯一
+        // 有分学生显示第 2 名)。删除重算上下文里该名次是上一轮自动算出
+        // 的,>1 必为陈旧 → 归位第 1;手工第 1 名不动。
+        const scoredStudents = new Set(
+          merged
+            .filter((g) => g.score != null && Number.isFinite(g.score))
+            .map((g) => g.studentName),
+        )
+        const soleSurvivor = scoredStudents.size === 1 ? [...scoredStudents][0] : null
         const now = new Date().toISOString()
         for (const r of ranked) {
+          let nextRank = r.classRank
+          if (
+            soleSurvivor !== null &&
+            r.studentName === soleSurvivor &&
+            r.score != null &&
+            Number.isFinite(r.score) &&
+            nextRank !== undefined &&
+            nextRank > 1
+          ) {
+            nextRank = 1
+          }
           const prev = stored[r.studentName]?.find(
             (g) => g.examId === examId && g.subjectId === subjectId,
           )
-          if (!prev || prev.classRank === r.classRank) continue
+          if (!prev || prev.classRank === nextRank) continue
           await this.withGradeLock(r.studentName, async () => {
             const recs = await this.getGrades(r.studentName)
             const idx = recs.findIndex(
@@ -535,8 +556,8 @@ class AcademicService {
             )
             if (idx < 0) return
             const next = { ...recs[idx], updatedAt: now }
-            if (r.classRank === undefined) delete next.classRank
-            else next.classRank = r.classRank
+            if (nextRank === undefined) delete next.classRank
+            else next.classRank = nextRank
             recs[idx] = next
             await this.writeGrades(r.studentName, recs)
           })

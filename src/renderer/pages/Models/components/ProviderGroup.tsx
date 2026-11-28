@@ -34,7 +34,7 @@ interface ProviderGroupProps {
     providerId: string,
     modelId: string,
     updates: Record<string, unknown>,
-  ) => void
+  ) => undefined | boolean | Promise<undefined | boolean>
   onDeleteCustomModel: (providerId: string, modelId: string) => void
 }
 

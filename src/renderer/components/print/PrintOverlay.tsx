@@ -59,6 +59,11 @@ export function PrintOverlay({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // batch142: 存在模态子对话框(四角编辑/母版标定,z-[90])时 Esc 归
+        // 子对话框消费,不得连带关掉整个打印浮层(未保存编辑+工作台上下文
+        // 丢失)。子对话框自身在捕获阶段 stopPropagation 的已不会到这里;
+        // 此判定兜住未自装 Esc 处理的子对话框(如标定对话框)。
+        if (document.querySelector('.print-subdialog')) return
         e.preventDefault()
         onClose()
       }

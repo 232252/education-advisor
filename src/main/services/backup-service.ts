@@ -352,7 +352,12 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
   // 惰性导入: cron-service → auto-backup-task → backup-service 存在环,
   // 静态导入会把定时链拖进每个备份调用方。失败不阻断恢复(文件已落盘,
   // 重启后自然一致),记警告供排查。
-  if (targets.some((t) => t.name === 'cron.user.json')) {
+  // batch142: 仅含 cron.schedule-overrides.json 的包也要重载 — 源机器
+  // 无用户任务时 cron.user.json 不存在,恢复后内存 overrides 仍是旧值,
+  // 退出 flush / 任何 toggle 把旧值写回覆盖恢复文件(batch98 事故复发)。
+  if (
+    targets.some((t) => t.name === 'cron.user.json' || t.name === 'cron.schedule-overrides.json')
+  ) {
     try {
       const { cronService } = await import('./cron-service')
       await cronService.reloadUserTasksFromDisk()

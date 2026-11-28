@@ -268,8 +268,14 @@ export function useModelsData() {
   )
 
   // 更新自定义模型属性
+  // batch142: 返回成败供编辑表单决定开合(原 fire-and-forget,失败也无条件
+  // 关闭编辑态,全部修改丢失);失败透出 result.error 指明原因。
   const handleUpdateCustomModel = useCallback(
-    async (providerId: string, modelId: string, updates: Record<string, unknown>) => {
+    async (
+      providerId: string,
+      modelId: string,
+      updates: Record<string, unknown>,
+    ): Promise<boolean> => {
       try {
         const result = await getAPI().ai.updateCustomModel({
           providerId,
@@ -279,11 +285,18 @@ export function useModelsData() {
         if (result.success) {
           toast.success(tr('models.toast.modelUpdated', { model: modelId }))
           await invalidateAndRefresh(providerId)
-        } else {
-          toast.error(tr('models.toast.modelUpdateFailed', { model: modelId }))
+          return true
         }
+        toast.error(
+          tr('models.toast.modelUpdateFailedDetail', {
+            model: modelId,
+            err: result.error ?? '',
+          }),
+        )
+        return false
       } catch (err) {
         toast.error(tr('models.toast.modelUpdateError', { err: errText(err) }))
+        return false
       }
     },
     [invalidateAndRefresh],

@@ -127,17 +127,27 @@ export function useSkillsData() {
     if (action === 'delete') handleDelete(name)
   })
 
-  const handleCreate = async () => {
-    const name = newName.trim()
-    if (!name) {
-      toast.warning(t('toast.skills.enterName'))
+  // batch142: 创建成功后选中新技能也走脏守卫 — 原直接 setSelected+
+  // setEditContent+setDirty(false),当前技能未保存编辑静默蒸发
+  // (handleSelect 有确认契约,此处漏网)。
+  const selectCreated = (created: Skill) => {
+    if (dirty) {
+      ask(t('page.skills.switchConfirm'), () => {
+        setSelected(created)
+        setEditContent(created.content)
+        setDirty(false)
+        setEditingName(false)
+        setConfirmState((s) => ({ ...s, open: false }))
+      })
       return
     }
-    const content =
-      newContent.trim() ||
-      `---\ndescription: ${
-        newDesc.trim() || tr('page.skills.defaultContentDesc', { name: name })
-      }\n---\n\n# ${name}\n\n${t('page.skills.defaultContentBody')}\n`
+    setSelected(created)
+    setEditContent(created.content)
+    setDirty(false)
+    setEditingName(false)
+  }
+
+  const doCreate = async (name: string, content: string) => {
     try {
       // 防呆: save 失败返回 {success:false,error} 信封(不抛异常),
       // 必须检查 — 否则非法名假报成功且清空表单,用户内容丢失。
@@ -153,33 +163,49 @@ export function useSkillsData() {
       toast.success(tr('page.skills.created', { name: name }))
       await loadSkills()
       const created = await getAPI().skill.get(name)
-      if (created) {
-        setSelected(created)
-        setEditContent(created.content)
-        setDirty(false)
-      }
+      if (created) selectCreated(created)
     } catch (_err) {
       toast.error(t('toast.skills.createFailed'))
     }
+  }
+
+  const handleCreate = async () => {
+    const name = newName.trim()
+    if (!name) {
+      toast.warning(t('toast.skills.enterName'))
+      return
+    }
+    const content =
+      newContent.trim() ||
+      `---\ndescription: ${
+        newDesc.trim() || tr('page.skills.defaultContentDesc', { name: name })
+      }\n---\n\n# ${name}\n\n${t('page.skills.defaultContentBody')}\n`
+    // batch142: 重名创建须覆盖确认 — skill-service 无条件 writeFileSync,
+    // 同名"新建"静默整文件覆盖既有技能内容还报"已创建"。
+    if (skills.some((s) => s.name === name)) {
+      ask(
+        tr('page.skills.overwriteConfirm', { name: name }),
+        () => {
+          setConfirmState((s) => ({ ...s, open: false }))
+          void doCreate(name, content)
+        },
+        { variant: 'danger' },
+      )
+      return
+    }
+    await doCreate(name, content)
   }
 
   const handleImport = async () => {
     fileInputRef.current?.click()
   }
 
-  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+  const doImport = async (name: string, text: string) => {
     try {
-      const text = await file.text()
-      // 从文件名提取技能名称
-      const name = file.name.replace(/.md$/i, '')
-      // 尝试从 frontmatter 提取描述（暂不持久化，前端不展示）
       // 防呆: 与创建同理,失败信封必须检查,不得假报"已导入"。
       const r = await getAPI().skill.save(name, text)
       if (r && r.success === false) {
         toast.error(r.error || t('toast.skills.importFailed'))
-        e.target.value = ''
         return
       }
       toast.success(tr('page.skills.imported', { name: name }))
@@ -187,8 +213,34 @@ export function useSkillsData() {
     } catch (_err) {
       toast.error(t('toast.skills.importFailed'))
     }
+  }
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const target = e.target
+    try {
+      const text = await file.text()
+      // 从文件名提取技能名称
+      const name = file.name.replace(/.md$/i, '')
+      // batch142: 同名导入须覆盖确认 — 原静默整文件覆盖既有技能内容。
+      if (skills.some((s) => s.name === name)) {
+        ask(
+          tr('page.skills.overwriteConfirm', { name: name }),
+          () => {
+            setConfirmState((s) => ({ ...s, open: false }))
+            void doImport(name, text)
+          },
+          { variant: 'danger' },
+        )
+      } else {
+        await doImport(name, text)
+      }
+    } catch (_err) {
+      toast.error(t('toast.skills.importFailed'))
+    }
     // 重置 input
-    e.target.value = ''
+    target.value = ''
   }
 
   return {

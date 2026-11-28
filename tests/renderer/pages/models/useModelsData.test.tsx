@@ -436,16 +436,22 @@ describe('useModelsData', () => {
       expect(mocks.listModels).toHaveBeenCalledWith('openai')
     })
 
-    it('handleUpdateCustomModel success=false: toast.error 不刷新', async () => {
-      mocks.updateCustomModel.mockResolvedValue({ success: false })
+    it('handleUpdateCustomModel success=false: toast.error 透出原因且不刷新', async () => {
+      // batch142: 失败提示带 result.error(原泛化文案教师不知哪个字段错),
+      // 并返回 false 供编辑表单保留编辑态。
+      mocks.updateCustomModel.mockResolvedValue({ success: false, error: 'contextWindow 须为正整数' })
       const { result } = await renderLoaded()
       mocks.listModels.mockClear()
 
+      let ok: boolean | undefined
       await act(async () => {
-        await result.current.handleUpdateCustomModel('openai', 'my-model', { name: 'New' })
+        ok = await result.current.handleUpdateCustomModel('openai', 'my-model', { name: 'New' })
       })
 
-      expect(toastMocks.error).toHaveBeenCalledWith('更新模型 my-model 失败')
+      expect(ok).toBe(false)
+      expect(toastMocks.error).toHaveBeenCalledWith(
+        '更新模型 my-model 失败: contextWindow 须为正整数',
+      )
       expect(mocks.listModels).not.toHaveBeenCalled()
     })
 
