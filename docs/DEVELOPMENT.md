@@ -145,6 +145,52 @@ npm run ipc:contract    # IPC contract, static mode (also runs in CI)
 
 ---
 
+## 依赖升级策略
+
+**原则：能升到最新的都升，但每次升级都必须用同一套门禁证明没有破坏现有功能。**
+
+### 升级后的验证顺序（缺一不可）
+
+```bash
+npm install                 # 或 npm update（区间内）；改钉死版本时直接编辑 package.json 再 install
+npm run typecheck           # 类型契约（@types/* 与 SDK 类型升级的主要暴露面）
+npm run lint                # biome；大版本升级时先跑 biome migrate（schema 版本要对齐 CLI）
+npm run test                # 全量 933 个测试文件 / 7100+ 用例
+npm run build               # 三进程产物（vite/rolldown 升级的主要暴露面）
+npm run check:bundle        # 懒加载分割与 entry 体积守卫
+npm run ipc:contract        # preload ↔ ipcMain 对账（SDK/IPC 层升级）
+npm run prompt:lint         # agent prompt 规则
+npm run verify:vendor       # vendored 包版本与 API 可导入性
+npm run verify:dsh          # dsh 运行时闭包完整性（dsh 相关升级必跑）
+```
+
+任何一项变红：先判断是**升级引入的回归**还是**门禁自身的期望值需要同步**
+（例如 `doc-stats`/bundle 体积上限随代码增长漂移）。前者回滚该包并在
+PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺手放过"。
+
+### 四组必须成组升级、不能单独升的依赖
+
+| 依赖组 | 钉死位置 | 为什么不能单独升 |
+| --- | --- | --- |
+| `@anthropic-ai/sdk` `@google/genai` `@aws-sdk/client-bedrock-runtime` `@smithy/node-http-handler` | 根 `package.json` 与 `vendor/pi-ai/package.json` 字面一致 | 这四个是 vendored pi-ai 1.4.0 自己的 `dependencies`，pi-ai 的 provider 代码按这些版本的类型/运行时契约编写。只升根会让「应用侧解析到的版本」与「vendor 代码预期版本」分叉，症状是某个 provider 在打包后才炸、本地测试全绿。要升就一起升 vendor 快照 + 根，并重跑 `verify:vendor` + 全量测试 + `verify:dsh`。 |
+| `@deepseek-ai/dsh-*` `@deepseek-ai/cordis-plugin-group` | 根 `package.json` | 必须与随包 dsh 运行时（`dsh-runtime.zip`）同版本；版本漂移由 `verify:dsh` 与安全门禁三件套守卫。 |
+| `better-sqlite3` `@napi-rs/canvas` `sharp` 等原生包 | 根 `package.json` | 升级后需要重新验证原生二进制可加载（N-API 预编译包通常免重编，但 `electron-rebuild` 路径要在打包机验证）。 |
+| `electron` | 根 `package.json` + `allowScripts` | 同 major 内升级（如 45.3→45.5）ABI 不变；跨 major 必须重跑 `npm run rebuild` 与真机收发冒烟。`allowScripts` 里的版本键要同步改，否则安装脚本被门禁挡住（症状：`node_modules/electron/dist` 缺失、`patch-electron-icon` 报 electron.exe not found）。 |
+
+### 国内网络的两个已知坑
+
+- **Electron 二进制**：`node_modules/electron/install.js` 走 GitHub
+  Releases，失败时先把镜像指到 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`
+  再跑 `node node_modules/electron/install.js`，然后重跑
+  `node scripts/patch-electron-icon.mjs`。
+- **`npm update` 全树重解析慢/超时**：dsh 依赖树很大，`npm update` 会逐包
+  拉 manifest（个别包 `FETCH_ERROR` 后重试）。更稳的做法是**显式把
+  `package.json` 里的版本改成目标版本再 `npm install`**，只解析变化的包；
+  `--prefer-offline` 可能拿到过期 packument 报 `ETARGET`，此时改用
+  `--prefer-online`。
+
+---
+
 ## Daily development loop
 
 ```bash

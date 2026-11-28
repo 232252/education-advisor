@@ -10,6 +10,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
+## [Unreleased]
+
+### Changed
+
+- **依赖升级（2026-11-28，逐项验证兼容）**：vite 8.3.8→8.4.0、vitest 5.1.1→5.1.2、@vitest/coverage-v8 5.1.1→5.1.2、@biomejs/biome 2.6.8→2.6.9（`biome.json` schema 同步 2.6.9）、electron 45.3.4→45.5.0、electron-builder 26.15.3→26.18.0、electron-updater 6.8.9→6.8.11、postcss 8.5.33→8.5.34、node-abi 4.38→4.43、@types/node 26.6.6→26.6.11、@types/react 19.3.0→19.3.3、react-router-dom 7.18.5→7.18.7、typebox 1.4.2→1.4.7、ws 8.23.0→8.23.1、lucide-react 1.75.0→1.82.0、@napi-rs/canvas 1.1.1→1.2.1（含 `@napi-rs/canvas-win32-x64-msvc` 预编译包）、imapflow 2.12.1→2.12.2、nodemailer 10.6.0→10.6.1、@larksuiteoapi/node-sdk 1.76.0→1.77.0、pnpm 12.21.0→12.23.0。验证口径：`typecheck` / `biome check` / 933 个测试文件 7125 用例 / `build` / `check:bundle` / `ipc:contract` / `prompt:lint` / `verify:vendor` 全绿；electron 45.3→45.5 属同一 major，原生模块走 N-API 预编译包，无需重编。
+- **本轮刻意不升的四组（有硬约束，非疏漏）**：`@anthropic-ai/sdk` 1.3.0、`@google/genai` 2.31.0、`@aws-sdk/client-bedrock-runtime` 3.1157.0、`@smithy/node-http-handler` 4.13.0 由 vendored `@earendil-works/pi-ai` 1.4.0 的 `dependencies` 逐字钉死，根 package.json 与之一一对应；`@deepseek-ai/dsh-*` 0.2.2-rc.1 必须与随包 dsh 运行时同版本。升级这两组须连同 vendor 快照/运行时闭包一起升并重跑门禁，见 `docs/DEVELOPMENT.md`「依赖升级策略」。
+
 ## [3.3.7-beta.7] — 2026-11-13
 
 ### Added
