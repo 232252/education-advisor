@@ -6,12 +6,9 @@
 // 通过 collectAgentEvents 真实事件流驱动(不 mock 内部函数)。
 // =============================================================
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 vi.mock('../../src/main/utils/logger', () => ({
   log: vi.fn(),
   logChat: vi.fn(),

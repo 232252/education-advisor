@@ -5,12 +5,9 @@
 // 契约: BM+非零保留字不判 bmp;真 BMP(保留字 0)仍判 bmp。
 // =============================================================
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { sniffImageMime } = await import('../../src/main/services/grading/sample-ingest')
 

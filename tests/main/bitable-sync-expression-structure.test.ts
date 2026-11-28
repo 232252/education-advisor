@@ -3,12 +3,9 @@
 // 5/6 字段,'0 */1 * * * * *'(7字段)判安全原样注册。
 // shared validateCronExpression 已卡 5/6 字段但此路径未用。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

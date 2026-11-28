@@ -7,12 +7,9 @@
 // 契约: 8K 窗口 + keepRecent=16000 时兜底仍须缩减消息数。
 // =============================================================
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { compactChatMessagesSimple } = await import('../../src/main/services/compaction-helper')
 

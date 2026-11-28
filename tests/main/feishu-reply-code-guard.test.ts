@@ -3,12 +3,9 @@
 // 终稿 PUT 可能成功不走纯文本兜底,回复静默丢失。
 // api.ts isBizOk 已确立"缺 code 不算成功",SDK 路径未收口。
 
-import os from 'node:os'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const mocks = vi.hoisted(() => ({ reply: vi.fn() }))
 

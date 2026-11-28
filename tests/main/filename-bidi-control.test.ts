@@ -7,12 +7,9 @@
 // 契约: 双端清洗剥 C0 控制符与 bidi/零宽字符;正常名不变。
 // =============================================================
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { sanitizeFileName } = await import(
   '../../src/main/services/channels/runtime/attachment-store'

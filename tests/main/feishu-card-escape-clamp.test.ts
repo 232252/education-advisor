@@ -3,12 +3,9 @@
 // 换行/引号/控制符各膨胀 2-6 倍。1.4 万个换行(28KB)序列化后≈56KB,
 // 流式帧全被官方拒收卡片停占位。契约: 序列化后请求体 ≤30KB。
 
-import os from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.stubGlobal('fetch', fetchMock)

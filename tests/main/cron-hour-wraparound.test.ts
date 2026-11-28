@@ -2,12 +2,9 @@
 // resolveBitableSyncExpression(1440)→0 */23 * * *,实际触发 0 点/23 点,
 // 回绕间隔仅 1 小时,同步频率远超教师设定。修复: 收敛 24 因子。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

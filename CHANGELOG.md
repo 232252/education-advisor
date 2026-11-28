@@ -12,6 +12,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+> **v3.3.7-beta.10 的发布记录（batch213 的验证）**：新的发布步骤第一次真跑，`Publish GitHub Release` 全绿。
+> Release 上 17 个资产：两个 mac 的 zip（286 MB / 290 MB）重新随版发布；`latest-mac.yml` 是合并后的
+> 一份（列全两个架构的 zip 与 dmg）；`SHA256SUMS` 覆盖全部 8 个二进制包、路径即资产名；上传后逐个
+> 核对通过。用仓库里的更新器代码核对**已发布的** `latest-mac.yml`：x64 的 Mac 挑中
+> `Education-Advisor-x64.zip`，arm64 的挑中 `Education-Advisor-arm64.zip`，两个文件都在 Release 上
+> ——mac 应用内更新自 beta.6 以来第一次重新完整。Release 成功后 Gitee 同步自动触发并成功：tag 与
+> `main` 两边都指向 `44ab3af1`（batch210 的 tag 镜像第一次在新 tag 上自动跑通）。
+
+### Changed
+
+- **37 个测试文件把 userData 指到系统临时目录的根，收成一个共享的 electron mock 助手（batch216）**：这些文件的写法都是 `getPath: () => os.tmpdir()`——被测代码写出的 `settings.json` / `logs` / `profiles` / `.r2-path-migrated` 落在所有人的临时目录里，没人清理；并行跑的两个测试文件还会写到同一个 `settings.json`。新增 `tests/main/helpers/electron-mock.ts`（`electronMock({ prefix, extra })`：userData 是助手建的私有目录，整个文件跑完再删；`ipcMain` / `protocol` / `dialog` 这些成员用 `extra` 合进来）。37 个文件迁完——31 个与原样完全匹配的用脚本换，6 个带其它成员的手改。**验证**：37 个文件逐个单独跑在私有临时目录里，残留全部为 0（此前其中 18 个共留 21 个条目；逐文件口径 64 个文件 / 80 个条目 → 46 / 59）；全量 1015 文件 / 7806 例全过，整轮私有目录残留 50（此前 51）；`LEAK_BUDGET` 80 → 70（三平台实测 Windows 50、macOS 42、Linux 38，留约四成余量；测试里同时钉住下限与上限，再迁一批就把两个数一起往下调）。踩到一处：助手必须在「收集阶段」被加载，它登记的 `afterAll` 才算数——文件里只在某个用例内部才第一次 import electron 的，要在文件顶部再写一行静态 import，否则目录不会被删（助手的头注释里写了，用 `npm run test:leaks -- --all <文件名片段>` 能量出来）。
+
 ## [3.3.7-beta.10] — 2026-11-29
 
 > 预发布版。四个收尾批次：跑测试不再往系统临时目录写东西（私有临时目录 + 残留预算）；修掉发布

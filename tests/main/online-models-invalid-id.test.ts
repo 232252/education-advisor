@@ -6,12 +6,9 @@
 // 契约: 缺 id/非字符串 id/空串 id 条目被滤;合法条目照常。
 // =============================================================
 
-import os from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { OnlineModelsFetcher } = await import('../../src/main/services/pi-ai/model-fetch')
 

@@ -495,7 +495,11 @@ without spawning a real Electron process.
   `tempDirAsync`); they are removed after each test. A dir shared by the
   whole file — created at `describe` level or reached during import (the
   `electron` mock's `getPath`) — uses `{ scope: 'file' }` and is removed
-  after the last test. Do not call `mkdtemp`
+  after the last test. When a test mocks `electron`, use
+  `tests/main/helpers/electron-mock.ts`
+  (`vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())`)
+  rather than pointing `getPath` at the temp dir — `userData` is then
+  a private dir removed when the file ends. Do not call `mkdtemp`
   directly — `tests/main/test-temp-dir-hygiene.test.ts` fails on it, and the
   files still on its allowlist must only shrink. `npm run test:leaks` runs
   test files one by one, each in its own private temp dir, and reports

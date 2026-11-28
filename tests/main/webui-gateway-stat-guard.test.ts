@@ -13,11 +13,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-  ipcMain: { handle: vi.fn(), on: vi.fn() },
-  protocol: { handle: vi.fn() },
-}))
+vi.mock('electron', async () =>
+  (await import('./helpers/electron-mock')).electronMock({ extra: { ipcMain: { handle: vi.fn(), on: vi.fn() }, protocol: { handle: vi.fn() } } }),
+)
 
 import { startWebUiGateway } from '../../src/main/services/webui/gateway'
 

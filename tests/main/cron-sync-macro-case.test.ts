@@ -2,12 +2,9 @@
 // batch127 宏展开查表大小写敏感;共享契约 cron-validate 明确宏大小写
 // 不敏感(测试锁定 '@DAILY' 合法)。'@DAILY' 未展开走分钟分支→每 6 小时。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

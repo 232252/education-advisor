@@ -3,12 +3,9 @@
 // ②6 字段(带秒)表达式恒取 fields[0] 当分钟,`0 * * * * *`(每秒)被读成
 //   分钟='0' 判安全原样注册。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { isTooAggressiveCron, resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

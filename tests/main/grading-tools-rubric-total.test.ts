@@ -3,14 +3,11 @@
 // 概览均分/单生总分忽略覆盖分(部分和),publish/summary 均用 ForRubric。
 // 教师问 AI"班级均分"得到与已发布成绩不一致的数。
 
-import os from 'node:os'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ listTasks: vi.fn() }))
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 vi.mock('../../src/main/services/grading/grading-service', () => ({
   gradingService: { listTasks: mocks.listTasks },
 }))

@@ -716,11 +716,19 @@ real Electron process. It's a good integration check.
   `scripts/test-private-tmp.mjs`: the variable `os.tmpdir()` reads on
   that platform (`TEMP` / `TMP` on Windows, `TMPDIR` elsewhere)
   points at a private dir that is removed when the run ends, and
-  whatever is left there is counted against `LEAK_BUDGET` (80; a full
-  run leaves 51–52, depending on timing). No other variable is
+  whatever is left there is counted against `LEAK_BUDGET` (70; a full
+  run leaves about 50 on Windows and fewer on macOS / Linux). That
+  whole-run count hides shared fixed names, so use
+  `npm run test:leaks -- --all` to find which files still leak. No other variable is
   touched — the environment stays as the real one.
   A bare `npx vitest run` skips that and writes into the real
   system temp dir.
+- When a test mocks `electron`, go through
+  `tests/main/helpers/electron-mock.ts` instead of pointing `getPath`
+  at the temp dir: `vi.mock('electron', async () => (await
+  import('./helpers/electron-mock')).electronMock())`, with other
+  members (`ipcMain`, `protocol`, `dialog`, …) passed as `extra`.
+  `userData` is then a private dir removed when the file ends.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC
   boundary, not deep in the service layer.
 

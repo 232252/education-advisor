@@ -7,11 +7,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocket } from 'ws'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-  ipcMain: { handle: vi.fn(), on: vi.fn() },
-  protocol: { handle: vi.fn() },
-}))
+vi.mock('electron', async () =>
+  (await import('./helpers/electron-mock')).electronMock({ extra: { ipcMain: { handle: vi.fn(), on: vi.fn() }, protocol: { handle: vi.fn() } } }),
+)
 
 import { addWebUiFanoutListener, fanoutWebUi, sendToRenderer } from '../../src/main/ipc/broadcast'
 import { handleIpc, invokeRegisteredHandler, createWebInvokeEvent } from '../../src/main/ipc/handle'

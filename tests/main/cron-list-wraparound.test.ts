@@ -2,12 +2,9 @@
 // batch115 只给单项 */N 补了回绕检查,多项列表展开后仅查相邻间隔:
 // '0,56' 相邻差 56≥5 放行,实际 56→次小时 0 仅 4 分钟。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { isTooAggressiveCron } = await import('../../src/main/services/cron/schedule-validation')
 

@@ -89,9 +89,12 @@ describe('judge', () => {
     expect(over.text).toContain('LEAK_BUDGET')
   })
 
-  it('the budget leaves headroom over what a full run leaves today, so timing jitter cannot trip it', () => {
-    // 2026-11-29 Windows 上一轮全量实测留下 51 个条目;预算要明显高于它
-    expect(LEAK_BUDGET).toBeGreaterThanOrEqual(75)
+  it('the budget sits just above what a full run leaves today — room for timing jitter, and it may only go down', () => {
+    // 2026-11-29 batch216 之后一轮全量的实测:Windows 50、macOS 42、Linux 38。
+    // 下限 = 最高那个平台再留约三成余量;上限 = 当前预算,再迁一批测试就把两个数一起往下调。
+    const highestPlatform = 50
+    expect(LEAK_BUDGET).toBeGreaterThanOrEqual(Math.ceil(highestPlatform * 1.3))
+    expect(LEAK_BUDGET).toBeLessThanOrEqual(70)
   })
 })
 

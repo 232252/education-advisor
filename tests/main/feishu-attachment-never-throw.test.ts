@@ -6,9 +6,7 @@
 import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const downloadMock = vi.hoisted(() => vi.fn())
 vi.mock('../../src/main/services/channels/adapters/feishu/api', () => ({

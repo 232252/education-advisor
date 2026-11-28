@@ -3,12 +3,9 @@
 // evaluateCompaction 的 sdkTokens 有 try/catch 但 charTokens 循环同一计算
 // 无守卫,异常穿透 chatStream 热路径。batch130 只守 null 块,非字符串同族漏网。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { estimateMessageTokens, evaluateCompaction } = await import(
   '../../src/main/services/compaction-helper'

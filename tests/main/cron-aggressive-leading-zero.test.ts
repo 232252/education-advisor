@@ -2,12 +2,9 @@
 // '00-59' 精确比较失配,单项无 / 不进展开分支 → 放行;
 // validateCronExpression(parseInt) 与 node-cron 均接受前导零 → 每分钟跑。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { isTooAggressiveCron } = await import('../../src/main/services/cron/schedule-validation')
 

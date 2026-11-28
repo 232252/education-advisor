@@ -3,12 +3,9 @@
 // 2001 个 emoji(4002 单元、2001 码点)全量保留却被追加"已截断",
 // 误导教师以为答案不完整。契约: 判长与截断同按码点。
 
-import os from 'node:os'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const mocks = vi.hoisted(() => ({ reply: vi.fn() }))
 

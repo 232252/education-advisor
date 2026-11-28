@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1014 文件 / 7803 用例；跑在私有临时目录里，残留超预算即红；
+npm run test             # 全量 vitest（当前 1015 文件 / 7806 用例；跑在私有临时目录里，残留超预算即红；
                          # 退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积 + dist/main 残留产物
@@ -135,6 +135,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 213 | Release 少了 `latest-mac.yml`、工作流判失败（下游 Gitee 同步被跳过）；且自 2026-11-12 起 Release 上没有 mac 的 zip | 取证：beta.9 的 Release 任务日志——上传动作「先删旧资产再传」，两份 `latest-mac.yml`（mac x64、arm64 各一份）同名，一路 `Not Found`；beta.8 / beta.6 是同一写法、只是没撞上，谁后传谁赢全凭调度。用仓库里 electron-updater 的 `filterFilesForArch` + `findFile` 实测：只列 arm64 的那份在 x64 机器上得到空列表（`No files provided`），所以「留一份」也不对，必须合并。再查资产清单：v3.3.3（打包器 `--publish onTag` 自己上传）有 `*-arm64.zip` / `*-x64.zip`；e6a9c118 起改成中转后手工上传，清单按 Windows 产物写，`*.zip` 没了——而 mac 的更新器只从 zip 安装（`findFile(files, "zip", ["pkg","dmg"])` 找不到就抛错），所以 beta 系列的 mac 应用内更新一直是断的。修法：① 构建任务的产物加 `release-v*/*.zip`；② `scripts/lib/release-assets.mjs` + `scripts/stage-release-assets.mjs`：平铺到 `artifacts/stage/`（文件名 = 资产名），同名的 `latest*.yml` 合并（`version` 不一致、其余字段不一致都报错；`files` 按序去重；`releaseDate` 取最晚；顶层 `path` / `sha512` 指向第一个文件），其它撞名报错，找不到安装包报错，重跑先清空；③ 上传动作只认 `artifacts/stage/*`；④ 上传后 `Verify release assets` 逐个核对，缺一个 `::error::` 退出 1；⑤ `SHA256SUMS` 改为在平铺目录里生成（覆盖全部发布的二进制包、含 zip；路径就是资产名，`sha256sum -c` 可直接用），所以顺序是：整理 → 校验和 → 上传 → 核对。发布任务为此补 `setup-node` + `npm ci`（解析 YAML 用仓库依赖里的 `yaml`）。**验证**：20 例全绿，其中 1 例直接加载仓库里 electron-updater 的挑文件代码：合并后的描述在 arm64 / x64 上各挑中自己的 zip，单架构那份在另一种机器上抛 `No files provided`；6 例钉住 release.yml（依赖 → 整理 → 校验和 → 上传 → 核对的顺序、上传范围、校验和取自平铺目录、zip 进了产物）。写合并结果时发现一处类型漂移：`yaml` 库写出的 `releaseDate` 不带引号，更新器用的 js-yaml 会把它读成 Date——改为单独一份逐字节照搬、只给合并过的加引号。全量 1013 文件 / 7793 例全过（5 例按环境跳过），私有目录残留 51 / 预算 80；`verify:dsh` 23/23、`verify:vendor` 28/28。beta.9 的 Release 已用两次 mac 构建的真实文件合并补传（15 个资产齐）、手动触发 Gitee 同步；真实发布链路随下一次推 `main` 验证 | 本轮提交 |
 | batch 214 | dependabot 对成组钉死的 `@deepseek-ai/dsh-*` 逐个开 PR，四个（#65–#68）全部在 `npm ci` 失败；「几处 pin 必须同版本」只写在规程里 | 取证：这组包彼此的 peer 依赖写的是精确版本（报错形如 `peer @deepseek-ai/dsh-commands@"0.2.2-rc.1"`），锁文件里约 330 个 `dsh-*` 同版本；dependabot 只升根里一个，三平台 `Install dependencies` 全红。规程（DEVELOPMENT.md「dsh 小升级实操」）写明升级要一起改四个 pin + `allowScripts` 的版本键 + `dsh-version.ts` 的 `FALLBACK_VERSION`，但只有「兜底值 = 已安装版本」一条有测试（`dsh-version-pin`），「四个 pin 一致」「白名单版本键一致」没有任何检查。修法：① 四个直接依赖进 dependabot ignore（注释指向规程）；② `scripts/lib/dsh-pins.mjs` + `tests/main/dsh-pins.test.ts`（8 例）：`dshPinMismatches`（范围写法、没声明都算不一致）、`allowScriptVersions`，以及仓库现状四条断言（pin 一致、白名单版本键一致、兜底值一致、ignore 覆盖全部四个）。rc.5 升级本身的卡点不变：运行时归档 240.5MB > 预算 230MB，前置是候选 9。全量 1014 文件 / 7801 例全过（5 例按环境跳过） | 本轮提交 |
 | batch 215 | batch 212 的私有临时目录在 macOS 上把 4 个日志导出用例带红（分支 CI 的 macOS 任务） | 取证：`log-export-target-validation` / `log-export-win32-case-guard` / `log-handlers` / `log-modules` 各红 1 例，都是 `exportLog` 返回 0 字节。四个用例用 `process.env.TEMP` / `TMP` / `'/tmp'` 依次兜底来拼导出目标；包装脚本在所有平台上都设 `TEMP` / `TMP` / `TMPDIR`，而 macOS 上本来没有前两个——目标于是从 `/tmp` 被挪到 `/var/folders/…`（macOS 的系统临时目录），撞上 `getSystemBlockedPrefixes()` 的 `/var`。那条规则本身是对的；错在测试环境不像真实环境。Windows / Linux 全绿，本机（Windows）怎么跑都看不见，是推 `main` 前的三平台分支 CI 拦下的。修法：`childEnv(env, root, platform)` 只改该平台 `os.tmpdir()` 真正读的变量（Windows：`TEMP` / `TMP`，并去掉大小写变体；其余：`TMPDIR`），其余环境变量原样保留。**验证**：用例先红（4 例）后绿；平台做成参数，win32 / darwin / linux 三种取值都能在本机的用例里覆盖。第一次推上分支后 Linux 的 CI 又红了一次，这回是 215 自己新加的「默认平台」用例写错了：按变量名筛「被换掉的是哪几个」，可 POSIX 上 `TEMP` / `TMP` 本来就原样保留——改成按值判断（哪些变量的值等于私有目录），并显式传 linux / darwin 在本机核对过。全量 1014 文件 / 7803 例全过（5 例按环境跳过），私有目录残留 51 / 预算 80（macOS 54、Linux 38） | 本轮提交 |
+| batch 216 | 37 个测试文件把 electron 的 userData 指到系统临时目录的根（`getPath: () => os.tmpdir()`），被测代码写出的 `settings.json` / `logs` / `profiles` 落在公共位置没人清理，并行时还互相覆盖 | 取证：`git grep -F 'getPath: () => os.tmpdir()'` 37 个文件，其中 36 个写法一字不差；batch212 的全量审计里 18 个在漏（共 21 个条目）。逐个文件各写一套「建目录 + 清理」容易漏，收成一个助手：`tests/main/helpers/electron-mock.ts` 的 `electronMock({ prefix, extra })`——userData 是 `tempDir(prefix, { scope: 'file' })` 建的私有目录，其余成员用 `extra` 合进来；文件里写 `vi.mock('electron', async () => (await import('<rel>/helpers/electron-mock')).electronMock())`（工厂里动态 import，见 batch211 的暂时性死区）。迁移：31 个原样匹配的用脚本换（顺手删掉不再用的 `import os`），6 个带 `ipcMain` / `protocol` / `dialog` 的手改。踩到一处：助手第一次是在某个用例内部才被加载的，它登记的 `afterAll` 不算数，目录全留下（新写的助手测试自己就量出 3 个残留）——钩子必须在收集阶段登记；文件顶部写一行静态 import 即可，头注释里写明。**验证**：37 个文件逐个单独跑在私有临时目录里，残留全部为 0；全量 1015 文件 / 7806 例全过，整轮残留 50（此前 51）；`LEAK_BUDGET` 80 → 70，测试里同时钉住下限（最高平台实测 × 1.3）与上限（只许往下调）。补 3 例（助手） | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -191,10 +192,15 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     `vite.config.main.ts` 里已无引用的 `noExternal`（`http-proxy-agent` / `https-proxy-agent` /
     `agent-base`，产物里已不再出现）。
 11. **测试临时目录：把 `LEAK_BUDGET` 一路压到 0（batch212 之后）**：现在 `npm test` 跑在私有临时
-    目录里，跑完数残留、超预算（80）就失败——不再需要静态名单去追。下一步是按
+    目录里，跑完数残留、超预算（70）就失败——不再需要静态名单去追。下一步是按
     `npm run test:leaks -- --all` 的实测结果，把留下条目的文件逐个迁到 `tests/main/helpers/temp-dir.ts`
-    （或让 electron 的 mock 指向助手建的目录），每迁一批就把预算压低；`NOT_YET_MIGRATED` 里剩的
-    43 个自己会清，改到哪个就顺手迁哪个、从名单删掉。
+    （electron 的 mock 统一走 `tests/main/helpers/electron-mock.ts`，batch216 已迁 37 个），
+    每迁一批就把预算压低；`NOT_YET_MIGRATED` 里剩的 43 个自己会清，改到哪个就顺手迁哪个、从名单删掉。
+    进度（2026-11-29，batch216 之后）：逐文件口径还剩 **46 个文件 / 59 个条目**——固定名字的目录
+    （`webui-svc-test` / `update-svc-test` / `security-test` 等十几个）、「时间戳 + 随机数」拼的目录
+    （`keystore-test-…` / `settings-test-…` / `skill-*-…` 等）、以及 electron mock 指到自建目录却
+    不删的几个（`ea-*-userdata` / `fake-resources`）。整轮口径对这项工作不敏感（固定名字的目录在
+    文件之间共用、只算一个：Windows 50、macOS 42、Linux 38），要看逐文件的数字。
 12. **不走 mkdtemp 的另一类测试临时目录（batch208 盘点时查明，batch212 已从根上断）**：
     盘点时以为只有「时间戳 + 随机数」拼路径的十来个文件，细查是 202 个——electron 的 mock 把
     应用目录指到 `os.tmpdir()`、固定名字的目录、时间戳随机名，写法太多、逐个改也拦不住新的。

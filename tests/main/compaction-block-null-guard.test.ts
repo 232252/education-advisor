@@ -2,12 +2,9 @@
 // content 数组内 null 块:b.type TypeError;R132 只过滤消息级 null,
 // 块级漏网,异常穿透 chatStream 热路径。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { estimateMessageTokens, compactChatMessagesSimple } = await import(
   '../../src/main/services/compaction-helper'

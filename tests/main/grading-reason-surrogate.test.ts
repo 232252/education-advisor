@@ -5,12 +5,9 @@
 // 契约: 截断无孤立代理项;短文本原样。
 // =============================================================
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { parseDeductions } = await import('../../src/main/services/grading/grading-pipeline')
 

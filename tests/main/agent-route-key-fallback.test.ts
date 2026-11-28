@@ -5,7 +5,6 @@
 // 契约: 路由 provider 无 key → 回落 settings tier;有 key 仍优先路由。
 // =============================================================
 
-import os from 'node:os'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -16,9 +15,7 @@ const mocks = vi.hoisted(() => ({
   resolveModel: vi.fn(),
 }))
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 vi.mock('../../src/main/services/dsh/dsh-model-settings', () => ({
   getDshCurrentRoute: mocks.getDshCurrentRoute,
 }))

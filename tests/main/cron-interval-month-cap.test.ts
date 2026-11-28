@@ -3,12 +3,9 @@
 // 步进 70 超值域 1-31 实际仅每月 1 日触发(≈30天)<设定;Infinity→
 // '0 0 */Infinity * *' 被调度绑定静默拒绝同步永久停摆。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

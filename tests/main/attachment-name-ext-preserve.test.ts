@@ -3,12 +3,9 @@
 // 下游 read_excel/批改按扩展名分派失败。upload.ts 已修"截断只作用主名、
 // 保留扩展名",此处未同步。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 import { sanitizeFileName } from '../../src/main/services/channels/runtime/attachment-store'
 

@@ -2,12 +2,9 @@
 // hours>12 一律 '0 0 * * *':设 2880 分钟(48h)→每日触发,比设定频繁 2 倍,
 // 违反 batch120 锁定的"兜底不得比设定更频繁"。修复: 落每 N 日。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

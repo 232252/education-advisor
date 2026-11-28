@@ -12,10 +12,9 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (e: unknown, ...args: unknown[]) => Promise<unknown>>(),
 }))
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-  dialog: { showSaveDialog: mocks.showSaveDialog },
-}))
+vi.mock('electron', async () =>
+  (await import('./helpers/electron-mock')).electronMock({ extra: { dialog: { showSaveDialog: mocks.showSaveDialog } } }),
+)
 vi.mock('../../src/main/utils/logger', () => ({
   log: vi.fn(),
   initLogger: vi.fn(),

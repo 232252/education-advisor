@@ -12,16 +12,15 @@
 // =============================================================
 
 import { readFileSync } from 'node:fs'
-import os from 'node:os'
 import { vi } from 'vitest'
 
 // eaa 工具表会牵进 utils/log（模块级 app.getPath）；这里只读配置与名字规则，
-// 打一个最小 electron 桩即可，不必起真 app。
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir() },
-  ipcMain: { handle: () => {}, on: () => {} },
-  shell: { openExternal: () => {} },
-}))
+// 打一个最小 electron 桩即可，不必起真 app（userData 指到助手建的私有目录，见 helpers/electron-mock.ts）。
+vi.mock('electron', async () =>
+  (await import('./helpers/electron-mock')).electronMock({
+    extra: { ipcMain: { handle: () => {}, on: () => {} }, shell: { openExternal: () => {} } },
+  }),
+)
 import { join } from 'node:path'
 import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'

@@ -3,12 +3,9 @@
 // step<minMinutes 放行;resolveBitableSyncExpression(19) 还会主动产出 */19,
 // "不低于5分钟"承诺自破。修复: 追加回绕间隔 60-floor(59/N)*N 判定。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { isTooAggressiveCron, resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

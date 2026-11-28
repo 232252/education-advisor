@@ -25,9 +25,11 @@ import { join } from 'node:path'
 
 /**
  * 跑完之后私有目录里允许剩下的条目数(测试没清理的)。只许往下调。
- * 2026-11-29 Windows 上一轮全量实测 51 个;留出近六成余量,免得偶发的时序抖动把 CI 打红。
+ * 2026-11-29 一轮全量的实测(整轮一起跑,固定名字的目录在文件之间共用、只算一个):
+ * Windows 50、macOS 42、Linux 38 —— 留出约四成余量,免得偶发的时序抖动把 CI 打红。
+ * 哪个文件还在留,看逐文件的口径:npm run test:leaks -- --all(整轮的数字对它不敏感)。
  */
-export const LEAK_BUDGET = 80
+export const LEAK_BUDGET = 70
 /** 早先崩溃留下的私有目录超过这个时间没人认领就清掉(并发的另一轮不会这么久) */
 export const STALE_AGE_MS = 24 * 60 * 60 * 1000
 

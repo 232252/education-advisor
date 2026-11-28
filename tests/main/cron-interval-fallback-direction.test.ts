@@ -2,12 +2,9 @@
 // 分钟分支 45/50/55 无 ≥ 因子落 ?? 30,比用户设置更频繁;
 // 小时分支 23h 下调 */12 同样更频繁。承诺是"不低于设定间隔"。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

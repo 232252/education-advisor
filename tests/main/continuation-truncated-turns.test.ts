@@ -6,12 +6,9 @@
 // 契约: 截断短输出无论轮次都要续跑;正常 stop 多轮短答仍是完成。
 // =============================================================
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { answerLooksUnfinished } = await import('../../src/main/services/agent/continuation')
 const { MIN_OUTPUT_CHARS, MIN_TURN_COUNT } = await import(

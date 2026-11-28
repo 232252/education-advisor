@@ -15,11 +15,9 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-  ipcMain: { handle: vi.fn(), on: vi.fn() },
-  protocol: { handle: vi.fn() },
-}))
+vi.mock('electron', async () =>
+  (await import('./helpers/electron-mock')).electronMock({ extra: { ipcMain: { handle: vi.fn(), on: vi.fn() }, protocol: { handle: vi.fn() } } }),
+)
 
 import { registerSendHandler } from '../../src/main/ipc/handle'
 import { startWebUiGateway } from '../../src/main/services/webui/gateway'

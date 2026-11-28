@@ -3,12 +3,9 @@
 // reply-session 的 putOk 兜底不触发,卡片停旧文本终稿丢失。
 // feishu/request.ts 已修同型,此处漏网。
 
-import os from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.stubGlobal('fetch', fetchMock)

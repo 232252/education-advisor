@@ -3,12 +3,9 @@
 // 比设定频繁 4 倍(@weekly 28 倍/@monthly 120 倍),违反不降频契约。
 // batch91 已把宏定为合法 cron,此解析器未跟进。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'

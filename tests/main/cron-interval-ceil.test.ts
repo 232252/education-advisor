@@ -2,12 +2,9 @@
 // hours=Math.round(minutes/60):80→1→0 */1 * * *,实际 60 分钟<设定 80。
 // batch120 已锁定"实际间隔≥设定",只测 45/50/55/1380,61–89 全段落网。
 
-import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), isPackaged: false },
-}))
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 const { resolveBitableSyncExpression } = await import(
   '../../src/main/services/cron/schedule-validation'
