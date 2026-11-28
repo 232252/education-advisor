@@ -1,5 +1,7 @@
 # 设计文档：连接中心「更多」— 对齐 QwenPaw 全量频道目录
 
+> **状态（2026-11-28 复核）：已落地（目录级）** —— feishu/dingtalk/wecom/weixin/qq 适配器均在仓库中，未实现项以 `comingSoon` 呈现；正文保留当时设计，现状请看 [计划索引](./README.md)。
+
 > 日期：2026-09-14 ｜ 分支：`feat/connection-center-more-channels` ｜ 性质：**设计 + 实现进度**  
 > 上游调研：[QwenPaw 频道全量目录](../research/2026-09-14-qwenpaw-channel-catalog.md)  
 > 既有： [国内连接中心](./2026-09-14-domestic-connection-center.md)、[频道架构实施](./2026-09-12-channel-architecture-implementation.md)、[连接中心 UI](./2026-09-13-connection-center-ui-implementation.md)  

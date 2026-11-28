@@ -1,5 +1,7 @@
 # 设计文档：国内连接中心扩展（QQ / 微信扫码优先）
 
+> **状态（2026-11-28 复核）：已落地** —— QQ/微信适配器、扫码登录与媒体 AES 链路均已实装；正文保留当时设计，现状请看 [计划索引](./README.md)。
+
 > 日期：2026-09-14 ｜ 分支：`docs/domestic-connectors` ｜ 性质：**设计与分阶段计划（本文档不实现连接器代码）**
 > 上游调研：[国内 QQ/微信与 PID 路径澄清](../research/2026-09-14-domestic-qq-wechat-connectors.md)
 > 既有架构：[频道架构实施](./2026-09-12-channel-architecture-implementation.md)、[连接中心 UI](./2026-09-13-connection-center-ui-implementation.md)、[连接器全景](../research/2026-09-12-channel-connector-catalog.md)

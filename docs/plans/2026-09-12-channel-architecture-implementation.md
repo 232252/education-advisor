@@ -1,5 +1,7 @@
 # 实施文档：频道化架构统一接口 + 连接中心 UI
 
+> **状态（2026-11-28 复核）：已落地** —— 频道层 `bridge`/`runtime`/`adapters` 与连接中心 UI 均已实装，M0「abort 来源隔离」已随 `AgentRunSource` 落地。正文是撰写时点的代码快照，现状请看 [计划索引](./README.md)。
+
 > 日期：2026-09-12 ｜ 分支：`feature/channel-architecture` ｜ 性质：**实施计划（本文档不改动运行时代码）**
 > 上游调研：[频道架构与飞书体验](../research/2026-09-12-feishu-bot-ux-and-channel-architecture.md)、[频道连接器全景](../research/2026-09-12-channel-connector-catalog.md)
 > 本文回答两个问题：① 本地连接接口能否统一、怎么统一（§3）；② 连接中心 UI 怎么布局（§4）。并给出阶段 1 的任务分解与验收标准（§5）。
