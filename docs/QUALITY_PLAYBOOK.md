@@ -65,7 +65,9 @@
   检查"去重键是否也用了同一个函数"。
 - **模板**：去重/唯一性判断必须基于**最终名字**；碰撞按稳定顺序加后缀；
   超长名做确定性截断（保留前缀 + 内容哈希，保证不同原名不会因截断再撞）。
-- **实例**：batch163（MCP 工具名碰撞 + provider 64 字符上限）。
+- **实例**：batch163（MCP 工具名碰撞 + provider 64 字符上限）；
+  batch213（发布资产：mac 两个构建任务各带一份同名的 `latest-mac.yml`，上传时按文件名互删
+  ——改成上传前平铺整理，目标名就是资产名，同名必须合并或报错；见第 4 节）。
 
 ### 1.7 部分失败连坐（保留名单/台账算法）
 
@@ -121,7 +123,9 @@
   —— 关键基础能力应当只有一处权威实现。
 - **模板**：抽出共享实现，旧副本删除或改为 re-export；用 `verify:*` 或测试锁住。
 - **实例**：batch187/190（三份 `atomicWriteSync` 收敛为一份）、
-  batch148/151（批改守卫/存储布局单点化）。
+  batch148/151（批改守卫/存储布局单点化）、
+  batch213（发布的上传清单重新实现了打包器自带发布的范围，漂掉了 mac 的 zip
+  ——发布范围收拢到 `scripts/lib/release-assets.mjs` 一处，用测试钉住）。
 
 ### 1.12 无上限缓存 / 长期会话内存增长
 
@@ -348,6 +352,9 @@ npm run test:leaks -- weixin        # 逐个运行名单里的文件(可按路�
 npm run test:leaks -- --all         # 全部测试文件,4 路并行约 15 分钟:每个文件单独跑在私有临时目录里
 npm test                            # 每跑一轮都会数私有临时目录里的残留,超过 LEAK_BUDGET 就失败
 
+# 发布资产:同名的更新描述合并成一份、mac 的 zip 进产物、上传后逐个核对(见 1.6 / 1.11)
+npx vitest run tests/main/release-assets.test.ts
+
 # vendored pi-ai 与应用共用同一份依赖(见 1.24):四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本
 npm run verify:vendor
 node -e "const l=require('./package-lock.json');console.log(Object.keys(l.packages).filter((k)=>k.startsWith('vendor/pi-ai/node_modules/')&&!l.packages[k].dev))"
@@ -413,6 +420,9 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 用第三方 API 建 Release，却没先把 tag 推过去 | Gitee：tag 不存在就打在它自己 `main` 的头提交上，而镜像的 `main` 落后几百个提交 → 九个 tag 全指到同一个旧提交，工作流照样全绿，没有任何一步对比过两边的 tag（batch210） | 建 Release 之前先把 tag 原样推过去（强制更新，顺带纠正存量）；同步结束后校验「两边 tag 指向同一个提交」，放在附件传完之后——校验失败不拦附件同步，但要让 job 失败；凭证走 `credential.helper` 不进 URL |
 | 测试目录用模块级 `let` 懒建，而它会在 import 阶段被用到 | electron 的 mock 在 `utils/log/rotation` 模块顶层就调 `app.getPath`，这时模块体的 `let` 还在暂时性死区 → `Cannot access before initialization`；改成在 mock 工厂里建之后又漏删了原来的同步 `vi.mock('electron')`，后注册的覆盖前者，`getPath` 返回 undefined（batch211） | 这类目录在 `vi.mock('electron', async () => { const { tempDir } = await import('./helpers/temp-dir'); … })` 工厂里建，`scope: 'file'`；改完 `grep -c "vi.mock('electron'"` 必须是 1 |
 | 把「describe 顶层建、整组共用」的目录换成默认作用域的助手 | 第一个用例结束后目录就被删，第二个用例找不到文件 | 共用目录用 `scope: 'file'`；`tests/main/temp-dir-helper.test.ts` 有用例钉住「之后的用例里目录与文件都还在」 |
+| 多个构建任务各带一份同名文件，一起交给上传动作 | mac 的 x64、arm64 各有一份 `latest-mac.yml`。动作按文件名建资产、「先删旧的再传新的」，两路并发时一路 `Not Found`：Release 少了这个文件、工作流判失败、下游同步被跳过；没撞上时谁后传谁赢也是随机的，x64 机器读到只列 arm64 的那份就没有文件可挑（batch213） | 上传前把要发布的文件平铺到一个目录：文件名就是资产名，天然唯一；同名的更新描述**合并**（更新器自己按架构挑文件，所以一份列全才是对的），别的撞名直接报错。合并是否正确别靠读源码推断——直接加载仓库里更新器挑文件的函数来验 |
+| 把一段流程从「工具自带」改成「自己写」时，清单凭印象重列 | 发布从打包器自己上传改成中转后手工上传，上传范围按 Windows 的产物写，mac 的 zip 没了——而更新器在 mac 上只从 zip 安装。v3.3.3 有、之后三个版本都没有，期间没有任何一步对比过「该有哪些资产」（batch213） | 换实现时先列出旧实现的**全部输出**再对照（`gh release view <旧tag> --json assets`）；发布范围只写在一处（整理脚本），用测试钉住；上传后逐个核对，缺一个就红 |
+| 用另一个库重新序列化别人的产物文件 | 合并 `latest-mac.yml` 时用 `yaml` 写出，`releaseDate` 不带引号——写的人看是同一个值，读的人（更新器用的 js-yaml）拿到的却是 Date 对象，不再是字符串（batch213，靠真实文件跑一遍才看见，夹具里都是 `yaml` 自己写的） | 能原样搬的就原样搬（逐字节），只对不得不改写的部分重新序列化；必须重写时用**读的那一方自己的解析器**验一遍类型（`electron-updater/out/providers/Provider.js` 的 `parseUpdateInfo`） |
 
 ---
 
@@ -435,6 +445,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
 | 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts`（直接建目录的测试文件只许在名单里，名单只减不增；在 `npm run test` 内）；`npm test` 跑在私有临时目录里，残留超过 `LEAK_BUDGET` 即失败 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本） |
+| 发布资产（同名 / 漏发） | `tests/main/release-assets.test.ts`（合并规则 + release.yml 的上传范围与步骤顺序；在 `npm run test` 内） | ✅（release.yml 发布任务：`stage-release-assets.mjs` 撞名即失败，上传后 `Verify release assets` 逐个核对） |
 | Rust 引擎 | `npm run verify:eaa` | ✅ |
 
 > 新增门禁时两侧必须同时接入，否则"本地绿、CI 红"或反之。

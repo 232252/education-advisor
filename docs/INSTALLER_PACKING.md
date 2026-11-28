@@ -216,8 +216,16 @@ change that. The workflow:
 5. Runs `npm run verify:dsh -- --dist release-v11/win-unpacked` on
    Windows.
 6. Uploads the artifacts only if those steps passed. The publish job
-   then creates the GitHub Release and attaches the installers,
-   `latest*.yml`, blockmaps, checksums, and the office-kit zip.
+   then stages the release with `scripts/stage-release-assets.mjs`
+   (one flat `artifacts/stage/` — the file name is the asset name;
+   same-named update infos are merged into one, any other name clash
+   fails), derives `SHA256SUMS` inside that directory (every published
+   binary, the mac and office-kit zips included; the paths are the
+   asset names, so `sha256sum -c SHA256SUMS` works in the download
+   folder), creates the GitHub Release from `artifacts/stage/*` — the
+   installers (the mac zip and dmg), `latest*.yml`, blockmaps,
+   checksums, and the office-kit zip — and checks that every staged
+   file is on the Release before the workflow may count as a success.
 
 `actions/setup-node` caches npm. It does not cache `release-v11`. Do
 not add an Actions cache for `win-unpacked` or for the output
@@ -523,6 +531,15 @@ discovery. It is not a size fix.
   the wrapper, or the budget script.
 - The budget step runs before `upload-artifact`. A failed budget skips
   the upload, and the publish job does not run.
+- The publish job uploads `artifacts/stage/*` and nothing else. The
+  mac x64 and arm64 jobs each carry a `latest-mac.yml`; uploaded
+  directly they are one asset name that two uploads delete and
+  recreate under each other (v3.3.7-beta.9 lost the file that way).
+  The staging script merges them — the updater picks the file for
+  its own arch from one list — and refuses any other clash.
+  `tests/main/release-assets.test.ts` fails if the workflow goes
+  back to globbing the build outputs directly, or drops the mac zip
+  (the updater on mac installs from the zip, never the dmg).
 - Do not cache `release-v11` or `win-unpacked`.
 - Do not treat a missing zip as permission to unpack
   `**/node_modules/**` or to compress with level 0.

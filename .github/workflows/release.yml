@@ -266,6 +266,7 @@ jobs:
           path: |
             release-v*/*.exe
             release-v*/*.dmg
+            release-v*/*.zip
             release-v*/*.AppImage
             release-v*/*.deb
             release-v*/latest*.yml
@@ -300,17 +301,40 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup Node 26.13.1
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26.13.1
+          cache: npm
+
+      # 整理发布资产的脚本要解析更新描述(YAML),用的是仓库依赖里的 yaml
+      - name: Install dependencies
+        shell: bash
+        run: npm ci
+
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
           path: artifacts
 
+      # mac 的 x64、arm64 是两个构建任务,各带一份 latest-mac.yml。此前连其它产物一起交给上传动作,
+      # 同名就是同一个资产:一路先删后传、另一路撞 404 —— v3.3.7-beta.9 因此少了这个文件、
+      # 工作流判失败、Gitee 同步被跳过。现在先平铺到 artifacts/stage/:目标名就是资产名,天然唯一;
+      # 同名的更新描述合并成一份(更新器自己按架构挑文件),别的撞名直接报错。
+      # mac 的 zip 也在这里:更新器在 mac 上只装 zip,dmg 是给人手动下载的。
+      # 校验和与上传都以这个目录为准 —— 「发布了哪些文件」只有这一处清单。
+      - name: Stage release assets
+        shell: bash
+        run: node scripts/stage-release-assets.mjs artifacts
+
+      # 覆盖全部发布的二进制包。路径就是资产名:下载后在同一个目录里 sha256sum -c SHA256SUMS 即可。
       - name: Generate checksums
         shell: bash
         run: |
-          cd artifacts
-          find . -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" \) \
-            -exec sha256sum {} \; > SHA256SUMS
+          cd artifacts/stage
+          find . -maxdepth 1 -type f \
+            \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" \) \
+            -exec sha256sum {} \; | LC_ALL=C sort > SHA256SUMS
           cat SHA256SUMS
 
       - name: Sign checksums (cosign)
@@ -319,9 +343,9 @@ jobs:
           COSIGN_EXPERIMENTAL: "1"
         run: |
           cosign sign-blob --yes \
-            --output-signature artifacts/SHA256SUMS.sig \
-            --output-certificate artifacts/SHA256SUMS.pem \
-            artifacts/SHA256SUMS
+            --output-signature artifacts/stage/SHA256SUMS.sig \
+            --output-certificate artifacts/stage/SHA256SUMS.pem \
+            artifacts/stage/SHA256SUMS
         continue-on-error: true
 
       - name: Create release
@@ -332,16 +356,24 @@ jobs:
           draft: false
           prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           generate_release_notes: true
-          files: |
-            artifacts/SHA256SUMS
-            artifacts/SHA256SUMS.sig
-            artifacts/SHA256SUMS.pem
-            artifacts/office-kit/*.zip
-            artifacts/installer-*/**/*.exe
-            artifacts/installer-*/**/*.dmg
-            artifacts/installer-*/**/*.AppImage
-            artifacts/installer-*/**/*.deb
-            artifacts/installer-*/**/*.blockmap
-            artifacts/installer-*/**/latest*.yml
+          files: artifacts/stage/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 上传动作多路并发,一路失败不拦其它路。逐个核对,少一个就红:
+      # Release 工作流「成功」是下游 Gitee 同步的前提,不能是残缺的。
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls artifacts/stage | LC_ALL=C sort > "$RUNNER_TEMP/staged"
+          gh release view "$TAG" --json assets --jq '.assets[].name' | LC_ALL=C sort > "$RUNNER_TEMP/uploaded"
+          missing=$(comm -23 "$RUNNER_TEMP/staged" "$RUNNER_TEMP/uploaded")
+          if [ -n "$missing" ]; then
+            echo "::error::Release $TAG 缺少资产: $(echo "$missing" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "Release $TAG 的 $(wc -l < "$RUNNER_TEMP/staged") 个资产齐全"
