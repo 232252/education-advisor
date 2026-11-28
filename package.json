@@ -80,8 +80,8 @@
     "clean": "rimraf dist release"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.3.0",
-    "@aws-sdk/client-bedrock-runtime": "3.1157.0",
+    "@anthropic-ai/sdk": "1.14.0",
+    "@aws-sdk/client-bedrock-runtime": "3.1177.0",
     "@deepseek-ai/cordis-plugin-group": "^1.1.0",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.1",
     "@deepseek-ai/dsh-sdk-client": "0.2.2-rc.1",
@@ -92,7 +92,7 @@
     "@google/genai": "2.31.0",
     "@larksuiteoapi/node-sdk": "^1.77.0",
     "@napi-rs/canvas": "^1.2.1",
-    "@smithy/node-http-handler": "4.13.0",
+    "@smithy/node-http-handler": "4.14.2",
     "better-sqlite3": "^13.2.0",
     "cross-spawn": "^7.0.6",
     "electron-updater": "^6.8.11",
