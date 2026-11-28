@@ -22,6 +22,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- **批改纯函数拆分收尾（batch189）**：`staged-pipeline.ts` 最后两组纯函数也归位——「批次规划 + 客观题规则判分」拆到 `staged/rules.ts`（154 行），「逐题聚焦批改 prompt/解析」拆到 `staged/focus-grade.ts`（89 行）；批注框与扣分项解析（`parseAnnotationBox` / `parseDeductions`）合并到 `grading/annotation.ts`（51 行，避免 `staged → pipeline` 反向依赖）。`staged-pipeline.ts` 累计 **841 → 403 行**，只剩 I/O 编排；`staged-pipeline` 与 `grading-pipeline` 继续 `re-export` 全部原名，既有 import 与测试零改动（grading 相关 43 文件 319 例全绿）。
 - **参考答案/转写纯函数拆出（batch184）**：`staged-pipeline.ts` 继续瘦身——「参考答答案逐小题解析（区段/逐题对/裸序列三形态）」与「客观题转写 prompt/解析」两段纯解析（178 行）拆到 `staged/transcribe.ts`，`staged-pipeline.ts` 767→**615 行**，只剩批改编排；`staged-pipeline` 仍 `re-export` 原名与 `TranscribedItem` 类型，既有 import 与测试零改动（staged 相关 7 文件 74 例全绿）。
 - **批改纯函数从巨石拆出（batch183）**：`staged-pipeline.ts` 里混着两类东西——无 IO 的纯函数（定位 prompt/解析、四边外扩、裁剪坐标回映、多样本取中位、批注框解析）与有状态的批改编排。现拆到 `staging/locate.ts`（101 行，定位与裁剪几何）与 `grading/annotation.ts`（23 行，批注框解析，从 `grading-pipeline` 抽出以避免 `staged → pipeline` 的 import 环），`staged-pipeline.ts` 841→767 行且只剩编排；两处均 `re-export` 原名，既有 import 与测试零改动（68 例相关测试全绿）。后续可继续按此粒度拆 transcribe/rule-score 两组纯函数。
 - **试卷导入从 `grading-service` 抽出（batch173）**：最后一个「文件摄入」巨石（批次展开 → 数量/类型/大小校验 → 拷贝落盘 → 登记 → 落库）抽到 `grading/paper-intake.ts`（依赖注入 `getTask/saveTask/withTaskLock/taskFilesDir`，可用临时目录直接测），`grading-service.ts` 712→620 行。历史 batch51（同批同名静默覆盖串卷）/batch106（跨次批次序号）/batch169（失败回收孤儿）的语义在此集中；补 6 例边界测试：空批次与空文件列表、不支持类型/非文件/超 25MB、单任务 300 份上限（超限不拷贝）、状态闸、同名净化碰撞两份文件指向不同物理文件、成功导入的 mime/字节数登记。

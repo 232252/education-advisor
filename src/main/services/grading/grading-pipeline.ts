@@ -18,7 +18,6 @@ import {
   type StudentCandidate,
 } from '@shared/grading-helpers'
 import * as IPC from '@shared/ipc-channels'
-import { truncateUtf16Safe } from '@shared/text-truncate'
 import type {
   AiGradeResult,
   AiQuestionResult,
@@ -37,7 +36,7 @@ import { keystoreService } from '../keystore-service'
 import { KEYLESS_PROVIDERS } from '../ollama/constants'
 import { resolveModel } from '../pi-ai/model-utils'
 import { settingsService } from '../settings-service'
-import { parseAnnotationBox } from './annotation'
+import { parseAnnotationBox, parseDeductions } from './annotation'
 import { gradePaperExtreme } from './extreme-pipeline'
 import { gradingService } from './grading-service'
 import { completeGradingCall } from './llm-call'
@@ -267,34 +266,6 @@ export function parseGradeResponse(
   }
 }
 
-/**
- * 解析扣分说明: points 取绝对值(模型偶给负数)、钳到 (0, 满分],
- * reason 非空裁 60 字,最多 8 项;满分题不保留(无扣分可述)。
- * 合计与 满分-score 不一致时不修正 — score 是权威值,扣分项仅作解释。
- */
-export function parseDeductions(
-  raw: unknown,
-  fullMark: number,
-  score: number,
-): AiQuestionResult['deductions'] {
-  if (!Array.isArray(raw)) return undefined
-  const out: NonNullable<AiQuestionResult['deductions']> = []
-  for (const item of raw.slice(0, 8)) {
-    if (typeof item !== 'object' || item === null) continue
-    const o = item as Record<string, unknown>
-    const pts = Math.abs(Number(o.points))
-    const reason = typeof o.reason === 'string' ? o.reason.trim() : ''
-    if (!Number.isFinite(pts) || pts <= 0 || reason.length === 0) continue
-    out.push({
-      points: Math.min(Math.round(pts * 100) / 100, fullMark),
-      // batch108: 码点安全截断 — slice(0,60) 劈 emoji 代理对致批注乱码
-      reason: truncateUtf16Safe(reason, 60),
-    })
-  }
-  if (out.length === 0 || score >= fullMark) return undefined
-  return out
-}
-
 /** 读取试卷扫描件为 ImageContent parts */
 async function buildPaperImages(taskId: string, files: GradingTask['papers'][number]['files']) {
   const parts: Array<{ type: 'image'; data: string; mimeType: string }> = []
@@ -306,7 +277,7 @@ async function buildPaperImages(taskId: string, files: GradingTask['papers'][num
 }
 
 // batch183: parseAnnotationBox 移至 ./annotation(无 IO 纯函数),此处 re-export 保持既有 import 兼容
-export { parseAnnotationBox } from './annotation'
+export { parseAnnotationBox, parseDeductions } from './annotation'
 
 // ===== 编排(有状态) =====
 
