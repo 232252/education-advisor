@@ -97,7 +97,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 187 | dsh 配置同步写会留半份 | 14 个 dsh 模块用 `writeFileSync` 覆盖 patch/AGENTS/技能挂载（dsh 启动时读取）：写到一半崩溃留半份 → dsh 解析失败、AI 整体不可用。新增同步版 `atomicWriteSync`（tmp+fsync+rename、失败清 tmp 保旧文件、兼容历史第三参与 mode），21 处写入点全部迁移；补 6 例 | 已提交 `4770dce8` |
 | batch 188 | 日志导出/技能/母版页非原子写 | 巡检收尾三处：`exportLog` 写教师目标路径先截断（毁原文件）、`saveSkill` 覆盖技能 .md（半份且列表仍显示）、母版标定逐页写 JPEG（半份致套打错位）。分别改 `atomicWrite`/`atomicWriteSync`；补 2 例（技能原子写+失败保原文），两处日志导出守卫的合法路径断言改为校验真实落盘 | 已提交 `c1cb5093` |
 | batch 189 | 批改纯函数拆分收尾 | 批次规划+规则判分 → `staged/rules.ts`（154 行）、逐题聚焦 prompt/解析 → `staged/focus-grade.ts`（89 行）、`parseDeductions` 并入 `annotation.ts`（断反向依赖）；`staged-pipeline` 累计 841→403 行只剩编排，全部 re-export 原名，既有 import/测试零改动（grading 43 文件 319 例全绿） | 已提交 `09870320` |
-| batch 190 | 微信 token 表无上限 + 重复原子写 | `contextByUser` 无上限 Map（内存/落盘无界增长）且每条消息整体重写文件；persist 里还有第三份手写 atomicWriteSync（缺 fsync）。改 LRU 上限 512（get 刷新、恢复与落盘同口径封顶），删除副本复用共享 atomicWriteSync；补 3 例 | 已提交（见 git log） |
+| batch 190 | 微信 token 表无上限 + 重复原子写 | `contextByUser` 无上限 Map（内存/落盘无界增长）且每条消息整体重写文件；persist 里还有第三份手写 atomicWriteSync（缺 fsync）。改 LRU 上限 512（get 刷新、恢复与落盘同口径封顶），删除副本复用共享 atomicWriteSync；补 3 例 | 已提交 `f869545f` |
+| batch 191 | IM 准备并发泄漏挂载 | `prepareDshImEducationLaunch` 无在途互斥：双击/重开并发 prepare 各自 mount，后者覆盖 held → 前一次 EAA 挂载永久泄漏；release 与在途 prepare 交叉 → 关闭后端点仍挂。并发 prepare 共享同一次准备，release 先等准备落定；补 3 例（im-education 首次直接测试） | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---

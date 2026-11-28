@@ -53,12 +53,31 @@ export interface DshImLaunchPrep {
 }
 
 let held: EaaToolMount | null = null
+/**
+ * batch191: 在途准备(双击打开连接中心/面板重进会并发触发 prepare)。
+ * 原实现无互斥:两次 prepare 各自 release→mount,后者覆盖 held,前一个 EAA
+ * 工具挂载永久泄漏(端点/skill 目录没人撤)。并发调用共享同一次准备。
+ */
+let preparing: Promise<DshImLaunchPrep> | null = null
 
-/** 撤掉连接中心占用的工具端点。技能留在 DSH_HOME/skills，下次启动会重写。 */
-export async function releaseDshImEducationLaunch(): Promise<void> {
+async function releaseHeld(): Promise<void> {
   const mount = held
   held = null
   if (mount) await mount.release()
+}
+
+/** 撤掉连接中心占用的工具端点。技能留在 DSH_HOME/skills，下次启动会重写。 */
+export async function releaseDshImEducationLaunch(): Promise<void> {
+  // batch191: 等在途准备落定再撤 —— 否则 prepare 在 release 之后完成,
+  // 把 mount 又记回 held,端点泄漏到下次准备。
+  if (preparing) {
+    try {
+      await preparing
+    } catch {
+      // 准备失败无需处理:下面照常撤已持有的端点
+    }
+  }
+  await releaseHeld()
 }
 
 function credentialEnv(envNames: Record<string, string>): Record<string, string> {
@@ -72,11 +91,23 @@ function credentialEnv(envNames: Record<string, string>): Record<string, string>
   return extra
 }
 
-export async function prepareDshImEducationLaunch(opts: {
+export function prepareDshImEducationLaunch(opts: {
   patchDir: string
   win?: BrowserWindow
 }): Promise<DshImLaunchPrep> {
-  await releaseDshImEducationLaunch()
+  // batch191: 并发 prepare 共享同一次准备(双击/面板重进),避免前一次挂载被覆盖后泄漏
+  if (preparing) return preparing
+  preparing = doPrepareDshImEducationLaunch(opts).finally(() => {
+    preparing = null
+  })
+  return preparing
+}
+
+async function doPrepareDshImEducationLaunch(opts: {
+  patchDir: string
+  win?: BrowserWindow
+}): Promise<DshImLaunchPrep> {
+  await releaseHeld()
   assertPrivacyReadyForRun()
 
   const providerIds = providersToDeclare()
