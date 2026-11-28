@@ -389,59 +389,78 @@ class GradingService {
         const destDir = this.taskFilesDir(taskId)
         await fsp.mkdir(destDir, { recursive: true })
         const now = new Date().toISOString()
-        for (const batch of expanded) {
-          if (!Array.isArray(batch?.files) || batch.files.length === 0) {
-            throw new Error('每批必须包含至少一个文件')
+        // batch169: 记录已拷贝的物理文件 —— 中途任一文件校验失败时整个导入抛错,
+        // 任务 JSON 不会落库(内存改动作废),这些文件就成了永久孤儿(重试生成新
+        // paper id/新文件名,再也对不上)。失败路径尽力回收。
+        const copiedFiles: string[] = []
+        try {
+          for (const batch of expanded) {
+            if (!Array.isArray(batch?.files) || batch.files.length === 0) {
+              throw new Error('每批必须包含至少一个文件')
+            }
+            const paper: GradingPaper = {
+              id: newGradingId('paper'),
+              studentName: null,
+              files: [],
+              uploadedAt: now,
+              status: 'unassigned',
+            }
+            for (const f of batch.files) {
+              if (typeof f?.path !== 'string' || f.path.length === 0) {
+                throw new Error('文件路径不能为空')
+              }
+              const ext = path.extname(f.path).toLowerCase()
+              if (!ALLOWED_IMAGE_EXTS.has(ext)) {
+                throw new Error(`不支持的文件类型 ${ext}(支持 jpg/png/webp/bmp/pdf/zip)`)
+              }
+              const stat = await fsp.stat(f.path)
+              if (!stat.isFile()) throw new Error(`不是文件: ${f.path}`)
+              if (stat.size > MAX_FILE_BYTES) {
+                throw new Error(
+                  `文件超过 ${MAX_FILE_BYTES / 1024 / 1024}MB 上限: ${path.basename(f.path)}`,
+                )
+              }
+              const original = f.name?.trim() || path.basename(f.path)
+              let storedName = `${paper.id}-${safeStoredName(original)}`
+              // batch51: 净化折叠空白/截断尾部可致同批同名 — 第二次 copyFile
+              // 会静默覆盖第一页(两条记录指向同一物理文件)。碰撞加序号后缀。
+              if (paper.files.some((pf) => pf.storedName === storedName)) {
+                const nameExt = path.extname(storedName)
+                const stem = storedName.slice(0, storedName.length - nameExt.length)
+                let n = 2
+                while (paper.files.some((pf) => pf.storedName === `${stem}-${n}${nameExt}`)) n++
+                storedName = `${stem}-${n}${nameExt}`
+              }
+              await fsp.copyFile(f.path, path.join(destDir, storedName))
+              copiedFiles.push(path.join(destDir, storedName))
+              const record: PaperFile = {
+                name: original,
+                storedName,
+                mime: mimeFromExt(ext),
+                bytes: stat.size,
+              }
+              paper.files.push(record)
+            }
+            if (paper.files.length === 0) throw new Error('每批至少一个文件')
+            task.papers.push(paper)
           }
-          const paper: GradingPaper = {
-            id: newGradingId('paper'),
-            studentName: null,
-            files: [],
-            uploadedAt: now,
-            status: 'unassigned',
-          }
-          for (const f of batch.files) {
-            if (typeof f?.path !== 'string' || f.path.length === 0) {
-              throw new Error('文件路径不能为空')
-            }
-            const ext = path.extname(f.path).toLowerCase()
-            if (!ALLOWED_IMAGE_EXTS.has(ext)) {
-              throw new Error(`不支持的文件类型 ${ext}(支持 jpg/png/webp/bmp/pdf/zip)`)
-            }
-            const stat = await fsp.stat(f.path)
-            if (!stat.isFile()) throw new Error(`不是文件: ${f.path}`)
-            if (stat.size > MAX_FILE_BYTES) {
-              throw new Error(
-                `文件超过 ${MAX_FILE_BYTES / 1024 / 1024}MB 上限: ${path.basename(f.path)}`,
-              )
-            }
-            const original = f.name?.trim() || path.basename(f.path)
-            let storedName = `${paper.id}-${safeStoredName(original)}`
-            // batch51: 净化折叠空白/截断尾部可致同批同名 — 第二次 copyFile
-            // 会静默覆盖第一页(两条记录指向同一物理文件)。碰撞加序号后缀。
-            if (paper.files.some((pf) => pf.storedName === storedName)) {
-              const nameExt = path.extname(storedName)
-              const stem = storedName.slice(0, storedName.length - nameExt.length)
-              let n = 2
-              while (paper.files.some((pf) => pf.storedName === `${stem}-${n}${nameExt}`)) n++
-              storedName = `${stem}-${n}${nameExt}`
-            }
-            await fsp.copyFile(f.path, path.join(destDir, storedName))
-            const record: PaperFile = {
-              name: original,
-              storedName,
-              mime: mimeFromExt(ext),
-              bytes: stat.size,
-            }
-            paper.files.push(record)
-          }
-          if (paper.files.length === 0) throw new Error('每批至少一个文件')
-          task.papers.push(paper)
+          task.updatedAt = now
+          await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
+          log('info', 'grading', `papers imported: ${expanded.length} batches → ${task.id}`)
+          return task
+        } catch (err) {
+          // batch169: 失败路径回收本次已拷贝的文件(尽力而为,失败不掩盖原错误)
+          await Promise.all(
+            copiedFiles.map(async (p) => {
+              try {
+                await fsp.unlink(p)
+              } catch {
+                /* ignore */
+              }
+            }),
+          )
+          throw err
         }
-        task.updatedAt = now
-        await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
-        log('info', 'grading', `papers imported: ${expanded.length} batches → ${task.id}`)
-        return task
       })
     })
   }

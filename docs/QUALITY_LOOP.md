@@ -75,7 +75,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 165 | 出厂重置后定时任务复活 | `factoryResetAll` 只删 `cron.user.json`/`cron-logs.jsonl`：内存任务与 `agent-schedule` 覆盖仍在（任何 toggle/退出 flush 把旧任务写回→重启后复活），`cron.schedule-overrides.json` 从未删除。新增 `cronService.resetScheduleStateForFactoryReset()`（清内存+覆盖+取消挂起写盘），重置顺序改为「先清内存再删三文件」；补工厂重置顺序测试 + 内存侧契约测试 | 已提交 `598f2f6e` |
 | batch 166 | 出厂重置残留其余用户数据 | 重置后仍留 `mcp.user.yaml`（含第三方密钥）、`agents.user.yaml`、`channels/`（渠道状态/收到文件）、`feishu-files/`。现于渠道全部停止后删除两 yaml 并清空两目录；补测试预置四类残留并断言清空 | 已提交 `8dd081f7` |
 | batch 167 | 发布链路抽出 + 补测试 | `publishTask`（建考试/回填 examId/幽灵成绩对账/upsert/终态）数据关键路径历史修过三次却零测试；抽到 `grading/publish-task.ts`（依赖注入可内存测），service 852→806 行；补 6 例（状态机拒绝/无成绩带原因拒绝/首次发布落盘顺序/重发布复用考试/幽灵成绩按 note 清理不连坐/upsert 失败不写终态） | 已提交 `45e3617a` |
-| batch 168 | 试卷级写入抽出 + 补测试 | 复核/快照/身份三块「校验+改字段+落盘」抽到 `grading/paper-store.ts`（依赖注入可内存测），service 806→712 行；复核校验（batch103/132 锚点）此前无直接测试，补 15 例（9 类非法复核输入、正常落库、状态闸、快照回滚、身份形状与 readAt 兜底） | 已提交（见 git log） |
+| batch 168 | 试卷级写入抽出 + 补测试 | 复核/快照/身份三块「校验+改字段+落盘」抽到 `grading/paper-store.ts`（依赖注入可内存测），service 806→712 行；复核校验（batch103/132 锚点）此前无直接测试，补 15 例（9 类非法复核输入、正常落库、状态闸、快照回滚、身份形状与 readAt 兜底） | 已提交 `3e0d7d26` |
+| batch 169 | 导入失败的孤儿扫描件 | `importPapers` 逐文件校验+拷贝，中途失败整体抛错但已拷贝文件留在 `files/<taskId>/`（任务未落库 → 永久孤儿，重试生成新 id 再也对不上，撑大数据目录）。现失败路径尽力回收已拷贝文件（回收失败不掩盖原错误），成功路径不变；补 3 例集成测试 | 已提交（见 git log） |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
