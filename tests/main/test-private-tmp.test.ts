@@ -60,10 +60,12 @@ describe('childEnv', () => {
   })
 
   it('defaults to the platform it runs on', () => {
-    const swapped = Object.keys(childEnv({ TEMP: '/real', TMP: '/real', TMPDIR: '/real' }, '/private')).filter((name) =>
-      ['TEMP', 'TMP', 'TMPDIR'].includes(name),
-    )
-    expect(swapped).toEqual(process.platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR'])
+    // 看值而不是看名字:POSIX 上 TEMP / TMP 原样保留(还是 '/real'),只有 TMPDIR 被指到私有目录
+    const env = childEnv({ TEMP: '/real', TMP: '/real', TMPDIR: '/real' }, '/private')
+    const atRoot = Object.keys(env)
+      .filter((name) => env[name] === '/private')
+      .sort()
+    expect(atRoot).toEqual(process.platform === 'win32' ? ['EA_TEST_TMP_ROOT', 'TEMP', 'TMP'] : ['EA_TEST_TMP_ROOT', 'TMPDIR'])
   })
 })
 
