@@ -50,6 +50,7 @@ import {
   MODE_RULES,
   normalizeGradingMode,
 } from './prompt-shared'
+import { acquireTaskRun, releaseTaskRun } from './run-guard'
 import { gradePaperStaged, type StagedSharedContext, type StagedStageInfo } from './staged-pipeline'
 
 /** 单份试卷批改的输出 token 上限(逐题 JSON+box+批注;每题都出 box 后上调) */
@@ -512,9 +513,9 @@ export async function startGrading(
   roster: StudentCandidate[] = [],
   opts?: { autoPublish?: boolean },
 ): Promise<void> {
-  if (activeRuns.has(taskId)) {
-    throw new Error('该任务已在批改中')
-  }
+  // batch176: 统一运行槽(批改/重改/识别归属互斥)。检查与占位是同一条同步
+  // 语句,不会留"检查通过但未占位"的窗口;冲突文案由 run-guard 按在跑作业给。
+  acquireTaskRun(taskId, 'grading')
   // batch174: 检查与占位必须是同步原子区 —— 原实现把 activeRuns.set 放在
   // await getTask / setStatus 之后,两次并发 start(双击"开始批改"、渲染层重试
   // 与自动触发同时到达)都能通过检查,同一任务跑起两条管线:每份卷 AI 批两遍
@@ -554,6 +555,7 @@ export async function startGrading(
     await gradingService.setStatus(taskId, 'grading')
   } catch (err) {
     if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
+    releaseTaskRun(taskId, 'grading')
     throw err
   }
   log(
@@ -692,6 +694,8 @@ export async function startGrading(
     } finally {
       // batch174: 只清自己那份占位,不误删后续运行的 controller
       if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
+      // batch176: 运行槽同样只释放自己的(所有权在 run-guard 内判断)
+      releaseTaskRun(taskId, 'grading')
       // 终态: 中止且无任何成功 → 回 ready; 识别后仍无试卷 → 回 ready; 否则进 review 复核
       try {
         if (
@@ -761,7 +765,8 @@ export async function regradePapers(
   paperIds: string[],
   win: BrowserWindow | null,
 ): Promise<void> {
-  if (activeRuns.has(taskId)) throw new Error('该任务已在批改中')
+  // batch176: 统一运行槽(与识别归属互斥),见 run-guard
+  acquireTaskRun(taskId, 'regrade')
   // batch175: 与 startGrading 同一竞态修正 —— 检查与占位必须同步原子区。
   // 原实现 activeRuns.set 在 await(getTask)/重置/ setStatus 之后,双击"重改"
   // 或"重改与批量批改同时到达"时两条作业并行:每卷 AI 批两遍、进度乱跳,
@@ -836,6 +841,7 @@ export async function regradePapers(
       }
     }
     if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
+    releaseTaskRun(taskId, 'regrade')
     throw err
   }
   log('info', 'grading', `regrade started: ${taskId} (papers=${ids.length})`)
@@ -965,6 +971,8 @@ export async function regradePapers(
     } finally {
       // batch174: 只清自己那份占位,不误删后续运行的 controller
       if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
+      // batch176: 运行槽只释放自己的
+      releaseTaskRun(taskId, 'regrade')
       try {
         // 回 review(中止/失败也如此): 回滚的卷保留旧结果可复核,已发布的重新发布
         await gradingService.setStatus(taskId, 'review')

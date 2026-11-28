@@ -25,6 +25,7 @@ import { settingsService } from '../settings-service'
 import { apiKeyFor, isVisionModel, resolveGradingModelIds } from './grading-pipeline'
 import { gradingService } from './grading-service'
 import { completeGradingCall } from './llm-call'
+import { acquireTaskRun, releaseTaskRun } from './run-guard'
 
 const IDENTIFY_MAX_TOKENS = 256
 
@@ -263,6 +264,27 @@ export function shouldMergeContinuation(args: {
 }
 
 export async function identifyUnassignedPapers(
+  taskId: string,
+  roster: StudentCandidate[],
+  opts?: IdentifyPapersOptions,
+): Promise<IdentifyPapersResult> {
+  if (roster.length === 0) {
+    throw new Error('学生名单为空,无法从卷面归组')
+  }
+  // batch176: 与批改/重改互斥的运行槽 —— 原实现没有任何在途保护:双击
+  // "识别归属"会两份识别并行(同一卷识别两次、assignPaper 互相覆盖);
+  // 识别与批改同时跑时,批改用的是识别前的 targets 快照,批完又把识别结果
+  // 当 pending 重批(同一卷花两次钱)。批改作业内部调用时任务态已是 grading,
+  // 显式 allowWhileGrading 才放行。
+  acquireTaskRun(taskId, 'identify', opts?.allowWhileGrading ? ['grading', 'regrade'] : [])
+  try {
+    return await identifyUnassignedPapersInner(taskId, roster, opts)
+  } finally {
+    releaseTaskRun(taskId, 'identify')
+  }
+}
+
+async function identifyUnassignedPapersInner(
   taskId: string,
   roster: StudentCandidate[],
   opts?: IdentifyPapersOptions,
