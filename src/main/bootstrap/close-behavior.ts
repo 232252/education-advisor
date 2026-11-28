@@ -5,8 +5,37 @@
 import { app, type BrowserWindow, dialog } from 'electron'
 import { feishuBotService } from '../services/channels/adapters/feishu/connection'
 import { settingsService } from '../services/settings-service'
-import { getTrayStatus } from '../services/tray-service'
+import { getTrayStatus, updateTray } from '../services/tray-service'
 import { mainState } from './state'
+
+/**
+ * batch146: 「最小化到托盘」必须真的能最小化。
+ * 原实现在托盘不可用时提示"已在设置中为您启用最小化到托盘",但直接
+ * `settingsService.update('general.minimizeToTray', true)` 绕过了 IPC 处理器里的
+ * `updateTray` 联动 —— 设置写了、托盘没建,教师关窗依然无处可最小化,
+ * 下次启动前这个设置都不会生效。现在就地补建托盘并以实际结果为准:
+ * 建成 → 隐藏窗口;建不成 → 如实告知(不再谎报已启用)。
+ */
+function tryEnableTrayAndHide(win: BrowserWindow): boolean {
+  if (getTrayStatus().exists) {
+    win.hide()
+    return true
+  }
+  settingsService.update('general.minimizeToTray', true)
+  updateTray(true)
+  if (getTrayStatus().exists) {
+    win.hide()
+    return true
+  }
+  dialog.showMessageBox(win, {
+    type: 'info',
+    title: '无法最小化到托盘',
+    message: '当前无法启用托盘图标(缺少图标文件或系统托盘不可用),窗口保持打开。',
+    detail: '可以稍后在「设置 → 常规」中重试,或选择「直接退出」。',
+    buttons: ['知道了'],
+  })
+  return false
+}
 
 export function handleWindowClose(win: BrowserWindow, event: Electron.Event): void {
   if (mainState.isQuitting) return
@@ -68,28 +97,32 @@ function showCloseDialog(win: BrowserWindow): void {
         return
       }
 
-      if (remember) {
-        const newBehavior = buttonIndex === 0 ? 'tray' : 'exit'
-        settingsService.update('general.closeBehavior', newBehavior)
+      if (buttonIndex === 0) {
+        // 若托盘不可用则如实告知并保持窗口(不再记 'tray' 造成每次关窗都绕回询问)
+        applyTrayChoice(win, remember)
+        return
       }
 
-      if (buttonIndex === 0) {
-        // 若托盘不可用则直接退出,不能隐藏到不存在的托盘
-        const { exists: trayAlive } = getTrayStatus()
-        if (trayAlive) {
-          win.hide()
-        } else {
-          mainState.isQuitting = true
-          app.quit()
-        }
-      } else {
-        mainState.isQuitting = true
-        app.quit()
+      if (remember) {
+        settingsService.update('general.closeBehavior', 'exit')
       }
+      mainState.isQuitting = true
+      app.quit()
     })
     .catch(() => {
       /* dialog cancelled or error */
     })
+}
+
+/**
+ * 关闭询问里的「最小化到托盘」分支:真的能最小化才记为 tray,
+ * 记不住托盘时把 closeBehavior 落回 'ask'(否则下次关窗又会走 tray 分支再回退,
+ * 教师每次都要多点一次)。
+ */
+function applyTrayChoice(win: BrowserWindow, remember: boolean): void {
+  const ok = tryEnableTrayAndHide(win)
+  if (!remember) return
+  settingsService.update('general.closeBehavior', ok ? 'tray' : 'ask')
 }
 
 /**
@@ -122,18 +155,8 @@ function confirmQuitIfNeeded(win: BrowserWindow): void {
     .then((result) => {
       if (result.response === 2) return // 取消
       if (result.response === 0) {
-        // 最小化到托盘:若托盘可用则隐藏,否则提示无法最小化
-        const { exists: trayAlive } = getTrayStatus()
-        if (trayAlive) {
-          win.hide()
-        } else {
-          dialog.showMessageBox(win, {
-            type: 'info',
-            message: '当前未启用托盘图标，无法最小化到后台。已在“设置”中为您启用最小化到托盘。',
-            buttons: ['知道了'],
-          })
-          settingsService.update('general.minimizeToTray', true)
-        }
+        // 最小化到托盘:托盘不可用时就地补建,仍失败则如实告知(保持窗口运行)
+        tryEnableTrayAndHide(win)
       } else {
         mainState.isQuitting = true
         app.quit()

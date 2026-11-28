@@ -14,6 +14,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- **关闭窗口选「最小化到托盘」时的三连问题（batch146）**：托盘不可用（未启用 / 图标缺失）时，询问框选「最小化到托盘」会 ① 谎报"已在设置中为您启用最小化到托盘"——实际只是写了 `general.minimizeToTray`，绕过了 IPC 处理器里的 `updateTray` 联动，托盘没建、下次启动前都不会生效；② 直接把应用退出（教师想要的是"后台继续跑"，却丢了窗口）；③ 勾了「记住选择」还会把 `closeBehavior` 落成 `tray`，之后每次关窗都先走 tray 分支失败、再弹一次询问。现在统一走"就地补建托盘 + 以实际结果为准"：能建 → 隐藏窗口并记 `tray`；建不成 → 如实告知、保持窗口运行、把 `closeBehavior` 落回 `ask`（不再每轮多弹一次）。飞书机器人退出确认里的同一分支同步修正。`close-behavior.ts` 此前覆盖率 0%，本次补 11 例测试（三种 closeBehavior + 托盘联动 + 记住选择）。
 - **日志 EPIPE 护栏监听泄漏（batch145）**：`initLogger` 每次调用都往 `process.stdout`/`process.stderr` 装一个 no-op `'error'` 监听，且没有幂等判断——重复初始化（改设置后重新 init、热重载、测试）会在同一个 Socket 上叠加监听，累计 11 个即触发 `MaxListenersExceededWarning: 11 error listeners added to [Socket]`，全量跑测时成片刷屏掩盖真实告警。改为在流对象上打幂等标记（与 console 包裹的 double-wrap 防护同思路），只装一次。
 - **微信 iLink 媒体下载/上传没有字节上限（batch145）**：下载把 CDN 响应整体 `arrayBuffer()` 进内存、上传把本地文件整体 `readFileSync` 进内存（加密再复制一份），全程无上限——超大视频或恶意 CDN 响应可把主进程内存打满（教师端整窗卡死/被系统杀掉）。飞书侧早有 `MAX_DOWNLOAD_BYTES` 双检，微信侧漏了。现按同一口径加 `WEIXIN_MAX_MEDIA_BYTES`（100MB）：下载先看 `content-length` 再按实际字节兜底、超限拒绝且不落盘；上传在读文件前按 `stat` 拒绝。报错文案带人类可读体积（教师看得出该换什么文件）。
 - **批改链路围栏剥离会吃掉评语里的代码块（batch81 同型漏网）**：批改解析、样卷量规识别、量规扣分点细化三处各自先用全局 `replace(/```(?:json)?/gi,'')` 剥 markdown 围栏——批改评语谈代码/markdown 时，字符串值里的 ``` 被一起删掉，合法 JSON 被静默改坏（同样的卷子偶尔解析失败、评语被吃掉一段）。改为**锚定剥离**：只有整段被围栏包裹时才剥，字符串内部的 ``` 原样保留（与 `utils/json-repair` 的 batch81 修缮同口径）。

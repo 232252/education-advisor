@@ -51,8 +51,9 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 142 | 渲染端 IPC reject 收口 + 成绩撞名清洗 + 套打/技能/模型表单防呆 + 花名册 PII 扩充 | `useGradingData`/`useModelsData`/`useSkillsData` 全链 try/catch/finally；撞名同文件按 `studentName` 过滤；生日/宿舍床位纳入遮蔽与脱敏登记 | 已提交 `dcaa7d8c` |
 | batch 143 | 陈旧测试契约收回 + MQTT 发布永挂 | weixin 解析（msg_id 去重）、空密钥附件、`useExamGradeSheet` 失败信封三处测试断言停在旧行为；`publishChecked` 补 10s 超时闸（离线排队/无 PUBACK 会永挂） | 已提交 `3fd3c1e8` |
 | deps 2026-11-28 | 依赖升级 20 个包 | vite 8.4 / vitest 5.1.2 / electron 45.5 / biome 2.6.9 等；验证口径与"四组不可单独升"写入 `docs/DEVELOPMENT.md` | 已提交 `3cd64e14` |
-| batch 144 | 批改域公共件收口 + 围栏剥离缺陷 | 新增 `llm-json` / `prompt-shared` / `llm-message` 三个公共模块，消除 5 处解析阶梯与 2 处逐字重复函数；修掉「评语含 ``` 被全局 replace 剥坏」（batch81 同型漏网）；文档补模块地图、校准 Electron/Vite/React/TS 版本声明 | 已提交（见 git log） |
-| batch 145 | 日志监听泄漏 + 微信媒体无字节上限 | ①`initLogger` EPIPE 护栏补幂等标记（原重复 init 叠加监听 → `MaxListenersExceededWarning`）；②`weixin/media` 下载/上传补 `WEIXIN_MAX_MEDIA_BYTES`(100MB) 双检（原整体读入内存无上限，可打满主进程）；新增 `logger-epipe-guard-idempotent` / `weixin-media-size-guard` 两个测试文件（11 例），把这两个 0% 覆盖模块纳入回归 | 已提交（见 git log） |
+| batch 144 | 批改域公共件收口 + 围栏剥离缺陷 | 新增 `llm-json` / `prompt-shared` / `llm-message` 三个公共模块，消除 5 处解析阶梯与 2 处逐字重复函数；修掉「评语含 ``` 被全局 replace 剥坏」（batch81 同型漏网）；文档补模块地图、校准 Electron/Vite/React/TS 版本声明 | 已提交 `f7b4356b` |
+| batch 145 | 日志监听泄漏 + 微信媒体无字节上限 | ①`initLogger` EPIPE 护栏补幂等标记（原重复 init 叠加监听 → `MaxListenersExceededWarning`，全量跑测成片刷屏）；②`weixin/media` 下载/上传补 `WEIXIN_MAX_MEDIA_BYTES`(100MB) 双检（原整体读入内存无上限，可打满主进程）；两模块原覆盖率 0%，新增 11 例测试 | 已提交 `08f860a5` |
+| batch 146 | 关闭窗口「最小化到托盘」收口 | `close-behavior` 在托盘不可用时谎报已启用（只写设置不走 `updateTray` 联动）、反而退出应用、还持久化成 `tray` 让教师每轮多弹一次询问；改为"就地补建托盘 + 以实际结果为准"（建成→隐藏并记 tray；失败→如实告知、保持窗口、记 ask）；补 11 例测试（原覆盖率 0%） | 已提交（见 git log） |
 
 ---
 
