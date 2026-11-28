@@ -50,6 +50,9 @@ export interface WeixinBotStatusInfo {
 }
 
 const DELIVERY_CACHE_MAX = 256
+/** batch190: context_token 用户表上限(LRU)—— 原无上限:长期运行 + 大量不同
+ *  发送者时该 Map 与落盘 JSON 都无界增长(每条消息还会整体重写一次文件)。 */
+const CONTEXT_USER_CACHE_MAX = 512
 
 class WeixinBotService extends EventEmitter {
   private client: ILinkClient | null = null
@@ -97,7 +100,24 @@ class WeixinBotService extends EventEmitter {
   }
 
   getContextToken(userId: string): string | undefined {
-    return this.contextByUser.get(userId)
+    const token = this.contextByUser.get(userId)
+    if (token !== undefined) {
+      // batch190: get 即刷新 LRU 热度(与 deliveries 同口径),活跃用户不被逐出
+      this.contextByUser.delete(userId)
+      this.contextByUser.set(userId, token)
+    }
+    return token
+  }
+
+  /** batch190: 写入 context_token(先删再插刷新 LRU,超上限逐出最久未用) */
+  private rememberContextToken(userId: string, token: string): void {
+    if (this.contextByUser.has(userId)) this.contextByUser.delete(userId)
+    this.contextByUser.set(userId, token)
+    while (this.contextByUser.size > CONTEXT_USER_CACHE_MAX) {
+      const oldest = this.contextByUser.keys().next().value
+      if (oldest === undefined) break
+      this.contextByUser.delete(oldest)
+    }
   }
 
   private resolveDirs(): void {
@@ -143,8 +163,9 @@ class WeixinBotService extends EventEmitter {
     const persisted = loadWeixinPersist(this.stateDir)
     this.cursor = persisted.cursor
     this.contextByUser.clear()
+    // batch190: 恢复也走 LRU 写入(损坏/超大的旧文件不会把内存撑爆)
     for (const [k, v] of Object.entries(persisted.contextByUser)) {
-      this.contextByUser.set(k, v)
+      this.rememberContextToken(k, v)
     }
 
     const client = new ILinkClient({
@@ -289,7 +310,7 @@ class WeixinBotService extends EventEmitter {
     this.dedup.remember(inbound.providerMessageId)
     this.rememberDelivery(inbound.providerMessageId, delivery)
     if (delivery.contextToken) {
-      this.contextByUser.set(delivery.toUserId, delivery.contextToken)
+      this.rememberContextToken(delivery.toUserId, delivery.contextToken)
       saveWeixinContextTokens(this.stateDir, this.contextByUser)
     }
     this.lastMessageAt = Date.now()

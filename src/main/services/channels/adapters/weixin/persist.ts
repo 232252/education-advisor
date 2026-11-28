@@ -4,7 +4,12 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { atomicWriteSync } from '../../../../utils/atomic-write'
 import { log } from '../../../../utils/logger'
+
+/** batch190: 落盘 context_token 条目上限 —— 与 connection 的内存 LRU 同值;
+ *  长期运行 + 大量不同发送者时,原实现内存与文件都无界增长。 */
+export const CONTEXT_TOKEN_CAP = 512
 
 export interface WeixinPersistState {
   cursor: string
@@ -59,23 +64,6 @@ export function loadWeixinPersist(stateDir: string): WeixinPersistState {
   return { cursor, contextByUser }
 }
 
-/** batch109: 同步原子写 — tmp 写完再 rename,崩溃只留 tmp 不产生半截
- *  正式文件。保持同步签名: 游标保存嵌在轮询同步段,调用即落盘。 */
-function atomicWriteSync(filePath: string, data: string): void {
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
-  try {
-    fs.writeFileSync(tmpPath, data, 'utf8')
-    fs.renameSync(tmpPath, filePath)
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmpPath)
-    } catch {
-      /* ignore */
-    }
-    throw err
-  }
-}
-
 export function saveWeixinCursor(stateDir: string, cursor: string): void {
   try {
     fs.mkdirSync(stateDir, { recursive: true })
@@ -101,6 +89,13 @@ export function saveWeixinContextTokens(stateDir: string, map: Map<string, strin
       /* 读失败按空表,不阻断保存 */
     }
     for (const [k, v] of map) merged[k] = v
+    // batch190: 合并后再封顶(内存最新写入的在对象尾部,保留末尾 CAP 条)
+    const keys = Object.keys(merged)
+    if (keys.length > CONTEXT_TOKEN_CAP) {
+      const trimmed: Record<string, string> = {}
+      for (const k of keys.slice(-CONTEXT_TOKEN_CAP)) trimmed[k] = merged[k] as string
+      merged = trimmed
+    }
     atomicWriteSync(ctxFile, JSON.stringify(merged, null, 0))
   } catch (err) {
     log(
