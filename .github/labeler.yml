@@ -1,6 +1,6 @@
 # Labels applied automatically by .github/workflows/labeler.yml
-# actions/labeler v6: each label is a list of match objects.
-# https://github.com/actions/labeler/tree/v6.2.0#pull-request-labeler
+# actions/labeler v7: each label is a list of match objects.
+# https://github.com/actions/labeler/tree/v7.0.0#pull-request-labeler
 
 # ----- Area labels (one or more applied based on changed paths) -----
 "area: agents":

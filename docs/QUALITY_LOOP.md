@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 987 文件 / 7540 用例；退出码必须为 0——
+npm run test             # 全量 vitest（当前 998 文件 / 7619 用例；退出码必须为 0——
                          # "用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积
@@ -116,7 +116,10 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 199 | 元宝收附件路径穿越 / 下载无上限 / 写进系统临时目录（合并带入） | `fetchAttachment` 把入站 `fileName` 直接拼路径 `writeFile`（远端可写到任意位置）、下载不设上限、附件地址本机直抓可指向内网、落在临时目录而出厂重置清不到。改走 `writeAttachmentBytes`（清洗 + 目录边界 + 防重名）与 `ctx.filesDir`，地址过公网校验，50MB 双检，失败一律返回可读原因；移除可由配置指定任意写目录的 `mediaDir`。补 8 例 | 已提交 `9eea9b18` |
 | batch 200 | 元宝 / 小艺长连接的关停与在途启动（合并带入）+ 小艺备份链路默认关 TLS 校验 | 两个新 WS 客户端写于主线的关停加固之前：无连接代数（stop 落在取 token / 握手中间 → 关掉之后才连上；小艺握手期断开 `connect()` 永不返回）、收尾不留 error 监听（batch197 同型；小艺连接后甚至无常驻 error 监听）、打开阶段失败留死连接、认证期对端断开干等 30s、心跳间隔无上限（uint32 上限溢出定时器 → 1ms 洪泛）、适配器再连不收旧客户端。修法与 wecom/钉钉同口径：连接代数 + 可中断的打开阶段、统一走 `_shared/ws-teardown`、失败先收尾、心跳间隔钳制、适配器层对「连接在途时断开」静默落定。另：小艺备份链路默认指向裸 IP 且关闭 TLS 校验 → 改为显式 opt-in（仅 IP 直连的备份地址跳过校验并记告警）。补 23 例（红态确认：旧实现下多个用例直接挂死） | 已提交 `355692d2` |
 | batch 201 | 微信 typing 停不下来 + 电报退避睡眠不可打断（合并带入） | ① 微信 typing 只在 ReplySession 收尾时停，命令回复/兜底发送走 `sendText` 路径永远不停（5s 一次常驻）；`start()` 在途时渠道停止，迟到的续体照样起循环（关停与在途启动交叉）；票据缓存无上限；无最长时限。② 电报退避睡眠是裸 `setTimeout`，`disconnect()` 要等它睡完最长 60s；退避计数跨连接不复位。修法：`sendText` 路径 `finally` 停 typing；`WeixinTypingManager` 加代数 + LRU 上限 256 + 最长 10 分钟；电报睡眠可打断、连接时复位退避。新增 `runtime/lru-map`（真 LRU，供新增缓存复用）。补 16 例 | 已提交 `e4e39300` |
-| batch 202 | 访问控制 fail-open + 飞书合并缓冲丢消息 + 表情默认开启 + 小艺会话表/静默（合并带入） | ① ACL 模式解析对非法值回落默认 `open`，而表单是自由文本框 → 教师手输 “AllowList”/“白名单” 被静默当成不限制。改为大小写不敏感 + 非法值按 deny 处理并经 `onInvalid` 上报；五渠道 manifest 字段改 select，选项引用共享常量 `ACL_MODE_OPTIONS`。② 飞书合并窗口内的消息在 stop() 时被 `clear()` 静默丢弃 → 先 `flushAll()` 进队列再统一收尾；冲刷遇队列满补 `dedup.forget`（batch96 同型漏网）。③ Typing/DONE 表情默认开启（每条消息两次 API、Typing 不移除、与占位卡片重复）→ 改 `typingReaction` 显式开启。④ 小艺会话表无上限 → `LruMap`(512)；流式会话发送失败静默 → 占位失败拒绝建会话、终稿/错误提示失败收尾拒绝。补 23 例 | 见本批提交 |
+| batch 202 | 访问控制 fail-open + 飞书合并缓冲丢消息 + 表情默认开启 + 小艺会话表/静默（合并带入） | ① ACL 模式解析对非法值回落默认 `open`，而表单是自由文本框 → 教师手输 “AllowList”/“白名单” 被静默当成不限制。改为大小写不敏感 + 非法值按 deny 处理并经 `onInvalid` 上报；五渠道 manifest 字段改 select，选项引用共享常量 `ACL_MODE_OPTIONS`。② 飞书合并窗口内的消息在 stop() 时被 `clear()` 静默丢弃 → 先 `flushAll()` 进队列再统一收尾；冲刷遇队列满补 `dedup.forget`（batch96 同型漏网）。③ Typing/DONE 表情默认开启（每条消息两次 API、Typing 不移除、与占位卡片重复）→ 改 `typingReaction` 显式开启。④ 小艺会话表无上限 → `LruMap`(512)；流式会话发送失败静默 → 占位失败拒绝建会话、终稿/错误提示失败收尾拒绝。补 23 例 | 已提交 `25f20289` |
+| style | 清零合并带入的 biome 警告 | 23 → 0：全部是「用非空断言绕过类型」（`parseImageSize` 字节读取、COS 签名的表头取值、`mergeTextMessages`、`parseDataUrl`）；签名输出由既有用例逐字锁定 | 已提交 `08d06e11` |
+| docs | 合并后文档同步 + QwenPaw 归属许可随包分发 | 合入的渠道代码注明「Protocol port from QwenPaw」(Apache-2.0) 却没有归属条目：上游 LICENSE 逐字入库（`THIRD-PARTY-LICENSES/`，sha256 钉住、`.gitattributes` 强制 LF），`scripts/lib/repo-notices.mjs` 在 afterPack 并入 `resources/THIRD-PARTY-NOTICES.txt`（仓库自带的移植代码没有包内 LICENSE 可扫），缺失或被改动即打包失败；计划索引/横幅、ARCHITECTURE 渠道层、CONFIGURATION 新渠道字段同步。补 6 例防漂移 | 已提交 `a3b4532a` |
+| deps 第二批 | protobufjs 7→8、lucide-react 1.83、GitHub Actions 对齐 | `protobufjs` 用**线格式金样本**把关（往返断言证明不了字节没变）：16 个字段类型全覆盖样本，升级后 8 个变短且全为「7.x 把显式默认值也编上线、8.x 按 proto3 省略」——无取值/顺序变化，语义等价；金样本重生成并把原因记入样本历史。Actions：`setup-node` v7、`labeler` v7、`privacy-gate` 的 `checkout` v7（取代 dependabot PR #43）。全量 998 文件 / 7619 用例 + 全门禁绿 | 见本批提交 |
 | 稳定性 | 连续 2 次全量跑测（batch191 后） | 973 文件 / 7436 用例 × 2 次全绿 —— 本轮新增大量时序测试（gate 计时/原子写/并发闸门）后无 flake，作为基线记录 | 已记录 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
