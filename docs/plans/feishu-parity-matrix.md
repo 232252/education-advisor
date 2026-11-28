@@ -1,5 +1,10 @@
 ### Sprint 4c — Feishu vs QwenPaw 补齐（2026-09-15）
 
+> **状态（2026-11-28）：已合入主线，本表是合并前的进度记录。** 合入后默认值有变：Typing / DONE 表情改为
+> `channels.feishu.typingReaction` 显式开启；群聊 `requireMention` 仅在显式设为 `false` 时放宽，默认仍是
+> 「必须 @到机器人本人且身份未知时保守忽略」；ACL 模式字段为下拉选择、非法值按「不响应」处理；
+> 合并窗口内的消息在停止时先冲进队列再统一收尾。详见 [Sprint 4 计划横幅](./plan-sprint4-qwenpaw-parity.md)。
+
 | 能力 | QwenPaw | EA 状态 |
 |---|---|---|
 | WS 长连接 + 守护重连 | lark-oapi WS + backoff + recv health | ✅ `connection.ts` autoReconnect + guard + pingTimeout + resume |
