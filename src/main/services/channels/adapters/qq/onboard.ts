@@ -25,6 +25,22 @@ export type QqQrPollResult =
       credentials: { appId: string; clientSecret: string; userOpenId?: string }
     }
 
+/** batch158: 门户偶发返回 HTML/空体(网关 502、维护页),原直接 res.json() 抛
+ *  原生 SyntaxError,教师侧看到 "Unexpected token '<'" 这类无从下手的信息。
+ *  统一换成带 HTTP 状态的可读错误;业务字段形状异常也在这里归一。 */
+async function readJsonBody(res: Response, label: string): Promise<Record<string, unknown>> {
+  let parsed: unknown
+  try {
+    parsed = await res.json()
+  } catch {
+    throw new Error(`${label} 返回的不是 JSON(HTTP ${res.status})`)
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label} 返回结构异常(HTTP ${res.status})`)
+  }
+  return parsed as Record<string, unknown>
+}
+
 export async function beginQqQrBind(fetchImpl: FetchLike = fetch): Promise<QqQrBeginResult> {
   const aesKey = generateBindKey()
   const url = `https://${QQ_PORTAL_HOST}${QQ_CREATE_BIND_PATH}`
@@ -36,7 +52,7 @@ export async function beginQqQrBind(fetchImpl: FetchLike = fetch): Promise<QqQrB
   if (!res.ok) {
     throw new Error(`QQ create_bind_task HTTP ${res.status}`)
   }
-  const data = (await res.json()) as {
+  const data = (await readJsonBody(res, 'QQ create_bind_task')) as {
     retcode?: number
     msg?: string
     data?: { task_id?: string }
@@ -75,7 +91,7 @@ export async function pollQqQrBind(
   if (!res.ok) {
     return { status: 'error', message: `poll_bind_result HTTP ${res.status}` }
   }
-  const data = (await res.json()) as {
+  let data: {
     retcode?: number
     msg?: string
     data?: {
@@ -85,10 +101,22 @@ export async function pollQqQrBind(
       user_openid?: string
     }
   }
+  try {
+    data = (await readJsonBody(res, 'QQ poll_bind_result')) as typeof data
+  } catch (err) {
+    // batch158: 协议层损坏(非 JSON)按终态错误返回,避免教师对着"一直等待"干等
+    return { status: 'error', message: err instanceof Error ? err.message : String(err) }
+  }
   if (data.retcode !== 0) {
     return { status: 'error', message: data.msg || 'bind failed' }
   }
-  const result = data.data ?? {}
+  // batch158: data 可能是字符串/数组等脏形状 —— 原 `?? {}` 后读 status 得
+  // undefined → 一律 pending,二维码过期也不提示,教师永远等下去。
+  const payload = data.data
+  if (payload != null && (typeof payload !== 'object' || Array.isArray(payload))) {
+    return { status: 'error', message: 'poll_bind_result 返回结构异常' }
+  }
+  const result = payload ?? {}
   const st = result.status ?? -1
   if (st === 2) {
     const rawAppId = result.bot_appid
