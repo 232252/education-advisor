@@ -12,6 +12,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.11] — 2026-11-29
+
+> 预发布版。测试基础设施的三个收尾批次：测试不再往系统临时目录写东西（私有临时目录 + 残留
+> 预算，已压到 70）、37 个测试文件共用一个 electron mock 助手、慢调度器审计接进 CI。对教师可见
+> 的变化只有一处：设置页「本机 WebUI」的「复制令牌」按钮在令牌加载完成前置灰不可点（此前点了
+> 没反应）。
+
 > **v3.3.7-beta.10 的发布记录（batch213 的验证）**：新的发布步骤第一次真跑，`Publish GitHub Release` 全绿。
 > Release 上 17 个资产：两个 mac 的 zip（286 MB / 290 MB）重新随版发布；`latest-mac.yml` 是合并后的
 > 一份（列全两个架构的 zip 与 dmg）；`SHA256SUMS` 覆盖全部 8 个二进制包、路径即资产名；上传后逐个
@@ -465,7 +472,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.10...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.11...HEAD
+[3.3.7-beta.11]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.10...v3.3.7-beta.11
 [3.3.7-beta.10]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.9...v3.3.7-beta.10
 [3.3.7-beta.9]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.8...v3.3.7-beta.9
 [3.3.7-beta.8]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.7...v3.3.7-beta.8
