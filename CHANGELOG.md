@@ -12,6 +12,23 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.9] — 2026-11-29
+
+> 预发布版。三个收尾批次：测试不再往系统临时目录留垃圾、给「vendored pi-ai 与应用共用同一份
+> 依赖」补上一直缺的门禁、修掉 Gitee 镜像上 Release tag 指错提交的问题。对教师可见的行为
+> 没有变化；安装包比 beta.8 小约 0.4 MB（去掉了 pi-ai 自带的第二份 `typebox`）。
+
+**本版要点**
+
+- **打包**：`app.asar` 里不再有第二份 `typebox`（应用与 vendored pi-ai 各用过一份）。此前文档里
+  写着「两边字面一致、共用应用树」，却没有任何检查——现在 `verify:vendor` 与 `verify:dsh --dist`
+  各有一道门禁；与 pi-ai 成组钉死的五个依赖列入 dependabot ignore，不再每周重开「只升根」的 PR。
+- **发布**：Gitee 镜像上的 Release tag 以后指向与 GitHub 相同的提交——此前 `v3.3.4` … `v3.3.7-beta.8`
+  九个 tag 全被错标到镜像上旧的 `main` 头提交，按 tag 下载源码拿到的是错的代码。
+- **测试基础设施**：测试建临时目录统一走 `tests/main/helpers/temp-dir.ts`（用例结束自动删除），
+  加了只减不增的门禁与实测报告 `npm run test:leaks`；此前每跑一轮全量都会往系统临时目录留目录。
+- **仓库卫生**：9 个已合入主线的 PR 全部关闭，origin 与 gitee 上 30 个已被主线包含的分支已删。
+
 ### Fixed
 
 - **Gitee 镜像上的 Release tag 全部指错了提交（batch210）**：发布同步工作流用 Gitee 的 API 建 Release 时只给 tag 名；Gitee 上还没有这个 tag 的话，它会把这个 tag 打在自家 `main` 当前的头提交上——而 gitee 的 `main` 比主线落后几百个提交。结果 `v3.3.4` … `v3.3.7-beta.8` 九个 tag 全指到了同一个旧提交：国内用户按 tag 下载源码，拿到的是错的代码（安装包附件不受影响），而工作流一直报成功。现在建 Release 之前先把 GitHub 上的 tag 原样推到 Gitee（强制更新，已错标的也一并纠正），并顺手把 `main` 快进过去；附件传完后再校验一次 Gitee 上的 tag 与 GitHub 是否指向同一个提交，不一致就让 job 失败。凭证走 `credential.helper`，不拼进 URL。**验证**：在分支上实跑工作流两次——一次是已对齐的 `v3.3.7-beta.8`（9 步全绿）；一次先把 gitee 上的 `v3.3.7-beta.6` 故意改回错标形态再跑，镜像步骤输出 `forced update`，校验步骤报「GitHub 与 Gitee 都指向同一个提交」。存量的九个错标 tag 已对齐。补 4 例（工作流契约：步骤顺序、完整历史、凭证不进 URL、末尾校验）。
@@ -408,7 +425,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.7...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.9...HEAD
+[3.3.7-beta.9]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.8...v3.3.7-beta.9
+[3.3.7-beta.8]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.7...v3.3.7-beta.8
 [3.3.7-beta.7]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.5...v3.3.7-beta.7
 [3.3.7-beta.2]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.1...v3.3.7-beta.2
 [3.3.7-beta.1]: https://github.com/232252/education-advisor/compare/v3.3.7...v3.3.7-beta.1
