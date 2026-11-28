@@ -14,7 +14,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
-- **测试期 console 违规门禁（batch152）**：`tests/setup.ts` 原本把 `console.error`/`console.warn` 全量静默（只为压噪音），React 的高危告警——列表 key 重复、列表缺 key、更新死循环（Maximum update depth）、渲染期更新其他组件——就此隐身，出现“全量绿但页面在报警”。现在被静默的消息会按违规清单检查，命中即让对应测试失败；`CONSOLE_VIOLATIONS=warn` 可临时降级为只打印。开启当日即抓出 2 个真实缺陷（见下）。
+- **测试期 console 违规门禁（batch152–153）**：`tests/setup.ts` 原本把 `console.error`/`console.warn` 全量静默（只为压噪音），React 的高危告警——列表 key 重复、列表缺 key、更新死循环（Maximum update depth）、渲染期更新其他组件、非法 DOM 嵌套（`validateDOMNesting`）——就此隐身，出现“全量绿但页面在报警”。现在被静默的消息会按违规清单检查，命中即让对应测试失败；`CONSOLE_VIOLATIONS=warn` 可临时降级为只打印。开启当日即抓出 2 个真实缺陷（见下），修完全量在严格模式绿。
 
 ### Changed
 
@@ -23,6 +23,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- **Ollama 模型名零校验直写 HTTP body（batch153）**：`ollama:pull-model` / `ollama:delete-model` 的 modelName 由渲染端传入却没有任何校验——`undefined` 会被 `JSON.stringify` 整个丢掉（变成“无名字”的 pull/delete），数字/对象/空白名/带空格/控制字符同样只在服务端 4xx 后才暴露，教师看到的是泛化失败；非法名进 pull 还会先占用唯一 pull 槽再失败，把后续合法下载挡在“已有下载任务在进行中”。现新增 `ollama/validation.ts` 的 `normalizeOllamaModelName`（字符串/非空/≤200/无控制字符/字符集 `字母数字._:/@+-`/不以 `-` 开头，首尾空白 trim），pull/delete 在联网与占槽之前校验并回可读文案。补 11 例测试（合法命名形态、五类非法输入、不发起请求、不占 pull 槽、在途守卫回归）。
 - **学生档案事件页筛选按钮撞 key（batch152）**：类型筛选与时间筛选共用同一渲染器且都用 `key={val}`，两个「全部(all)」落在同一父节点——React 判定 key 重复，会复用/漏渲染子节点（按钮错位，或点「时间:全部」时高亮到「类型:全部」）。改为 `key{group}-{val}` 形式的分组键，并补行为测试（两个「全部」各自回调各自分组）。
 - **套打母版重复内容撞 key（batch152）**：母版页 key 取 `master-${url.slice(-16)}`，两页内容完全相同（典型：第二页空白页）时 data URL 一致 → 同父下重复 key，React 复用/漏渲染页面，打印件缺页或多出重复页。改为 key 带页序号（静态页序，渲染期不会重排）；补两页同内容的回归测试。
 - **MCP 子进程 env 的脏值与非权威 PATH（batch147）**：① `server.env` 来自用户可编辑的 MCP 配置（UI 表单 / JSON 导入），运行时可能是数字/布尔/对象——原实现整段展开进 spawn env，对象会变成 `[object Object]` 传给 MCP server（子进程报错与教师填的配置完全对不上），含 `=`/NUL 的键名不可用。现统一归一：数字/布尔转字符串、非标量丢弃并 warn、非法键名丢弃。② Windows 上 `process.env` 与 `server.env` 可能各写一种大小写变体（`Path` / `PATH`），原实现只往“第一个找到的键”追加新路径，另一个变体保持旧值——子进程归一化后拿到哪一份取决于顺序，可能恰好是没新路径的那份，表现为“明明加了 PATH 还 ENOENT”。现先合并所有变体为单一权威键并去重，再追加缺失路径。`spawn-env.ts` 原覆盖率 0%，补 11 例测试（含跨平台 `process.platform` 桩）。

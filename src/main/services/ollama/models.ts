@@ -7,6 +7,7 @@
 import { errText } from '../../utils/err-text'
 import { HEALTH_TIMEOUT_MS, OLLAMA_BASE_URL } from './constants'
 import type { OllamaModel } from './types'
+import { normalizeOllamaModelName } from './validation'
 
 /**
  * 已装模型缓存(正 10s / 负 30s): agent 运行前预取列表只为校验模型存在,
@@ -54,11 +55,19 @@ export function invalidateModelsCache(): void {
 export async function deleteModel(
   modelName: string,
 ): Promise<{ success: boolean; error?: string }> {
+  // batch153: 先校验模型名 — 原零校验直写 HTTP body,undefined 会让 name
+  // 字段整个消失(变成"无名字"的 delete),对象/空白名也只在 4xx 后暴露。
+  let model: string
+  try {
+    model = normalizeOllamaModelName(modelName)
+  } catch (err) {
+    return { success: false, error: errText(err) }
+  }
   try {
     const res = await fetch(`${OLLAMA_BASE_URL}/api/delete`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: modelName }),
+      body: JSON.stringify({ name: model }),
       signal: AbortSignal.timeout(30000), // 30s 超时,删除大模型可能耗时
     })
     // 防呆: 删除成功清模块级缓存 — 否则 agent execution 走非 fresh 路径,

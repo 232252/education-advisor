@@ -60,6 +60,10 @@ const VIOLATION_PATTERNS: Array<{ re: RegExp; label: string }> = [
     re: /Cannot update a component \(`.*`\) while rendering a different component/i,
     label: '渲染期更新他组件',
   },
+  // batch153: 非法 DOM 嵌套(<div> 套在 <p>/<button> 里等)——浏览器会静默
+  // "纠正"结构,渲染结果与 React 树不一致,典型症状是样式错位/点击区域漂移;
+  // 这类警告同样会被静默吞掉。
+  { re: /validateDOMNesting/i, label: '非法 DOM 嵌套' },
 ]
 
 /** 每个测试文件一个收集器(worker 内独立)。上限防坏循环吃内存 */

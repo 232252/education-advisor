@@ -8,6 +8,7 @@ import { errText } from '../../utils/err-text'
 import { OLLAMA_BASE_URL } from './constants'
 import { invalidateModelsCache } from './models'
 import type { OllamaPullProgress } from './types'
+import { normalizeOllamaModelName } from './validation'
 
 /** 当前 pull 操作状态 */
 export interface PullState {
@@ -26,6 +27,15 @@ export async function pullModel(
   modelName: string,
   onProgress: (p: OllamaPullProgress) => void,
 ): Promise<{ success: boolean; error?: string }> {
+  // batch153: 先校验模型名再入队 — 原零校验直写 HTTP body:
+  // undefined 会让 name 字段整个消失(变成"无名字"的 pull),对象/空白名
+  // 同样只在 4xx 后暴露,教师看到的是泛化失败。非法名不占用 pull 槽。
+  let model: string
+  try {
+    model = normalizeOllamaModelName(modelName)
+  } catch (err) {
+    return { success: false, error: errText(err) }
+  }
   // 防呆: 已有 pull 在途 → 拒绝第二次,不覆盖 abortController 槽
   // (原直接覆盖致前者失控;先完成者 finally 置 null 误清后者槽)。
   if (state.abortController) {
@@ -39,7 +49,7 @@ export async function pullModel(
     const res = await fetch(`${OLLAMA_BASE_URL}/api/pull`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: modelName, stream: true }),
+      body: JSON.stringify({ name: model, stream: true }),
       signal,
     })
     if (!res.ok || !res.body) {
