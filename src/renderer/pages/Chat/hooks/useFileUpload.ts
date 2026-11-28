@@ -3,7 +3,7 @@
 // =============================================================
 
 import { useState } from 'react'
-import { useT } from '../../../i18n'
+import { tr, useT } from '../../../i18n'
 import { pickFiles } from '../../../lib/dialog'
 import { getAPI } from '../../../lib/ipc-client'
 import { toast } from '../../../stores/toastStore'
@@ -74,6 +74,24 @@ export function useFileUpload() {
         ],
       })
       if (filePaths.length === 0) return
+      // batch193: 多选文件时聚合提示 —— 原实现对每个文件各发一条 info/success,
+      // 挑 20 个文件就是 40 条通知,把"读取失败"这种重要提示直接顶出屏幕。
+      // 现改为:开头一条进度(仅多文件),结束一条成功汇总 + 一条失败汇总。
+      const many = filePaths.length > 1
+      if (!many) {
+        const only = filePaths[0] ?? ''
+        const onlyName = only.split(/[/\\]/).pop() || only
+        toast.info(`${t('toast.chat.readingFile', '正在读取')}: ${onlyName}`)
+      }
+      if (many) {
+        toast.info(
+          tr('toast.chat.readingFiles', {
+            n: String(filePaths.length),
+          }),
+        )
+      }
+      const readOk: UploadedFile[] = []
+      const failed: Array<{ name: string; reason: string }> = []
       for (const filePath of filePaths) {
         const fileName = filePath.split(/[/\\]/).pop() || filePath
         if (ARCHIVE_OR_SCAN.test(fileName)) {
@@ -87,27 +105,23 @@ export function useFileUpload() {
           } catch {
             /* 元信息失败降级 0,不阻断上传 */
           }
-          setUploadedFiles((prev) => [
-            ...prev,
-            {
-              name: fileName,
-              path: filePath,
-              size,
-              content: '',
-              mimeType: mimeOf(fileName),
-            },
-          ])
-          toast.success(
-            `${t('toast.chat.readSuccess', '已读取')}: ${fileName} (${(size / 1024).toFixed(1)}KB)`,
-          )
+          const uploaded: UploadedFile = {
+            name: fileName,
+            path: filePath,
+            size,
+            content: '',
+            mimeType: mimeOf(fileName),
+          }
+          setUploadedFiles((prev) => [...prev, uploaded])
+          readOk.push(uploaded)
           continue
         }
-        toast.info(`${t('toast.chat.readingFile', '正在读取')}: ${fileName}`)
         const fileResult = await getAPI().sys.readFile(filePath)
         if (!fileResult.success || !fileResult.content) {
-          toast.error(
-            `${t('toast.chat.readFailed', '读取失败')}: ${fileResult.error || t('error.unknown', '未知错误')}`,
-          )
+          failed.push({
+            name: fileName,
+            reason: fileResult.error || t('error.unknown', '未知错误'),
+          })
           continue
         }
         const uploaded: UploadedFile = {
@@ -118,8 +132,36 @@ export function useFileUpload() {
           mimeType: fileResult.mimeType || 'application/octet-stream',
         }
         setUploadedFiles((prev) => [...prev, uploaded])
+        readOk.push(uploaded)
+      }
+      // 汇总:单文件保留原有详细信息;多文件给"成功 N 个 + 失败 N 个"摘要,
+      // 失败原因合并成一条(最多列 3 个),不再刷屏。
+      if (readOk.length === 1 && !many) {
+        const one = readOk[0] as UploadedFile
         toast.success(
-          `${t('toast.chat.readSuccess', '已读取')}: ${uploaded.name} (${(uploaded.size / 1024).toFixed(1)}KB, ${uploaded.mimeType})`,
+          `${t('toast.chat.readSuccess', '已读取')}: ${one.name} (${(one.size / 1024).toFixed(1)}KB, ${one.mimeType})`,
+        )
+      } else if (readOk.length > 0) {
+        toast.success(
+          tr('toast.chat.readSuccessMany', {
+            n: String(readOk.length),
+          }),
+        )
+      }
+      if (failed.length === 1 && !many) {
+        const only = failed[0] as { name: string; reason: string }
+        toast.error(`${t('toast.chat.readFailed', '读取失败')}: ${only.name} (${only.reason})`)
+      } else if (failed.length > 0) {
+        const detail = failed
+          .slice(0, 3)
+          .map((f) => `${f.name}(${f.reason})`)
+          .join('; ')
+        const more = failed.length > 3 ? '…' : ''
+        toast.error(
+          tr('toast.chat.readFailedMany', {
+            n: String(failed.length),
+            detail: detail + more,
+          }),
         )
       }
     } catch (err) {

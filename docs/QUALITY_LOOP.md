@@ -99,7 +99,8 @@ npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
 | batch 189 | 批改纯函数拆分收尾 | 批次规划+规则判分 → `staged/rules.ts`（154 行）、逐题聚焦 prompt/解析 → `staged/focus-grade.ts`（89 行）、`parseDeductions` 并入 `annotation.ts`（断反向依赖）；`staged-pipeline` 累计 841→403 行只剩编排，全部 re-export 原名，既有 import/测试零改动（grading 43 文件 319 例全绿） | 已提交 `09870320` |
 | batch 190 | 微信 token 表无上限 + 重复原子写 | `contextByUser` 无上限 Map（内存/落盘无界增长）且每条消息整体重写文件；persist 里还有第三份手写 atomicWriteSync（缺 fsync）。改 LRU 上限 512（get 刷新、恢复与落盘同口径封顶），删除副本复用共享 atomicWriteSync；补 3 例 | 已提交 `f869545f` |
 | batch 191 | IM 准备并发泄漏挂载 | `prepareDshImEducationLaunch` 无在途互斥：双击/重开并发 prepare 各自 mount，后者覆盖 held → 前一次 EAA 挂载永久泄漏；release 与在途 prepare 交叉 → 关闭后端点仍挂。并发 prepare 共享同一次准备，release 先等准备落定；补 3 例（im-education 首次直接测试） | 已提交 `a8b8df55` |
-| batch 192 | 失败提示空红条 | `runIpcMutation` 在信封失败但无 error 文案（或 failMsg 返回空串）时 `toast.error('')`，教师看到无字提示只能反复重试。补默认回落「操作失败,请稍后重试」（zh/en 新增 `common.operationFailed`），其余语义不变；补 3 例 | 已提交（见 git log） |
+| batch 192 | 失败提示空红条 | `runIpcMutation` 在信封失败但无 error 文案（或 failMsg 返回空串）时 `toast.error('')`，教师看到无字提示只能反复重试。补默认回落「操作失败,请稍后重试」（zh/en 新增 `common.operationFailed`），其余语义不变；补 3 例 | 已提交 `094c9a59` |
+| batch 193 | 随机测试 + 上传通知刷屏 + 守卫 CRLF 误判 | ① `wecom-crypto` 篡改用例撞 AES-CBC 随机性（~0.8%/次 偶发红灯）→ 改确定性构造 + 不变量断言；② `useFileUpload` 多选 20 文件发 40 条通知把失败提示顶出屏幕 → 聚合为进度/成功/失败各一条；③ `i18n-no-bare-chinese` 用 `split('\n')` 在 Windows 检出（CRLF）下注释剥离失配 → `split(/\r?\n/)` | 已提交（见 git log） |
 | 稳定性 | 连续 2 次全量跑测（batch191 后） | 973 文件 / 7436 用例 × 2 次全绿 —— 本轮新增大量时序测试（gate 计时/原子写/并发闸门）后无 flake，作为基线记录 | 已记录 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 

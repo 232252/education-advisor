@@ -156,6 +156,42 @@ describe('useFileUpload', () => {
     ])
   })
 
+  // batch193: 多选文件时聚合提示 —— 原实现对每个文件各发一条 info/success,
+  // 20 个文件 = 40 条通知,"读取失败"这种重要提示会被顶出屏幕。
+  it('多文件只发一条成功汇总(不再逐文件刷屏)', async () => {
+    mocks.pickFiles.mockResolvedValue(['/tmp/a.txt', '/tmp/b.md'])
+    mocks.readFile.mockResolvedValue({
+      success: true,
+      name: 'x.txt',
+      size: 100,
+      content: 'c',
+      mimeType: 'text/plain',
+    })
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.handleUpload()
+    })
+    expect(result.current.uploadedFiles).toHaveLength(2)
+    expect(toastMocks.success).toHaveBeenCalledTimes(1)
+    expect(String(toastMocks.success.mock.calls[0]?.[0] ?? '')).toContain('2')
+  })
+
+  it('多文件部分失败:一条成功汇总 + 一条失败汇总(列出失败文件名)', async () => {
+    mocks.pickFiles.mockResolvedValue(['/tmp/ok.txt', '/tmp/big.pdf', '/tmp/bad.txt'])
+    mocks.readFile.mockImplementation(async (p: string) => {
+      if (p.endsWith('bad.txt')) return { success: false, error: 'too large' }
+      return { success: true, name: p.split('/').pop(), size: 10, content: 'c', mimeType: 'text/plain' }
+    })
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.handleUpload()
+    })
+    expect(result.current.uploadedFiles).toHaveLength(2) // ok.txt(文本) + big.pdf(仅元信息)
+    expect(toastMocks.error).toHaveBeenCalledTimes(1)
+    const errText = String(toastMocks.error.mock.calls[0]?.[0] ?? '')
+    expect(errText).toContain('bad.txt')
+    expect(errText).toContain('too large')
+  })
   it('removeFile 按索引移除', async () => {
     const { result } = renderHook(() => useFileUpload())
     act(() => {

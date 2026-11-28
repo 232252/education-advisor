@@ -173,7 +173,10 @@ function collectHits(): Array<{ file: string; line: number; text: string }> {
           const rel = path.relative(RENDERER_ROOT, p).replace(/\\/g, '/')
           if (ALLOWLIST[rel]) continue
           const textAllow = ALLOWLIST_TEXT[rel] ?? {}
-          const lines = fs.readFileSync(p, 'utf-8').split('\n')
+          // batch193: 按 CRLF/LF 双口径切行 — Windows 检出(core.autocrlf)时文件是 CRLF,
+          // split('\n') 会留下尾部 \r; stripLineComment 的 /\/\/.*$/ 因 JS 的 . 不匹配 \r
+          // 而失配,整行注释被当成「裸中文」计入(平台相关的误报/漏报)。
+          const lines = fs.readFileSync(p, 'utf-8').split(/\r?\n/)
           const stripped = stripBlockComments(lines)
           const noT = stripTInvocations(stripped)
           stripped.forEach((noBlock, i) => {

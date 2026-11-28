@@ -46,18 +46,44 @@ describe('decryptWecomFile', () => {
     )
   })
 
-  it('填充字节被篡改 → 抛错', () => {
+  // batch193: 原两条"篡改一个字节 → 必须抛错"的断言是 ~0.8%/次 的随机测试:
+  // AES-CBC 无完整性校验,篡改密文块后解密结果是随机的,末字节恰好构成合法
+  // PKCS#7(概率≈1/256)时不会抛错 —— 全量并行跑测时偶发红灯(本轮实测踩到)。
+  // 改为确定性构造:直接加密「已带非法填充」的明文块,让校验器必然拒绝;
+  // 篡改用例则改为不变量「要么抛错、要么绝不等于原明文」。
+  it('非法填充值(末字节 0) → 抛错(确定性构造)', () => {
     const key = makeKey()
-    const enc = encryptWecomFile(Buffer.from('hello'), key)
-    // 最后一个填充字节改值(1 → 2),手工 PKCS#7 校验应拒绝
-    enc[enc.length - 1] = (enc[enc.length - 1] + 1) % 256
+    const k = Buffer.from(key, 'base64')
+    const cipher = createCipheriv('aes-256-cbc', k, k.subarray(0, 16))
+    cipher.setAutoPadding(false)
+    const badBlock = Buffer.alloc(32, 0) // 末字节 0x00 不是合法填充长度(1..32)
+    const enc = Buffer.concat([cipher.update(badBlock), cipher.final()])
     expect(() => decryptWecomFile(enc, key)).toThrow(/PKCS#7/)
   })
 
-  it('密文被篡改 → bad decrypt 或填充校验失败', () => {
+  it('填充字节不一致(末字节 3 但前一字节不是 3) → 抛错(确定性构造)', () => {
     const key = makeKey()
-    const enc = encryptWecomFile(Buffer.from('secret-report'), key)
+    const k = Buffer.from(key, 'base64')
+    const cipher = createCipheriv('aes-256-cbc', k, k.subarray(0, 16))
+    cipher.setAutoPadding(false)
+    // 末字节 3 → 校验最后 3 字节都应为 3;把 index 29 设为 0 → 必然不一致
+    const block = Buffer.alloc(32, 0)
+    block[31] = 3
+    const enc = Buffer.concat([cipher.update(block), cipher.final()])
+    expect(() => decryptWecomFile(enc, key)).toThrow(/PKCS#7/)
+  })
+
+  it('密文篡改:要么抛错,要么解出的内容与原明文不同(绝不静默返回原文)', () => {
+    const key = makeKey()
+    const plain = Buffer.from('secret-report')
+    const enc = encryptWecomFile(plain, key)
     enc[5] = (enc[5] + 1) % 256
-    expect(() => decryptWecomFile(enc, key)).toThrow()
+    let out: Buffer | null = null
+    try {
+      out = decryptWecomFile(enc, key)
+    } catch (err) {
+      expect(String(err)).toMatch(/PKCS#7|bad decrypt|填充/)
+    }
+    if (out) expect(out.equals(plain)).toBe(false)
   })
 })
