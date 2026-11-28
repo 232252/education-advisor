@@ -4,9 +4,9 @@
 // =============================================================
 
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { basename, extname } from 'node:path'
+import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isHttpUrl, loadOutboundBytes } from '../_shared/outbound-media'
 
 export const UPLOAD_INFO_PATH = '/api/resource/genUploadInfo'
 export const DOWNLOAD_INFO_PATH = '/api/resource/v1/download'
@@ -284,38 +284,34 @@ export async function downloadAndUploadMedia(
   apiDomain: string,
   authHeaders: Record<string, string>,
 ): Promise<UploadResult> {
+  const maxBytes = MAX_UPLOAD_MB * 1024 * 1024
   let fileData: Uint8Array
   let filename: string
   let mimeFromData: string | undefined
 
+  // batch198: 来源守卫 + 上限前置。
+  // - 本地路径与文件读取工具同口径(应用数据目录/常见凭据拒绝 —— 渠道会把文件
+  //   内容发到会话,不设防即可绕过 batch195/196);
+  // - http(s) URL 只允许公网地址(否则模型可让渠道读本机 WebUI/云元数据后发出);
+  // - 先按 stat / 声明长度判上限,再读字节(原实现整文件入内存后才判)。
   const dataMedia = parseDataUrl(mediaPath)
-  const localPath = dataMedia ? null : fileUrlToLocalPath(mediaPath)
-
   if (dataMedia) {
+    if (dataMedia.data.byteLength > maxBytes) {
+      throw new Error(
+        `File too large: ${(dataMedia.data.byteLength / 1024 / 1024).toFixed(1)} MB > ${MAX_UPLOAD_MB} MB`,
+      )
+    }
     fileData = dataMedia.data
     filename = `file${dataMedia.suffix}`
     mimeFromData = dataMedia.mediaType
-  } else if (localPath) {
-    fileData = await readFile(localPath)
-    filename = basename(localPath)
-  } else if (mediaPath.startsWith('http://') || mediaPath.startsWith('https://')) {
-    const res = await fetchImpl(mediaPath)
-    if (!res.ok) throw new Error(`Failed to download media: ${res.status}`)
-    fileData = new Uint8Array(await res.arrayBuffer())
-    try {
-      filename = basename(new URL(mediaPath).pathname) || 'file'
-    } catch {
-      filename = 'file'
-    }
   } else {
-    throw new Error(`Cannot resolve media path: ${mediaPath}`)
-  }
-
-  const maxBytes = MAX_UPLOAD_MB * 1024 * 1024
-  if (fileData.byteLength > maxBytes) {
-    throw new Error(
-      `File too large: ${(fileData.byteLength / 1024 / 1024).toFixed(1)} MB > ${MAX_UPLOAD_MB} MB`,
-    )
+    // 相对路径不解析(与原实现一致:只认绝对路径 / file URL / 公网 URL)
+    if (!fileUrlToLocalPath(mediaPath) && !isHttpUrl(mediaPath)) {
+      throw new Error(`Cannot resolve media path: ${mediaPath}`)
+    }
+    const loaded = await loadOutboundBytes({ source: mediaPath, maxBytes, fetchImpl })
+    fileData = loaded.bytes
+    filename = loaded.fileName || 'file'
   }
 
   const mimeType = mimeFromData ?? guessMime(filename)

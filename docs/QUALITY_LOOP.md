@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 978 文件 / 7474 用例；退出码必须为 0——
+npm run test             # 全量 vitest（当前 987 文件 / 7540 用例；退出码必须为 0——
                          # "用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积
@@ -110,7 +110,9 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 196 | 读取工具泄漏凭据/私有数据给模型 | `read_file/list_dir/read_excel/read_image` 内容会发给模型，而注释宣称的「14 个敏感路径黑名单」实际不存在（只挡 `..`）→ 可读 keystore/渠道 state/~/.ssh。新增 `assertReadableTarget`（应用数据目录 + 6 类凭据路径拒绝），四工具统一接入，并修正 3 处漂移注释；补 3 例 | 已提交 `c131da2e` |
 | batch 195 | 文件写入工具保护应用数据 | `write_file/write_csv/write_excel` 路径只挡 `..`，模型可直接覆盖 `settings.json`/`agents.user.yaml`/`cron.user.json`/`backups/`。新增 `assertWritableTarget`：应用数据根与安装目录内拒绝（仅放行 agent_outputs 与教师普通目录），无 Electron 环境降级只护安装目录；补 4 例 | 已提交 `4598930e` |
 | batch 194 | 质量攻坚手册（方法论沉淀） | 新增 `docs/QUALITY_PLAYBOOK.md`：13 类缺陷按「症状」索引（检测命令 + 修复模板 + 本仓库实例批次）+ 巡检命令清单 + TDD 作业流 + 工具避坑表 + 本地/CI 门禁矩阵；`QUALITY_LOOP` 与 `DEVELOPMENT` 挂链，门禁清单补 `verify:eaa`/`doc:check` 与当前基线 | 已提交 `5b4a616d` |
-| batch 197 | 长连接关闭期未捕获异常 + 单测触网（**主干基线红 → 绿**） | 接手时 HEAD 全量退出码 1（用例全绿但有 1 个 uncaught error）：企微/钉钉/QQ 三个长连接客户端的收尾路径都「摘 error 监听再 close」，关闭握手期迟到 error → `uncaughtException`；触发源是连接中心契约测试让企微 `validateConfig` WS 探针**真连外网**（本机网络回非法帧；海外 CI 绿，长期未暴露）。修法：新增 `_shared/ws-teardown.ts`（`detachAndCloseWs`：摘业务监听 → 保留恰一个 no-op error 汇 → close）统一 3 个客户端全部收尾路径；QQ 网关握手失败不再留无监听死连接；企微/钉钉 `createSocket` 的运行时 `require('ws')` 改静态 `import`（`vi.mock` 才拦得住）；契约测试改离线 `ws` 桩并把「不发网络请求」断言扩到 WebSocket。新增巡检工具 `scripts/trace-net.cjs`（`npm run test:nettrace`，自测 5 例、零出网），全量追踪确认整套单测外网连接为 0。补 20 例收尾契约 + 5 例工具自测；手册新增缺陷类型 1.14/1.15 与 4 条工具避坑 | 见本批提交 |
+| batch 197 | 长连接关闭期未捕获异常 + 单测触网（**主干基线红 → 绿**） | 接手时 HEAD 全量退出码 1（用例全绿但有 1 个 uncaught error）：企微/钉钉/QQ 三个长连接客户端的收尾路径都「摘 error 监听再 close」，关闭握手期迟到 error → `uncaughtException`；触发源是连接中心契约测试让企微 `validateConfig` WS 探针**真连外网**（本机网络回非法帧；海外 CI 绿，长期未暴露）。修法：新增 `_shared/ws-teardown.ts`（`detachAndCloseWs`：摘业务监听 → 保留恰一个 no-op error 汇 → close）统一 3 个客户端全部收尾路径；QQ 网关握手失败不再留无监听死连接；企微/钉钉 `createSocket` 的运行时 `require('ws')` 改静态 `import`（`vi.mock` 才拦得住）；契约测试改离线 `ws` 桩并把「不发网络请求」断言扩到 WebSocket。新增巡检工具 `scripts/trace-net.cjs`（`npm run test:nettrace`，自测 5 例、零出网），全量追踪确认整套单测外网连接为 0。补 20 例收尾契约 + 5 例工具自测；手册新增缺陷类型 1.14/1.15 与 4 条工具避坑 | 已提交 `31b44c78` |
+| 合并 | 收回 `feat/connection-center-more-channels`（搁置 2.5 个月的 Sprint 4「QwenPaw 对齐」，7 提交 / +4767 行） | 元宝 protobuf WS 完整客户端、小艺双 WS A2A 客户端、渠道共享层（ACL/防抖/退避/健康）、飞书/微信/QQ 媒体出站与访问控制、电报退避。分支落后主线 428 提交，14 个文件冲突：**两边语义都保留**——主线加固补丁全部在场；飞书群聊默认口径以主线「必须 @到本人 + 身份未知保守忽略」为准，分支的 `requireMention` 开关只在显式 false 时放行；微信 finalize 同时保留 batch107 闩锁与「文本+媒体」出站。合并适配：元宝/小艺未连接出站补拒绝守卫（batch156 契约）、`outboundText` 收敛共享实现、`protobufjs` 升直接依赖并进 `APP_KEEP_ROOTS`（主进程启动即 require）、飞书测试补桩并新增 6 例钉住 fail-closed | 合并提交 `36e88921`（全量 986 文件 / 7520 用例，退出码 0） |
+| batch 198 | 渠道出站媒体来源未设防（**既有漏洞**，合并扩大到四渠道） | QQ/微信本就「拿到路径就读、发到会话」，飞书/元宝随合并接入同一条路且本机抓任意 URL —— 模型输出 `[FILE: C:/…/keystore.enc]` 即可让机器人把凭据传出群，batch195/196 的文件工具防护被整个绕开。新增 `_shared/outbound-media`（单一权威实现）：本地来源复用 `assertReadableTarget`；本机抓取的 URL 仅公网 http(s)（含 IPv4 映射 IPv6 / 非标准 IP 写法）；字节上限前置（先 stat / 先看声明长度）；单个附件失败不连坐并在正文如实说明；三份重复的标记解析收敛。补 20 例（守卫契约 + 四渠道接入 + 回归锚）；手册新增缺陷类型 1.16 | 见本批提交 |
 | 稳定性 | 连续 2 次全量跑测（batch191 后） | 973 文件 / 7436 用例 × 2 次全绿 —— 本轮新增大量时序测试（gate 计时/原子写/并发闸门）后无 flake，作为基线记录 | 已记录 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 

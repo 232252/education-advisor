@@ -6,6 +6,18 @@
 // =============================================================
 
 import { describe, expect, it, vi } from 'vitest'
+
+// 回复会话经 weixin/outbound → _shared/outbound-media 连带引入路径守卫与日志
+// (batch198 起),两者在模块加载期需要 electron;与其它渠道测试一致地给出桩。
+vi.mock('electron', () => ({
+  app: { getPath: () => process.env.TEMP || process.env.TMP || '/tmp', isPackaged: false },
+}))
+vi.mock('../../../src/main/utils/logger', () => ({
+  log: vi.fn(),
+  initLogger: vi.fn(),
+  getLogFile: vi.fn(() => ''),
+}))
+
 import { createWeixinReplySession } from '../../../src/main/services/channels/adapters/weixin/reply-session'
 
 const delivery = { toUserId: 'u1', contextToken: 'ctx' } as never

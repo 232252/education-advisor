@@ -152,6 +152,21 @@
 - **实例**：batch197（企微 `validateConfig` WS 探针真连
   `openws.work.weixin.qq.com`；全量追踪确认整套单测里外网连接仅此一处）。
 
+### 1.16 模型可控的「出站来源」未设防（本地文件 / URL 被读出来发走）
+
+- **症状**：某个功能接受模型输出的路径或 URL 并把**内容发到别处**（IM 会话、
+  第三方接口）。文件工具那边守得很严，这边却能读同一份文件。
+- **检测**：`grep -rn "readFileSync\|readFile(\|fetch(" src/main/services/channels`
+  ——每个命中点问「这个路径/URL 从哪来？内容发到哪？」；凡是回答「来自模型、
+  发到外部」的，是否与 `files/security` 的 `assertReadableTarget` 同口径？
+  本机抓取的 URL 是否只允许公网地址？
+- **模板**：来源校验收敛到一处（`_shared/outbound-media`）：本地来源复用
+  `assertReadableTarget`；本机抓取的 URL 过 `assertFetchableOutboundUrl`
+  （回环/内网/链路本地/云元数据/带账号密码/非 http(s) 一律拒绝）；
+  字节上限前置（本地先 stat、URL 先看声明长度）；单个附件失败不连坐，
+  在正文里如实说明而不是静默跳过。
+- **实例**：batch198（QQ / 微信既有缺口，飞书 / 元宝随合并带入，一并收口）。
+
 ---
 
 ## 2. 巡检命令清单
@@ -179,6 +194,10 @@ grep -rn "removeAllListeners('error')\|removeAllListeners()" src/main | grep -v 
 # 单元测试是否触真实外网(全量跑一遍,打印所有非回环连接 + 调用栈;见 1.15)
 npm run test:nettrace                        # = node scripts/trace-net.cjs -- run
 node scripts/trace-net.cjs -- tests/main/channels   # 只追踪某个目录
+
+# 渠道出站:有没有绕过来源守卫直接读文件/抓 URL 的点(见 1.16)
+grep -rn "readFileSync\|readFile(\|await fetch(\|fetchImpl(" src/main/services/channels/adapters \
+  | grep -v "_shared/outbound-media\|downloadILinkMedia\|attachment-store"
 
 # 门禁全跑（提交前）
 npm run typecheck && npm run lint && npm run test && npm run build \

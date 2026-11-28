@@ -3,45 +3,24 @@
 // 上传走 Open API multipart;发送走 im.message.reply / im.message.create。
 // =============================================================
 
-import fs from 'node:fs'
 import path from 'node:path'
 import type * as lark from '@larksuiteoapi/node-sdk'
 import type { OutboundMediaRef } from '@shared/types'
 import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
+import {
+  appendMediaFailureNote,
+  describeMediaFailure,
+  loadOutboundBytes,
+  parseOutboundMediaMarkers,
+} from '../_shared/outbound-media'
 import { FEISHU_FILE_MAX_BYTES } from './constants'
 import { getFeishuBase } from './http-instance'
 import { sendReply } from './reply'
 
-const MARKER_RE = /\[(IMAGE|PHOTO|FILE|DOCUMENT)\s*:\s*([^\]]+)\]/gi
-
-export function parseFeishuOutboundMediaMarkers(text: string): {
-  cleanedText: string
-  media: OutboundMediaRef[]
-} {
-  const media: OutboundMediaRef[] = []
-  const cleanedText = (text || '')
-    .replace(MARKER_RE, (_m, kindRaw: string, targetRaw: string) => {
-      const source = String(targetRaw || '').trim()
-      if (!source) return ''
-      const kindUpper = String(kindRaw || '').toUpperCase()
-      const isImage = kindUpper === 'IMAGE' || kindUpper === 'PHOTO'
-      media.push({
-        kind: isImage ? 'image' : 'file',
-        source,
-        fileName: path.basename(source.split('?')[0] || source) || undefined,
-      })
-      return ''
-    })
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-  return { cleanedText, media }
-}
-
-function localPath(source: string): string {
-  return source.replace(/^file:\/\//i, '')
-}
+// batch198: 标记解析收敛到 _shared/outbound-media(四渠道各写一份的重复实现);
+// 保留原名 re-export,既有 import 与测试零改动。
+export { parseOutboundMediaMarkers as parseFeishuOutboundMediaMarkers } from '../_shared/outbound-media'
 
 function guessFileType(fileName: string): string {
   const ext = path.extname(fileName).toLowerCase().replace(/^\./, '')
@@ -54,116 +33,98 @@ function guessFileType(fileName: string): string {
   return 'stream'
 }
 
-async function readBytes(source: string): Promise<{ bytes: Buffer; fileName: string } | null> {
-  const src = localPath(source.trim())
-  if (!src) return null
-  if (/^https?:\/\//i.test(src)) {
-    try {
-      const res = await fetch(src, { signal: AbortSignal.timeout(60_000) })
-      if (!res.ok) return null
-      const buf = Buffer.from(await res.arrayBuffer())
-      const name =
-        path.basename(new URL(src).pathname) ||
-        (res.headers.get('content-disposition')?.match(/filename="?([^"]+)"?/)?.[1] ??
-          'download.bin')
-      return { bytes: buf, fileName: name }
-    } catch (err) {
-      log('warn', 'feishu-bot', `outbound fetch url failed: ${errText(err)}`)
-      return null
-    }
-  }
-  try {
-    if (!fs.existsSync(src)) return null
-    const bytes = fs.readFileSync(src)
-    return { bytes, fileName: path.basename(src) }
-  } catch (err) {
-    log('warn', 'feishu-bot', `outbound read file failed: ${errText(err)}`)
-    return null
-  }
+type UploadResult = {
+  code?: number
+  msg?: string
+  data?: { image_key?: string; file_key?: string }
 }
 
-async function uploadImage(token: string, bytes: Buffer, fileName: string): Promise<string | null> {
-  if (bytes.byteLength > FEISHU_FILE_MAX_BYTES) {
-    log('warn', 'feishu-bot', `outbound image too large: ${bytes.byteLength}`)
-    return null
-  }
-  const form = new FormData()
-  form.append('image_type', 'message')
-  form.append('image', new Blob([new Uint8Array(bytes)]), fileName || 'image.png')
+async function uploadMultipart(
+  endpoint: 'images' | 'files',
+  token: string,
+  form: FormData,
+  keyName: 'image_key' | 'file_key',
+): Promise<string> {
+  let res: Response
   try {
-    const res = await fetch(`${getFeishuBase()}/open-apis/im/v1/images`, {
+    res = await fetch(`${getFeishuBase()}/open-apis/im/v1/${endpoint}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       body: form,
       signal: AbortSignal.timeout(60_000),
     })
-    const json = (await res.json()) as {
-      code?: number
-      msg?: string
-      data?: { image_key?: string }
-    }
-    if (json.code !== 0 || !json.data?.image_key) {
-      log('warn', 'feishu-bot', `image upload failed: code=${json.code} msg=${json.msg ?? ''}`)
-      return null
-    }
-    return json.data.image_key
   } catch (err) {
-    log('warn', 'feishu-bot', `image upload error: ${errText(err)}`)
-    return null
+    throw new Error(`附件上传失败: ${errText(err)}`)
   }
+  let json: UploadResult
+  try {
+    json = (await res.json()) as UploadResult
+  } catch {
+    throw new Error(`附件上传失败: HTTP ${res.status}`)
+  }
+  const key = json?.data?.[keyName]
+  if (json?.code !== 0 || !key) {
+    throw new Error(
+      `附件上传失败(code=${json?.code ?? res.status}${json?.msg ? ` ${json.msg}` : ''})`,
+    )
+  }
+  return key
 }
 
-async function uploadFile(token: string, bytes: Buffer, fileName: string): Promise<string | null> {
-  if (bytes.byteLength > FEISHU_FILE_MAX_BYTES) {
-    log('warn', 'feishu-bot', `outbound file too large: ${bytes.byteLength}`)
-    return null
-  }
+async function uploadImage(token: string, bytes: Buffer, fileName: string): Promise<string> {
+  const form = new FormData()
+  form.append('image_type', 'message')
+  form.append('image', new Blob([new Uint8Array(bytes)]), fileName || 'image.png')
+  return uploadMultipart('images', token, form, 'image_key')
+}
+
+async function uploadFile(token: string, bytes: Buffer, fileName: string): Promise<string> {
   const form = new FormData()
   form.append('file_type', guessFileType(fileName))
   form.append('file_name', fileName || 'file.bin')
   form.append('file', new Blob([new Uint8Array(bytes)]), fileName || 'file.bin')
-  try {
-    const res = await fetch(`${getFeishuBase()}/open-apis/im/v1/files`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: form,
-      signal: AbortSignal.timeout(60_000),
-    })
-    const json = (await res.json()) as { code?: number; msg?: string; data?: { file_key?: string } }
-    if (json.code !== 0 || !json.data?.file_key) {
-      log('warn', 'feishu-bot', `file upload failed: code=${json.code} msg=${json.msg ?? ''}`)
-      return null
-    }
-    return json.data.file_key
-  } catch (err) {
-    log('warn', 'feishu-bot', `file upload error: ${errText(err)}`)
-    return null
-  }
+  return uploadMultipart('files', token, form, 'file_key')
 }
 
-async function replyRaw(
-  sdkClient: lark.Client | null,
-  messageId: string,
-  msgType: string,
-  content: Record<string, unknown>,
-): Promise<void> {
-  if (!sdkClient) return
-  try {
-    const res = (await sdkClient.im.message.reply({
-      data: { msg_type: msgType, content: JSON.stringify(content) },
-      path: { message_id: messageId },
-    })) as { code?: number; msg?: string }
-    if (typeof res.code === 'number' && res.code !== 0) {
-      log('warn', 'feishu-bot', `media reply rejected: code=${res.code} msg=${res.msg ?? ''}`)
+type MediaSender = (msgType: 'image' | 'file', content: Record<string, unknown>) => Promise<void>
+
+/**
+ * 逐个「读来源 → 上传 → 发送」。单个附件失败不连坐:记下原因,其余照发。
+ * batch198:来源经 loadOutboundBytes 守卫(本地路径同文件读取工具口径、URL 仅公网),
+ * 且先 stat/看声明长度再读字节(原实现整文件读进内存后才判上限)。
+ */
+async function sendMediaItems(
+  items: readonly OutboundMediaRef[],
+  token: string | null,
+  send: MediaSender,
+): Promise<string[]> {
+  const failures: string[] = []
+  for (const m of items) {
+    try {
+      if (!token) throw new Error('缺少访问令牌,无法上传附件')
+      const loaded = await loadOutboundBytes({
+        source: m.source || '',
+        maxBytes: FEISHU_FILE_MAX_BYTES,
+      })
+      const name = m.fileName || loaded.fileName
+      if (m.kind === 'image') {
+        const key = await uploadImage(token, loaded.bytes, name)
+        await send('image', { image_key: key })
+      } else {
+        const key = await uploadFile(token, loaded.bytes, name)
+        await send('file', { file_key: key })
+      }
+    } catch (err) {
+      log('warn', 'feishu-bot', `outbound media skipped: ${errText(err)}`)
+      failures.push(describeMediaFailure(err))
     }
-  } catch (err) {
-    log('warn', 'feishu-bot', `media reply error: ${errText(err)}`)
   }
+  return failures
 }
 
 /**
  * 回复路径出站:先媒体后文本(与微信/QQ / QwenPaw Feishu 一致)。
- * token 缺失时仅发文本,媒体静默跳过并记日志。
+ * 失败的附件在正文里如实说明(不再静默跳过)。
  */
 export async function sendFeishuOutboundReply(opts: {
   sdkClient: lark.Client | null
@@ -172,29 +133,29 @@ export async function sendFeishuOutboundReply(opts: {
   text: string
   media?: OutboundMediaRef[]
 }): Promise<void> {
-  const { cleanedText, media: fromMarkers } = parseFeishuOutboundMediaMarkers(opts.text || '')
+  const { cleanedText, media: fromMarkers } = parseOutboundMediaMarkers(opts.text || '')
   const all = [...(opts.media ?? []), ...fromMarkers]
-  const token = all.length ? await opts.getAccessToken() : null
-  for (const m of all) {
-    const loaded = await readBytes(m.source || '')
-    if (!loaded || !token) {
-      log('warn', 'feishu-bot', `skip outbound media (token/file missing): ${m.source}`)
-      continue
+  let failures: string[] = []
+  if (all.length) {
+    const token = await opts.getAccessToken()
+    const reply: MediaSender = async (msgType, content) => {
+      const client = opts.sdkClient
+      if (!client) throw new Error('飞书未连接,无法发送附件')
+      const res = (await client.im.message.reply({
+        data: { msg_type: msgType, content: JSON.stringify(content) },
+        path: { message_id: opts.messageId },
+      })) as { code?: number; msg?: string }
+      if (typeof res?.code === 'number' && res.code !== 0) {
+        throw new Error(`飞书附件消息被拒(code=${res.code}${res.msg ? ` ${res.msg}` : ''})`)
+      }
     }
-    if (m.kind === 'image') {
-      const key = await uploadImage(token, loaded.bytes, m.fileName || loaded.fileName)
-      if (key) await replyRaw(opts.sdkClient, opts.messageId, 'image', { image_key: key })
-    } else {
-      const name = m.fileName || loaded.fileName || 'file.bin'
-      const key = await uploadFile(token, loaded.bytes, name)
-      if (key) await replyRaw(opts.sdkClient, opts.messageId, 'file', { file_key: key })
-    }
+    failures = await sendMediaItems(all, token, reply)
   }
-  const t = cleanedText.trim()
-  if (t) await sendReply(opts.sdkClient, opts.messageId, t)
+  const text = appendMediaFailureNote(cleanedText.trim(), failures)
+  if (text) await sendReply(opts.sdkClient, opts.messageId, text)
 }
 
-/** 主动推送:chat_id 创建消息 + 可选媒体 */
+/** 主动推送:chat_id 创建消息 + 可选媒体;失败的附件在正文里如实说明 */
 export async function sendFeishuOutboundPush(opts: {
   sdkClient: lark.Client
   getAccessToken: () => Promise<string | null>
@@ -202,26 +163,9 @@ export async function sendFeishuOutboundPush(opts: {
   text: string
   media?: OutboundMediaRef[]
 }): Promise<{ messageId?: string }> {
-  const { cleanedText, media: fromMarkers } = parseFeishuOutboundMediaMarkers(opts.text || '')
+  const { cleanedText, media: fromMarkers } = parseOutboundMediaMarkers(opts.text || '')
   const all = [...(opts.media ?? []), ...fromMarkers]
-  const token = all.length ? await opts.getAccessToken() : null
-  let lastId: string | undefined
-  for (const m of all) {
-    const loaded = await readBytes(m.source || '')
-    if (!loaded || !token) continue
-    let msgType = 'file'
-    let content: Record<string, unknown> = {}
-    if (m.kind === 'image') {
-      const key = await uploadImage(token, loaded.bytes, m.fileName || loaded.fileName)
-      if (!key) continue
-      msgType = 'image'
-      content = { image_key: key }
-    } else {
-      const name = m.fileName || loaded.fileName || 'file.bin'
-      const key = await uploadFile(token, loaded.bytes, name)
-      if (!key) continue
-      content = { file_key: key }
-    }
+  const create = async (msgType: string, content: Record<string, unknown>) => {
     const res = (await opts.sdkClient.im.message.create({
       params: { receive_id_type: 'chat_id' },
       data: {
@@ -233,16 +177,25 @@ export async function sendFeishuOutboundPush(opts: {
     if (typeof res.code === 'number' && res.code !== 0) {
       throw new Error(`飞书推送媒体失败(code=${res.code}): ${res.msg ?? ''}`)
     }
-    lastId = res.data?.message_id ?? lastId
+    return res.data?.message_id
   }
-  const t = cleanedText.trim()
-  if (t) {
+
+  let lastId: string | undefined
+  let failures: string[] = []
+  if (all.length) {
+    const token = await opts.getAccessToken()
+    failures = await sendMediaItems(all, token, async (msgType, content) => {
+      lastId = (await create(msgType, content)) ?? lastId
+    })
+  }
+  const text = appendMediaFailureNote(cleanedText.trim(), failures)
+  if (text) {
     const res = (await opts.sdkClient.im.message.create({
       params: { receive_id_type: 'chat_id' },
       data: {
         receive_id: opts.chatId,
         msg_type: 'text',
-        content: JSON.stringify({ text: t }),
+        content: JSON.stringify({ text }),
       },
     })) as { code?: number; msg?: string; data?: { message_id?: string } }
     if (typeof res.code === 'number' && res.code !== 0) {

@@ -8,7 +8,14 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { resolveOutboundLocalPath } from '../_shared/outbound-media'
+
+// batch198: 标记解析与 URL 判定收敛到 _shared/outbound-media(四渠道原本各写一份,
+// 改一处忘三处)。这里保留原名 re-export,既有 import 与测试零改动。
+export {
+  isHttpUrl,
+  parseOutboundMediaMarkers as parseQqOutboundMediaMarkers,
+} from '../_shared/outbound-media'
 
 /** 官方 file_type */
 export const QQ_FILE_TYPE_IMAGE = 1
@@ -31,41 +38,6 @@ export function guessQqFileType(fileNameOrUrl: string): QqMediaFileType {
   const ext = path.extname(base).toLowerCase()
   if (IMAGE_EXTS.has(ext)) return QQ_FILE_TYPE_IMAGE
   return QQ_FILE_TYPE_FILE
-}
-
-export function isHttpUrl(s: string): boolean {
-  return /^https?:\/\//i.test(s.trim())
-}
-
-/** 解析 Agent 出站文本中的 [IMAGE:…] / [FILE:…] / [DOCUMENT:…] 标记 */
-export function parseQqOutboundMediaMarkers(text: string): {
-  cleanedText: string
-  media: Array<{ kind: 'image' | 'file' | 'video' | 'audio'; source: string; fileName?: string }>
-} {
-  const media: Array<{
-    kind: 'image' | 'file' | 'video' | 'audio'
-    source: string
-    fileName?: string
-  }> = []
-  const re = /\[(IMAGE|PHOTO|FILE|DOCUMENT)\s*:\s*([^\]]+)\]/gi
-  const cleanedText = text
-    .replace(re, (_m, kindRaw: string, targetRaw: string) => {
-      const source = String(targetRaw || '').trim()
-      if (!source) return ''
-      const kindUpper = String(kindRaw || '').toUpperCase()
-      const isImage = kindUpper === 'IMAGE' || kindUpper === 'PHOTO'
-      const fileName = path.basename(source.split('?')[0] || source) || undefined
-      media.push({
-        kind: isImage ? 'image' : 'file',
-        source,
-        fileName,
-      })
-      return ''
-    })
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-  return { cleanedText, media }
 }
 
 export function classifyQqMediaError(status: number, body: string): string {
@@ -92,9 +64,9 @@ export function classifyQqMediaError(status: number, body: string): string {
 }
 
 export function readLocalFileForUpload(filePath: string): { bytes: Buffer; fileName: string } {
-  // 防呆: file:///C:/x 仅剥前缀会让 win32 path.resolve('/C:/x') 得 C:\C:\x。
-  // file URL 走 fileURLToPath 正确解码(含盘符/百分号编码);裸路径原样 resolve。
-  const resolved = /^file:\/\//i.test(filePath) ? fileURLToPath(filePath) : path.resolve(filePath)
+  // batch198: 来源先过守卫 —— 路径来自模型输出,应用数据目录(keystore/设置/渠道
+  // 状态)与常见凭据路径一律拒绝,不得读出来发到会话。file:/// 的解码也在守卫里。
+  const resolved = resolveOutboundLocalPath(filePath)
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
     throw new Error(`QQ 出站媒体文件不存在: ${filePath}`)
   }

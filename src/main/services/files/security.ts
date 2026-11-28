@@ -114,6 +114,9 @@ function homeDir(): string {
  *
  * 契约:应用数据目录(agent_outputs 除外)与常见凭据文件一律拒绝读取,文案说明
  * 原因;教师文档目录/项目目录等正常路径不受影响。
+ *
+ * batch198: 渠道出站媒体(_shared/outbound-media)复用同一口径 —— 文件内容会发到
+ * IM 会话,与"发给模型"同属外发,两处必须同一份规则。
  */
 const SENSITIVE_HOME_PATHS: ReadonlyArray<{ rel: string; isDir?: boolean; why: string }> = [
   { rel: '.ssh', isDir: true, why: 'SSH 私钥/配置' },
@@ -140,7 +143,7 @@ export function assertReadableTarget(resolvedPath: string): void {
     if (appData && isWithin(appData, target)) {
       throw new Error(
         `路径受保护,不能读取应用内部数据: ${target}` +
-          `(设置/密钥/渠道状态属于应用私有数据,不应发给模型)`,
+          `(设置/密钥/渠道状态属于应用私有数据,不应外发)`,
       )
     }
   } catch (err) {
@@ -157,7 +160,7 @@ export function assertReadableTarget(resolvedPath: string): void {
       if (hit) {
         throw new Error(
           `路径受保护,不能读取凭据文件(${item.why}): ${target}` +
-            `(凭据不应发送给模型;如确需处理请教师先复制到普通目录)`,
+            `(凭据不应外发;如确需处理请教师先复制到普通目录)`,
         )
       }
     }

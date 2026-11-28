@@ -6,6 +6,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { resolveOutboundLocalPath } from '../_shared/outbound-media'
 import {
   WEIXIN_CDN_BASE,
   WEIXIN_ITEM_TYPE_FILE,
@@ -88,6 +89,9 @@ export async function uploadILinkMedia(
   mediaType: number,
   toUserId: string,
 ): Promise<UploadedMedia> {
+  // batch198: 来源先过守卫 —— 路径来自模型输出(出站标记 / content.media),
+  // 应用数据目录与常见凭据路径不得读出来发到会话(与文件读取工具同口径)。
+  filePath = resolveOutboundLocalPath(filePath)
   // batch145: 读文件前先按 stat 判上限 — 原实现 readFileSync 整文件入内存
   // 再加密(加密本身又复制一份),几十 MB 的作业照片连续发送可撑爆主进程。
   const stat = fs.statSync(filePath)

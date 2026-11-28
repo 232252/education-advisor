@@ -17,11 +17,13 @@ import type {
   OutboundMediaRef,
   PushTarget,
 } from '@shared/types'
+import { errText } from '../../../../utils/err-text'
 import { log } from '../../../../utils/logger'
 import type { ChannelAdapter, ChannelRuntimeContext } from '../../types'
 import { type AclPolicy, checkAcl, policyFromConfig } from '../_shared/acl'
 import { outboundText } from '../_shared/bot-http'
 import { HealthTracker } from '../_shared/health'
+import { appendMediaFailureNote, describeMediaFailure } from '../_shared/outbound-media'
 import { YuanbaoTokenManager } from './auth'
 import {
   buildSendC2cMsg,
@@ -311,8 +313,19 @@ export class YuanbaoChannelAdapter implements ChannelAdapter {
     if (text.trim()) {
       lastId = this.sendText(toAccount, text, groupCode).messageId
     }
+    // batch198: 单个附件失败(来源被守卫拒绝 / 超限 / 平台报错)不连坐 ——
+    // 正文已先发出,失败的附件另发一条说明,不再让整条回复失败或静默丢掉。
+    const failures: string[] = []
     for (const ref of content.media ?? []) {
-      lastId = (await this.sendMediaRef(toAccount, ref, groupCode)).messageId ?? lastId
+      try {
+        lastId = (await this.sendMediaRef(toAccount, ref, groupCode)).messageId ?? lastId
+      } catch (err) {
+        log('error', 'yuanbao', `media send failed: ${errText(err)}`)
+        failures.push(describeMediaFailure(err))
+      }
+    }
+    if (failures.length > 0) {
+      this.sendText(toAccount, appendMediaFailureNote('', failures), groupCode)
     }
     return { messageId: lastId }
   }

@@ -1,4 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
+
+// batch198 起出站模块经 _shared/outbound-media 引入路径守卫(连带 paths → electron),
+// 与其它渠道测试一致地给出桩。
+vi.mock('electron', () => ({
+  app: { getPath: () => process.env.TEMP || process.env.TMP || '/tmp', isPackaged: false },
+}))
+vi.mock('../../../src/main/utils/logger', () => ({
+  log: vi.fn(),
+  initLogger: vi.fn(),
+  getLogFile: vi.fn(() => ''),
+}))
+
 import { parseWeixinOutboundMediaMarkers, sendWeixinOutbound } from '../../../src/main/services/channels/adapters/weixin/outbound'
 
 vi.mock('../../../src/main/services/channels/adapters/weixin/media', () => ({
