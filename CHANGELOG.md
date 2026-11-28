@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **批改任务守卫抽出为纯函数模块（batch148）**：`grading-service.ts`（1135 行）里的 10 个入参/落盘名守卫（`assertTaskId`/`assertPaperId`/`assertGradingMode`/`assertGradingStrategy`/`assertExamDate`/`validateRubric`/`safeStoredName`/`mimeFromExt`/`isRecordLike`/id 生成）抽到 `grading/task-guards.ts`（纯函数、无副作用），service 降到 1002 行且职责更单一——原来给守卫补测试得起整套任务存储。同时把批改口径枚举从两处定义收成一处：service 内私有的 `GRADING_STRICTNESS` 与 `prompt-shared` 的 `GRADING_MODES` 同值重复，漂移时会出现“一侧合法、另一侧抛错”，现统一复用后者；新增 `coerceGradingMode` 明确区分“写库前拒绝非法（assert）”与“读历史数据兜底归一（coerce）”。补 16 例单元测试（`grading-task-guards.test.ts`），含路径拼接、码点安全截断、历法日期与量规结构的边界用例。
+
 ### Fixed
 
 - **MCP 子进程 env 的脏值与非权威 PATH（batch147）**：① `server.env` 来自用户可编辑的 MCP 配置（UI 表单 / JSON 导入），运行时可能是数字/布尔/对象——原实现整段展开进 spawn env，对象会变成 `[object Object]` 传给 MCP server（子进程报错与教师填的配置完全对不上），含 `=`/NUL 的键名不可用。现统一归一：数字/布尔转字符串、非标量丢弃并 warn、非法键名丢弃。② Windows 上 `process.env` 与 `server.env` 可能各写一种大小写变体（`Path` / `PATH`），原实现只往“第一个找到的键”追加新路径，另一个变体保持旧值——子进程归一化后拿到哪一份取决于顺序，可能恰好是没新路径的那份，表现为“明明加了 PATH 还 ENOENT”。现先合并所有变体为单一权威键并去重，再追加缺失路径。`spawn-env.ts` 原覆盖率 0%，补 11 例测试（含跨平台 `process.platform` 桩）。
