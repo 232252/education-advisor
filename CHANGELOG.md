@@ -10,6 +10,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
+## [Unreleased]
+
+### Fixed
+
+- **编辑学生档案不再把学生移出班级（batch253）**：档案页每次保存都会去同步学生在花名册（EAA）里的班级，依据是表单里的「班级」栏——非空就设、为空就清。可花名册导入的学生，档案里本来就没记班级（那一栏显示的是花名册的值），教师只填个电话、改个备注再保存，程序就按「班级清空」处理，学生从班里消失。现在只有教师真的改了「班级」那一栏才同步。另外，档案没加载成功（或还没加载完）时不再显示编辑表单，改为提示并给「重试」——以前这时表单是空的，任何一次保存都会清掉班级，而加载失败这件事页面上没有任何提示。
+
 ## [3.3.7-beta.14] — 2026-11-30
 
 > 预发布版（batch 246–252）。**对教师可见的变化集中在手机 / 局域网网页版（WebUI）**：这一版把网页版

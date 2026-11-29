@@ -1424,6 +1424,7 @@
   "page.students.overview.examFallback": "Exam score",
   "page.students.overview.noEvents": "No events",
   "page.students.profile.saved": "Profile saved",
+  "page.students.profile.loadFailed": "The profile could not be loaded. Editing is paused to prevent an unsafe save. Please retry.",
   "page.students.profile.title": "Student Profile",
   "page.students.profile.saving": "Saving...",
   "page.students.profile.save": "💾 Save",

@@ -49,7 +49,10 @@ const HomeSchoolTab = lazy(() =>
 const OverviewTab = lazy(() =>
   import('./tabs/OverviewTab').then((m) => ({ default: m.OverviewTab })),
 )
-const ProfileTab = lazy(() => import('./tabs/ProfileTab').then((m) => ({ default: m.ProfileTab })))
+// batch253:档案选项卡经 ProfilePanel 进 —— 档案没加载成功时不渲染编辑表单
+const ProfilePanel = lazy(() =>
+  import('./tabs/ProfilePanel').then((m) => ({ default: m.ProfilePanel })),
+)
 
 interface StudentProfileProps {
   student: EAAStudent
@@ -84,6 +87,8 @@ export function StudentProfile({ student, onClose, onRefresh, initialTab }: Stud
     reasonCodes,
     agents,
     profileData,
+    profileState,
+    errors: profileErrors,
     reload: reloadProfileData,
   } = useStudentProfileData(student.name)
   // AI 分析域（agent 选择/运行/保存,合并原 runSelectedAgents/runAllAgents 重复逻辑）
@@ -241,10 +246,13 @@ export function StudentProfile({ student, onClose, onRefresh, initialTab }: Stud
             <OverviewTab student={student} score={score} history={history} isDark={isDark} />
           )}
           {activeTab === 'profile' && (
-            <ProfileTab
+            <ProfilePanel
               key={student.name}
               student={student}
               profileData={profileData}
+              state={profileState}
+              error={profileErrors.profileData}
+              onRetry={() => reloadProfileData()}
               onUpdate={() => reloadProfileData()}
             />
           )}

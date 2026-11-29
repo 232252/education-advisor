@@ -38,6 +38,9 @@ type StudentProfileLoadedData = {
   profileData: StudentProfileData
 }
 
+/** 档案那一份的加载状态 */
+export type ProfileLoadState = 'loading' | 'ready' | 'error'
+
 export interface UseStudentProfileDataResult {
   score: EAAStudentScore | null
   history: EAAHistoryData | null
@@ -46,12 +49,19 @@ export interface UseStudentProfileDataResult {
   profileData: StudentProfileData
   /** 并行批次是否仍在进行 */
   loading: boolean
+  /**
+   * batch253:档案那一份的加载状态。没落定之前、失败之后 profileData 都是 {},
+   * 页面不能拿它去渲染编辑表单(表单里的班级为空 → 保存时清掉 EAA 班级)。
+   */
+  profileState: ProfileLoadState
+  /** 各 key 的失败原因(成功的 key 不在对象中) */
+  errors: Partial<Record<keyof StudentProfileLoadedData, Error>>
   /** 手动重新加载（刷新按钮 / 添加事件后） */
   reload: () => void
 }
 
 export function useStudentProfileData(studentName: string): UseStudentProfileDataResult {
-  const { data, loading, reload } = useMultiLoader<StudentProfileLoadedData>(
+  const { data, loading, reload, errors, readyKeys } = useMultiLoader<StudentProfileLoadedData>(
     {
       // !success 时 throw：useMultiLoader 记入 errors 但不更新该 key，
       // 保留上一次值（与原 loadAllData 的 else-if 分支仅 console.warn 一致）
@@ -93,6 +103,13 @@ export function useStudentProfileData(studentName: string): UseStudentProfileDat
     if (!loading) setProfileLoaded(true)
   }, [loading])
 
+  const profileError = errors.profileData
+  const profileState: ProfileLoadState = profileError
+    ? 'error'
+    : readyKeys.has('profileData')
+      ? 'ready'
+      : 'loading'
+
   return {
     score: data.score ?? null,
     history: data.history ?? null,
@@ -100,6 +117,8 @@ export function useStudentProfileData(studentName: string): UseStudentProfileDat
     agents: data.agents ?? [],
     profileData: data.profileData ?? {},
     loading,
+    profileState,
+    errors,
     reload,
   }
 }

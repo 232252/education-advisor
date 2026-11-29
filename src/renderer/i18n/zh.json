@@ -1423,6 +1423,7 @@
   "page.students.overview.examFallback": "考试成绩",
   "page.students.overview.noEvents": "暂无事件",
   "page.students.profile.saved": "档案已保存",
+  "page.students.profile.loadFailed": "档案加载失败，为避免误保存已暂停编辑。请重试。",
   "page.students.profile.title": "学生档案",
   "page.students.profile.saving": "保存中...",
   "page.students.profile.save": "💾 保存",

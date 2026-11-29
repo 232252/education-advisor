@@ -66,16 +66,24 @@ export function ProfileTab({
         )
         return
       }
-      // 同步 EAA class_id: 有值则设置, 空值则清空 (修复: 之前清空时不触发 --clear-class-id)
-      const meta = form.classId
-        ? await getAPI().eaa.setStudentMeta({ name: student.name, classId: form.classId as string })
-        : await getAPI().eaa.setStudentMeta({ name: student.name, clearClassId: true })
-      // batch48: check the envelope — a failed meta sync must not report success
-      if (meta && !meta.success) {
-        setMsgAuto(
-          `${t('toast.common.saveFailed', '保存失败')}: ${meta.stderr || t('error.unknown', '未知错误')}`,
-        )
-        return
+      // batch253:EAA 的班级只在教师改了「班级」这一栏时才同步。以前每次保存都同步,且档案里
+      // 没记班级(form.classId 为空)就按「清空班级」处理 —— 花名册导入的学生档案本来就没有
+      // classId(那一栏显示的是 student.class_id),教师只填个电话保存,学生就从班里消失了。
+      const classText = (value: unknown) => (value == null ? '' : String(value))
+      const originalClass = classText(profileData.classId)
+      const editedClass = classText(form.classId)
+      if (editedClass !== originalClass) {
+        // 有值则设置, 空值则清空 (修复: 之前清空时不触发 --clear-class-id)
+        const meta = editedClass
+          ? await getAPI().eaa.setStudentMeta({ name: student.name, classId: editedClass })
+          : await getAPI().eaa.setStudentMeta({ name: student.name, clearClassId: true })
+        // batch48: check the envelope — a failed meta sync must not report success
+        if (meta && !meta.success) {
+          setMsgAuto(
+            `${t('toast.common.saveFailed', '保存失败')}: ${meta.stderr || t('error.unknown', '未知错误')}`,
+          )
+          return
+        }
       }
       ok = true
       setMsgAuto(t('page.students.profile.saved', '档案已保存'))
