@@ -4,10 +4,19 @@
 // 探针本身要 Electron 与打好的产物(tests/main/dsh-dist-panel.test.ts,接在
 // npm run verify:dsh:boot 里);这里只用构造的结果钉住「什么算过、什么算不过」,
 // 免得门禁在没人注意时变成永远绿。
+// batch234 另钉一条:探针认的文案是中文的,探针自己的浏览器语言就必须钉成中文 ——
+// 否则门禁的结论跟着 runner 的系统语言变。
 // =============================================================
 
 import { describe, expect, it } from 'vitest'
-import { CHANNEL_LABELS, PANEL_STEPS, REQUIRED_TEXT, judgePanel } from '../../scripts/lib/im-panel-probe.mjs'
+import {
+  CHANNEL_LABELS,
+  PANEL_LANGUAGE,
+  PANEL_STEPS,
+  REQUIRED_TEXT,
+  electronArgs,
+  judgePanel,
+} from '../../scripts/lib/im-panel-probe.mjs'
 
 /** 一份「全好」的结果:每步都点到了、文字齐全、零报错 */
 function goodResult() {
@@ -94,5 +103,26 @@ describe('judgePanel', () => {
   it('结果缺 steps / 缺 initial → 不判过', () => {
     expect(judgePanel({}).ok).toBe(false)
     expect(judgePanel({ steps: [] }).problems).toEqual(['没有 initial 这一步的结果'])
+  })
+})
+
+describe('探针的浏览器语言', () => {
+  it('钉成中文:探针认的文案是中文的,而前端的界面语言跟着浏览器的 navigator.languages 走', () => {
+    // batch234:发版流水线的 runner 是英文系统,面板渲染成 WeChat / Feishu,按中文文案去点的 18 步
+    // 全部落空;本机是中文系统,这个依赖平时照不出来。门禁量的是「面板还能不能用」,
+    // 不是「这台机器说什么语言」。
+    expect(REQUIRED_TEXT.slice(0, 2).join('')).toMatch(/[\u4e00-\u9fff]/)
+    expect(PANEL_LANGUAGE).toMatch(/^zh/)
+  })
+
+  it('起 Electron 的命令行带上语言开关,其余参数(入口脚本、调试端口、用户目录)照旧', () => {
+    // 纯函数,不落盘:路径随便给
+    const userDataDir = '/probe/userdata'
+    expect(electronArgs({ port: 9333, userDataDir })).toEqual([
+      expect.stringMatching(/im-panel-probe-electron\.cjs$/),
+      `--lang=${PANEL_LANGUAGE}`,
+      '--remote-debugging-port=9333',
+      `--user-data-dir=${userDataDir}`,
+    ])
   })
 })

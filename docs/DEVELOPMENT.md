@@ -255,7 +255,9 @@ batch223 在新分支上按下表重做并合入（实验分支的内容全部�
 装配路径真拉起一次——用生产的 `ensureExtractedArchive` 解压两个归档，随包 Node 从解压后的
 `dsh-sdk-client` 完成 `initialize` 握手，再由生产的 `DshImWebHost` 拿到带 token 的本机地址并把根页面
 取回来；然后用仓库里的 Electron 开一个隐藏窗口打开连接中心，按 `scripts/lib/im-panel-probe.mjs`
-的路径把面板点一遍（入口 / 手动接入 / 每个频道 / 设置页），页面文字与零报错才判过；最后在解压后的
+的路径把面板点一遍（入口 / 手动接入 / 每个频道 / 设置页），页面文字与零报错才判过（探针自己的浏览器
+语言钉成中文——`PANEL_LANGUAGE`，起 Electron 时带 `--lang`：面板的界面语言跟着浏览器的语言走，而探针认的
+文案是中文的，发版流水线的 runner 却是英文系统，batch234）；最后在解压后的
 运行时上真发 prompt（batch225）：模型指向门禁自己起的本地假服务（`scripts/lib/fake-model-server.mjs`，
 OpenAI 兼容、只听回环、不联网、不耗 token），纯文本一轮，再让假模型点一个随包的技能一轮
 （`scripts/lib/dsh-agent-turn-driver.cjs` 收事件并判定）——教师对话那条路只有在产物上真跑过才算数。

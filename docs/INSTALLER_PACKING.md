@@ -611,7 +611,11 @@ discovery. It is not a size fix.
   pass. The command fails on an incomplete build instead of skipping.
   It cannot prove that every UI feature works: it clicks the paths in
   `PANEL_STEPS` (`scripts/lib/im-panel-probe.mjs`) and compares the page
-  text; extend the steps when a feature matters. The pinned lists in
+  text; extend the steps when a feature matters. The probe pins its own
+  browser language to Chinese (`PANEL_LANGUAGE`, passed as Electron's
+  `--lang`): the DSH frontend picks its UI language from
+  `navigator.languages`, the labels it looks for are Chinese, and the
+  release runner's OS is English (batch234). The pinned lists in
   `tests/main/dsh-official-ui.test.ts` must be re-measured, not just
   updated, when a dsh upgrade changes them.
 - The official UI packages that are not shipped must also stay in the

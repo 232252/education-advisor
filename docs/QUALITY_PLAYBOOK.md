@@ -137,7 +137,12 @@
   一律 `0o644`，本地每次重新出包都是绿的；分支 CI 不跑 `prepackage`。`3.3.7-beta.12` 第一次
   发版，Linux 与两个 macOS 任务同时死在这一行。修法一行（`>>> 0`），用例用 `0o100644` /
   `0o100755` 两个 mode 写归档；本机验证靠加载钩子把「取权限」那一行换成一律 `0o100755`，拿真实的
-  11,524 + 2,130 个文件过完整条打包流水线）。
+  11,524 + 2,130 个文件过完整条打包流水线）；
+  batch234（门禁的结论依赖机器的系统语言：面板探针按中文文案去点，而面板的界面语言跟着浏览器的
+  `navigator.languages` 走。本机是中文系统、一直是绿的；发版 runner 是英文系统，面板渲染成
+  `WeChat` / `Feishu`，18 条问题——batch222 把探针接进发版流水线后第一次跑才照出来。修法：探针起
+  自己的 Electron 时带 `--lang=zh-CN`。本机仿得出 CI 的条件：Electron 认 `--lang`，把探针的语言
+  临时改成 `en-US`，同一份产物上复现出与 CI 相同的失败）。
 
 ### 1.11 重复实现漂移
 
@@ -568,6 +573,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 从模型请求里抠「技能列表的第一项」 | 列表是 Markdown：`- `名字`: 说明`。正则写成了「破折号紧挨反引号」，漏了中间的空格，于是永远抠不到名字，假模型一直回文本、不点工具 —— 表现是「工具那步没执行」，看着像运行时的问题（batch225；同一个坑在探针阶段又踩了一次，因为补丁脚本是用 heredoc 写的，反斜杠被吃掉） | 先拿真实的请求体（假服务原样记下来）对着正则试一遍再接进流程；写含转义的内容用编辑器工具落文件，不走 heredoc |
 | 以为在 `--import` 预加载里替换 `fs.statSync`，具名导入的那一方就会用到替身 | 想在本机伪造「POSIX 上的 `st.mode`」来复现 batch233：预加载里改了 `fs.lstatSync` / `fs.statSync`，脚本照常跑完、退出码 0，归档却还是 Windows 口径（全是 `0o644`）——被测模块写的是 `import { lstatSync } from 'node:fs'`，拿到的是原函数。实测（Node 26）：静态与动态 `import` 的具名绑定都**不等于**替换后的 `fs.statSync` | 伪造平台条件用模块加载钩子：`node --import` 里 `module.registerHooks` 的 `load` 只替换**取值的那一行源码**（找不到就抛），仓库文件不动；进程退出前断言「确实替换了 1 处」，否则非零退出。第一次静默无效就是这么被下一版的守卫兜住的——「伪造没生效」本身也要有断言 |
 | 把 `<<` 当成「往左挪若干位」 | JS 的位运算是 32 位**有符号**的：`0o100755 << 16`（`0x81ED0000`）最高位是 1，结果是负数 `-2115174400`；交给 `writeUInt32LE` 直接 `ERR_OUT_OF_RANGE`。夹具只用了 `0o644` / `0o755`（最高位是 0），怎么测都是绿的（batch233） | 结果要落进无符号字段（`writeUInt32LE`、`>>> 16` 读回）的左移，一律写成 `((x << n) >>> 0)`；夹具要带上「最高位是 1」的输入（POSIX 的 `st.mode` 都带 `S_IFREG` 类型位 `0o100000`） |
+| 门禁的结论跟着机器的系统语言走 | 面板探针按中文文案点（「扫码接入机器人」……），dsh 前端的界面语言却跟着浏览器的 `navigator.languages` 走。本机是中文系统，门禁一直绿；发版 runner 是英文系统，面板渲染成 `WeChat` / `Feishu`，18 条问题——探针接进发版流水线后第一次跑才照出来（batch234）。取证时先改宿主的语言（`DSH_IM_LANGUAGE=en`）：面板纹丝不动，页面的文字根本不由宿主决定 | 断言依赖的环境前提（语言、区域、时区）由门禁自己钉死，不继承 runner 的：探针起 Electron 时带 `--lang`。仿 CI 的条件不需要换机器——同一个开关把语言改成英文，先在同一份产物上复现出 CI 的失败，再确认修后通过 |
 
 ---
 
@@ -587,7 +593,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | pi-ai 与应用共用同一份依赖 | `npm run verify:vendor`（四个 SDK 两边字面一致 + 锁文件无嵌套副本）与 `tests/main/vendor-pins.test.ts`（含 dependabot ignore 同步） | ✅（均在 `verify:vendor` / `npm run test` 内） |
 | dsh 装配 | `npm run verify:dsh` | ✅ |
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
-| 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面，再在真实浏览器里把连接中心面板按路径点一遍；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住、面板探针的判定由 `tests/main/im-panel-probe.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
+| 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面，再在真实浏览器里把连接中心面板按路径点一遍（探针的浏览器语言钉成中文 `PANEL_LANGUAGE`，不跟 runner 的系统语言走——batch234）；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住、面板探针的判定由 `tests/main/im-panel-probe.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
 | 官方界面包只留连接中心用到的 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留 IM 面板依赖闭包里的 9 个、要停用的 48 行，两份名单钉在当前 dsh 版本上；`npm run verify:dsh -- --dist` 核对归档里只剩例外、清单 `uiRowsDisabled` 与归档对得上 | ✅（release.yml 的 `verify:dsh --dist` 与 `dsh boot gate (win)`；名单变化在 `npm run test` 内先红） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具）；构建侧的 STORE 写入器 / 读取器 `tests/main/store-zip-read.test.ts`（含 POSIX `st.mode` 带类型位时外部属性按无符号写，batch233） | ✅ |

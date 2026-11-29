@@ -13,7 +13,8 @@
 // 契约:
 //   - probeImPanel({ url, outDir, … }) → result(见下);Electron 起不来 / 连不上 CDP 直接抛;
 //   - judgePanel(result) → { ok, problems }:面板出现、入口文字在、每一步都点得到、全程零报错;
-//   - PANEL_STEPS / CHANNEL_LABELS:走的路径。面板改了入口文字,这里先红 —— 那是该重新看一眼的信号。
+//   - PANEL_STEPS / CHANNEL_LABELS:走的路径。面板改了入口文字,这里先红 —— 那是该重新看一眼的信号;
+//   - PANEL_LANGUAGE:探针自己的浏览器语言,钉成中文(文案是中文的;见下)。
 // =============================================================
 
 import { spawn } from 'node:child_process'
@@ -24,6 +25,20 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const MAIN_CJS = join(ROOT, 'scripts', 'lib', 'im-panel-probe-electron.cjs')
+
+/**
+ * 探针认的文案是中文的(CHANNEL_LABELS / REQUIRED_TEXT),所以探针自己的浏览器语言钉死为中文。
+ * dsh 前端的界面语言跟着浏览器的 navigator.languages 走(dsh-client-locale:没有显式选择时按浏览器
+ * 语言挑,挑不到回落英文)。发版流水线的 runner 是英文系统:面板渲染成 WeChat / Feishu,按中文文案
+ * 去点的 18 步全部落空 —— 而本机是中文系统,这个依赖平时照不出来。门禁量的是「面板还能不能用」,
+ * 不是「这台机器说什么语言」。
+ */
+export const PANEL_LANGUAGE = 'zh-CN'
+
+/** 起探针 Electron 的命令行:入口脚本、语言开关、调试端口、本次专属的用户目录。 */
+export function electronArgs({ port, userDataDir }) {
+  return [MAIN_CJS, `--lang=${PANEL_LANGUAGE}`, `--remote-debugging-port=${port}`, `--user-data-dir=${userDataDir}`]
+}
 
 /** 连接中心面板的频道入口(侧栏从上到下)。 */
 export const CHANNEL_LABELS = [
@@ -105,7 +120,7 @@ export async function probeImPanel({ url, outDir, waitMs = 40_000, electron = el
   const port = 9300 + Math.floor(Math.random() * 600)
   const envForElectron = { ...env }
   delete envForElectron.ELECTRON_RUN_AS_NODE
-  const child = spawn(electron, [MAIN_CJS, `--remote-debugging-port=${port}`, `--user-data-dir=${join(outDir, 'userdata')}`], {
+  const child = spawn(electron, electronArgs({ port, userDataDir: join(outDir, 'userdata') }), {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...envForElectron, EA_PROBE_URL: url, EA_PROBE_OUT: outDir },
     windowsHide: true,

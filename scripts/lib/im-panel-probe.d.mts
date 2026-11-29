@@ -46,6 +46,10 @@ export type PanelProbeResult = {
 export const CHANNEL_LABELS: string[]
 export const PANEL_STEPS: PanelStep[]
 export const REQUIRED_TEXT: string[]
+/** 探针自己的浏览器语言,钉成中文:探针认的文案是中文的,而前端的界面语言跟着浏览器语言走。 */
+export const PANEL_LANGUAGE: string
+/** 起探针 Electron 的命令行(入口脚本、语言开关、调试端口、用户目录)。纯函数,不落盘。 */
+export function electronArgs(options: { port: number; userDataDir: string }): string[]
 /** 仓库里那份 Electron 的可执行文件。 */
 export function electronBinary(): string
 /** 起隐藏窗口、经 CDP 按 PANEL_STEPS 点一遍。Electron 起不来 / 连不上 CDP 直接抛。 */
