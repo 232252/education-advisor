@@ -19,7 +19,7 @@
 // =============================================================
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { syncInstallLayout } from './lib/install-layout.mjs'
+import { NOT_SHIPPED, syncInstallLayout } from './lib/install-layout.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -106,19 +106,7 @@ export function asarUnpackEntries() {
     (glob) => `  - "${glob}"`,
   )
 }
-/** files 负向过滤不随包的包（asarUnpack 写了也是空匹配，这里显式对齐账目）。 */
-const NOT_SHIPPED = [
-  '@deepseek-ai/libreoffice-kit-win32-x64',
-  '@deepseek-ai/dsh-experimental-inspector',
-  '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice',
-  '@deepseek-ai/dsh-experimental-liveshare',
-  '@deepseek-ai/dsh-experimental-client-ui-forge',
-  'sherpa-onnx-node',
-  'sherpa-onnx-win-x64',
-  'lxgw-wenkai-webfont',
-  '@fontsource/jetbrains-mono',
-  '@fontsource-variable/inter',
-]
+/** files 负向过滤不随包的包：名单在 install-layout 的 NOT_SHIPPED（排除清单与这里的账目共用一份）。 */
 
 /** 闭包成员里 electron-builder 实测不发货的（对照 v3.3.6/v3.3.7 产物 7z 逐文件
  *  核对过）：yallist 是 lru-cache 的声明依赖，但 builder 的发货树里从未出现，

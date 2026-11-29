@@ -244,6 +244,14 @@ describe('cross-platform unpack keepers', () => {
     expect(lines).toContain('  - "**/*.dll"')
     expect(lines).toContain('  - "**/*.exe"')
   })
+
+  it('「不随包的包」名单只有一份：compute-unpack-closure 用 install-layout 的 NOT_SHIPPED，自己不再抄一份', () => {
+    // 此前两处各写一份、差两项（libreoffice-kit-wasm、sherpa-onnx-linux-x64）：排除清单按 12 项写，
+    // 账目却按 10 项算 —— 装了的平台包被记成「会进 asar」，其实早被排除在外
+    const script = readFileSync(join(root, 'scripts', 'compute-unpack-closure.mjs'), 'utf8')
+    expect(script).not.toMatch(/\b(?:const|let)\s+NOT_SHIPPED\b/)
+    expect(script).toMatch(/import \{[^}]*\bNOT_SHIPPED\b[^}]*\} from '\.\/lib\/install-layout\.mjs'/)
+  })
 })
 
 describe('unpack manifest drift', () => {
