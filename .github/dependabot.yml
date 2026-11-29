@@ -61,6 +61,11 @@ updates:
       - dependency-name: "@google/genai"
       - dependency-name: "@smithy/node-http-handler"
       - dependency-name: "typebox"
+      # sharp is pinned exactly by @deepseek-ai/dsh-attachment-local (0.35.5 on dsh 0.2.2-rc.5), so the
+      # whole tree shares one copy — including its native binary. A root-only bump makes npm install a
+      # second copy under dsh-attachment-local and both ship. To upgrade, wait for dsh to move its pin
+      # and change both at once. tests/main/sharp-pin.test.ts keeps root, lockfile and this list aligned.
+      - dependency-name: "sharp"
       # The @deepseek-ai/dsh-* family peer-pins each other to one exact version (about 330
       # packages in the lockfile move together). Dependabot bumps these four one at a time, and
       # every such PR fails at `npm ci` with conflicting peer dependencies — it can never merge.

@@ -353,7 +353,10 @@
 - **实例**：batch209（`typebox` 就是这么漂的：门禁先红，钉点对齐后转绿）；
   batch214（同一类：dsh 的升级规程写着「四个 pin + `allowScripts` 版本键 + 兜底值一起改」，
   其中只有「兜底值 = 已安装版本」一处有测试 → 补齐其余断言 + dependabot ignore。这组包的现状
-  本来就是对的，没有「先红后绿」可看：用假清单的用例证明门禁查得到范围写法、漏声明、版本不一致）。
+  本来就是对的，没有「先红后绿」可看：用假清单的用例证明门禁查得到范围写法、漏声明、版本不一致）；
+  batch229（`sharp`：根写 `^0.35.5`、dsh-attachment-local 精确钉 `0.35.5`，树里靠「恰好同版本」共用一份。
+  `npm update` 不会动它（取不到共同可升的版本），dependabot / 手动升根却会装出第二份原生副本——
+  把「隐含的共用」变成三处明文：根钉精确版本、dependabot ignore、测试守着字面一致与「锁里只有一份」）。
 
 ### 1.25 fire-and-forget 的写盘没人等（shutdown / 外部替换 / 测试收尾之后晚到的写）
 
@@ -437,6 +440,9 @@ npx vitest run tests/main/release-assets.test.ts
 
 # dsh 家族的 pin:四个直接依赖、allowScripts 版本键、兜底版本、dependabot ignore 是同一个版本(见 1.24)
 npx vitest run tests/main/dsh-pins.test.ts
+
+# 被包精确钉住、整棵树共用一份的依赖(sharp):根的声明与 dsh-attachment-local 字面一致、锁里只有一份、在 dependabot ignore 里(见 1.24)
+npx vitest run tests/main/sharp-pin.test.ts
 
 # 慢调度器审计:渲染层时序竞态从偶发变必现(约 15 秒;CI 每个平台都跑;见 1.9)
 npm run test:slow                                   # 渲染层全部

@@ -104,7 +104,8 @@ it calls `npm run prepackage` itself. The chain is:
    official web frontend shell from 5.6 MB to 21.0 MB, and with the whole
    UI layer rc.5 would have been 240,455,687 bytes, over budget; local
    after batch224, which stopped shipping development files, measured
-   **131,265,262 bytes, 516 packages, 11,524 files**). A clean
+   **131,265,262 bytes, 516 packages, 11,524 files**; batch229
+   (`cross-spawn` 7.0.6 → 7.1.2, +4.8 KB) measured **131,270,021**). A clean
    `dsh-im.zip` is about **69–73 MB**.
    `@deepseek-ai/libreoffice-kit-*` is not in this zip. The
    Windows kit is the separate office-kit deflate zip. Leaving the
@@ -451,7 +452,8 @@ day batch222 (official UI slimmed) measured 284,775,182, batch223
 (dsh 0.2.2-rc.1 → rc.5, with `libreoffice-kit` 0.1.5 → 0.2.3 and the
 office-kit zip 69.0 → 71.9 MB) measured 295,525,772, and batch224
 (development files no longer shipped in the runtime archive) measured
-285,119,571, 24.9 MB under the ceiling.
+285,119,571, and batch229 (`cross-spawn` 7.1.2) measured 285,117,769,
+24.9 MB under the ceiling.
 
 To raise a ceiling because a feature legitimately grew the pack:
 

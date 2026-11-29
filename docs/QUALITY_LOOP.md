@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1031 文件 / 7904 用例，其中 5 例默认跳过——打包产物的 dsh 启动门禁：
+npm run test             # 全量 vitest（当前 1032 文件 / 7908 用例，其中 5 例默认跳过——打包产物的 dsh 启动门禁：
                          # 握手 / IM 宿主 / 连接中心面板探针 / agent 循环（纯文本一轮、点一个随包技能一轮），
                          # 要经 npm run verify:dsh:boot -- <win-unpacked> 给了产物目录才跑；跑在私有临时目录里，
                          # 残留超预算（0）即红；退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
@@ -153,6 +153,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 226 | `NOT_SHIPPED` 两处重复收成一份（候选 9 的尾项） | 缺陷形态：`compute-unpack-closure.mjs` 与 `install-layout.mjs` 各写一份「不随包的包」，前者 10 项、后者 12 项。排除清单（`filesToExclude`）按 12 项写，闭包脚本的账目（`unreachable` / `expectedUnpacked` / `asarOnly`）按 10 项算 —— 装了的 `libreoffice-kit-wasm` / `sherpa-onnx-linux-x64` 被记成「会进 asar」，其实早被排除。修法：闭包脚本改为 `import { NOT_SHIPPED }`，删掉自己那份；接线用例 1 条（脚本里不许再出现自己的 `NOT_SHIPPED`）。**验证**：`node scripts/compute-unpack-closure.mjs` 重跑，`electron-builder.yml` 无差异（排除清单本来就来自 install-layout）；`packaging-release` / `dsh-runtime-archive` 24 例全过 | 本轮提交 |
 | batch 227 | `settings-service` 不再兜底「userData 为空」（候选 14） | 缺陷形态：constructor 里 `app.getPath('userData')` 为空时落到 `<系统临时目录>/ea-settings-fallback-userdata`——公共位置的固定名目录，并行跑的测试文件共用同一份 `settings.json`。生产环境走不到这个分支（Electron 的 userData 永不为空），留着它只会让「mock 在 import 期返回空串」的测试悄悄往公共位置写。取证：把兜底临时改成直接抛错跑一轮全量，7896 例里没有一例因为它红（唯一一例是 `im-web-tools` 的起进程时限，单跑 3 次都过）——batch216–220 把 userData mock 迁完之后已经没有测试依赖它。修法：为空直接抛错点名（生产不应出现；测试里用 `tests/main/helpers` 的 `electronMock()` 给出本文件专属的 userData），`import os` 一并去掉。新用例先红后绿：mock 只把 `userData` 给成空串，断言 import 被拒、报错点名 userData。用例第一版为了断言「兜底目录没被建出来」引用了 `os.tmpdir()`，被 batch220 的静态门禁当场照出来——那条断言本来就是多余的（谁把兜底加回来，import 就会成功，`rejects` 先红），去掉。**验证**：全量 1028 文件 / 7897 例（7886 过、11 例跳过，其中 5 例是默认跳过的启动门禁），残留 0。**顺带记下**：那一轮全量结尾打印「补删 1 个目录 ← `cron-service-expressions.test.ts`」——cron 服务的节流写盘是 `void` 出去的在途写入，`shutdown()` 不等它（候选 11 ②，batch228 已修根因）；`im-web-tools`「dsh web 没有在时限内打印地址」在整轮加压时偶发超时（真实起 `dsh web` 子进程、按墙钟时限等一行输出），时限类测试在慢机器上的余量值得复核 | 本轮提交 |
 | batch 228 | cron 写盘串成一条链：在途写盘有人等（候选 11 ② 的根因） | 缺陷形态：batch227 那轮全量结尾打印「补删 1 个目录 ← `cron-service-expressions.test.ts`」。追下去是两层：① cron 服务里用户任务 / 调度覆盖的落盘是 500ms 节流，到点后 `void` 出去，谁也不持有它的 promise——`shutdown()` 只清还没到点的定时器、只等自己那一次 flush，比它早开写、晚落盘的那笔没人等，返回之后照样落地（测试收尾删了目录，在途写盘撞 ENOENT 后 `atomicWrite` 重建父目录重试，把目录建回来）；② 同一个缺口在备份恢复上更重：batch160 的「暂停写盘」闸门只拦得到还没到点的定时器，已经开写的那一笔拦不住——它若晚于替换落盘，就把恢复进来的任务文件盖回旧内存（batch96 / batch160 同型的数据事故窗口，慢机器 / 杀毒扫描时才开）。修法：`cron-service` 里所有写盘排在同一条链上（`enqueueWrite`，链子永不 reject），`persistUserTasksNow` 自己也排队；`shutdown` 的最后一笔排在在途之后（返回即全部落盘）；新增 `settleWrites()`——`backup-service` 恢复含 cron 文件的包时，`suspendCronWrites()` 之后、替换文件之前先等它，`reloadUserTasksFromDisk` 从盘重载前也先等（两处「含 cron 文件」的判断收成一个 `restoresCron`）。**取证**：用一道可控闸门把 `atomicWrite` 卡在「已开写、没落盘」（`tests/main/helpers/deferred.ts`），在途状态稳定复现，不靠 sleep 猜——4 例先红后绿（在途写盘卡着时 shutdown 不返回；最后一笔 flush 排在它后面；shutdown 返回后删掉的目录不再被建回来；`persistUserTasksNow` 不与在途写并发；`settleWrites` 等在途），恢复链路上补 1 例（在途写盘卡着时恢复不得往下替换；放行后旧写先落、再被恢复值替换、内存按盘重建），两处 mock 了 cron-service 的恢复用例补上 `settleWrites` 并断言它排在重载之前（不含 cron 文件的包不去等）。**收尾门禁**：`tests/main/test-teardown-hygiene.test.ts`——引用真实 `cronService` 的测试文件必须在文件级（顶格 `afterAll`）先 `shutdown()`；首跑照出 6 个文件（两个压根没有收尾、四个只在某个 describe 里有），逐个补上。**顺带照出**：`cron-service-flush-retry` 把 electron 的 userData 给成空串（静态 import 先于模块体执行，beforeAll 里的赋值来晚了）——cron-service 用空串拼路径，任务文件落成相对当前目录的裸文件名，加上收尾的 `shutdown` 后 `cron.user.json` / `cron.schedule-overrides.json` 就写到了仓库根。现在 cron-service 与 batch227 的 settings 同一口径，空 userData 直接报错（配 1 例，先红后绿）；`.gitignore` 补上这三个文件名的根目录规则（任务文件里有教师写的提示词）。这道门禁一上，全量照出四个 agent-service 测试文件是同一种写法——electron mock 的 `userDataDir` 在 hoisted 阶段是空串、`beforeAll` 才赋值，而 agent-service 是静态 import（早于模块体执行），cron-service 的三个路径一直是裸文件名；改成在 `await vi.hoisted(async () => …)` 里就给出本文件专属的目录（这四个文件在全量里以「import 就报错」收场，连带它们的 `fileTmpDir()` 目录被补删——那是钩子没执行，不是另一类问题）。同一轮全量还照出 `update-service.test.ts` 的一次「补删」：手写的 electron mock 没有 `electronMock()` 收尾时「先等 settingsService 落盘」那一步，改走助手。**边界**：日志追加（`flushLogBuffer`）没排进链——它是纯追加、不重建目录，关停时在途的那几行最多丢在退出瞬间；恢复进行到一半时退出应用，`shutdown` 的最后一笔仍可能落在替换之后（恢复成功后本来就要重启，安全备份在）。**验证**：补 7 例（写盘链 4、恢复链路 1、收尾门禁 1、空 userData 1），两处恢复用例补顺序断言；cron / 备份 / 临时目录相关 21 个文件定向跑 129 例全过；全量 1031 文件 / 7904 例（7893 过、11 例跳过，其中 5 例是默认跳过的启动门禁），残留 0，结尾不再打印「补删」；typecheck / lint / doc:check / build / check:bundle / ipc:contract / prompt:lint / verify:dsh / verify:vendor 绿 | 本轮提交 |
+| batch 229 | 依赖小批：`cross-spawn` 7.0.6 → 7.1.2（Windows 命令注入修复）；`sharp` 钉点对齐 | `npm outdated` 里区间内可升的两个，结局不同。**cross-spawn**：上游 2026-11-28/29 连发三个安全公告、三个补丁版本——经 cmd.exe 拉起批处理垫片时的命令注入 / 实参注入 / 对 7.1.0 转义的绕过。随包 dsh 运行时里 MCP stdio 客户端在 Windows 上拉起 `npx` 这类垫片走的就是这条路，实参来自 agent 的 MCP 配置。验证靠两个探针（`tmp/spawn-argv-probe.mjs`：`.exe` 目标 13 组实参往返，升级前后逐字相同——含空格、中文、尾部反斜杠、引号、`^ % ! & \| < >` 、换行；`tmp/spawn-batch-probe.mjs`：`.cmd` 目标 3 种拉法 × 14 组，7.0.6 下实参 `x" & echo INJECTED & "` 真能把命令执行出去、带换行的实参被静默截成第一行、带空格的中文名垫片按名字起不来，7.1.2 下零注入、换行直接报错、中文名垫片正常）。行为变化只在经 cmd.exe 的路径上（换行报错；`spawn('npm install')` 这种命令与实参写在同一个字符串里的写法报 ENOENT），仓库里没有这种写法；应用传给 `eaa.exe` 的自由文本本来就拒绝控制字符。`package.json` 的下限改 `^7.1.2`。**sharp**：0.35.6 出了（内存泄漏修复），但 `@deepseek-ai/dsh-attachment-local` 精确钉 0.35.5，树里靠恰好同版本共用一份——`npm update sharp` 不动它（取不到共同可升的版本），而 dependabot / 手动 `npm install sharp@latest` 会在 dsh-attachment-local 下装出第二份原生副本（dry-run 实测：多出 `sharp@0.35.5` 与 `@img/sharp-win32-x64@0.35.5` 两条）。决定不升：根钉成精确 `0.35.5`、dependabot ignore、`tests/main/sharp-pin.test.ts` 守三处一致（4 例，2 例先红后绿）；要升等 dsh 挪钉点。顺带把 `npm audit` 的两个 high 归位：`undici` 8.11.2 被 dsh 三个包精确钉住（候选 6）、`xlsx` 0.18.5（候选 17，下一批）。**验证**：全量 1032 文件 / 7908 例（7897 过、11 例跳过），残留 0；重新出包——归档里 `cross-spawn@7.1.2`（8 个文件 16.7 KB）、`sharp@0.35.5` 仍只有一份；`verify:dsh --dist` 83/83；`verify:dsh:boot` 5 例全过（整条 120 秒）；应用本体冒烟——全新用户目录启动新包，33 秒后进到连接中心、面板渲染正常、页面与渲染层各 0 报错；`Setup.exe` 285,117,769（上一个本地包 285,119,571）、`dsh-runtime.zip` 131,270,021（+4.8 KB） | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -173,12 +174,19 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 5. **契约漂移自动化**：把「源码契约演进、老测试断言未同步」这类长期红灯
    变成可发现的信号（当前靠全量跑测试才暴露）。可做一个脚本：对每个测试文件
    记录最近修改时间 vs 其被测源文件修改时间，差异过大时输出待复核清单。
-6. **依赖升级的两组硬约束（2026-11-28 复核，均已查明卡点）**：
+6. **依赖升级的三组硬约束（2026-11-29 复核，均已查明卡点）**：
    - vendored pi-ai 1.4.0 → 1.7.0：补丁点与依赖 delta 已写入 `docs/DEVELOPMENT.md`
      「vendor/pi-ai 的本地补丁清单与升级手册」；涉及 `@google/genai` major，**必须先有真实
      provider 流式冒烟环境**（Anthropic/OpenAI/Google/Bedrock 各跑一次工具调用）。
    - dsh 运行时 0.2.2-rc.1 → rc.5：**已合入（batch223）**。当时卡在运行时归档 240.5MB > 预算 230MB，
      batch222 裁掉官方界面层之后回到 191.6MB；实操表在 `docs/DEVELOPMENT.md`「dsh 小升级实操」。
+   - 被 dsh 家族**精确钉住**、根里不能单独升的两个（batch229 查明）：`sharp` 0.35.5
+     （`dsh-attachment-local` 钉的；根已钉齐并有 `tests/main/sharp-pin.test.ts` 守着；0.35.6 是内存泄漏修复，
+     等 dsh 挪钉点）；`undici` 8.11.2（`dsh-web-fetch-http` / `dsh-http-proxy` / `dsh-experimental-liveshare`
+     精确钉；8.12.3 修了 8 个公告，`npm audit` 报 high——以 DoS 为主，另有一条「Agent 丢掉 tls 选项导致
+     证书校验绕过」；随包的 web-fetch 工具抓到恶意页面可让运行时进程崩掉）。单独升根要么在 dsh 包下面
+     多装一份、要么 override 覆盖 dsh 的钉点（产物级门禁盖不到 web-fetch），都不要做：下一次 dsh 升级时
+     核对这两个钉点有没有跟着动。
 7. **历史待办复核（进展：5/6 已闭环）**：`docs/PROBLEMS.md` 索引页已给出证据化结论——
    R24-S1/S2/S3（注入/穿越/`--` 前缀）由 sanitize 层闭环；R23-W1（并发写）由
    `eaa-bridge` 写队列 + 写命令不重试闭环（用例 `eaa-bridge-writequeue` 等）；
@@ -264,6 +272,13 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     里串成链、关停时等、收尾门禁扩到它。另：settings 的持久化有 `writing` 标志与 `flush()`，备份恢复对在途写
     的防护靠的是「安全备份前先 flush settings」这个顺带的前提——可在替换 `settings.json` 之前显式
     `await settingsService.flush()` 一次，把隐含前提变成明文（恢复流程不建安全备份的那天，这层保护就没了）。
+17. **`xlsx` 0.18.5 带两个 high 公告，修复版不在 npm 上（batch229 查 `npm audit` 时点名，下一批做）**：
+    npm 上的 `xlsx` 停在 0.18.5，原型污染（<0.19.3）与 ReDoS（<0.20.2）的修复只在 SheetJS 自己的 CDN 上
+    （`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`）。教师导入的 Excel、agent 用文件工具读到的
+    Excel 都在主进程里经它解析——一份精心构造的表格就能触发。做法：依赖换成 CDN tarball（锁文件钉
+    URL + integrity；CI 的 `npm ci` 要能拉到）、dependabot ignore、Excel 导入 / 导出相关的测试全跑 +
+    真实文件往返、第三方声明重新生成、`npm audit` 的 high 归零后再核对一遍 undici 那条是不是只剩
+    dsh 钉住的。
 
 ---
 
