@@ -4,7 +4,7 @@
 //
 // 缺陷形态:prepackage(随包 Node、office 组件、两份运行时归档)与打包只在 release.yml 里跑;ci.yml 三平台
 // 只跑到 verify:dsh(不带 --dist)。只在 POSIX 上走得到的分支(带可执行位的 st.mode、符号链接、路径分隔符)
-// 本机的 Windows 照不出来,分支 CI 也不跑——要到发版才暴露,一次就是四个平台任务白跑半小时
+// 本机的 Windows 照不出来,分支 CI 也不跑——要到发版才暴露,一次就是四个平台任务白跑一轮(约 10 分钟)
 // (batch233:3.3.7-beta.12 第一次发版,Linux / macOS 三个任务死在 prepackage)。
 //
 // 契约:
