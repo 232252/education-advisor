@@ -121,3 +121,41 @@ describe('gitee-sync:Release 工作流空跑之后不再重建镜像', () => {
     expect(download).toContain(`MAX_BYTES=$((${MIRROR_RULE.maxAttachmentBytes / 1024 / 1024} * 1024 * 1024))`)
   })
 })
+
+// =============================================================
+// batch 256 — 附件没传上去必须让 job 失败
+//
+// 缺陷形态:上传那一步 set -uo pipefail(没有 -e),curl 失败只 ::warning:: 并计数,
+// 数完照常往下走 —— v3.3.7-beta.14 的同步 FAILED_COUNT=1,job 绿。大附件(Gitee 这条路
+// 实测 69 MB 传 41 分钟)偶发被拒是常态,一次就被拒不该直接判死,但重试完还缺就必须红。
+//
+// 契约(workflow 的接线;核对本身在 scripts/lib/gitee-mirror-sync.mjs,另有用例):
+//   - 上传每个附件最多试 3 次;失败要打印状态码与响应体(凭证打码),否则只知道「400」;
+//   - 最后一步核对镜像里的附件齐不齐(跳过同步的那一轮不跑),缺了 job 失败;
+//   - 这一步排在 tag 校验之后 —— 两个校验互不依赖,tag 的问题先拦。
+// =============================================================
+
+describe('gitee-sync:附件没传上去必须让 job 失败', () => {
+  const onlyWhenNeeded = /if: \$\{\{ env\.SKIP_SYNC != '1' \}\}/
+
+  it('上传每个附件最多试 3 次,失败时打印状态码与响应体(凭证打码)', () => {
+    const body = bodyOf(indexOf(/Upload assets to Gitee/))
+    expect(body).toMatch(/for attempt in 1 2 3/)
+    expect(body).toContain('%{http_code}')
+    expect(body).toContain('${body//"$GITEE_TOKEN"/***}')
+  })
+
+  it('最后一步核对镜像里的附件:跑核对脚本;跳过同步的那一轮不跑', () => {
+    const verify = indexOf(/Verify the Gitee mirror has every attachment/)
+    expect(verify).toBeGreaterThanOrEqual(0)
+    expect(verify).toBeGreaterThan(indexOf(/Upload assets to Gitee/))
+    // 排在 tag 校验之后:两个校验互不依赖,tag 的问题先拦
+    expect(verify).toBeGreaterThan(indexOf(/Verify the Gitee tag/))
+    const body = bodyOf(verify)
+    expect(body).toContain('run: node scripts/gitee-sync-verify.mjs')
+    expect(body.split('\n').slice(0, 4).join('\n')).toMatch(onlyWhenNeeded)
+    // 核对要读两边的接口:凭证交给脚本
+    expect(body).toContain('GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}')
+    expect(body).toContain('GH_TOKEN: ${{ github.token }}')
+  })
+})

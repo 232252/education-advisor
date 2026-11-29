@@ -191,14 +191,33 @@ jobs:
           echo "RELEASE_ID=$RELEASE_ID" >> "$GITHUB_ENV"
           echo "Gitee release id: $RELEASE_ID"
 
+      # batch256:每个附件最多试 3 次,失败要带状态码与响应体 —— 以前 curl -f 失败只 ::warning:: 计数,
+      # job 照样绿(v3.3.7-beta.14 的同步里 office-kit 被 Gitee 回了 HTTP 400,镜像缺一个附件没人知道)。
+      # 大附件走 Gitee 这条路很慢(69 MB 实测传过 41 分钟),偶发被拒是常态,所以先重试;
+      # 重试完还缺,由最后一步「核对附件」让 job 失败。
       - name: Upload assets to Gitee
         if: ${{ env.SKIP_SYNC != '1' }}
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
         shell: bash
         run: |
-          set -uo pipefail
           API="https://gitee.com/api/v5/repos/$GITEE_OWNER/$GITEE_REPO"
+          RESPONSE="$RUNNER_TEMP/gitee-attach-response.json"
+
+          # 传一个附件:2xx 返回 0;每次失败打印状态码与响应体(凭证打码,最多 300 字符),3 次都败返回 1
+          upload_one() {
+            local f="$1" attempt code body
+            for attempt in 1 2 3; do
+              code=$(curl -sS -o "$RESPONSE" -w '%{http_code}' -X POST \
+                "$API/releases/$RELEASE_ID/attach_files?access_token=$GITEE_TOKEN" \
+                -F "file=@$f" 2>/dev/null || true)
+              case "$code" in 2*) return 0 ;; esac
+              body=$(head -c 300 "$RESPONSE" 2>/dev/null || true)
+              echo "  -> HTTP ${code:-000}(第 $attempt 次): ${body//"$GITEE_TOKEN"/***}"
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
+            done
+            return 1
+          }
 
           failed=0
           total=0
@@ -206,14 +225,11 @@ jobs:
             [ -f "$f" ] || continue
             total=$((total+1))
             name=$(basename "$f")
-            size=$(du -h "$f" | cut -f1)
-            echo "Uploading $name ($size)..."
-            if curl -sSf -X POST \
-                 "$API/releases/$RELEASE_ID/attach_files?access_token=$GITEE_TOKEN" \
-                 -F "file=@$f" >/dev/null; then
+            echo "Uploading $name ($(du -h "$f" | cut -f1))..."
+            if upload_one "$f"; then
               echo "  -> OK"
             else
-              echo "::warning::上传失败: $name（可能超出 Gitee 单附件 100MB 限制）"
+              echo "::warning::上传失败(已重试 3 次): $name"
               failed=$((failed+1))
             fi
           done
@@ -255,3 +271,15 @@ jobs:
             echo "::error::Gitee 上的 ${TAG} 指向 ${REMOTE:0:12},与 GitHub 的 ${EXPECTED:0:12} 不一致"
             exit 1
           fi
+
+      # batch256:放在最后 —— 上传那一步对失败的附件只告警计数,这里核对「该在的附件都在」,
+      # 缺了、或核对不了,就让 job 失败(v3.3.7-beta.14 的同步 FAILED_COUNT=1,job 却是绿的)。
+      # 跳过同步的那一轮不跑:能跳过说明判定那一步已经确认镜像完好。
+      - name: Verify the Gitee mirror has every attachment
+        if: ${{ env.SKIP_SYNC != '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          TAG: ${{ env.TAG }}
+        shell: bash
+        run: node scripts/gitee-sync-verify.mjs

@@ -17,7 +17,8 @@
 //     (tests/main/gitee-sync-tag-mirror.test.ts 钉着两边一致);
 //   - planGiteeSync(input):纯函数,返回 { skip, missing, reason };
 //   - loadGiteeSyncInputs(...):取数(两边都是只读接口;404 只发生在 Gitee 没建 Release 时);
-//   - runGiteeSyncPlan({ env }):工作流那一步——取数、判定、要跳过时往 GITHUB_ENV 追加 SKIP_SYNC=1。
+//   - runGiteeSyncPlan({ env }):工作流那一步——取数、判定、要跳过时往 GITHUB_ENV 追加 SKIP_SYNC=1;
+//   - runGiteeSyncVerify({ env }):最后一步——同步做完后核对镜像里的附件齐不齐(batch256)。
 // =============================================================
 
 import { appendFileSync } from 'node:fs'
@@ -45,13 +46,18 @@ export function mirroredAssetNames(assets) {
 
 const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 12) : String(sha))
 
+/** 该在镜像里、却不在的附件名(按名字排序)。判定与同步后的核对看的是同一个缺口。 */
+export function missingMirroredAssets(githubAssets, giteeAttachmentNames) {
+  const mirrored = new Set(giteeAttachmentNames)
+  return mirroredAssetNames(githubAssets).filter((name) => !mirrored.has(name))
+}
+
 /**
  * 这一轮要不要重建镜像。
  * triggerEvent 是 gitee-sync 自己的触发方式,upstreamEvent 是 Release 工作流的触发方式。
  */
 export function planGiteeSync({ triggerEvent, upstreamEvent, headSha, tag, githubAssets, giteeAttachmentNames }) {
-  const mirrored = new Set(giteeAttachmentNames)
-  const missing = mirroredAssetNames(githubAssets).filter((name) => !mirrored.has(name))
+  const missing = missingMirroredAssets(githubAssets, giteeAttachmentNames)
   const mirrorState =
     missing.length === 0 ? 'Gitee 镜像完好' : `Gitee 镜像不完整(缺 ${missing.join(' ')})`
   if (triggerEvent !== 'workflow_run') {
@@ -195,4 +201,42 @@ export async function runGiteeSyncPlan({
   const skipWritten = plan.skip && Boolean(env.GITHUB_ENV)
   if (skipWritten) appendEnv(env.GITHUB_ENV, 'SKIP_SYNC=1\n')
   return { plan, skipWritten, warning: null }
+}
+
+// batch256:上传那一步对失败的附件只告警计数,job 照样绿 —— v3.3.7-beta.14 的同步里
+// office-kit 被 Gitee 回了 HTTP 400,镜像缺一个附件没人知道。同步做完后必须核对一次。
+const VERIFY_REQUIRED_ENV = Object.freeze([
+  'TAG',
+  'GITHUB_REPOSITORY',
+  'GITEE_OWNER',
+  'GITEE_REPO',
+  'GH_TOKEN',
+  'GITEE_TOKEN',
+])
+
+/**
+ * 工作流最后一步:同步做完后核对镜像里的附件齐不齐,返回 { ok, missing, warning }。
+ * 与判定那一步相反,这里取不到数不下「齐全」的结论 —— 核对不了就是没核对(ok=false)。
+ * 接线不全(缺环境变量)直接抛错;报错与告警都不带凭证。
+ */
+export async function runGiteeSyncVerify({ env, fetchImpl = fetch, apiRoots = DEFAULT_API_ROOTS }) {
+  const missingEnv = VERIFY_REQUIRED_ENV.filter((name) => !env[name])
+  if (missingEnv.length > 0) throw new Error(`缺少环境变量 ${missingEnv.join(' ')}`)
+  let inputs
+  try {
+    inputs = await loadGiteeSyncInputs({
+      repo: env.GITHUB_REPOSITORY,
+      tag: env.TAG,
+      ghToken: env.GH_TOKEN,
+      giteeOwner: env.GITEE_OWNER,
+      giteeRepo: env.GITEE_REPO,
+      giteeToken: env.GITEE_TOKEN,
+      fetchImpl,
+      apiRoots,
+    })
+  } catch (error) {
+    return { ok: false, missing: [], warning: `镜像里的附件核对不了(${error?.message ?? error})` }
+  }
+  const missing = missingMirroredAssets(inputs.githubAssets, inputs.giteeAttachmentNames)
+  return { ok: missing.length === 0, missing, warning: null }
 }

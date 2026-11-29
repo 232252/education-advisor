@@ -24,6 +24,7 @@ import {
   mirroredAssetNames,
   planGiteeSync,
   runGiteeSyncPlan,
+  runGiteeSyncVerify,
 } from '../../scripts/lib/gitee-mirror-sync.mjs'
 import { tempDir } from './helpers/temp-dir'
 
@@ -296,5 +297,63 @@ describe('runGiteeSyncPlan — 工作流那一步', () => {
     const { HEAD_SHA: _dropped, ...withoutHead } = ENV
     const failure = runGiteeSyncPlan({ env: withoutHead, fetchImpl: fakeApis([]).fetchImpl, apiRoots: API_ROOTS })
     await expect(failure).rejects.toThrow(/HEAD_SHA/)
+  })
+})
+
+// =============================================================
+// batch 256 — 同步做完后核对镜像里的附件齐不齐,缺了就让 job 失败
+//               (scripts/lib/gitee-mirror-sync.mjs + scripts/gitee-sync-verify.mjs)
+//
+// 缺陷形态:上传那一步对失败的附件只 ::warning::、数一个 failed 就过去,job 照样绿。
+// 2026-11-30 v3.3.7-beta.14 的同步:office-kit(69 MB,限内)被 Gitee 回了 HTTP 400,
+// 四个小文件传完、job 显示成功,镜像里少一个附件没人知道 —— 要等下一次推 main 才靠
+// 「镜像不完整 → 补同步」自愈,而那次同样可能悄悄失败。
+//
+// 契约:runGiteeSyncVerify 取数后给出 { ok, missing }——该在的附件都在才算齐全;
+// 接口取不到数时不下「齐全」的结论(ok=false,带 warning、不带凭证)。
+// =============================================================
+
+describe('runGiteeSyncVerify — 同步之后核对附件', () => {
+  const ENV_FOR_VERIFY = {
+    TAG: 'v9.9.9',
+    GITHUB_REPOSITORY: 'o/r',
+    GITEE_OWNER: 'go',
+    GITEE_REPO: 'gr',
+    GH_TOKEN: 'gh-secret',
+    GITEE_TOKEN: 'gitee-secret',
+  }
+
+  it('该在的附件都在:ok,没有缺口', async () => {
+    const { fetchImpl } = fakeApis([REF, PEELED, RELEASE, GITEE_RELEASE, GITEE_FILES])
+    const result = await runGiteeSyncVerify({ env: ENV_FOR_VERIFY, fetchImpl, apiRoots: API_ROOTS })
+    expect(result).toEqual({ ok: true, missing: [], warning: null })
+  })
+
+  it('office-kit 没传上去:不 ok,缺口点名(beta.14 那次的形状)', async () => {
+    const { fetchImpl } = fakeApis([
+      REF,
+      PEELED,
+      RELEASE,
+      GITEE_RELEASE,
+      { ...GITEE_FILES, body: MIRRORED.slice(0, 4).map((name) => ({ name })) },
+    ])
+    const result = await runGiteeSyncVerify({ env: ENV_FOR_VERIFY, fetchImpl, apiRoots: API_ROOTS })
+    expect(result.ok).toBe(false)
+    expect(result.missing).toEqual(['office-kit-win32-x64-0.1.5.zip'])
+  })
+
+  it('接口取不到数:不下「齐全」的结论,告警里带状态码、不带凭证', async () => {
+    const { fetchImpl } = fakeApis([REF, PEELED, RELEASE, { ...GITEE_RELEASE, status: 502, body: {} }])
+    const result = await runGiteeSyncVerify({ env: ENV_FOR_VERIFY, fetchImpl, apiRoots: API_ROOTS })
+    expect(result.ok).toBe(false)
+    expect(result.warning).toMatch(/502/)
+    expect(result.warning).not.toContain('gitee-secret')
+    expect(result.warning).not.toContain('gh-secret')
+  })
+
+  it('接线不全(缺环境变量):直接抛错点名', async () => {
+    const { GITEE_TOKEN: _dropped, ...withoutToken } = ENV_FOR_VERIFY
+    const failure = runGiteeSyncVerify({ env: withoutToken, fetchImpl: fakeApis([]).fetchImpl, apiRoots: API_ROOTS })
+    await expect(failure).rejects.toThrow(/GITEE_TOKEN/)
   })
 })
