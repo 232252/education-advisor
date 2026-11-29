@@ -267,7 +267,8 @@ export function registerSysHandlers(win: BrowserWindow) {
     }))
   })
 
-  handleIpc(IPC.IPC_SYS_WEBUI_STATUS, () => webUiService.getStatus())
+  // batch250:渲染层取状态等 keystore 加载落定——启动头几十毫秒里 getStatus() 的令牌可能还是空
+  handleIpc(IPC.IPC_SYS_WEBUI_STATUS, () => webUiService.getStatusWhenReady())
   handleIpc(IPC.IPC_SYS_WEBUI_OPEN, async () => webUiService.openInBrowser())
   handleIpc(IPC.IPC_SYS_WEBUI_REGEN_TOKEN, async () => webUiService.regenerateToken())
 

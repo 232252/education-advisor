@@ -31,6 +31,8 @@ vi.mock('electron', () => ({
 vi.mock('../../src/main/services/keystore-service', () => ({
   keystoreService: {
     ready: async () => {},
+    // batch250:服务在 keystore 加载落定前不铸令牌、不起网关;这里的起点是「已加载」
+    loaded: true,
     getSecret: mocks.getSecret,
     setSecret: mocks.setSecret,
     deleteSecret: mocks.deleteSecret,

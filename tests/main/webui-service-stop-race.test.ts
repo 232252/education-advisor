@@ -53,6 +53,9 @@ vi.mock('../../src/main/services/settings-service', () => ({
 }))
 vi.mock('../../src/main/services/keystore-service', () => ({
   keystoreService: {
+    // batch250:服务在 keystore 加载落定前不铸令牌、不起网关;这里的起点是「已加载」
+    ready: async () => {},
+    loaded: true,
     getSecret: (key: string) => mocks.secrets[key] ?? null,
     setSecret: (key: string, value: string) => {
       mocks.secrets[key] = value

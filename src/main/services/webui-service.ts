@@ -102,9 +102,43 @@ class WebUiService {
       this.token = stored
       return this.token
     }
+    // batch250:keystore 还没加载完——「读不到」不等于「没有」。这时铸新令牌写回去,会把磁盘上的
+    // 旧令牌盖掉(教师手机上存的链接全部失效)。启动时 initTray 先于 init() 调 getStatus(),
+    // 磁盘慢一点(杀毒扫描、漫游目录)就会撞上。等它加载完再定,这里先给空。
+    if (!keystoreService.loaded) {
+      void this.awaitKeystore()
+      return ''
+    }
     this.token = generateAccessToken()
     keystoreService.setSecret(WEBUI_ACCESS_TOKEN_KEY, this.token)
     return this.token
+  }
+
+  /** keystore 加载在途的等待(同一时刻只挂一个) */
+  private keystoreWait: Promise<void> | null = null
+
+  /**
+   * batch250:等 keystore 加载落定,补定令牌并通知界面刷新。
+   * 在途的等待只挂一个:加载落定后若仍拿不到令牌,ensureToken 再调到这里时复用这一个,
+   * 不会沿微任务一路重挂下去(那会把事件循环饿死)。下一次 sync 会再试。
+   */
+  private awaitKeystore(): Promise<void> {
+    if (this.keystoreWait) return this.keystoreWait
+    const run = keystoreService
+      .ready()
+      .then(() => {
+        this.ensureToken()
+        this.notify()
+      })
+      .catch(() => {
+        /* ready 不会拒绝(load 内部已兜底);兜一层,防未处理的拒绝 */
+      })
+    // 清掉 keystoreWait 排在回调之后:回调里的 ensureToken 再调到这里时复用这一个,不另起一条
+    const wait = run.finally(() => {
+      this.keystoreWait = null
+    })
+    this.keystoreWait = wait
+    return wait
   }
 
   private startKey(): string {
@@ -121,6 +155,10 @@ class WebUiService {
     ].join('|')
   }
 
+  /**
+   * 同步取状态(托盘建菜单要同步拿)。keystore 还没加载完时 accessToken 是空串——
+   * 不会为此铸新令牌(见 ensureToken);渲染层请走 getStatusWhenReady。
+   */
   getStatus(): WebUiStatus {
     const input = this.scheduleInput()
     const s = settingsService.getSettings()
@@ -155,7 +193,15 @@ class WebUiService {
     }
   }
 
+  /** 渲染层取状态走这里:等 keystore 加载落定再取,免得启动头几十毫秒拿到空令牌(batch250) */
+  async getStatusWhenReady(): Promise<WebUiStatus> {
+    await keystoreService.ready()
+    return this.getStatus()
+  }
+
   async init(): Promise<void> {
+    // batch250:下面要删旧密钥、定令牌,都得以 keystore 里磁盘上的内容为准——先等它加载落定
+    await keystoreService.ready()
     keystoreService.deleteSecret(LEGACY_CF_TUNNEL_SECRET_KEY)
     this.ensureToken()
     if (!this.tick) {
@@ -177,6 +223,8 @@ class WebUiService {
 
   async syncFromSettings(): Promise<void> {
     const want = shouldWebUiListen(this.scheduleInput())
+    // batch250:令牌以 keystore 为准,等它加载落定再定(startKey 里有令牌)
+    await keystoreService.ready()
     this.ensureToken()
     const key = this.startKey()
     if (!want) {
@@ -202,6 +250,8 @@ class WebUiService {
   }
 
   async regenerateToken(): Promise<{ success: boolean; error?: string }> {
+    // batch250:等 keystore 加载落定再落库——加载完成前写回的值会盖掉磁盘上的内容
+    await keystoreService.ready()
     this.token = generateAccessToken()
     keystoreService.setSecret(WEBUI_ACCESS_TOKEN_KEY, this.token)
     this.lastStartKey = null
@@ -274,6 +324,13 @@ class WebUiService {
       const bind = asBind(s.general.webUiBind)
       const ipv6 = s.general.webUiIpv6 !== false
       const token = this.ensureToken()
+      if (!isUsableAccessToken(token)) {
+        // batch250:拿不到可用令牌(keystore 还没加载完)就先不监听——空令牌的网关谁也进不来,
+        // 界面却会显示「在监听」。keystore 加载完后下一次 sync 会再试。
+        this.lastError = '访问令牌尚未就绪，网页服务暂未启动'
+        log('warn', 'webui', this.lastError)
+        return
+      }
       let tls: TlsMaterial | undefined
       this.usingCustomCert = false
       this.fingerprint = null

@@ -4,7 +4,8 @@
 //   syncFromSettings 开关/重启去重(startKey)、端口 EADDRINUSE 扫描、
 //   HTTPS 自定义证书不可读回退、regenerateToken 强制重启、
 //   openInBrowser 未监听拒绝 / 如实转告「没打开」、恢复默认设置后旧令牌作废、
-//   init 的遗留密钥清理与 tick 驱动。
+//   init 的遗留密钥清理与 tick 驱动、
+//   keystore 加载落定之前不铸令牌 / 不起网关(托盘初始化早于 init 的时机)。
 // =============================================================
 
 import { fileTmpDir } from './helpers/temp-dir'
@@ -17,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   getSecret: vi.fn(() => ''),
   setSecret: vi.fn(),
   deleteSecret: vi.fn(),
+  /** batch250:keystore 的异步加载——用例可以让它悬着,模拟磁盘慢(加载还没落定) */
+  keystoreReady: vi.fn(async () => {}),
+  keystoreLoaded: vi.fn(() => true),
   startWebUiGateway: vi.fn(),
   openExternalUrl: vi.fn(),
   openAppUrl: vi.fn(async () => true),
@@ -35,7 +39,10 @@ vi.mock('electron', () => ({
 
 vi.mock('../../src/main/services/keystore-service', () => ({
   keystoreService: {
-    ready: async () => {},
+    ready: mocks.keystoreReady,
+    get loaded() {
+      return mocks.keystoreLoaded()
+    },
     getSecret: mocks.getSecret,
     setSecret: mocks.setSecret,
     deleteSecret: mocks.deleteSecret,
@@ -90,6 +97,10 @@ describe('webUiService 编排层', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.getSettings.mockReturnValue(settings())
+    // clearAllMocks 不还原实现:显式回到「keystore 已加载、里面没有令牌」的起点
+    mocks.getSecret.mockReturnValue('')
+    mocks.keystoreReady.mockImplementation(async () => {})
+    mocks.keystoreLoaded.mockImplementation(() => true)
     mocks.startWebUiGateway.mockImplementation(async (o: { port: number }) => gatewayHandle(o.port))
   })
 
@@ -341,5 +352,119 @@ describe('webUiService 编排层', () => {
       await webUiService.shutdown()
       vi.useRealTimers()
     }
+  })
+
+  // batch250:keystore 是异步加载的,加载落定前 getSecret 读到的是空缓存——「读不到」不等于「没有」。
+  // 启动时 initTray 先于 webUiService.init() 调 getStatus();磁盘慢一点(杀毒扫描、漫游目录)时
+  // ensureToken() 会据此铸一枚新令牌写回去,磁盘上的旧令牌被盖掉,教师手机上存的链接全部失效。
+  // 让 keystore 的加载悬着,复现这个时机。
+  function pendingKeystoreLoad() {
+    const OLD = 'OLD-TOKEN_0123456789abcdefghijklmnopqrs'
+    let settled = false
+    let release!: () => void
+    // 与真实 keystore 同形:ready() 每次给的是同一个 promise,落定之后一直返回它
+    const pending = new Promise<void>((resolve) => {
+      release = () => {
+        settled = true
+        resolve()
+      }
+    })
+    mocks.keystoreLoaded.mockImplementation(() => settled)
+    mocks.keystoreReady.mockImplementation(() => pending)
+    mocks.getSecret.mockImplementation(() => (settled ? OLD : ''))
+    return { OLD, finish: () => release() }
+  }
+
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+  it('batch250 keystore 还没加载完时取状态(托盘初始化就是这个时机):不铸新令牌;加载完后沿用磁盘上的旧令牌', async () => {
+    const { OLD, finish } = pendingKeystoreLoad()
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'off' }))
+    webUiService.forgetAccessToken()
+
+    const st = webUiService.getStatus()
+    // 改前:读到空就铸新令牌写回去(setSecret 在这一步就被调了),磁盘上的旧令牌从此读不回来
+    expect(mocks.setSecret).not.toHaveBeenCalled()
+    expect(st.accessToken).toBe('')
+    expect(st.listening).toBe(false)
+
+    finish()
+    await settle()
+    expect(mocks.setSecret).not.toHaveBeenCalled()
+    expect(webUiService.getStatus().accessToken).toBe(OLD)
+  })
+
+  it('batch250 keystore 加载完之前 sync 不启动网关;加载完才用磁盘上的令牌启动,不另铸', async () => {
+    const { OLD, finish } = pendingKeystoreLoad()
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'always' }))
+    webUiService.forgetAccessToken()
+
+    const syncing = webUiService.syncFromSettings()
+    await settle()
+    expect(mocks.startWebUiGateway).not.toHaveBeenCalled()
+    expect(mocks.setSecret).not.toHaveBeenCalled()
+
+    finish()
+    await syncing
+    expect(mocks.startWebUiGateway).toHaveBeenCalledTimes(1)
+    expect(mocks.startWebUiGateway.mock.calls[0]?.[0]).toMatchObject({ token: OLD })
+    expect(mocks.setSecret).not.toHaveBeenCalled()
+  })
+
+  it('batch250 加载落定后仍拿不到可用令牌:绝不用空令牌起网关,如实报错', async () => {
+    mocks.keystoreLoaded.mockImplementation(() => false)
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'always' }))
+    webUiService.forgetAccessToken()
+
+    await webUiService.syncFromSettings()
+    expect(mocks.startWebUiGateway).not.toHaveBeenCalled()
+    const st = webUiService.getStatus()
+    expect(st.listening).toBe(false)
+    expect(st.accessToken).toBe('')
+    expect(st.error).toContain('令牌')
+  })
+
+  it('batch250 刷新令牌也等 keystore 加载完:加载完之前不落库', async () => {
+    const { finish } = pendingKeystoreLoad()
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'off' }))
+    webUiService.forgetAccessToken()
+
+    const regen = webUiService.regenerateToken()
+    await settle()
+    expect(mocks.setSecret).not.toHaveBeenCalled()
+    finish()
+    await expect(regen).resolves.toEqual({ success: true })
+    expect(mocks.setSecret).toHaveBeenCalledTimes(1)
+  })
+
+  it('batch250 渲染层取状态走 getStatusWhenReady:等 keystore 加载完再给', async () => {
+    const { OLD, finish } = pendingKeystoreLoad()
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'off' }))
+    webUiService.forgetAccessToken()
+
+    let resolved: unknown = null
+    const pending = webUiService.getStatusWhenReady().then((s) => {
+      resolved = s
+      return s
+    })
+    await settle()
+    expect(resolved).toBeNull()
+    finish()
+    await pending
+    expect((resolved as { accessToken: string }).accessToken).toBe(OLD)
+  })
+
+  it('batch250 落定后仍拿不到令牌时,等待只挂一个(不沿微任务一路重挂把事件循环饿死)', async () => {
+    mocks.keystoreLoaded.mockImplementation(() => false)
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'always' }))
+    webUiService.forgetAccessToken()
+
+    await webUiService.syncFromSettings()
+    await settle()
+    const calls = mocks.keystoreReady.mock.calls.length
+    expect(calls).toBeLessThanOrEqual(2)
+    // 再给事件循环几圈:次数不该继续涨(第一版每次回调里都重新挂一个 ready().then)
+    for (let i = 0; i < 20; i++) await settle()
+    expect(mocks.keystoreReady.mock.calls.length).toBe(calls)
   })
 })

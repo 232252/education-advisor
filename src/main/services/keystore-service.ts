@@ -36,6 +36,11 @@ class KeystoreService {
    * load 补键时跳过 tombstone;写入同键(set)时清除对应 tombstone。
    */
   private _deletedBeforeLoad = new Set<string>()
+  /**
+   * batch250:初始加载是否已落定(同步可查)。加载落定前缓存是空的,getSecret / getApiKey
+   * 读到 undefined 只说明「还没读到」,不说明「没有」——调用方据此决定要不要等 ready()。
+   */
+  private _loaded = false
 
   constructor() {
     this.keyStorePath = path.join(app.getPath('userData'), 'keystore.enc')
@@ -43,8 +48,21 @@ class KeystoreService {
     this._ready = this.load()
   }
 
-  /** 异步从磁盘加载并解密 */
+  /** 初始加载是否已落定(文件不存在、解密失败也算落定) */
+  get loaded(): boolean {
+    return this._loaded
+  }
+
+  /** 初始加载:无论成败都算落定(loaded 置真),之后的 get 才可信 */
   private async load(): Promise<void> {
+    try {
+      await this.loadFromDisk()
+    } finally {
+      this._loaded = true
+    }
+  }
+
+  private async loadFromDisk(): Promise<void> {
     console.log(`[Keystore] Loading from: ${this.keyStorePath}`)
     try {
       await fsp.access(this.keyStorePath, fs.constants.F_OK)
