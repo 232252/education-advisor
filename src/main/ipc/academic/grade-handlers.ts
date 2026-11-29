@@ -54,11 +54,16 @@ export function registerAcademicGradeHandlers(): void {
         }
         r.studentName = sanitizeName(r.studentName, 'name')
       }
-      const count = await academicService.batchSetGrades(records)
-      // R136: 失效涉及的全部学生 grades + classGrades
+      // R136: 失效涉及的全部学生 grades + classGrades。
+      // batch274: 写盘中途抛错也要作废 —— 成绩是多文件写,前面的学生可能已经落盘,
+      // 跳过作废会让界面在 TTL 内继续读旧分。
       const affected = Array.from(new Set(records.map((r) => r.studentName)))
-      invalidateOnGradesWrite(affected)
-      return { success: true, data: count }
+      try {
+        const count = await academicService.batchSetGrades(records)
+        return { success: true, data: count }
+      } finally {
+        invalidateOnGradesWrite(affected)
+      }
     },
   )
 
@@ -88,6 +93,10 @@ export function registerAcademicGradeHandlers(): void {
       }
       if (typeof examId !== 'string') {
         throw new Error('examId must be a string')
+      }
+      // batch274: subjectId 可省略,给了就得是字符串 —— 数字会原样传进服务层
+      if (subjectId !== undefined && typeof subjectId !== 'string') {
+        throw new Error('subjectId must be a string')
       }
       const safeNames = studentNames.map((n) => sanitizeName(n, 'name'))
       // R136 优化: TTL 缓存 key = sortedNames|examId|subjectId
