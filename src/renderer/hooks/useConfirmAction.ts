@@ -5,15 +5,20 @@
 // {open, message, onConfirm, variant?} 状态机(与 useConfirmDialog
 // 的 payload 型不同构)。state 字段与旧 ConfirmState 逐一同名,
 // 页面 JSX(setConfirmState/confirmState.*)零改动即可接入。
+//
+// batch257:onConfirm 允许返回 promise —— 异步的确认动作把它交回去,ConfirmDialog 在落定前
+// 挡住重复确认(按住 Enter、连点两下)。交不回去(只 void 掉)的动作,确认框帮不上忙。
 // =============================================================
 
 import { useCallback, useState } from 'react'
+import type { ConfirmCallback } from '../components/ConfirmDialog'
 
 export interface ConfirmActionState {
   open: boolean
   message: string
   title?: string
-  onConfirm: () => void
+  /** 异步的确认动作返回 promise:确认框在它落定前处于「处理中」,不再触发 */
+  onConfirm: ConfirmCallback
   variant?: 'default' | 'danger'
 }
 
@@ -24,11 +29,11 @@ export function useConfirmAction() {
     onConfirm: () => {},
   })
 
-  /** 打开确认框:message 为提示文案,onConfirm 为确认后执行的动作 */
+  /** 打开确认框:message 为提示文案,onConfirm 为确认后执行的动作(异步的返回 promise) */
   const ask = useCallback(
     (
       message: string,
-      onConfirm: () => void,
+      onConfirm: ConfirmCallback,
       opts?: { title?: string; variant?: 'default' | 'danger' },
     ) => {
       setState({ open: true, message, onConfirm, ...opts })

@@ -2,11 +2,26 @@
 // ConfirmDialog — 自定义确认对话框组件
 // 替代原生 window.confirm()，提供与应用一致的 UI 体验。
 // 支持暗色模式、键盘操作（Enter 确认 / Escape 取消）。
+//
+// batch257 不可重入:
+//   - onConfirm 返回 promise(动作是异步的:删除班级、删除定时任务……)时,落定前确认按钮转圈,
+//     重复的 Enter / 点击不再触发 —— 以前每次 Enter 都再调一次 onConfirm,同一个动作被提交两次;
+//     落定后框还开着可以再确认(失败的动作允许原地重试);
+//   - 按住 Enter / Escape 的自动重复(keydown.repeat)不算新的按键;
+//   - 回调经 ref 读最新的一份:父组件重渲染(行内箭头函数换了引用)不再重新订阅、不把焦点抢回
+//     确认按钮(焦点在取消按钮上时被抢回去,Enter 就从「取消」变成「确认」)。
 // =============================================================
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { t } from '../i18n'
+import { errText } from '../lib/ipc-client'
 import { Button } from './Button'
+
+/**
+ * 确认回调。同步的动作什么都不返回;异步的动作返回 promise —— 对话框在它落定前处于「处理中」:
+ * 确认按钮转圈,重复的 Enter / 点击不再触发。异步的确认动作请把 promise 交回来。
+ */
+export type ConfirmCallback = () => unknown
 
 interface ConfirmDialogProps {
   /** 是否显示对话框 */
@@ -21,14 +36,18 @@ interface ConfirmDialogProps {
   cancelText?: string
   /** 确认按钮颜色变体：'danger' 为红色，默认为蓝色 */
   variant?: 'default' | 'danger'
-  /** 确认回调 */
-  onConfirm: () => void
+  onConfirm: ConfirmCallback
   /** 取消回调 */
   onCancel: () => void
   /** 是否可取消(默认 true)。false 时隐藏取消按钮,Esc/遮罩不关闭 —
    * 用于"必须完成"的收尾引导(如备份恢复后重启,取消会让内存旧态覆盖恢复数据)。 */
   dismissible?: boolean
 }
+
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as PromiseLike<unknown>).then === 'function'
 
 export function ConfirmDialog({
   open,
@@ -42,31 +61,58 @@ export function ConfirmDialog({
   dismissible = true,
 }: ConfirmDialogProps) {
   const confirmRef = useRef<HTMLButtonElement>(null)
+  const [busy, setBusy] = useState(false)
+  // 每次打开算一段;上一段没落定的 promise 不得改这一段的状态
+  const sessionRef = useRef(0)
 
-  // 键盘事件：Enter 确认，Escape 取消
+  const confirm = (): void => {
+    if (busy) return
+    const session = sessionRef.current
+    const result = onConfirm()
+    if (!isThenable(result)) return
+    setBusy(true)
+    const settle = () => {
+      if (sessionRef.current === session) setBusy(false)
+    }
+    void Promise.resolve(result).then(settle, (err: unknown) => {
+      settle()
+      console.error('[ConfirmDialog] onConfirm rejected:', errText(err))
+    })
+  }
+
+  // 键盘事件经 ref 调最新的回调和最新的处理中状态
+  const confirmRefLatest = useRef(confirm)
+  confirmRefLatest.current = confirm
+  const onCancelRef = useRef(onCancel)
+  onCancelRef.current = onCancel
+
   useEffect(() => {
     if (!open) return
+    sessionRef.current += 1
+    setBusy(false)
     const handleKey = (e: KeyboardEvent) => {
+      // 按住不放的自动重复不算新的按键:每次重复都会再确认 / 再取消一遍
+      if (e.repeat) return
       if (e.key === 'Escape') {
         e.preventDefault()
-        if (dismissible) onCancel()
+        if (dismissible) onCancelRef.current()
       } else if (e.key === 'Enter') {
         e.preventDefault()
         // 防呆: 焦点在取消按钮时 Enter 应取消(原生语义),不全局劫持成
         // onConfirm(危险删除误确认);其余情况(含自动聚焦确认按钮)仍确认。
         const active = document.activeElement
         if (dismissible && active instanceof HTMLButtonElement && active !== confirmRef.current) {
-          onCancel()
+          onCancelRef.current()
           return
         }
-        onConfirm()
+        confirmRefLatest.current()
       }
     }
     document.addEventListener('keydown', handleKey)
-    // 自动聚焦确认按钮
+    // 自动聚焦确认按钮(只在打开时做一次;父组件重渲染不抢焦点)
     confirmRef.current?.focus()
     return () => document.removeEventListener('keydown', handleKey)
-  }, [open, onConfirm, onCancel, dismissible])
+  }, [open, dismissible])
 
   if (!open) return null
 
@@ -106,7 +152,13 @@ export function ConfirmDialog({
               {cancelText}
             </Button>
           )}
-          <Button ref={confirmRef} variant={confirmVariant} size="sm" onClick={onConfirm}>
+          <Button
+            ref={confirmRef}
+            variant={confirmVariant}
+            size="sm"
+            loading={busy}
+            onClick={confirm}
+          >
             {confirmText}
           </Button>
         </div>

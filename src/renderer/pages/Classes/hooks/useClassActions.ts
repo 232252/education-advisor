@@ -20,13 +20,18 @@ export function useClassActions(counts: ClassCountMap, reload: () => Promise<voi
   const setActionMessageAuto = useAutoDismiss<string>(setActionMessage, '')
   const { state: confirmState, setState: setConfirmState, ask, close } = useConfirmAction()
 
-  /** 确认后执行班级操作的公共流程: 失败 toast → 成功消息 + 刷新 → 关闭确认框 */
+  /**
+   * 确认后执行班级操作的公共流程: 失败 toast → 成功消息 + 刷新。
+   * batch257:确认框在动作开始前就关 —— 以前 close() 在 finally 里,IPC 与刷新期间框还开着,
+   * 再按一次 Enter 就把同一个删除再发一遍。promise 交回给调用方(确认框据此挡重复确认)。
+   */
   const runClassAction = async (
     label: string,
     action: () => Promise<{ success: boolean; error?: string; warning?: string }>,
     failKey: string,
     okText: string,
-  ) => {
+  ): Promise<void> => {
+    close()
     try {
       const res = await action()
       if (!res.success) {
@@ -44,31 +49,29 @@ export function useClassActions(counts: ClassCountMap, reload: () => Promise<voi
     } catch (err) {
       console.error(`[Classes] ${label} failed:`, err)
       toast.error(t(failKey))
-    } finally {
-      close()
     }
   }
 
   const handleArchive = (c: ClassEntity) => {
-    ask(tr('page.classes.archive.confirm', { 0: c.name }), () => {
-      void runClassAction(
+    ask(tr('page.classes.archive.confirm', { 0: c.name }), () =>
+      runClassAction(
         'archive',
         () => getAPI().class.archive(c.id),
         'toast.classes.archiveFailed',
         `${t('page.classes.status.archived')}: ${c.name}`,
-      )
-    })
+      ),
+    )
   }
 
   const handleRestore = (c: ClassEntity) => {
-    ask(tr('page.classes.restore.confirm', { 0: c.name }), () => {
-      void runClassAction(
+    ask(tr('page.classes.restore.confirm', { 0: c.name }), () =>
+      runClassAction(
         'restore',
         () => getAPI().class.restore(c.id),
         'toast.classes.restoreFailed',
         `${t('page.classes.status.active')}: ${c.name}`,
-      )
-    })
+      ),
+    )
   }
 
   const handleDelete = (c: ClassEntity) => {
@@ -86,14 +89,13 @@ export function useClassActions(counts: ClassCountMap, reload: () => Promise<voi
     }
     ask(
       tr('page.classes.delete.confirm', { 0: c.name }),
-      () => {
-        void runClassAction(
+      () =>
+        runClassAction(
           'delete',
           () => getAPI().class.delete(c.id),
           'toast.common.deleteFailed',
           `${t('common.delete')}: ${c.name}`,
-        )
-      },
+        ),
       { variant: 'danger' },
     )
   }

@@ -20,7 +20,11 @@ const GENERATE_PROMPT =
   '产物写入 data_archive/agent_outputs/ 目录,文件名 weekly_report_<日期>。'
 
 export function useReportsData() {
-  const [error, setError] = useState<string | null>(null)
+  // batch257:两处失败各记各的,各自的成功只清自己的。以前一个 error 只设不清 —— 失败过一次就一直
+  // 挂着(再生成成功了它还在,列表刷新成功也还在);而若让「一次加载成功」清全部,生成失败 5 秒后
+  // 那次自动刷新成功又会把生成失败盖掉。对外仍合成一个 error,页面不用改。
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [generateError, setGenerateError] = useState<string | null>(null)
   const [selectedName, setSelectedName] = useState<string | null>(null)
   const [content, setContent] = useState('')
   const [contentLoading, setContentLoading] = useState(false)
@@ -59,8 +63,9 @@ export function useReportsData() {
       scope: 'Reports',
       // 失败即清空列表(与原实现一致)
       keepDataOnError: false,
-      onError: (err) => setError(errText(err)),
+      onError: (err) => setLoadError(errText(err)),
       onData: (list) => {
+        setLoadError(null)
         // 默认选中最新一份;选中项被外部删除(不在列表)时重选首项 —
         // 原 `cur ?? list[0]` 对非空 cur 恒返回原值,永不重选,预览停留已删报告。
         if (list.length > 0 && !list.some((e) => e.name === selectedNameRef.current)) {
@@ -98,6 +103,8 @@ export function useReportsData() {
   }, [selectedName, select])
 
   const generateNow = useCallback(async () => {
+    // 开始新一次生成就清掉上一次的失败(进行中不挂着旧错);这次再失败会重新设
+    setGenerateError(null)
     setGenerating(true)
     try {
       // fire-and-forget 与 manual run 一致;结果会写入产物目录,生成后刷新列表
@@ -105,10 +112,10 @@ export function useReportsData() {
       // 防呆: 前置校验失败(weekly-reporter 被删/停用)返回 {success:false}
       // 而非 reject,原只 catch 异常 → 无任何提示。
       if (r && typeof r === 'object' && 'success' in r && !r.success) {
-        setError(r.message ?? tr('reports.generateFailed', {}))
+        setGenerateError(r.message ?? tr('reports.generateFailed', {}))
       }
     } catch (err) {
-      setError(errText(err))
+      setGenerateError(errText(err))
     } finally {
       setGenerating(false)
       // agent 运行是异步的,稳定延迟后刷新一次列表(batch102: 受管+卸载清理)
@@ -123,7 +130,7 @@ export function useReportsData() {
   return {
     entries,
     loading,
-    error,
+    error: loadError ?? generateError,
     selectedName,
     content,
     contentLoading,

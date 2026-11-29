@@ -295,6 +295,34 @@ describe('useSchedulerData', () => {
     expect(result.current.confirmState.open).toBe(false)
   })
 
+  it('batch257: handleRemove 的确认回调返回 promise —— 确认框靠它在删除期间挡住重复确认', async () => {
+    let finish: (value: unknown) => void = () => {}
+    apiMocks.cronRemove.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const { result } = renderHook(() => useSchedulerData())
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false)
+    })
+
+    act(() => {
+      result.current.handleRemove('t1')
+    })
+    let confirmed: unknown
+    await act(async () => {
+      confirmed = result.current.confirmState.onConfirm()
+    })
+
+    expect(confirmed).toBeInstanceOf(Promise)
+    // 删除请求没回来之前框还开着(转圈),请求只发了一次
+    expect(result.current.confirmState.open).toBe(true)
+    expect(apiMocks.cronRemove).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      finish({ success: true })
+      await confirmed
+    })
+    expect(result.current.confirmState.open).toBe(false)
+  })
+
   // ---------- handleCreate ----------
 
   it('handleCreate 成功: 返回 true 并刷新', async () => {
