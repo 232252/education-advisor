@@ -9,7 +9,7 @@ import type { WebUiBind, WebUiMode, WebUiProtocol, WebUiStatus } from '@shared/t
 import { app } from 'electron'
 import { errText } from '../utils/err-text'
 import { log } from '../utils/logger'
-import { openExternalUrl } from '../utils/open-external'
+import { openAppUrl } from '../utils/open-external'
 import { keystoreService } from './keystore-service'
 import { resolveAppDataDir } from './paths'
 import { settingsService } from './settings-service'
@@ -215,6 +215,15 @@ class WebUiService {
     return { success: true }
   }
 
+  /**
+   * batch247:「恢复默认设置」会删掉 keystore 里的令牌;内存里那份也要丢掉——
+   * 不然本次会话里旧令牌一直有效、界面与托盘也还显示它,重启后才换成新令牌。
+   * 丢了之后下一次 syncFromSettings 发现两处都没有,生成新令牌并重启网关。
+   */
+  forgetAccessToken(): void {
+    this.token = ''
+  }
+
   async openInBrowser(): Promise<{ success: boolean; url?: string; error?: string }> {
     const status = this.getStatus()
     if (!status.listening) {
@@ -225,7 +234,16 @@ class WebUiService {
       status.urls.find((u) => u.includes('[::1]')) ||
       status.urls[0]
     if (!url) return { success: false, error: '没有可打开的地址' }
-    await openExternalUrl(url)
+    // batch247:走应用自己地址的那个入口(http 也开),并如实转告结果——
+    // 以前走渲染层外链的白名单(只放 https),选了 HTTP 协议时点了没反应却报成功
+    const opened = await openAppUrl(url)
+    if (!opened) {
+      return {
+        success: false,
+        url,
+        error: '系统浏览器没有打开这个地址。请复制访问地址,粘贴到浏览器里打开。',
+      }
+    }
     return { success: true, url }
   }
 

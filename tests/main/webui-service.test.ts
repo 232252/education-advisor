@@ -3,7 +3,8 @@
 // 各有专测,这里测它们与状态机的协同):
 //   syncFromSettings 开关/重启去重(startKey)、端口 EADDRINUSE 扫描、
 //   HTTPS 自定义证书不可读回退、regenerateToken 强制重启、
-//   openInBrowser 未监听拒绝、init 的遗留密钥清理与 tick 驱动。
+//   openInBrowser 未监听拒绝 / 如实转告「没打开」、恢复默认设置后旧令牌作废、
+//   init 的遗留密钥清理与 tick 驱动。
 // =============================================================
 
 import { fileTmpDir } from './helpers/temp-dir'
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   deleteSecret: vi.fn(),
   startWebUiGateway: vi.fn(),
   openExternalUrl: vi.fn(),
+  openAppUrl: vi.fn(async () => true),
   loadTlsFromFiles: vi.fn(() => null),
   ensureWebUiTls: vi.fn(async () => ({
     material: { cert: 'c', key: 'k' },
@@ -57,6 +59,7 @@ vi.mock('../../src/main/services/webui/tls', () => ({
 
 vi.mock('../../src/main/utils/open-external', () => ({
   openExternalUrl: mocks.openExternalUrl,
+  openAppUrl: mocks.openAppUrl,
 }))
 
 import { LEGACY_CF_TUNNEL_SECRET_KEY } from '../../src/main/services/webui/security'
@@ -259,7 +262,45 @@ describe('webUiService 编排层', () => {
     await webUiService.syncFromSettings()
     const r1 = await webUiService.openInBrowser()
     expect(r1.success).toBe(true)
-    expect(mocks.openExternalUrl).toHaveBeenCalledWith('https://127.0.0.1:18765/?t=abc')
+    expect(r1.url).toBe('https://127.0.0.1:18765/?t=abc')
+    expect(mocks.openAppUrl).toHaveBeenCalledWith('https://127.0.0.1:18765/?t=abc')
+    // 渲染层外链那份白名单(https / mailto)不该拿来开应用自己的地址——
+    // batch247 之前走的是它:选了 HTTP 协议时点了「在浏览器打开」没反应,却报成功
+    expect(mocks.openExternalUrl).not.toHaveBeenCalled()
+  })
+
+  it('batch247 openInBrowser: 系统浏览器没打开 → 如实返回失败并带上地址,不报成功', async () => {
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'always' }))
+    await webUiService.syncFromSettings()
+    mocks.openAppUrl.mockResolvedValueOnce(false)
+    const r = await webUiService.openInBrowser()
+    expect(r.success).toBe(false)
+    expect(r.url).toBe('https://127.0.0.1:18765/?t=abc')
+    expect(r.error).toContain('复制')
+  })
+
+  it('batch247 恢复默认设置后旧令牌作废: keystore 里的没了,内存里那份也要丢,下一次 sync 换新令牌重启网关', async () => {
+    const stored = 'STORED-TOKEN_0123456789abcdefghijklmnopqrs'
+    mocks.getSecret.mockReturnValue(stored)
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'always' }))
+    // 单例跨用例:先丢掉前面的用例留下的内存令牌,从 keystore 那份起步
+    webUiService.forgetAccessToken()
+    await webUiService.syncFromSettings()
+    expect(webUiService.getStatus().accessToken).toBe(stored)
+
+    // 「恢复默认设置」做了什么:keystore 里删掉令牌,再通知 WebUI 重新同步。
+    // 此前内存里的旧令牌没人清:本次会话里旧令牌一直有效、界面也还显示它,重启后才换
+    mocks.getSecret.mockReturnValue('')
+    mocks.setSecret.mockClear()
+    mocks.startWebUiGateway.mockClear()
+    webUiService.forgetAccessToken()
+    await webUiService.syncFromSettings()
+
+    const fresh = webUiService.getStatus().accessToken
+    expect(fresh).not.toBe(stored)
+    expect(fresh.length).toBeGreaterThanOrEqual(32)
+    expect(mocks.setSecret).toHaveBeenCalledWith('webui-access-token', fresh)
+    expect(mocks.startWebUiGateway).toHaveBeenCalledTimes(1)
   })
 
   it('init: 清理遗留 CF tunnel 密钥并按 tick 周期再同步', async () => {

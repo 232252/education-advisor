@@ -56,7 +56,7 @@ async function boot(): Promise<void> {
       renderConnecting(
         window.location.protocol !== 'https:' && window.location.protocol !== 'http:'
           ? '请使用桌面应用给出的访问地址。'
-          : '无法连上本机 WebUI。请先启动桌面应用，并在设置里选择「长期开启」或等到定时时段。确认地址里带有访问令牌。',
+          : '无法连上本机 WebUI。请先确认桌面应用正在运行，且 WebUI 已设为「长期开启」或处在定时时段；然后用桌面应用设置里带访问令牌的地址重新打开（换过令牌或清过浏览器数据后需要重新扫码）。',
       )
       return
     }

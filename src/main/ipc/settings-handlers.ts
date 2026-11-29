@@ -493,6 +493,8 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     }
     keystoreService.deleteSecret(WEBUI_ACCESS_TOKEN_KEY)
     keystoreService.deleteSecret(LEGACY_CF_TUNNEL_SECRET_KEY)
+    // batch247:keystore 里的 WebUI 令牌删了,服务内存里那份也要丢——否则本次会话里旧令牌仍有效
+    webUiService.forgetAccessToken()
     // 重置后停止飞书/钉钉/企微长连接
     await feishuBotService.stop().catch(() => {})
     await channelManager.stop('dingtalk').catch(() => {})

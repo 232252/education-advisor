@@ -1,6 +1,6 @@
 // =============================================================
 // 浏览器 WebUI — WS/WSS 传输,组装与 Electron 相同的 window.api
-// 令牌来自 ?k= 或 sessionStorage
+// 令牌来自 ?k= 或 sessionStorage;两处都没有时凭网关种的 Cookie 连(batch247)
 // =============================================================
 
 import { setIpcRuntime } from '@shared/ipc-runtime'
@@ -42,9 +42,13 @@ export function installWebBridge(): Promise<boolean> {
     return Promise.resolve(false)
   }
   const token = readToken()
-  if (!token) return Promise.resolve(false)
-
-  const wsUrl = `${https ? 'wss' : 'ws'}://${window.location.host}/ws?k=${encodeURIComponent(token)}`
+  // batch247:没有 token 也连。第一次用 ?k= 打开后网关种下 Cookie(ea_k),之后从书签 / 历史重访
+  // 是没有 k 的:页面本身凭 Cookie 打得开,可桥以前见到没 token 就不连——应用起不来,还提示
+  // 「确认地址里带有访问令牌」。网关的 WS 升级同样认 Cookie(浏览器握手时自己带上),连就是了;
+  // 真没有 Cookie 时握手不过,走下面的 error / 超时照常拒装。
+  const wsUrl = token
+    ? `${https ? 'wss' : 'ws'}://${window.location.host}/ws?k=${encodeURIComponent(token)}`
+    : `${https ? 'wss' : 'ws'}://${window.location.host}/ws`
 
   return new Promise((resolve) => {
     let settled = false

@@ -2,7 +2,7 @@
 // web-bridge — 浏览器 WebUI WS 桥接测试
 // 假 WebSocket(捕获 url/sent/事件)+ 捕获 setIpcRuntime,锁定:
 // token 读取与 URL 清理、ws/wss 传输选择、invoke 应答/错误配对、
-// 事件订阅与退订、send 直发、close 拒绝挂起、8s 超时、无 token 拒装。
+// 事件订阅与退订、send 直发、close 拒绝挂起、8s 超时、无 token 时凭 Cookie 重访。
 // =============================================================
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -58,10 +58,24 @@ describe('installWebBridge', () => {
     window.history.replaceState(null, '', '/')
   })
 
-  it('无 token: 拒装不建连接', async () => {
-    await expect(installWebBridge()).resolves.toBe(false)
-    expect(mocks.instances).toHaveLength(0)
+  it('无 token: 照样连 /ws(不带 k)——凭 Cookie 重访靠它;握手不过就拒装', async () => {
+    // batch247:第一次用 ?k= 打开后网关种下 Cookie ea_k,之后从书签 / 历史重访没有 k。
+    // 网关的 WS 升级认 Cookie,可桥以前见到没 token 就不连了:页面打得开、应用起不来,
+    // 还提示「确认地址里带有访问令牌」。现在没 token 也连(浏览器会自己带上 Cookie)。
+    const p = installWebBridge()
+    expect(mocks.instances).toHaveLength(1)
+    expect(mocks.instances[0].url).toBe(`ws://${window.location.host}/ws`)
+    mocks.instances[0].trigger('error', undefined)
+    await expect(p).resolves.toBe(false)
     expect(mocks.setIpcRuntime).not.toHaveBeenCalled()
+  })
+
+  it('无 token、握手通过(Cookie 被网关认了): 装上 runtime', async () => {
+    const p = installWebBridge()
+    mocks.instances[0].trigger('open', undefined)
+    await expect(p).resolves.toBe(true)
+    expect(mocks.setWebUiRuntime).toHaveBeenCalledWith(true)
+    expect(mocks.setIpcRuntime).toHaveBeenCalledTimes(1)
   })
 
   it('?k= token: 落 sessionStorage、URL 清理、ws 传输、open 后装 runtime', async () => {
