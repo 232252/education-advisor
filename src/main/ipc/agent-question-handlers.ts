@@ -45,5 +45,7 @@ function normalizeAnswer(result: unknown): AgentQuestionAnswer | { cancelled: tr
       ...(typeof a.custom === 'string' ? { custom: a.custom } : {}),
     }))
     .filter((a) => a.id.length > 0)
-  return { answers: items }
+  // batch275: 一条有效答案都没有(项全是没有 id / 不是对象的)也算取消 ——
+  // 「空答案」会让模型以为教师什么都没选就继续往下走,取消才让它收敛。
+  return items.length > 0 ? { answers: items } : { cancelled: true }
 }
