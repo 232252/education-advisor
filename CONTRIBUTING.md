@@ -599,6 +599,12 @@ The maintainer team follows a monthly release cadence:
 Hotfix releases (`v0.x.Y`) ship on demand for security or data-integrity
 issues.
 
+The **Release** workflow creates the version tag only in its publish job,
+after every platform's build has passed and right before the GitHub Release
+is created (`scripts/ensure-release-tag.mjs`). If the tag already exists it
+must point at the commit that was built; otherwise the job stops with an
+error and leaves the tag alone — moving a tag is a human decision.
+
 After a GitHub Release is published, the **Sync Release to Gitee** workflow
 mirrors the installable assets to the Gitee mirror (free tier: 100 MB per
 attachment). It pushes the tag to Gitee *before* creating the Gitee release —

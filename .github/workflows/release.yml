@@ -38,8 +38,9 @@ permissions:
 
 jobs:
   # ----------------------------------------------------------------
-  # 解析版本、生成矩阵。main 自动发版时若 tag 不存在会在本 job 推 tag
-  #（GITHUB_TOKEN 推 tag 不会再触发本 workflow，打包必须在这一次 run 里做完）。
+  # 解析版本、生成矩阵。tag 不在这里推：四个平台都构建通过之后，由 publish 任务
+  # 在建 Release 之前打（batch238）。GITHUB_TOKEN 推 tag 不会再触发本 workflow，
+  # 打包必须在这一次 run 里做完。
   # ----------------------------------------------------------------
   prepare:
     name: Resolve version
@@ -110,22 +111,6 @@ jobs:
             echo "matrix=$MATRIX"
           } >> "$GITHUB_OUTPUT"
           echo "Release $TAG (version=$VERSION platforms=$PLATFORMS prerelease=$PRE should_release=$SHOULD)"
-
-      - name: Ensure git tag exists
-        if: steps.meta.outputs.should_release == 'true'
-        env:
-          TAG: ${{ steps.meta.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if git rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "Tag $TAG already exists"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "$TAG"
-          git push origin "$TAG"
-          echo "Created and pushed $TAG"
 
   # ----------------------------------------------------------------
   # 质量门禁只跑一次（不再在每个打包机上重复 typecheck/lint/test）。
@@ -359,6 +344,16 @@ jobs:
             --output-certificate artifacts/stage/SHA256SUMS.pem \
             artifacts/stage/SHA256SUMS
         continue-on-error: true
+
+      # tag 只在四个平台都构建通过之后才打（batch238）。以前在 prepare 任务里、构建之前就推：构建失败时
+      # 远端上留着一个没有 Release 的 tag，重发前得先手工删掉（3.3.7-beta.12 前两次发版各留下一个）。
+      # 已有 tag 时核对它指向的提交就是这次构建的提交，对不上就停——安装包是从这一次的提交打出来的，
+      # 不能挂到指向别处的 tag 上；挪不挪是人的决定。推 tag 用 GITHUB_TOKEN，不会再触发本 workflow。
+      - name: Ensure git tag exists
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        shell: bash
+        run: node scripts/ensure-release-tag.mjs
 
       - name: Create release
         uses: softprops/action-gh-release@v3

@@ -315,4 +315,21 @@ describe('release workflow', () => {
     expect(boot).toBeLessThan(upload)
     expect(workflow.slice(boot, upload)).toContain('npm run verify:dsh:boot -- release-v11/win-unpacked')
   })
+
+  // batch238:tag 只在四个平台都构建通过之后才打。以前在 prepare 里、构建之前就推——构建失败时远端上
+  // 留着一个指向坏提交的 tag,重发前得先手工删掉(3.3.7-beta.12 前两次发版各留下一个)。
+  it('pushes the tag only after every build passed: not in prepare, right before the release is created (batch238)', () => {
+    const prepare = workflow.slice(workflow.indexOf('  prepare:'), workflow.indexOf('  quality:'))
+    expect(prepare).not.toContain('git tag -a')
+    expect(prepare).not.toContain('git push origin')
+    const ensure = publish.indexOf('      - name: Ensure git tag exists')
+    expect(ensure).toBeGreaterThan(publish.indexOf('      - name: Generate checksums'))
+    expect(ensure).toBeLessThan(uploadStep)
+    expect(publish.slice(ensure, uploadStep)).toContain('run: node scripts/ensure-release-tag.mjs')
+    expect(publish.slice(ensure, uploadStep)).toContain('TAG: ${{ needs.prepare.outputs.tag }}')
+  })
+
+  it('the publish job (and so the tag) waits for the builds', () => {
+    expect(publish.slice(0, publish.indexOf('    steps:'))).toContain('needs: [prepare, build]')
+  })
 })
