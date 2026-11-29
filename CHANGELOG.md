@@ -12,6 +12,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.12] — 2026-11-29
+
+> 预发布版（batch 221–231）。两条主线：**随包的 DeepSeek 运行时 dsh 升到 0.2.2-rc.5**——升级前先把
+> 连接中心宿主里的官方界面层裁到只剩面板用到的 9 个包（面板按路径逐步对照、无差异），运行时归档再
+> 剔掉 source map / 类型声明 / 开发文档，从 175.3 MB 降到 131.3 MB，首次启动要解的东西少了四分之一；
+> **两个安全修复**——`cross-spawn`（Windows 上经 cmd.exe 拉起 `.cmd` 垫片时的命令注入与实参注入；随包
+> 运行时里 MCP stdio 客户端拉 `npx` 这类垫片走的正是这条路）与 `xlsx`（原型污染、正则拒绝服务；npm 上
+> 的版本停在 0.18.5，改从 SheetJS 官方 CDN 装 0.20.3，许可不变）。另有三处「写盘没人等」的数据可靠性
+> 修复：定时任务与 Agent 开关的保存，在应用关停、备份恢复时都等得到在途的那一笔（备份恢复此前有一个
+> 很小的窗口，会把刚恢复的任务文件盖回旧内容）。工程侧：发布流程多了一道产物级启动门禁——在打好的
+> 包上真跑一轮对话（不联网、不耗 token）。对教师可见的变化：首次启动更快；其余是看不见的修复与加固。
+> 有一条对少数人的行为变化：自己配的 MCP 服务若把命令和参数写在同一个字符串里（如 `npx -y xxx`），
+> Windows 上会从「碰巧能跑」变成报错——命令与参数要分开写。
+
 ### Added
 
 - **打包产物的 dsh 启动门禁 `npm run verify:dsh:boot -- <win-unpacked 目录>`（batch221）**：发布流程里原有的产物级校验（`verify:dsh --dist`）只跑 `dsh --version` 和「原生插件能不能加载」，证明不了**面板起得来**——连接中心的 web 宿主与 sdk profile 真正要执行的包，此前一个都没在产物上跑过。新增一道门禁，照教师机首启的装配路径真实拉起一次：① 用生产的 `ensureExtractedArchive` 把 `dsh-runtime.zip` / `dsh-im.zip` 解到临时目录（校验和、标记文件都在）；② sdk profile：用随包 Node 从解压后的 `dsh-sdk-client` 完成 `initialize` 握手（只握手、不发 prompt，不产生 token 消耗），并核对归档里的 dsh 版本就是仓库钉的那个；③ IM web 宿主：生产的 `DshImWebHost` 拿到带 token 的本机地址后，照连接中心 iframe 的做法走一遍——带 token 的根地址 303 并种下签名 cookie，带 cookie 取回根页面。已接进 `release.yml`（Windows 打包任务，排在 `verify:dsh --dist` 之后、上传之前）；`verify:dsh --dist` 通过后会提示接着跑它。**注意**：门禁用例在 `npm test` 里默认跳过（它要 import 生产的 TS 模块，只能在 vitest 里跑；没给产物目录就跳）——在那里是绿的不代表验过，只有经 `verify:dsh:boot` 给了产物目录才算数；产物不完整时直接失败，不以「跳过」收场。**边界**：它盖得住「宿主起不来、握手完不成」，盖不住界面功能——变异验证逐个拿掉解压后闭包里的 72 个界面 / web / sdk 包，只有 7 个变红（`dsh-app-boot`、`dsh-sdk-app`、`dsh-sdk-client`、`dsh-sdk-jsonrpc-server`、`dsh-sdk-protocol` → 握手失败；`dsh-web-app`、`dsh-web-frontend` → 宿主起不来），其余 65 个照样绿，包括全部 60 个 `dsh-client-ui-*`。下一步的显示层瘦身仍要逐包判断。踩到四处：子进程的 `cwd` 不存在时 Node 报的是「spawn node.exe ENOENT」，看着像随包 Node 丢了；Node 的 `fetch` 不带 cookie 罐，直接跟 303 会落到 401，要 `redirect: 'manual'` 手动接 cookie；整组被跳过时 `describe` 顶层的 `tempDir()` 照常建目录而钩子不执行，全量跑结尾多一行「补删 2 个目录」——建目录挪进 `beforeAll`，包装脚本的「补删」提示同时写明两种成因（收尾之后被写回来 / 整组没跑、钩子没执行）；分支 CI 在 Windows 上红了一例——用例拿 `relative(cwd, 临时目录)` 造相对路径，而 GitHub 的 Windows runner 工作区在 D:、临时目录在 C:，跨盘时 `relative()` 给回的是带盘符的绝对路径（macOS / Linux 没有盘符、本机也在同一个盘上，所以只有 CI 的 Windows 照得出来），`bootGateDist` 的工作目录改成可注入的参数，用例按「产物所在目录」写相对路径，不再假设机器的盘符布局。**验证**：本机打好的 `win-unpacked` 上 2 例全过、私有临时目录残留 0；不设 `EA_DSH_DIST` 的全量跑里整组跳过、不再出现「补删」；补 5 例（入口 4：用法 / 相对路径按给定工作目录归一 / 默认按当前工作目录 / 产物不完整时点名；`release.yml` 的步骤顺序 1）；全量 1022 文件 / 7848 例（2 例按环境跳过），残留 0。
@@ -507,7 +521,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.11...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.12...HEAD
+[3.3.7-beta.12]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.11...v3.3.7-beta.12
 [3.3.7-beta.11]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.10...v3.3.7-beta.11
 [3.3.7-beta.10]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.9...v3.3.7-beta.10
 [3.3.7-beta.9]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.8...v3.3.7-beta.9
