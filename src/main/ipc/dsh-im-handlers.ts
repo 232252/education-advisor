@@ -63,6 +63,10 @@ async function getHost(): Promise<DshImWebHost> {
       execPath: resolveSystemNode() ?? process.execPath,
       electronAsNode: resolveSystemNode() === undefined && isElectronMainProcess(),
       extraModulesDir: officeKitDir(),
+      // 打包态的运行时归档只留连接中心用得到的官方界面包，要停用的行记在清单里；开发态没有清单
+      runtimeManifestPath: app.isPackaged
+        ? join(process.resourcesPath, 'config', 'dsh-runtime.json')
+        : undefined,
       prepareLaunch: (patchDir) =>
         prepareDshImEducationLaunch({ patchDir, win: mainWindow ?? undefined }),
       releaseLaunch: releaseDshImEducationLaunch,

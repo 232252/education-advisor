@@ -1,0 +1,98 @@
+// =============================================================
+// batch 222 — 连接中心面板探针的判定逻辑(scripts/lib/im-panel-probe.mjs)
+//
+// 探针本身要 Electron 与打好的产物(tests/main/dsh-dist-panel.test.ts,接在
+// npm run verify:dsh:boot 里);这里只用构造的结果钉住「什么算过、什么算不过」,
+// 免得门禁在没人注意时变成永远绿。
+// =============================================================
+
+import { describe, expect, it } from 'vitest'
+import { CHANNEL_LABELS, PANEL_STEPS, REQUIRED_TEXT, judgePanel } from '../../scripts/lib/im-panel-probe.mjs'
+
+/** 一份「全好」的结果:每步都点到了、文字齐全、零报错 */
+function goodResult() {
+  const text = `${CHANNEL_LABELS.join(' ')} 扫码接入机器人 手动接入 尚未接入机器人`
+  return {
+    exceptions: [],
+    consoleErrors: [],
+    logErrors: [],
+    httpErrors: [],
+    failed: [],
+    steps: PANEL_STEPS.map((step) => ({
+      name: step.name,
+      action: step.clickText ? `clicked <button> "${step.clickText}"` : step.clickAt ? 'clicked <button> "通用设置"' : '',
+      errorsAfter: 0,
+      newErrors: [],
+      screenshot: true,
+      state: { dimPage: 1, dimLayout: 1, inputs: step.minInputs ?? 0, buttons: 24, text },
+    })),
+  }
+}
+
+describe('judgePanel', () => {
+  it('路径覆盖:初屏、手动接入、扫码、全部频道、设置页;初屏必须出现的文字含全部频道', () => {
+    expect(PANEL_STEPS.map((s) => s.name)).toEqual([
+      'initial',
+      'manual',
+      'scan',
+      ...CHANNEL_LABELS.map((_, i) => `channel-${String(i).padStart(2, '0')}`),
+      'settings',
+    ])
+    expect(new Set(PANEL_STEPS.map((s) => s.name)).size).toBe(PANEL_STEPS.length) // 截图文件名不撞
+    for (const label of CHANNEL_LABELS) expect(REQUIRED_TEXT, label).toContain(label)
+    expect(REQUIRED_TEXT.slice(0, 2)).toEqual(['扫码接入机器人', '手动接入'])
+  })
+
+  it('全好的结果判过', () => {
+    expect(judgePanel(goodResult())).toEqual({ ok: true, problems: [] })
+  })
+
+  it('面板没渲染出来 / 初屏缺文字 / 某步点不到 / 缺输入框 / 有报错 / 没截到图 —— 各自点名', () => {
+    const noPanel = goodResult()
+    noPanel.steps[0].state.dimPage = 0
+    expect(judgePanel(noPanel).problems).toEqual([expect.stringContaining('面板没有渲染出来')])
+
+    // 文字比对先压掉空白:入口被换行 / 空格拆开(「企业微信应用 (实验功能)」)算在
+    const splitBySpace = goodResult()
+    splitBySpace.steps[0].state.text = splitBySpace.steps[0].state.text.replace('飞书', '飞 书')
+    expect(judgePanel(splitBySpace)).toEqual({ ok: true, problems: [] })
+
+    const gone = goodResult()
+    gone.steps[0].state.text = gone.steps[0].state.text.replace('飞书', '')
+    expect(judgePanel(gone).problems).toEqual([expect.stringContaining('「飞书」')])
+
+    const notFound = goodResult()
+    notFound.steps[1].action = 'NOT FOUND'
+    expect(judgePanel(notFound).problems).toEqual([expect.stringContaining('「manual」这一步找不到可点的元素')])
+
+    const actionFailed = goodResult()
+    actionFailed.steps.at(-1).action = 'ACTION FAILED: 页面里执行失败: TypeError'
+    expect(judgePanel(actionFailed).problems).toEqual([expect.stringContaining('「settings」这一步点击失败')])
+
+    const noInputs = goodResult()
+    noInputs.steps[1].state.inputs = 0
+    expect(judgePanel(noInputs).problems).toEqual([expect.stringContaining('「manual」这一步应有至少 2 个输入框,实际 0')])
+
+    const errors = goodResult()
+    errors.steps[3].errorsAfter = 2 // channel-00
+    errors.steps[3].newErrors = ['TypeError: Cannot read properties of undefined', 'Failed to load resource']
+    expect(judgePanel(errors).problems).toEqual([
+      expect.stringContaining('「channel-00」这一步之后出现 2 条报错:TypeError: Cannot read'),
+    ])
+
+    const noShot = goodResult()
+    noShot.steps[2].screenshot = false
+    expect(judgePanel(noShot).problems).toEqual([expect.stringContaining('「scan」这一步没截到图')])
+  })
+
+  it('报错发生在两步之间(初屏加载期)也要报出来', () => {
+    const r = goodResult()
+    r.httpErrors.push('404 http://127.0.0.1:1/plugins/x/client.js')
+    expect(judgePanel(r).problems).toEqual([expect.stringContaining('全程出现 1 条报错')])
+  })
+
+  it('结果缺 steps / 缺 initial → 不判过', () => {
+    expect(judgePanel({}).ok).toBe(false)
+    expect(judgePanel({ steps: [] }).problems).toEqual(['没有 initial 这一步的结果'])
+  })
+})

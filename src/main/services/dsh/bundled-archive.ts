@@ -20,6 +20,8 @@ export interface BundledArchiveManifest {
   sha256: string
   bytes: number
   version?: string
+  /** 打包时记下的、连接中心 web profile 里要停用的官方界面行（batch222，im-host-ui.ts 读） */
+  uiRowsDisabled?: string[]
 }
 
 export interface EnsureArchiveOptions {

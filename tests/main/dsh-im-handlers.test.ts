@@ -7,8 +7,14 @@
 // =============================================================
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { join } from 'node:path'
 import type { DshImBounds } from '@shared/api/dsh-im'
 import * as IPC from '@shared/ipc-channels'
+
+// 打包态的宿主要拿 resources/config/dsh-runtime.json(停用官方界面行的清单),开发态没有清单
+const fakeResources = await vi.hoisted(
+  async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath(),
+)
 
 const mocks = vi.hoisted(() => {
   class FakeWebContents {
@@ -124,6 +130,8 @@ vi.mock('../../src/main/services/dsh/bundled-archive', () => ({
   waitForDshImRoot: vi.fn(() => Promise.resolve(undefined)),
 }))
 
+import { app } from 'electron'
+import { waitForDshImRoot } from '../../src/main/services/dsh/bundled-archive'
 import {
   registerDshImHandlers,
   stopDshImHost,
@@ -198,6 +206,31 @@ describe('dsh-im-handlers', () => {
     expect(r2.ok).toBe(true)
     expect(mocks.views[0].webContents.focus).toHaveBeenCalledTimes(1) // 不再 focus
     expect(mocks.open).toHaveBeenCalledTimes(1) // host 复用
+  })
+
+  it('打包态把运行时清单的路径交给宿主(停用官方界面行);开发态不给(batch222)', async () => {
+    // 开发态:直接跑 node_modules,官方界面原样都在,没有清单
+    expect((await callShow(win, BOUNDS)).ok).toBe(true)
+    expect(mocks.hostCtor.mock.calls[0][0]).toMatchObject({ runtimeManifestPath: undefined })
+
+    // 打包态:清单在 resources/config 下
+    stopDshImHost()
+    mocks.handlers.clear()
+    registerDshImHandlers(win as never)
+    const appMock = app as unknown as { isPackaged: boolean }
+    const packaged = appMock.isPackaged
+    appMock.isPackaged = true
+    vi.mocked(waitForDshImRoot).mockResolvedValue('C:/extracted/dsh-im')
+    try {
+      expect((await callShow(win, BOUNDS)).ok).toBe(true)
+      expect(mocks.hostCtor.mock.calls.at(-1)?.[0]).toMatchObject({
+        imDir: 'C:/extracted/dsh-im',
+        runtimeManifestPath: join(fakeResources, 'config', 'dsh-runtime.json'),
+      })
+    } finally {
+      appMock.isPackaged = packaged
+      vi.mocked(waitForDshImRoot).mockResolvedValue(undefined)
+    }
   })
 
   it('boot 缓存语义: ok=false 重试;ok=true 但无 url 也缓存(不再重开)', async () => {

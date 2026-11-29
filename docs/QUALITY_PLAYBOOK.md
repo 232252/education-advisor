@@ -285,7 +285,9 @@
   `tests/main/helpers/zip-fixture.ts` 能拼 DEFLATE / zip64 夹具）；batch221（产物的 dsh
   启动门禁 `verify:dsh:boot`：`verify:dsh --dist` 只跑 `dsh --version` 与原生插件加载，
   web 宿主与 sdk profile 真正要执行的包一个没跑过——改为在打好的产物上解压、用随包 Node
-  真实握手并取回根页面）。
+  真实握手并取回根页面）；batch222（面板探针 `scripts/lib/im-panel-probe.mjs`：启动门禁证明不了
+  界面还在——60 个界面包逐个拿掉它都照样绿；改为在真实浏览器里把连接中心按路径点一遍，
+  页面文字与零报错才判过）。
 
 ### 1.23 测试在系统临时目录留垃圾（各写各的清理 / 压根不删）
 
@@ -379,7 +381,11 @@ node -e "import('./scripts/lib/pack-budget.mjs').then(m=>console.log(m.strayAppR
 # 随包 Node:钉点 = CI node-version = engines,且暂存的就是钉点版本并能拉起 dsh(见 1.21)
 npx vitest run tests/main/node-runtime.test.ts && node scripts/stage-dsh-node.mjs
 npm run verify:dsh -- --dist release-v11/win-unpacked      # 再查一遍,含用包里的 Node 加载全部原生插件
-npm run verify:dsh:boot -- release-v11/win-unpacked        # 产物的 dsh 启动门禁:解压后用随包 Node 真实握手 + 拉起 IM web 宿主(约 1 分钟;见 1.22)
+npm run verify:dsh:boot -- release-v11/win-unpacked        # 产物的 dsh 启动门禁:解压后用随包 Node 真实握手 + 拉起 IM web 宿主 + 面板探针(约 1.5 分钟;见 1.22)
+EA_PANEL_PROBE_OUT=tmp/panel npm run verify:dsh:boot -- release-v11/win-unpacked   # 留着面板每一步的截图与明细
+
+# 官方界面包只留连接中心用到的:宿主例外(9 个)与停用行(48 条)钉在当前 dsh 版本上(见 1.24)
+npx vitest run tests/main/dsh-official-ui.test.ts tests/main/im-panel-probe.test.ts
 
 # 测试临时目录:还在直接建目录的测试文件只许在名单里(见 1.23)
 npx vitest run tests/main/test-temp-dir-hygiene.test.ts tests/main/test-temp-hygiene.test.ts tests/main/test-private-tmp.test.ts tests/main/temp-dir-helper.test.ts tests/main/temp-dir-fs-mock.test.ts tests/main/fake-resources-helper.test.ts tests/e2e/harness-lazy-env.test.ts
@@ -488,6 +494,10 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 用 Node 的 `fetch` 直接跟带 token 的地址 | web 宿主的 `/?token=…` 先 303 并 `set-cookie`，再由 cookie 放行；`fetch` 没有 cookie 罐，自动跟随重定向时不带 cookie，落到 401——看着像 token 不对（batch221） | `redirect: 'manual'` 拿 303 与 `Set-Cookie`，下一次请求手动带上 `cookie` 头。照真实客户端（连接中心的 iframe）的行为逐步断言，每一步的状态码都写进断言信息 |
 | 在可能整组被跳过的 `describe` 顶层建临时目录 | `describe.skipIf(...)` 的回调在收集阶段照常执行，顶层的 `tempDir()` 把目录建了；整组被跳过 ⇒ 一个用例都没跑 ⇒ 任何钩子都不执行，目录整个一轮没人删，只在结尾多一行「补删 2 个目录」（batch221；batch219b 是同一类，那次在模块顶层） | 建目录挪进 `beforeAll`：组不跑就不建。看到「补删」先分辨是哪一种——单跑这个文件也出现 ⇒ 收尾之后被写回来；只有全量跑出现且这个文件被跳过 ⇒ 收集阶段建的 |
 | 用例里拿 `relative(cwd, 临时目录)` 造一个「相对路径」 | Windows 上跨盘时 `path.relative()` 给回的是带盘符的绝对路径。本机仓库与临时目录同在 C:、macOS / Linux 没有盘符，处处都绿；GitHub 的 Windows runner 工作区在 D:、临时目录在 C:，分支 CI 的 Windows 任务一跑前置断言就红（batch221） | 「按哪个目录解析」做成函数的显式参数（`bootGateDist(argv, { cwd })`），用例把「产物所在目录」当工作目录传进去；要核对默认值就拿报错里的绝对路径比对，不要对机器的盘符布局做任何假设 |
+| 界面「用不用得到某个包」靠看包名、看启动能不能起来 | 启动门禁变异验证：60 个 `dsh-client-ui-*` 逐个拿掉，握手与 web 宿主全部照样绿——它们只在界面的具体功能里才加载。按这个结论去裁，面板坏了也没人知道（batch221 的边界 → batch222 的修法） | 两个口径一起上：**按声明**算依赖闭包（插件在 `dsh.client.inject` 里声明了它要什么，沿官方包的依赖声明走），**按行为**在真实浏览器里把面板按路径点一遍、与裁之前的结果逐项对比。名单钉在当前版本上，升级后变了先红，重新量过再更新 |
+| 裁掉的包只从「运行时归档」里拿掉，忘了它还在另一份清单里 | 第一次 prepackage 之后 `electron-builder.yml` 的排除清单少了 58 行，其中 7 个是被裁界面包的依赖（zod、cosmokit…）：这些界面包本来就在发货树里（靠排除清单挡着），从「排除候选」里消失后就被当成随包的 resident，依赖跟着进 `app.asar`（batch222） | 一个包不随包，要同时检查它出现在哪几份清单里（归档集合、打包器排除清单、asar 落盘清单）；生成文件改完先 `git diff` 看变了什么，少了行和多了一样要解释 |
+| 去 patch 里停用「所有引用了这个包」的行 | 第一版扫了全部随包的 patch，多出 3 条来自实验束的行（`cot-translation` / `session-inspector` / `ui-voice-input`）；那些 bundle 默认不在 web profile 里，行根本不存在，去停只是每次启动换来一条 Loader 警告（batch222） | 先查清这个 profile 由哪几个 bundle 组成（官方 `PROFILE_TEMPLATES.web`，现为 `dsh-base` + `dsh-web-app`），只在它们的 patch 里找行；清单跟着官方常量走，不手写 |
+| 用正则从 YAML 里抠「行 id → 包名」 | patch 文件里有 `!!js` 标签、单双引号混用、预设树里还有同名的嵌套行；正则一碰到写法变了就漏（batch222 的实验探针用正则，落地时改成了 AST） | 用 `yaml` 的 AST（`!!js` 用自定义标签接住，取表达式原文），只走「顶层数组 + insert 列表」这两层——预设树（`config.plugins`）里的行不在 `--patch` 能改的那一层 |
 
 ---
 
@@ -507,7 +517,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | pi-ai 与应用共用同一份依赖 | `npm run verify:vendor`（四个 SDK 两边字面一致 + 锁文件无嵌套副本）与 `tests/main/vendor-pins.test.ts`（含 dependabot ignore 同步） | ✅（均在 `verify:vendor` / `npm run test` 内） |
 | dsh 装配 | `npm run verify:dsh` | ✅ |
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
-| 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
+| 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面，再在真实浏览器里把连接中心面板按路径点一遍；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住、面板探针的判定由 `tests/main/im-panel-probe.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
+| 官方界面包只留连接中心用到的 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留 IM 面板依赖闭包里的 9 个、要停用的 48 行，两份名单钉在当前 dsh 版本上；`npm run verify:dsh -- --dist` 核对归档里只剩例外、清单 `uiRowsDisabled` 与归档对得上 | ✅（release.yml 的 `verify:dsh --dist` 与 `dsh boot gate (win)`；名单变化在 `npm run test` 内先红） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
 | 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts` 两条：直接 mkdtemp 的测试文件只许在 `NOT_YET_MIGRATED` 里、直接引用 `os.tmpdir()` 的只许在 `NOT_YET_MIGRATED` ∪ `READ_ONLY_TMPDIR` 里，两份名单只减不增（在 `npm run test` 内）；`npm test` 跑在私有临时目录里（Windows 改 `TEMP` / `TMP`，其余平台只改 `TMPDIR`），残留超过 `LEAK_BUDGET`（0）即失败并点名——助手建过、收尾之后又被写回来的目录由登记簿在整轮结束时补删（报出创建它的测试文件），不算残留；`tests/main/test-private-tmp.test.ts` / `temp-dir-helper.test.ts` / `temp-dir-fs-mock.test.ts` / `fake-resources-helper.test.ts` / `tests/e2e/harness-lazy-env.test.ts` 盯住助手与包装脚本的契约 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本；`childEnv` 把 win32 / darwin / linux 三种取值都覆盖到；预算为 0，哪个平台多一个目录都会红） |

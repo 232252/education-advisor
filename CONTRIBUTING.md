@@ -533,6 +533,13 @@ without spawning a real Electron process.
   `tests/main/dsh-dist-boot.test.ts` is skipped there and only runs
   through `npm run verify:dsh:boot -- <win-unpacked dir>` (release.yml
   runs it on the Windows build). Green in `npm test` is not a pass.
+- The official dsh UI packages the connection center keeps are pinned
+  in `tests/main/dsh-official-ui.test.ts` (the 9 `dsh-client-ui-*`
+  packages the panel declares, and the 48 rows disabled at boot). When
+  a dsh upgrade turns it red, re-measure — build, run
+  `verify:dsh:boot` on the new build, compare the panel probe with the
+  previous run — before updating the lists. Do not add names to make
+  it green.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC boundary,
   not deep in the service layer.
 

@@ -6,6 +6,8 @@
 //   1. 把 vendor/dsh-im 和 integrations/eaa-panel 的 link: 直接写进 web profile（不跑官方 plugin add）
 //   2. 起 `dsh web --no-open`，带上加固补丁，以及调用方准备的模型密钥和教育工具
 //   3. 主进程把这个地址贴到连接中心的子视图上，侧栏直接停在 IM 面板
+//   打包态的运行时归档只留连接中心用得到的官方界面包（DSH_CORE_RUNTIME.md §3.2）；
+//   归档里没有的那些，对应的行由 im-host-ui.ts 按 runtimeManifestPath 里的清单停用。
 //
 // SDK 子进程仍走单独的 userData 工作目录；这个 Web 宿主用自己的 DSH_HOME，
 // 避免插件安装写进教师机器上已有的 ~/.dsh。
@@ -17,6 +19,7 @@ import { join } from 'node:path'
 import { atomicWriteSync } from '../../utils/atomic-write'
 import { dshRuntimeVersion } from './dsh-version'
 import { ensureEaaHardeningPatch } from './hardening'
+import { ensureEaaHostUiPatch, readUiRowsDisabled } from './im-host-ui'
 import { ensureOfficialPresetLock } from './im-preset'
 import { DSH_IM_VERSION, dshWebLaunchArgs, parseDshWebAnnouncement } from './im-url'
 import { ensureProfileHasEaaTools } from './plugin-install'
@@ -70,6 +73,12 @@ export interface DshImWebHostOptions {
   releaseLaunch?: () => Promise<void>
   /** 启动阶段进度（依赖下载/插件安装/web 起动），面板据此显示状态。 */
   onProgress?: (progress: DshImBootProgress) => void
+  /**
+   * 运行时清单（打包态是 resources/config/dsh-runtime.json）。打包时官方界面包只留连接中心
+   * 用到的那几个，要停用的行记在清单的 uiRowsDisabled 里，启动时据此生成补丁（im-host-ui.ts）。
+   * 不给（开发态直接跑 node_modules）就不生成，官方界面原样都在。
+   */
+  runtimeManifestPath?: string
 }
 
 export class DshImWebHost {
@@ -139,11 +148,17 @@ export class DshImWebHost {
         atomicWriteSync(join(this.opts.home, 'AGENTS.md'), prepared.instructions, 'utf8')
       }
       const presetLock = ensureOfficialPresetLock(patchDir, this.opts.dshBin)
+      // 官方界面行的停用放在最后一份:它只写 disabled,后写才压得住前面任何一份补丁对同一行的改写
+      const hostUi = ensureEaaHostUiPatch(
+        patchDir,
+        readUiRowsDisabled(this.opts.runtimeManifestPath),
+      )
       const url = await this.startWeb([
         hardening,
         welcome,
         ...(prepared?.patches ?? []),
         ...(presetLock ? [presetLock] : []),
+        ...(hostUi ? [hostUi] : []),
       ])
       return { ok: true, url }
     } catch (err) {

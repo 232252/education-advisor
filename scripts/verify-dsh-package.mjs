@@ -28,13 +28,22 @@
 //     闭包里本平台的全部 .node 预编译件（升随包 Node 时最先断的是原生插件）。
 //     这一道证明不了 sdk profile 与 IM web 宿主起得来 —— 那是 npm run verify:dsh:boot
 //     （tests/main/dsh-dist-boot.test.ts，batch221），收尾时会提示去跑。
+//     另查连接中心宿主瘦身（batch222）：归档里的官方界面包只剩宿主例外，
+//     清单 uiRowsDisabled 与归档对得上。
 //
 // 用法: npm run verify:dsh [-- --dist release/win-unpacked]
 // 退出码: 0 全部通过 / 1 有失败项
 // =============================================================
 
 import { listZipEntries } from './lib/store-zip.mjs'
-import { LIVE_MISSING_PEERS, dependencyShipSet, filesToExclude, runtimeArchivePackages } from './lib/install-layout.mjs'
+import {
+  LIVE_MISSING_PEERS,
+  OFFICIAL_UI_PREFIX,
+  dependencyShipSet,
+  filesToExclude,
+  runtimeArchivePackages,
+  uiRowsDisabledByArchive,
+} from './lib/install-layout.mjs'
 import { DSH_NODE_VERSION, bootsDsh, probeNodeVersion, satisfiesNodeRange } from './lib/node-runtime.mjs'
 import { checkNativeAddons } from './lib/dsh-native-check.mjs'
 import { asarCoPinnedNested } from './lib/vendor-pins.mjs'
@@ -299,6 +308,40 @@ function verifyBundledNode(dist, dshEntry) {
   )
 }
 
+/**
+ * 连接中心宿主瘦身（batch222）：归档里的官方界面包只剩宿主例外，清单里的停用行与归档对得上。
+ * 宿主启动时按清单的 uiRowsDisabled 生成 --patch；清单与归档不是同一次 prepackage 产出的就会对不上。
+ */
+function verifyOfficialUi(dist, runtimeSet) {
+  const lock = readJson(join(ROOT, 'package-lock.json'))
+  const inZip = new Set()
+  for (const name of runtimeSet) {
+    const hit = /^node_modules\/(@deepseek-ai\/dsh-client-ui-[^/]+)\/package\.json$/.exec(name)
+    if (hit) inZip.add(hit[1])
+  }
+  const expected = [...runtimeArchivePackages(lock)].filter((name) => name.startsWith(OFFICIAL_UI_PREFIX))
+  const extra = [...inZip].filter((name) => !expected.includes(name))
+  const missing = expected.filter((name) => !inZip.has(name))
+  check(
+    extra.length === 0 && missing.length === 0,
+    `runtime zip 里的官方界面包只剩宿主例外（${expected.length} 个，DSH_CORE_RUNTIME.md §3.2）`,
+    [...extra.map((name) => `多出 ${name}`), ...missing.map((name) => `缺 ${name}`)].join('; '),
+  )
+  let manifest = null
+  try {
+    manifest = readJson(join(dist, 'resources', 'config', 'dsh-runtime.json'))
+  } catch {
+    manifest = null
+  }
+  const want = uiRowsDisabledByArchive(lock)
+  const got = Array.isArray(manifest?.uiRowsDisabled) ? manifest.uiRowsDisabled : null
+  check(
+    got !== null && JSON.stringify(got) === JSON.stringify(want),
+    '运行时清单的 uiRowsDisabled 与归档对得上（连接中心启动时据此停用官方界面行）',
+    got === null ? '清单里没有 uiRowsDisabled（归档不是这份 prepackage 产出的？）' : '',
+  )
+}
+
 function verifyDist(entry, binRel) {
   const at = process.argv.indexOf('--dist')
   if (at < 0) return
@@ -339,6 +382,7 @@ function verifyDist(entry, binRel) {
   )
   check(pnpmZipHits.length === 0, 'runtime zip 不含 pnpm / @pnpm/exe', pnpmZipHits.slice(0, 5).join(', '))
   check(!existsSync(join(dist, 'resources', 'dsh-im', 'node_modules')), 'dsh-im 依赖没有再散落成目录')
+  verifyOfficialUi(dist, runtimeSet)
   let unpackedFiles = 0
   const countUnpacked = (dir) => {
     let entries

@@ -10,6 +10,7 @@ import { EventEmitter } from 'node:events'
 import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parse } from 'yaml'
 import { tempDir } from './helpers/temp-dir'
 
 const mocks = vi.hoisted(() => ({
@@ -35,6 +36,7 @@ vi.mock('../../src/main/services/dsh/plugin-install', () => ({
 }))
 
 import { DSH_IM_INSTALL_STAMP, DSH_IM_STAMP, DshImWebHost } from '../../src/main/services/dsh/im-host'
+import { EAA_HOST_UI_PATCH_FILE } from '../../src/main/services/dsh/im-host-ui'
 import { dshPluginLinkSpec } from '../../src/main/services/dsh/im-url'
 import { packageModuleDir, resolveDshProfileDir } from '../../src/main/services/dsh/plugin-links'
 
@@ -191,6 +193,53 @@ describe('DshImWebHost', () => {
     // AGENTS.md 写入 + 安装 stamp 落盘(下次免重装)
     expect(readFileSync(join(layout.home, 'AGENTS.md'), 'utf8')).toBe('教育面板说明')
     expect(existsSync(join(layout.home, DSH_IM_STAMP))).toBe(true)
+  })
+
+  it('运行时清单记了官方界面停用行 → 生成补丁,作为最后一份 --patch(batch222)', async () => {
+    const layout = makeLayout()
+    const manifest = join(layout.root, 'dsh-runtime.json')
+    writeFileSync(
+      manifest,
+      JSON.stringify({ asset: 'dsh-runtime.zip', sha256: 'x', bytes: 1, uiRowsDisabled: ['ui-chat', 'ui-plan'] }),
+    )
+    const host = makeHost(layout, {
+      runtimeManifestPath: manifest,
+      prepareLaunch: async () => ({ patches: ['/p/extra.yaml'], env: {}, instructions: '' }),
+    })
+    const p = host.open()
+    await flushHelpers()
+    webChildren()[0].stdout.emit('data', 'dsh web: http://127.0.0.1:49334/?token=abc')
+    const r = await p
+    expect(r.ok).toBe(true)
+
+    const args = (recs.find((x) => x.isWeb) as SpawnRec).args
+    const patches = args.filter((_a, i) => args[i - 1] === '--patch')
+    // 排在最后:它只写 disabled,后写才压得住前面任何一份补丁对同一行的改写
+    expect(patches).toEqual([
+      '/ph/hardening.yaml',
+      '/ph/welcome.yaml',
+      '/p/extra.yaml',
+      '/ph/preset.lock',
+      join(layout.home, 'patches', EAA_HOST_UI_PATCH_FILE),
+    ])
+    expect(parse(readFileSync(patches.at(-1) as string, 'utf8'))).toEqual([
+      { id: 'ui-chat', disabled: true },
+      { id: 'ui-plan', disabled: true },
+    ])
+  })
+
+  it('没有运行时清单(开发态)或清单里没有停用行 → 不多出补丁', async () => {
+    for (const manifestPath of [undefined, join(makeLayout().root, 'nope.json')]) {
+      const layout = makeLayout()
+      const host = makeHost(layout, { runtimeManifestPath: manifestPath })
+      const p = host.open()
+      await flushHelpers()
+      webChildren().at(-1)?.stdout.emit('data', 'dsh web: http://127.0.0.1:49335/?token=abc')
+      expect((await p).ok).toBe(true)
+      const args = (recs.filter((x) => x.isWeb).at(-1) as SpawnRec).args
+      expect(args.some((a) => a.endsWith(EAA_HOST_UI_PATCH_FILE))).toBe(false)
+      expect(existsSync(join(layout.home, 'patches', EAA_HOST_UI_PATCH_FILE))).toBe(false)
+    }
   })
 
   it('并发 open 去重: 同一 pending 只 boot 一次;已有 url 立即返回', async () => {

@@ -84,15 +84,21 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 
 | 排除规则 | 说明 |
 | --- | --- |
-| `@deepseek-ai/dsh-client-ui-*` | 官方网页组件，约 60 个包。这是「显示层」的主体 |
-| `@deepseek-ai/dsh-web-frontend` | 「探索未至之境」前端 |
-| 官方品牌 / 账号 / 遥测界面 | 如 `dsh-client-ui-brand-official`、账号设置页、产品分析界面 |
-| 实验包里的界面 | `dsh-experimental-client-ui-*` |
-| 官方插件市场网页 | `dsh-plugin-market` 的界面；后台若被 plugin-manager 依赖则随功能留下，但不把市场页当产品 |
+| `@deepseek-ai/dsh-client-ui-*` | 官方网页组件，约 60 个包。这是「显示层」的主体。只留下面的「宿主例外」 |
+| 官方品牌 / 账号 / 遥测界面 | 如 `dsh-client-ui-brand-official`、账号设置页、插件管理页 —— 都带上面的前缀，随规则一并排除 |
+| 实验包里的界面 | `dsh-experimental-client-ui-*`（尚未裁，见本节末） |
+| 官方插件市场网页 | `dsh-client-ui-plugin-manager` 的行随规则停用；后台包若被别的功能依赖则留下，但不把市场页当产品 |
 
-说明：当前完整运行时里，官方界面包大约 28 MB，网页前端大约 6 MB，**并不是磁盘上的大头**。616 MB 运行时里约 424 MB 是 pnpm 安装器。丢掉界面主要是为了：产品不再露出官方壳、少占运行内存、少一条要跟着魔改的前端。体积上真正该收的是整份 pnpm 工具链（见 3.4），不是把功能删掉。
+说明：界面并不是磁盘上的大头（裁掉前约 27 MB）。丢掉界面是为了：产品不再露出官方壳、少占运行内存、少一条要跟着魔改的前端，以及让 dsh 小升级回到预算内（rc.5 的归档超出 230 MB 预算，主因就是界面包整层变大）。体积上真正的大头是整份 pnpm 工具链（见 3.4，已不随包）。
 
-连接中心若仍需极少量布局 / 槽位包才能把 IM 面板嵌进来，只留 IM 宿主用到的那些，并在下方 CI 里列成「宿主例外」，避免整套 `dsh-web-app` 滑回来。
+**宿主例外（2026-11-29 落地，batch222）**。连接中心的面板是官方 web 前端里的一个插件（`@xmanrui/dsh-im` 与把它挂进侧栏的 `eaa-panel`，依赖写在各自 `package.json` 的 `dsh.client.inject` 里），所以前端外壳 `dsh-web-frontend` 与 web 宿主 `dsh-web-app` 留着；`dsh-client-ui-*` 只留面板声明的依赖闭包里的那 9 个：`layout`、`sidebar`、`settings`、`theme`、`renderer`、`session`、`conversation`、`workspace`、`context-menu`。
+
+- 名单不写死在打包脚本里：`scripts/lib/install-layout.mjs` 从两份 `dsh.client.inject` 出发，沿官方包的 `dependencies` / `peerDependencies` / `client inject` 算闭包。`tests/main/dsh-official-ui.test.ts` 把结果钉在当前版本上 —— 升级后闭包变了会先红，重新跑过门禁再更新名单。
+- 归档里没有的界面包，web profile 里对应的行在连接中心启动时停用：`src/main/services/dsh/im-host-ui.ts` 按 `dsh-runtime.json` 的 `uiRowsDisabled` 生成 `--patch`。行 id 是打包时从 web profile 的两个 bundle（`dsh-base` + `dsh-web-app`）的 patch 里取的；浏览器那一半落在这些包里的宿主行（`dsh-message-quotes` → `ui-chat` 这种）连坐，否则浏览器会去加载不存在的模块。
+- 0.2.2-rc.1 上：裁 51 个包（24.5 MiB、1355 个文件）、停用 48 行，运行时归档 175.3 MB → 149.3 MB。
+- 验证靠行为、不靠名单：`npm run verify:dsh:boot` 在真实浏览器里把面板按路径点一遍（`scripts/lib/im-panel-probe.mjs`：入口、手动接入、每个频道、设置页），页面文字与零报错才判过。启动门禁的前两步量不出界面这一层 —— 60 个界面包逐个拿掉它们都照样绿。
+
+还没裁的：实验功能束 `dsh-experimental-*`（28 个包，约 4.2 MiB）按 3.3 应当不进教师包，目前仍在归档里。它们是独立的 bundle，默认不在 web / sdk profile 的加载列表里；裁之前要单独验。
 
 ### 3.3 现在不预装、但不禁止未来用
 
@@ -143,8 +149,9 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 | 官方 sdk 工具 / 插件行清单 | 新出现的模型侧工具行未进入「允许」或「关闭」名单则失败 | 官方新加工具时，补一行 id，避免漏关导致教师机暴露 shell |
 | SDK 客户端表面 | `HarnessClient` 仍暴露约定方法，否则失败 | 小更新改了方法名，会在 CI 暴露，而不是装到教师机才坏 |
 | dsh-im 合约 | `dshImClient.version` 与面板方法仍在，否则失败 | 连接中心跟官方插件小升 |
-| 随包形态 | 运行时中不得出现第 3.2 节排除的显示层；必须包含 sdk 闭包、插件宿主、dsh-im、教育插件 | 防止以后打包脚本又把官方壳打回来，或把功能打丢 |
-| 打包产物的启动门禁（batch221） | `release.yml` 的 Windows 打包任务跑 `npm run verify:dsh:boot -- release-v11/win-unpacked`：用生产代码解压两个归档，随包 Node 真实完成 sdk `initialize` 握手，再拉起 IM web 宿主并取回根页面。红了先分清是握手还是宿主起不来，回到上一个绿的状态（pin / `NOT_SHIPPED` / 装配脚本）。本地同样可以跑 | 版本号对、原生插件能加载，都证明不了面板起得来；动第 3.2 节的排除规则之前必须有它。它只证明「两个 profile 起得来」：逐个拿掉闭包里的包做变异验证，只有 7 个会红，60 个 `dsh-client-ui-*` 全部照样绿——裁界面包还要在浏览器里确认面板用没用它 |
+| 随包形态 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留第 3.2 节的宿主例外（9 个），要停用的行（48 条）与归档对得上。名单变了先红——那是面板的依赖变了，重新量过再更新 | 防止以后打包脚本又把官方壳打回来，或把面板要用的包裁掉；宿主例外的闭包按声明算，不靠人记 |
+| 归档与清单一致 | `verify:dsh --dist`：产物里的运行时归档只剩宿主例外，清单 `uiRowsDisabled` 与归档对得上 | 归档与清单不是同一次 prepackage 产出的，连接中心就会去停不存在的行、或漏停已经裁掉的行 |
+| 打包产物的启动门禁（batch221 / 222） | `release.yml` 的 Windows 打包任务跑 `npm run verify:dsh:boot -- release-v11/win-unpacked`：用生产代码解压两个归档，随包 Node 真实完成 sdk `initialize` 握手，再拉起 IM web 宿主并取回根页面，最后在真实浏览器里把连接中心面板按路径点一遍（`scripts/lib/im-panel-probe.mjs`：入口 / 手动接入 / 每个频道 / 设置页，页面文字与零报错才判过）。红了先分清是握手、宿主起不来，还是面板哪一步不对，回到上一个绿的状态（pin / 界面包名单 / 装配脚本）。本地同样可以跑 | 版本号对、原生插件能加载，都证明不了面板起得来。前两步还证明不了面板能用——逐个拿掉闭包里的包做变异验证，只有 7 个会红，60 个 `dsh-client-ui-*` 全部照样绿；界面那一层靠第三步盖住，但它只盖住走到的路径 |
 | 已有单测与打包 | 现有 hardening、preset、im-host、Quality gates 继续跑 | 回归 |
 
 一条建议的小升级操作顺序（写给以后的 Release / 手工 bump）：

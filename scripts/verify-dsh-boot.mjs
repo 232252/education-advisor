@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 // =============================================================
 // scripts/verify-dsh-boot.mjs
-// 打包产物的 dsh 启动门禁:解压后的运行时闭包 + 随包 Node,真实拉起 sdk profile 与 IM web 宿主。
+// 打包产物的 dsh 启动门禁:解压后的运行时闭包 + 随包 Node,真实拉起 sdk profile 与 IM web 宿主,
+// 再在真实浏览器里把连接中心面板按路径点一遍(batch222)。
 //
 //   npm run verify:dsh:boot -- release-v11/win-unpacked
 //
 // 门禁本体是 tests/main/dsh-dist-boot.test.ts(默认跳过 —— 它要 import 生产的 TS 模块,只能在 vitest 里跑)。
+//   ① sdk profile 完成 initialize 握手;② IM web 宿主拿到带 token 的地址、根页面取得到;
+//   ③ 面板探针(scripts/lib/im-panel-probe.mjs):仓库里的 Electron 开隐藏窗口,逐个点入口 / 手动接入 /
+//      每个频道 / 设置页,页面文字与零报错由 judgePanel 判定。打包时官方界面包只留连接中心用得到的 9 个,
+//      「面板还能不能用」只有这一步看得见。
 // 这里把产物目录交给它(EA_DSH_DIST),并经由私有临时目录的包装脚本起 vitest:dsh 子进程会往临时目录
 // 建东西,不该落在真实的系统临时目录里。产物不完整时直接失败,不让用例以「跳过」收场。
 // 退出码: 0 通过 / 1 门禁红 / 2 用法或产物问题

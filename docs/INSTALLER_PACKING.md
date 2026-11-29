@@ -89,9 +89,11 @@ it calls `npm run prepackage` itself. The chain is:
    is not method 0, or contains `node_modules/pnpm/` or
    `node_modules/@pnpm/exe`. The log line
    `[build-dsh-archives] dsh-runtime … MB store` is the zip's own size,
-   not an uncompressed estimate. A clean runtime zip is about **166–178 MB**
+   not an uncompressed estimate. A clean runtime zip is about **149–178 MB**
    (CI Windows 3.3.7-beta.6 measured 178,512,965 bytes, 576 packages,
-   15,335 files). A clean `dsh-im.zip` is about **69–73 MB**.
+   15,335 files, before the official UI packages were slimmed; local
+   3.3.7-beta.11 after batch222 measured 149,310,193 bytes, 511 packages,
+   13,988 files). A clean `dsh-im.zip` is about **69–73 MB**.
    `@deepseek-ai/libreoffice-kit-*` is not a member of this zip. The
    Windows kit is the separate office-kit deflate zip. Leaving the
    darwin kit in the runtime zip adds about 161 MB and fails the budget
@@ -99,6 +101,11 @@ it calls `npm run prepackage` itself. The chain is:
 
 `runtimeArchivePackages` deletes `pnpm` and `@pnpm/exe*` from the
 closure before the zip is written. `afterPack` checks the zip again.
+It also keeps only the official UI packages the connection center
+panel declares (`dsh-client-ui-*`: 9 of 60, batch222; the rule and the
+exception list live in `docs/DSH_CORE_RUNTIME.md` §3.2). The row ids to
+disable are recorded in the manifest's `uiRowsDisabled` at the same
+time; `verify:dsh --dist` fails when the zip and the manifest disagree.
 Do not weaken either check.
 
 ### `npm run package:installer`
@@ -214,11 +221,17 @@ change that. The workflow:
 4. Runs `scripts/check-pack-budget.mjs`. Windows passes
    `--require-setup`.
 5. Runs `npm run verify:dsh -- --dist release-v11/win-unpacked` on
-   Windows, then `npm run verify:dsh:boot -- release-v11/win-unpacked`
-   (batch221). The boot gate extracts both dsh archives with the production
-   code, completes the sdk `initialize` handshake with the bundled Node and
-   starts the IM web host. `dsh --version` and native-addon loading cannot
-   prove that the panel boots.
+   Windows (including the official-UI check: the runtime zip carries
+   only the 9 `dsh-client-ui-*` packages the panel needs and the
+   manifest's `uiRowsDisabled` matches the archive), then
+   `npm run verify:dsh:boot -- release-v11/win-unpacked` (batch221 /
+   batch222). The boot gate extracts both dsh archives with the
+   production code, completes the sdk `initialize` handshake with the
+   bundled Node, starts the IM web host, and opens the connection center
+   panel in a hidden Electron window to click through it (entry, manual
+   setup, every channel, settings). `dsh --version` and native-addon
+   loading cannot prove that the panel boots, and the first two steps
+   cannot prove the panel still works once UI packages are removed.
 6. Uploads the artifacts only if those steps passed. The publish job
    then stages the release with `scripts/stage-release-assets.mjs`
    (one flat `artifacts/stage/` — the file name is the asset name;
@@ -556,11 +569,16 @@ discovery. It is not a size fix.
   safe (`docs/DSH_CORE_RUNTIME.md` §3.2). Its test is skipped inside
   `npm test` — it needs `EA_DSH_DIST` — so a green `npm test` is not a
   pass. The command fails on an incomplete build instead of skipping.
-  Its limit, measured by removing packages one at a time: seven make it
-  fail (`dsh-app-boot`, the four `dsh-sdk-*` it boots with, `dsh-web-app`,
-  `dsh-web-frontend`); all 60 `dsh-client-ui-*` packages can be removed
-  and it stays green, because they only load inside UI features. Find the
-  entry that uses a package before it goes into `NOT_SHIPPED`.
+  It cannot prove that every UI feature works: it clicks the paths in
+  `PANEL_STEPS` (`scripts/lib/im-panel-probe.mjs`) and compares the page
+  text; extend the steps when a feature matters. The pinned lists in
+  `tests/main/dsh-official-ui.test.ts` must be re-measured, not just
+  updated, when a dsh upgrade changes them.
+- The official UI packages that are not shipped must also stay in the
+  electron-builder exclude list (`excludeCandidates` in
+  `scripts/lib/install-layout.mjs`). They are in the dependency ship set;
+  dropping them from the exclude list makes their dependencies residents
+  of `app.asar` (batch222).
 
 ## Future work
 

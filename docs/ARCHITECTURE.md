@@ -20,7 +20,7 @@ hand-edit these numbers; run `node scripts/doc-stats.mjs --write`.
 | 页面数 | 14 |
 | 路由数 | 16 |
 | IPC 通道数 | 196 |
-| Service 文件数 | 335 |
+| Service 文件数 | 336 |
 | IPC handler 文件数 | 54 |
 | Zustand store 模块数 | 7 |
 | Preload API 文件数 | 29 |
@@ -444,11 +444,22 @@ conversation lives in `src/main/services/dsh/`:
   build: it extracts the archives with the production code and really
   boots both profiles — the sdk `initialize` handshake and the IM web
   host — because a version string and loadable addons cannot prove that
-  the panel starts.
+  the panel starts, and then opens the connection center panel in a
+  hidden Electron window and clicks through it (batch222:
+  `scripts/lib/im-panel-probe.mjs`), because a booting host cannot prove
+  the panel still works once UI packages are removed.
 - **SDK profile vs web profile.** Teacher chat uses the `sdk` profile
   (`dsh --profile sdk`); the connection center uses the `web` profile
   (see the next section). Both get the same hardening patch and the
   same model credentials.
+- **Official UI is slimmed to what the panel declares**
+  (`scripts/lib/install-layout.mjs`, `im-host-ui.ts`; batch222). The
+  runtime zip keeps only the 9 `@deepseek-ai/dsh-client-ui-*` packages
+  reachable from the IM plugin's and `eaa-panel`'s `dsh.client.inject`.
+  The other 51 are not shipped; their rows in the web profile are
+  disabled by a patch generated at connection-center boot from the
+  manifest's `uiRowsDisabled` (row ids computed at package time). In
+  development (no manifest) the full UI is still there.
 - **Credentials without a dsh setup wizard** (`provider-patch.ts`).
   dsh's model routing is not a built-in enum, so the app declares a
   route for every provider it holds a key for (a cordis patch against

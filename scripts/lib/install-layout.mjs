@@ -16,7 +16,12 @@
 // So the child stays on vendor/dsh-node. The closure is one STORE zip,
 // extracted under userData on first launch, not written file-by-file by NSIS.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 export const NATIVE_GLOBS = ['**/*.node', '**/*.dll', '**/*.exe', '**/*.dylib', '**/*.so']
 
@@ -169,8 +174,10 @@ export function dependencyShipSet(lock) {
 /**
  * Packages the stock node child must see as real files after the runtime zip
  * is extracted. Includes the peer closure electron-builder would drop.
+ * @param {any} lock
+ * @param {(name: string) => any} [readPackage] reads a package.json (null when absent)
  */
-export function runtimeArchivePackages(lock) {
+export function runtimeArchivePackages(lock, readPackage = readInstalledPackage) {
   const by = indexLock(lock)
   const notShipped = new Set(NOT_SHIPPED)
   const archive = walkPackages(by, ['@deepseek-ai/dsh'], { peers: true })
@@ -186,21 +193,210 @@ export function runtimeArchivePackages(lock) {
     if (name === 'pnpm' || name.startsWith('@pnpm/exe')) archive.delete(name)
     if (name.startsWith('@deepseek-ai/libreoffice-kit')) archive.delete(name)
   }
+  // 官方界面包只留宿主例外（OFFICIAL_UI_PREFIX）
+  for (const name of officialUiNotShipped(lock, readPackage)) archive.delete(name)
   return archive
 }
 
 /** Zip payload for this machine. Other platforms' optional binaries stay out. */
-export function hostRuntimePackages(lock) {
-  const archive = runtimeArchivePackages(lock)
+export function hostRuntimePackages(lock, readPackage = readInstalledPackage) {
+  const archive = runtimeArchivePackages(lock, readPackage)
   for (const name of [...archive]) {
     if (!isHostPackage(name)) archive.delete(name)
   }
   return archive
 }
 
+// ------------------------------------------------------------------
+// 连接中心宿主瘦身（docs/DSH_CORE_RUNTIME.md §3.2，batch222）
+//
+// 此前锁里全部 @deepseek-ai/* 都进运行时归档，「必去」的官方界面包一个不少。
+// 规则：带 OFFICIAL_UI_PREFIX 的包按模式不随包，只留 IM 面板真正用到的「宿主例外」——
+// IM 插件与 eaa-panel 在 dsh.client.inject 里声明的依赖，沿官方包的 dependencies /
+// peerDependencies / client inject 能走到的全部包（面板只用这 9 个，2026-11-29 在真实
+// 浏览器里逐个频道点过：裁掉其余 51 个，18 步的页面文字逐步一致、零报错）。
+// 归档里没有的界面包，web profile 里对应的行必须停用：行 id 在打包时从随包的 patch 文件里取，
+// 写进清单（dsh-runtime.json 的 uiRowsDisabled），宿主启动时据此生成 --patch。
+// ------------------------------------------------------------------
+
+/** 官方界面包的前缀。新版本再加同类界面包，只要仍带这个前缀，规则不用改。 */
+export const OFFICIAL_UI_PREFIX = '@deepseek-ai/dsh-client-ui-'
+/** 连接中心面板的起点：IM 插件、把它挂进侧栏的 eaa-panel。两者的 client inject 就是面板声明的全部界面依赖。 */
+export const IM_PANEL_SEEDS = ['@xmanrui/dsh-im', 'eaa-dsh-im-panel']
+/** 不在锁里、以 vendor 目录为准的面板插件。 */
+const VENDORED_PLUGIN_DIRS = {
+  '@xmanrui/dsh-im': 'vendor/dsh-im',
+  'eaa-dsh-im-panel': 'vendor/dsh-im/integrations/eaa-panel',
+}
+/** 永不连坐的三个：启动器、web 宿主、前端外壳。外壳引用全部界面包，但它是留下的那一个。 */
+export const NEVER_UI_DISABLED = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-web-frontend']
+
+function packageDir(name) {
+  const vendored = VENDORED_PLUGIN_DIRS[name]
+  return vendored ? join(ROOT, vendored) : join(ROOT, 'node_modules', ...name.split('/'))
+}
+
+export function readInstalledPackage(name) {
+  try {
+    return JSON.parse(readFileSync(join(packageDir(name), 'package.json'), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+export function readInstalledPatch(name, file) {
+  try {
+    return readFileSync(join(packageDir(name), file), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** 官方 patch 文件里的 `!!js` 标签：取表达式原文，不求值（与 src/main/services/dsh/hardening.ts 同一个写法）。 */
+const JS_TAG = /** @type {import('yaml').ScalarTag} */ ({
+  identify: (value) =>
+    Boolean(value && typeof value === 'object' && value !== null && Object.hasOwn(value, '__js')),
+  tag: 'tag:yaml.org,2002:js',
+  resolve: (value) => ({ __js: String(value) }),
+})
+
+/**
+ * 浏览器侧的一条依赖边：官方包的 dependencies / optionalDependencies / peerDependencies（锁里没有再看磁盘上的
+ * package.json），加上任何包的 dsh.client.inject。面板插件自己的 dependencies 是宿主那一侧的，与界面无关，不走。
+ */
+function clientEdges(name, by, readPackage) {
+  const meta = by.get(name) ?? {}
+  let pkg = null
+  try {
+    pkg = readPackage(name)
+  } catch {
+    pkg = null
+  }
+  const edges = new Set()
+  if (name.startsWith('@deepseek-ai/')) {
+    for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+      for (const dep of Object.keys(meta[field] ?? pkg?.[field] ?? {})) edges.add(dep)
+    }
+  }
+  for (const dep of pkg?.dsh?.client?.inject ?? []) {
+    if (typeof dep === 'string') edges.add(dep)
+  }
+  return edges
+}
+
+/** IM 面板真正需要的包：从 IM_PANEL_SEEDS 出发沿浏览器侧的依赖边能走到的全部包。 */
+export function webHostUiClosure(lock, readPackage = readInstalledPackage) {
+  const by = indexLock(lock)
+  const seen = new Set()
+  const queue = [...IM_PANEL_SEEDS]
+  while (queue.length > 0) {
+    const name = queue.pop()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    for (const dep of clientEdges(name, by, readPackage)) queue.push(dep)
+  }
+  return seen
+}
+
+/** 按规则不随包的官方界面包：带前缀、且不在宿主例外里。 */
+export function officialUiNotShipped(lock, readPackage = readInstalledPackage) {
+  const keep = webHostUiClosure(lock, readPackage)
+  return new Set(
+    [...indexLock(lock).keys()].filter((name) => name.startsWith(OFFICIAL_UI_PREFIX) && !keep.has(name)),
+  )
+}
+
+/** `--patch` 能改的那一层的行：顶层数组的元素，及其 insert 列表里的元素。预设树（config.plugins）不算。 */
+function loaderRows(node, out) {
+  if (Array.isArray(node)) {
+    for (const item of node) loaderRows(item, out)
+    return out
+  }
+  if (!node || typeof node !== 'object') return out
+  if (typeof node.id === 'string' && typeof node.name === 'string') out.push({ id: node.id, name: node.name })
+  if (node.insert) loaderRows(node.insert, out)
+  return out
+}
+
+function patchRows(text) {
+  if (!text.trim()) return []
+  try {
+    return loaderRows(parse(text, { customTags: [JS_TAG], version: '1.1' }), [])
+  } catch {
+    return []
+  }
+}
+
+function patchFilesOf(pkg) {
+  const listed = pkg?.dsh?.bundle?.patch
+  if (typeof listed === 'string') return [listed]
+  return Array.isArray(listed) ? listed.filter((f) => typeof f === 'string') : []
+}
+
+/**
+ * 连接中心跑的 web profile 由哪几个 bundle 组成（官方 PROFILE_TEMPLATES.web，现为 dsh-base + dsh-web-app）。
+ * 只有这些 bundle 的行在 web profile 里真的存在；可选项束（插件市场、推荐等）默认是关的，`--patch` 去停
+ * 它们的行只会换来一条「目标行不存在」的 Loader 警告。读不到官方清单时按这两个兜底。
+ */
+export function webProfileBundles(root = ROOT) {
+  try {
+    const req = createRequire(join(root, 'package.json'))
+    const templates = req('@deepseek-ai/dsh-official-bundles').PROFILE_TEMPLATES
+    const bundles = templates?.web?.bundles
+    if (Array.isArray(bundles) && bundles.length > 0) return bundles.filter((b) => typeof b === 'string')
+  } catch {
+    // 装不上官方清单时用兜底
+  }
+  return ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
+}
+
+/**
+ * 归档里没有某些界面包之后，web profile 里必须停用的行 id（排序去重）。
+ * 停的是「名字落在不随包的包上」的行，外加连坐：浏览器那一半落在这些包里的宿主包
+ * （dsh-message-quotes → dsh-client-ui-chat 这种）的行也要停，否则浏览器会去加载不存在的模块；
+ * 连坐要传递（束 → 插件 → 界面）。行只从 web profile 的 bundle 的 patch 文件里取。
+ * @param {any} lock
+ * @param {{ readPackage?: (name: string) => any, readPatch?: (name: string, file: string) => string, bundles?: string[] }} [options]
+ * @returns {string[]}
+ */
+export function uiRowsDisabledByArchive(lock, { readPackage = readInstalledPackage, readPatch = readInstalledPatch, bundles } = {}) {
+  const by = indexLock(lock)
+  const archive = runtimeArchivePackages(lock, readPackage)
+  const missing = officialUiNotShipped(lock, readPackage)
+  const tainted = new Set(missing)
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const name of archive) {
+      if (tainted.has(name) || NEVER_UI_DISABLED.includes(name)) continue
+      if ([...clientEdges(name, by, readPackage)].some((dep) => tainted.has(dep))) {
+        tainted.add(name)
+        grew = true
+      }
+    }
+  }
+  const rows = new Set()
+  for (const name of bundles ?? webProfileBundles()) {
+    if (!archive.has(name)) continue
+    let pkg = null
+    try {
+      pkg = readPackage(name)
+    } catch {
+      pkg = null
+    }
+    for (const file of patchFilesOf(pkg)) {
+      for (const row of patchRows(readPatch(name, file))) {
+        if (tainted.has(row.name)) rows.add(row.id)
+      }
+    }
+  }
+  return [...rows].sort()
+}
+
 function excludeCandidates(lock) {
   const names = new Set(runtimeArchivePackages(lock))
   for (const name of NOT_SHIPPED) names.add(name)
+  // 官方界面包不随包:运行时归档里没有,app.asar 里也不许有(打包器哪天开始发货 peer,也不会把官方壳带回来)
+  for (const name of officialUiNotShipped(lock)) names.add(name)
   for (const name of indexLock(lock).keys()) {
     if (name === 'pnpm' || name.startsWith('@pnpm/exe.') || name.startsWith('sherpa-onnx')) names.add(name)
     if (name.startsWith('@deepseek-ai/libreoffice-kit')) names.add(name)

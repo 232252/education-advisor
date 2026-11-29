@@ -195,7 +195,8 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 
 规程见 [DSH_CORE_RUNTIME.md §4](./DSH_CORE_RUNTIME.md)。实测结论：**兼容性这关是干净的，
 卡在打包体积预算**。实验完整保留在本地分支 `wip/dsh-rc.5-blocked-by-budget`（未合并、
-未推送），日后再升可直接从它接着做。
+未推送），日后再升可直接从它接着做。2026-11-29 之后预算这个卡点已拆（见下面的 (a)），
+rc.1 上归档 175.3 MB → 149.3 MB；rc.5 的归档要重新打包才知道，预期能回到 230 MB 之内。
 
 | 步骤 | 实测情况 |
 | --- | --- |
@@ -205,11 +206,15 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 | 验证 | typecheck、biome、全量测试（含真实拉起 dsh 子进程的 `sdk-integration` / `im-web-tools`）、build、`verify:vendor` 全绿。 |
 | **体积门禁** | `npm run prepackage` 失败：rc.5 的 `dsh-runtime.zip` 为 **240,455,687 字节 / 21,588 文件**，预算 230,000,000。对比 rc.1 的 173.8 MB / 15,299 文件多了 66.7 MB——新包本身很小（15 个合计约 2.7 MiB），增长来自 rc.2 功能版把官方网页整体撑大（`dsh-web-frontend` +14.7 MiB、`dsh-client-ui-sidebar-documentpreview` +7.9 MiB、其余 `client-ui-*` 各 +0.5~2 MiB），由连接中心依赖的官方 web 宿主带进来。只被官方启动器当可选功能束引用的低风险可裁项合计仅 6.5 MiB，不够。 |
 
-所以合入 rc.5 之前要先二选一，**都不是「改 pin 跑 CI」能覆盖的**：
+所以合入 rc.5 之前要先解决体积，两条路里走的是 (a)：
 
-- (a) 给连接中心宿主瘦身：判断面板真正依赖哪些官方界面包。「解压后的运行时能拉起 sdk +
-  IM web 宿主」的门禁已补（batch221，`npm run verify:dsh:boot`），剩下的就是逐包判断；
-- (b) 重新核定运行时预算，并在 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) 写明理由。
+- (a) **连接中心宿主瘦身（已落地，batch222）**：官方界面包 `dsh-client-ui-*` 按前缀只留 IM 面板
+  声明的依赖闭包里的 9 个，其余 51 个不随包、对应的 48 行在宿主启动时停用（规则、名单与验证见
+  [DSH_CORE_RUNTIME.md §3.2](./DSH_CORE_RUNTIME.md)）。升级后 `tests/main/dsh-official-ui.test.ts`
+  的两份名单（宿主例外、停用行）大概率要重钉——重钉前必须在新产物上把 `npm run verify:dsh:boot`
+  跑绿，名单变了就是面板的依赖变了；
+- (b) 重新核定运行时预算，并在 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) 写明理由——不走这条：
+  预算是防「整树原样打包」的棘轮，不为了绿灯放宽。
 
 #### 随包的 Node 与 CI 的 Node
 
@@ -232,18 +237,20 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 升级随包的 Node 只改两处——`DSH_NODE_VERSION` 与 workflows 里的 `node-version`——然后
 `node scripts/stage-dsh-node.mjs`、全量测试、完整打包各跑一遍。
 
-`npm run verify:dsh:boot -- <win-unpacked>` 是打包产物的 **dsh 启动门禁**（batch221）：
+`npm run verify:dsh:boot -- <win-unpacked>` 是打包产物的 **dsh 启动门禁**（batch221 + batch222）：
 `verify:dsh --dist` 只跑 `dsh --version` 与原生插件加载，证明不了面板起得来。它照首启的
 装配路径真拉起一次——用生产的 `ensureExtractedArchive` 解压两个归档，随包 Node 从解压后的
 `dsh-sdk-client` 完成 `initialize` 握手（只握手、不发 prompt），再由生产的 `DshImWebHost`
-拿到带 token 的本机地址并把根页面取回来。约 1 分钟，已接进 `release.yml`（Windows 打包任务，
-排在 `verify:dsh --dist` 之后）。动 dsh 的 pin、`NOT_SHIPPED` 名单或运行时闭包的任何装配脚本
-之后都要跑它。**它的用例在 `npm test` 里默认跳过**（要给产物目录），在那里是绿的不代表验过；
-产物不完整时命令直接失败，不会以「跳过」收场。边界（变异验证，逐个拿掉解压后闭包里的包）：
-只有 7 个包拿掉会红——`dsh-app-boot`、`dsh-sdk-app`、`dsh-sdk-client`、`dsh-sdk-jsonrpc-server`、
-`dsh-sdk-protocol`（握手失败）与 `dsh-web-app`、`dsh-web-frontend`（宿主起不来）；60 个
-`dsh-client-ui-*` 逐个拿掉全部照样绿。它证明的是「两个 profile 起得来」，不是「面板的每个功能
-都在」——裁 `client-ui-*` 之前还要在界面上确认用它的入口。
+拿到带 token 的本机地址并把根页面取回来；最后用仓库里的 Electron 开一个隐藏窗口打开连接中心，
+按 `scripts/lib/im-panel-probe.mjs` 的路径把面板点一遍（入口 / 手动接入 / 每个频道 / 设置页），
+页面文字与零报错才判过。约 1.5 分钟，已接进 `release.yml`（Windows 打包任务，排在
+`verify:dsh --dist` 之后）。动 dsh 的 pin、运行时闭包的任何装配脚本之后都要跑它。**它的用例在
+`npm test` 里默认跳过**（要给产物目录），在那里是绿的不代表验过；产物不完整时命令直接失败，
+不会以「跳过」收场。要留着每一步的截图看：`EA_PANEL_PROBE_OUT=<目录>`。
+前两步的边界（变异验证，逐个拿掉解压后闭包里的包）：只有 7 个包拿掉会红——`dsh-app-boot`、
+`dsh-sdk-app`、`dsh-sdk-client`、`dsh-sdk-jsonrpc-server`、`dsh-sdk-protocol`（握手失败）与
+`dsh-web-app`、`dsh-web-frontend`（宿主起不来）；60 个 `dsh-client-ui-*` 逐个拿掉全部照样绿。
+界面那一层只有第三步看得见，而它也只能盖住走到的路径——面板改了入口文字要先更新 `PANEL_STEPS`。
 
 ### 线格式类依赖升级用金样本把关
 

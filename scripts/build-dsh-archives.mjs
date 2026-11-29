@@ -21,7 +21,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { LIVE_MISSING_PEERS, hostRuntimePackages } from './lib/install-layout.mjs'
+import { LIVE_MISSING_PEERS, hostRuntimePackages, uiRowsDisabledByArchive } from './lib/install-layout.mjs'
 import {
   RUNTIME_ZIP_MAX_BYTES,
   evaluateRuntimeArchive,
@@ -188,6 +188,9 @@ function buildRuntimeZip() {
     if (!namesInZip.has(marker)) fail(`runtime zip is missing ${marker}`)
   }
   const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version
+  // 官方界面包只留宿主例外(install-layout):归档里没有的那些,web profile 里对应的行要停用。
+  // 行 id 记在清单里,连接中心宿主启动时据此生成 --patch(src/main/services/dsh/im-host-ui.ts)
+  const uiRowsDisabled = uiRowsDisabledByArchive(lock)
   const manifest = {
     asset,
     sha256: sha256File(outPath),
@@ -195,6 +198,7 @@ function buildRuntimeZip() {
     version,
     files: entries.length,
     packages: packed,
+    uiRowsDisabled,
   }
   writeFileSync(join(ROOT, 'config', 'dsh-runtime.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   const method = firstZipMethod(outPath)
@@ -203,13 +207,13 @@ function buildRuntimeZip() {
       label: 'dsh-runtime.zip',
       bytes: manifest.bytes,
       limit: RUNTIME_ZIP_MAX_BYTES,
-      extra: `method=${method} packages=${packed.length} files=${entries.length}`,
+      extra: `method=${method} packages=${packed.length} files=${entries.length} uiRowsDisabled=${uiRowsDisabled.length}`,
     },
   ])
   const verdict = evaluateRuntimeArchive({ bytes: manifest.bytes, entries: namesInZip, method })
   if (!verdict.ok) fail(verdict.failures.join('; '))
   console.log(
-    `[build-dsh-archives] dsh-runtime ${packed.length} packages / ${entries.length} files / ${(manifest.bytes / 1024 / 1024).toFixed(1)}MB store`,
+    `[build-dsh-archives] dsh-runtime ${packed.length} packages / ${entries.length} files / ${(manifest.bytes / 1024 / 1024).toFixed(1)}MB store; 官方界面行停用 ${uiRowsDisabled.length} 条`,
   )
 }
 

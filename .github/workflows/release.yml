@@ -262,6 +262,8 @@ jobs:
       # 启动门禁（batch221）：解压后的运行时闭包 + 随包 Node，真实拉起 sdk profile（initialize
       # 握手）与 IM web 宿主，并取回连接中心的根页面。verify:dsh --dist 只跑 dsh --version
       # 与原生插件加载，证明不了「显示层必去」的瘦身之后面板还起得来。
+      # 面板探针（batch222）在同一条命令里：官方界面包只留连接中心用得到的 9 个，其余的行在宿主
+      # 启动时停用 —— 面板还能不能用，只有在真实浏览器里按路径点一遍才知道（约 1.5 分钟）。
       - name: dsh boot gate (win)
         if: matrix.target == 'win'
         shell: bash
