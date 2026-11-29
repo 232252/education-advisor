@@ -9,6 +9,8 @@ name: Sync Release to Gitee
 #
 # Gitee 免费版单附件 100MB 上限：超限安装包会被跳过（预检），
 # 并在 Gitee release 描述中自动追加官网/GitHub 下载指引。
+# Gitee 免费版另有仓库附件总配额 1 GB（batch259 实测）：放不下的、以及别的 Release 上已有
+# 同名同大小文件的（office-kit 一个版本在多个版本里是同一份），下载后由脚本筛掉，同样写进描述。
 on:
   workflow_run:
     workflows: ["Release"]
@@ -23,8 +25,10 @@ on:
 permissions:
   contents: read
 
+# batch259:并发组全局唯一 —— 两轮同步必须串行。「同名同大小的文件别的 Release 上已有」这个判断,
+# 在两轮同时删重建时会两头落空(两边都看见对方有、都不传、又都把自己那份删了)。
 concurrency:
-  group: gitee-sync-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
+  group: gitee-sync
   cancel-in-progress: false
 
 jobs:
@@ -86,6 +90,8 @@ jobs:
           TRIGGER_EVENT: ${{ github.event_name }}
           UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          # 取到的镜像现状落在这个文件里,筛附件那一步接着用 —— 少扫一遍 Gitee(每个 Release 一次请求)
+          GITEE_SYNC_CACHE: ${{ runner.temp }}/gitee-mirror-state.json
         shell: bash
         run: node scripts/gitee-sync-plan.mjs
 
@@ -106,8 +112,8 @@ jobs:
           git -c "credential.helper=$HELPER" push "$GITEE_GIT" "refs/remotes/origin/main:refs/heads/main" \
             || echo "::warning::gitee main 未能快进,请人工核对"
 
-      # 「哪些附件进镜像」只有 scripts/lib/gitee-mirror-sync.mjs 里一处定义:下面清理与预检的两条规则
-      # 与它一致(gitee-sync-tag-mirror.test.ts 钉着),别只改一边。
+      # 「哪些附件进镜像」只有 scripts/lib/gitee-mirror-sync.mjs 的 planMirrorAssets 一处定义:下面的清理与
+      # 预检两条规则与它一致(gitee-sync-tag-mirror.test.ts 钉着),预检之后的「重复 / 配额」交给筛附件的脚本。
       - name: Download GitHub release assets
         if: ${{ env.SKIP_SYNC != '1' }}
         env:
@@ -137,11 +143,28 @@ jobs:
           echo "--- Assets to sync ---"
           du -h assets/* 2>/dev/null || echo "（无可同步附件）"
 
+      # batch259:下载完再筛一遍。决定权只有一处:scripts/lib/gitee-mirror-sync.mjs 的 planMirrorAssets ——
+      #   别的 Release 上已有同名同大小的文件(office-kit 一个版本在多个版本里是同一份)不重传;
+      #   仓库附件总配额(Gitee 免费版 1 GB,2026-11-30 实测被拒)放不下的不传。
+      # 进不了的从 assets/ 删掉;名单与说明写进 SKIPPED_ASSETS / SKIPPED_NOTE,建 Release 时写进描述。
+      # 读不到 Gitee 的现状就停在这里 —— 还没动镜像,停下来是安全的。
+      # 判定(要不要重建)与末尾的核对看的是同一份计划:进不了镜像的不算缺口。
+      - name: Drop assets the mirror cannot take
+        if: ${{ env.SKIP_SYNC != '1' }}
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          TAG: ${{ env.TAG }}
+          SKIPPED_ASSETS: ${{ env.SKIPPED_ASSETS }}
+          GITEE_SYNC_CACHE: ${{ runner.temp }}/gitee-mirror-state.json
+        shell: bash
+        run: node scripts/gitee-sync-assets.mjs
+
       - name: Recreate Gitee release
         if: ${{ env.SKIP_SYNC != '1' }}
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GH_TOKEN: ${{ github.token }}
+          SKIPPED_NOTE: ${{ env.SKIPPED_NOTE }}
         shell: bash
         run: |
           set -euo pipefail
@@ -149,7 +172,8 @@ jobs:
 
           BODY=$(gh release view "$TAG" --repo "${{ github.repository }}" --json body -q .body)
 
-          # 有超限跳过的安装包时，在描述末尾追加下载指引（幂等标记便于识别）
+          # 有进不了镜像的附件时，在描述末尾追加说明与下载指引（幂等标记便于识别）。
+          # SKIPPED_NOTE 由筛附件的脚本写(每类一句),不含反引号与 $ —— 这个 heredoc 没加引号。
           if [ -n "${SKIPPED_ASSETS:-}" ]; then
             NOTE=$(cat <<NOTEEOF
           <!-- gitee-download-note -->
@@ -157,7 +181,9 @@ jobs:
 
           ## 下载说明
 
-          以下安装包体积超出 Gitee 免费版单附件 100MB 上限，本镜像仅同步 \`SHA256SUMS\` 校验和与 \`latest*.yml\` 自动更新清单：$SKIPPED_ASSETS
+          以下附件未能同步到本镜像（超出单附件上限 / 与旧版本是同一份文件 / 仓库附件配额已满）：
+
+          $SKIPPED_NOTE
 
           **安装包请从以下渠道下载：**
           - 官网（推荐）：https://eea.qdzwwqd.top/download.html
@@ -204,7 +230,9 @@ jobs:
           API="https://gitee.com/api/v5/repos/$GITEE_OWNER/$GITEE_REPO"
           RESPONSE="$RUNNER_TEMP/gitee-attach-response.json"
 
-          # 传一个附件:2xx 返回 0;每次失败打印状态码与响应体(凭证打码,最多 300 字符),3 次都败返回 1
+          # 传一个附件:2xx 返回 0;每次失败打印状态码与响应体(凭证打码,最多 300 字符),3 次都败返回 1。
+          # 被 Gitee 以「配额」拒绝的不再重试(batch259 的真实响应:「验证失败：文件大小已超出仓库附件
+          # 配额：1 GB」)—— 重试多少次都一样;末尾核对会把它算成缺口,让 job 失败。
           upload_one() {
             local f="$1" attempt code body
             for attempt in 1 2 3; do
@@ -214,6 +242,7 @@ jobs:
               case "$code" in 2*) return 0 ;; esac
               body=$(head -c 300 "$RESPONSE" 2>/dev/null || true)
               echo "  -> HTTP ${code:-000}(第 $attempt 次): ${body//"$GITEE_TOKEN"/***}"
+              case "$body" in *配额*) break ;; esac
               [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
             done
             return 1
@@ -244,8 +273,14 @@ jobs:
             echo "### Gitee 镜像同步结果"
             echo "- Tag: \`$TAG\`"
             echo "- 附件总数: $TOTAL_COUNT，失败: $FAILED_COUNT"
+            if [ -n "${MIRROR_SKIPPED_DUPLICATE:-}" ]; then
+              echo "- 别的 Release 上已有同一份文件，未重传: $MIRROR_SKIPPED_DUPLICATE"
+            fi
+            if [ -n "${MIRROR_SKIPPED_QUOTA:-}" ]; then
+              echo "- :warning: 仓库附件配额（1GB）已满，放不下: $MIRROR_SKIPPED_QUOTA"
+            fi
             if [ -n "${SKIPPED_ASSETS:-}" ]; then
-              echo "- 超限跳过（>100MB）:$SKIPPED_ASSETS"
+              echo "- 未同步的附件: $SKIPPED_ASSETS"
               echo "- 安装包请从 [官网](https://eea.qdzwwqd.top/download.html) 或 [GitHub Release](https://github.com/232252/education-advisor/releases/tag/$TAG) 下载"
             fi
             echo "- 镜像地址: https://gitee.com/$GITEE_OWNER/$GITEE_REPO/releases/tag/$TAG"
@@ -281,5 +316,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           TAG: ${{ env.TAG }}
+          # 筛附件那一步留下的「要传的名单」:照它查,只读本 Release 的附件,不再扫全部 Release
+          MIRROR_EXPECTED: ${{ env.MIRROR_EXPECTED }}
         shell: bash
         run: node scripts/gitee-sync-verify.mjs

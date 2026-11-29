@@ -87,9 +87,10 @@ describe('gitee-sync:Release 工作流空跑之后不再重建镜像', () => {
     expect(body).toContain('HEAD_SHA: ${{ github.event.workflow_run.head_sha }}')
   })
 
-  it('下载、删重建、上传、汇总四步都带「没打标记才跑」的条件', () => {
+  it('下载、筛附件、删重建、上传、汇总五步都带「没打标记才跑」的条件', () => {
     for (const pattern of [
       /Download GitHub release assets/,
+      /Drop assets the mirror cannot take/,
       /Recreate Gitee release/,
       /Upload assets to Gitee/,
       /^Summary$/,
@@ -157,5 +158,59 @@ describe('gitee-sync:附件没传上去必须让 job 失败', () => {
     // 核对要读两边的接口:凭证交给脚本
     expect(body).toContain('GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}')
     expect(body).toContain('GH_TOKEN: ${{ github.token }}')
+  })
+})
+
+// =============================================================
+// batch 259 — 进不了镜像的附件在建 Release 之前就筛掉
+//
+// 缺陷形态:batch256 的核对第一次实战就红,响应体「验证失败：文件大小已超出仓库附件配额：1 GB」——
+// Gitee 免费版还有仓库附件总配额;每个 Release 都带一份同版本的 office-kit,发到第 13 份就吃满了。
+// 重试 3 次白等两分半,末尾核对必然红。而同一个文件在镜像上本来就有两份。
+//
+// 契约(workflow 的接线;决策本身在 scripts/lib/gitee-mirror-sync.mjs 的 planMirrorAssets,另有用例):
+//   - 下载之后、建 Release 之前有一步「筛附件」,跑脚本;判定与末尾核对看的是同一份计划;
+//   - 建 Release 的描述用脚本写的说明(未加引号的 heredoc:说明里不能有反引号和 $);
+//   - 两轮同步串行(并发组全局唯一):「同名同大小的文件别处已有」这个判断,在两轮同时删重建时会两头落空;
+//   - 上传被以「配额」拒绝时不再重试。
+// =============================================================
+
+describe('gitee-sync:进不了镜像的附件在建 Release 之前就筛掉', () => {
+  const onlyWhenNeeded = /if: \$\{\{ env\.SKIP_SYNC != '1' \}\}/
+  const drop = indexOf(/Drop assets the mirror cannot take/)
+
+  it('筛附件那一步排在下载之后、建 Release 之前;跑脚本;带上预检的名单;跳过同步的那一轮不跑', () => {
+    expect(drop).toBeGreaterThanOrEqual(0)
+    expect(drop).toBeGreaterThan(indexOf(/Download GitHub release assets/))
+    expect(drop).toBeLessThan(indexOf(/Recreate Gitee release/))
+    const body = bodyOf(drop)
+    expect(body).toContain('run: node scripts/gitee-sync-assets.mjs')
+    expect(body).toContain('SKIPPED_ASSETS: ${{ env.SKIPPED_ASSETS }}')
+    expect(body).toContain('GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}')
+    expect(body.split('\n').slice(0, 4).join('\n')).toMatch(onlyWhenNeeded)
+  })
+
+  it('建 Release 的描述用脚本写的说明', () => {
+    const body = bodyOf(indexOf(/Recreate Gitee release/))
+    expect(body).toContain('SKIPPED_NOTE: ${{ env.SKIPPED_NOTE }}')
+    expect(body).toContain('$SKIPPED_NOTE')
+  })
+
+  it('两轮同步串行:并发组全局唯一', () => {
+    expect(text).toMatch(/concurrency:\n\s+group: gitee-sync\n\s+cancel-in-progress: false/)
+  })
+
+  it('上传被 Gitee 以「配额」拒绝时不再重试,交给末尾核对变红', () => {
+    const body = bodyOf(indexOf(/Upload assets to Gitee/))
+    expect(body).toContain('*配额*) break ;;')
+  })
+
+  it('少扫 Gitee:判定与筛附件共用一份现状(同一个缓存文件);核对照筛附件留下的名单', () => {
+    const cacheLine = 'GITEE_SYNC_CACHE: ${{ runner.temp }}/gitee-mirror-state.json'
+    expect(bodyOf(indexOf(/Decide whether the mirror needs rebuilding/))).toContain(cacheLine)
+    expect(bodyOf(indexOf(/Drop assets the mirror cannot take/))).toContain(cacheLine)
+    expect(bodyOf(indexOf(/Verify the Gitee mirror has every attachment/))).toContain(
+      'MIRROR_EXPECTED: ${{ env.MIRROR_EXPECTED }}',
+    )
   })
 })
