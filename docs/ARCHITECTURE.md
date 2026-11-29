@@ -21,7 +21,7 @@ hand-edit these numbers; run `node scripts/doc-stats.mjs --write`.
 | 路由数 | 16 |
 | IPC 通道数 | 196 |
 | Service 文件数 | 338 |
-| IPC handler 文件数 | 54 |
+| IPC handler 文件数 | 55 |
 | Zustand store 模块数 | 7 |
 | Preload API 文件数 | 29 |
 | Shared 类型文件数 | 19 |
