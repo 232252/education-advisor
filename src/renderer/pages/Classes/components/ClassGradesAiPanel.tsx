@@ -4,9 +4,9 @@
 // =============================================================
 
 import { Bot, Sparkles } from 'lucide-react'
-import { useMemo } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { Button } from '../../../components/Button'
-import { useT } from '../../../i18n'
+import { tr, useT } from '../../../i18n'
 import { CARD_BASE } from '../../../lib/ui-utils'
 import type {
   AcademicStatsSummary,
@@ -83,6 +83,34 @@ export function ClassGradesAiPanel({
     watchlist,
   ])
 
+  // 状态行:加载中 / 加载失败(带重试) / 将使用的 agent / 没有可用的 agent
+  let agentLine: ReactNode
+  if (!ai.agentsReady) {
+    agentLine = t('page.classes.grades.ai.loadingAgents', '加载 Agent…')
+  } else if (ai.agentsError) {
+    // batch258:列表拉不下来不是「没有 agent」—— 说原因并给重试,别劝教师去启用
+    agentLine = (
+      <span className="inline-flex max-w-full items-center gap-1 text-red-600 dark:text-red-400">
+        <span className="truncate">
+          {tr('page.classes.grades.ai.agentsLoadFailed', { error: ai.agentsError })}
+        </span>
+        <Button variant="ghost" size="sm" onClick={() => void ai.reloadAgents()}>
+          {t('common.retry', '重试')}
+        </Button>
+      </span>
+    )
+  } else if (ai.agentId) {
+    agentLine = t('page.classes.grades.ai.usingAgent', '将使用：{name}').replace(
+      '{name}',
+      ai.agentName ?? ai.agentId,
+    )
+  } else {
+    agentLine = t(
+      'page.classes.grades.ai.noAgent',
+      '没有可用的 Agent，请先在「Agent」页启用学业分析师',
+    )
+  }
+
   return (
     <div className={`${CARD_BASE} p-3 space-y-3`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -92,19 +120,7 @@ export function ClassGradesAiPanel({
             <div className="text-sm font-semibold text-gray-800 dark:text-gray-100">
               {t('page.classes.grades.ai.title', 'AI 分析本班')}
             </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
-              {ai.agentsReady
-                ? ai.agentId
-                  ? t('page.classes.grades.ai.usingAgent', '将使用：{name}').replace(
-                      '{name}',
-                      ai.agentName ?? ai.agentId,
-                    )
-                  : t(
-                      'page.classes.grades.ai.noAgent',
-                      '没有可用的 Agent，请先在「Agent」页启用学业分析师',
-                    )
-                : t('page.classes.grades.ai.loadingAgents', '加载 Agent…')}
-            </div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{agentLine}</div>
           </div>
         </div>
         <div className="flex items-center gap-2">

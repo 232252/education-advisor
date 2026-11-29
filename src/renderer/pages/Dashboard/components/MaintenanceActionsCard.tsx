@@ -13,12 +13,19 @@ import { btnStyle } from '../../../lib/ui-utils'
 export function MaintenanceActionsCard({
   onReplay,
   onExportHtml,
+  replayRunning = false,
+  exportRunning = false,
 }: {
   onReplay: () => void
   onExportHtml: () => void
+  /** 排名重放在途(batch258):两个按钮都禁用 —— 重放与导出读写同一份聚合数据 */
+  replayRunning?: boolean
+  /** 导出在途:同上 */
+  exportRunning?: boolean
 }) {
   const { t } = useT()
   const [confirmReplay, setConfirmReplay] = useState(false)
+  const busy = replayRunning || exportRunning
   return (
     <Card padding="md" className="col-span-2 shadow-card">
       <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-3 flex items-center gap-2">
@@ -29,14 +36,24 @@ export function MaintenanceActionsCard({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={busy}
+            aria-busy={replayRunning || undefined}
             onClick={() => setConfirmReplay(true)}
             className={btnStyle('primary')}
-            aria-label={t('page.dashboard.sysmgmt.replay')}
           >
-            <RefreshCw size={16} strokeWidth={2} /> {t('page.dashboard.sysmgmt.replay')}
+            <RefreshCw
+              size={16}
+              strokeWidth={2}
+              className={replayRunning ? 'animate-spin' : undefined}
+            />{' '}
+            {replayRunning
+              ? t('page.dashboard.sysmgmt.replay.running', '重放中...')
+              : t('page.dashboard.sysmgmt.replay')}
           </button>
           <button
             type="button"
+            disabled={busy}
+            aria-busy={exportRunning || undefined}
             onClick={onExportHtml}
             className={btnStyle('secondary')}
             aria-label={t('page.dashboard.maintenance.exportHtml', '导出 HTML 仪表盘')}

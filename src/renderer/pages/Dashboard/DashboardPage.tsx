@@ -96,7 +96,9 @@ export function DashboardPage() {
     validateRunning,
     runValidate,
     replayEvents,
+    replayRunning,
     exportHtmlDashboard,
+    exportRunning,
   } = useDashboardActions()
 
   useEffect(() => {
@@ -261,7 +263,12 @@ export function DashboardPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <TagsOverviewCard tagData={tagData} />
-          <MaintenanceActionsCard onReplay={replayEvents} onExportHtml={exportHtmlDashboard} />
+          <MaintenanceActionsCard
+            onReplay={replayEvents}
+            onExportHtml={exportHtmlDashboard}
+            replayRunning={replayRunning}
+            exportRunning={exportRunning}
+          />
         </div>
 
         <MemoCard refreshKey={memoRefreshKey} />
