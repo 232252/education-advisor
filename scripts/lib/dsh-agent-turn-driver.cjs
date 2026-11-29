@@ -14,7 +14,8 @@
 // stdout: 一行 JSON(summarizeTurn 的结果 + error)
 //
 // 为什么是 CommonJS、为什么用 new Function 动态 import:SDK 是 ESM-only,随包 Node 直接 require 不了;
-// 这与握手那一步的 DRIVER 同一个写法。被测试 require 时(summarizeTurn / judgeTurn 的单测)不执行主流程。
+// 这与握手那一步的驱动脚本(tests/main/helpers/dsh-handshake-driver.ts)同一个写法、同一组护栏时限。
+// 被测试 require 时(summarizeTurn / judgeTurn 的单测)不执行主流程。
 // =============================================================
 
 const { pathToFileURL } = require('node:url')
@@ -25,6 +26,13 @@ const GATE = Object.freeze({
   model: 'ea-gate-model',
   keyEnv: 'EA_GATE_FAKE_KEY',
 })
+
+/**
+ * 门禁里 dsh-sdk-client 的护栏时限(batch235)。客户端的默认值是按空闲机器定的:握手 10 秒、请求 60 秒。
+ * 本机 CPU 被别的应用占到约 98% 时,握手有时 3 秒、有时超过 10 秒 —— 门禁时红时绿。护栏不是被测行为,
+ * 只防卡死:按「机器压满时多久」定。握手那一步的驱动脚本用的是同一组;门禁用例自己的超时才是硬停。
+ */
+const GATE_TIMEOUTS = Object.freeze({ initializeTimeoutMs: 120_000, requestTimeoutMs: 120_000 })
 
 const textOf = (content) =>
   Array.isArray(content)
@@ -135,7 +143,7 @@ function judgeTurn(result, expect = {}) {
 async function run({ sdkEntry, dshBin, dshHome, cwd, sessionId, prompt, patches, timeoutMs = 120_000 }) {
   const dynamicImport = new Function('specifier', 'return import(specifier)')
   const mod = await dynamicImport(pathToFileURL(sdkEntry).href)
-  const client = new mod.HarnessClient({ dshBin, dshHome, processCwd: cwd, patches })
+  const client = new mod.HarnessClient({ dshBin, dshHome, processCwd: cwd, patches, ...GATE_TIMEOUTS })
   const events = []
   let promptError = null
   try {
@@ -188,4 +196,4 @@ async function main() {
 
 if (require.main === module) main()
 
-module.exports = { GATE, judgeTurn, summarizeTurn }
+module.exports = { GATE, GATE_TIMEOUTS, judgeTurn, summarizeTurn }

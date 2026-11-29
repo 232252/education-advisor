@@ -47,6 +47,7 @@ import { ensureExtractedArchive, dshRuntimeBin, dshSdkEntry } from '../../src/ma
 import { ensureEaaHardeningPatch } from '../../src/main/services/dsh/hardening'
 import { DshImWebHost } from '../../src/main/services/dsh/im-host'
 import { writeProviderPatchFile } from '../../src/main/services/dsh/provider-patch'
+import { HANDSHAKE_DRIVER } from './helpers/dsh-handshake-driver'
 import { tempDir } from './helpers/temp-dir'
 
 // agent 循环那两步的判定与路由名在随包 Node 里跑的驱动脚本里(CommonJS,被这里 require 只拿纯函数)
@@ -81,24 +82,6 @@ const skipWhy =
 
 // 标题里带上跳过的原因:报告里看到「↓」时不用再去猜是没给产物目录,还是产物缺东西
 const title = ready ? `打包产物的 dsh 启动门禁:${DIST}` : `打包产物的 dsh 启动门禁(跳过:${skipWhy})`
-
-/** 与 sdk-integration 冒烟同形:普通 Node 上下文里动态 import ESM-only 的 SDK,握手后关掉 */
-const DRIVER = `
-const { pathToFileURL } = require('node:url')
-const [sdkEntry, dshBin, dshHome, cwd] = process.argv.slice(2)
-const dynamicImport = new Function('specifier', 'return import(specifier)')
-dynamicImport(pathToFileURL(sdkEntry).href)
-  .then(async (mod) => {
-    const client = new mod.HarnessClient({ dshBin, dshHome, processCwd: cwd })
-    const res = await client.initialize({ cwd, provider: 'deepseek-official', model: 'deepseek-v4-flash' })
-    process.stdout.write(JSON.stringify(res.serverInfo))
-    await client.close().catch(() => {})
-  })
-  .catch((err) => {
-    process.stderr.write(String((err && err.stack) || err))
-    process.exitCode = 1
-  })
-`
 
 describe.skipIf(!ready)(title, () => {
   // 整组共用:解压一次要几十秒。
@@ -153,7 +136,7 @@ describe.skipIf(!ready)(title, () => {
     expect(dshBin, '解压后的运行时闭包里有 dsh 入口').toBeTruthy()
     expect(sdkEntry, '解压后的运行时闭包里有 dsh-sdk-client').toBeTruthy()
     const driver = join(work, 'sdk-boot.cjs')
-    writeFileSync(driver, DRIVER)
+    writeFileSync(driver, HANDSHAKE_DRIVER)
     // 与生产一致:子进程的 cwd 与 DSH_HOME 都是已存在的目录(生产是 userData 与其下的 profile 目录)。
     // 目录不存在时 Node 报的是「spawn <可执行文件> ENOENT」,看着像随包 Node 丢了,其实是 cwd
     const sdkHome = join(work, 'dsh-sdk-home')

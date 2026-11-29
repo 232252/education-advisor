@@ -99,12 +99,19 @@
   排查与防复发用「慢调度器」审计：`npm run test:slow`（在 `tests/setup.ts` 加载 React 之前把
   调度器用的 `setImmediate` 换成推迟 15 ms 的版本，把窗口拉大到每次都撞得上；带一个哨兵用例，
   桩没进到 worker 里就判失败，不让审计静默变成一次普通跑；CI 每个平台都跑）。
+  起子进程的护栏时限（防卡死的超时）不是被测行为：按「机器压满时多久」定，不按空闲机器的实测；
+  门禁时红时绿，先量一下机器此刻的 CPU 占用再下结论。
 - **实例**：batch193（企微解密 ~0.8%/次 随机测试）；
   batch217（`useClassGradesAnalytics` 三处：只等目录就绪就读自动选中的考试、只等 A 就读 B
   与进退统计、只等「有 3 个点」就读均值。macOS 的 CI 偶发一次；本机加压 48 次撞不出来，
   慢调度器探针 6 次全红，修后 6 次全绿）；
   batch218（把探针做成 `npm run test:slow` 并接进 CI：跑一遍渲染层照出另外 5 处同类写法，
-  其中「复制令牌」那处还是真实的体验缺口——令牌加载完成前按钮可点、点了没反应）。
+  其中「复制令牌」那处还是真实的体验缺口——令牌加载完成前按钮可点、点了没反应）；
+  batch235（护栏类时限按空闲机器定：启动门禁里 dsh SDK 客户端的握手护栏默认 10 秒。本机 CPU 被别的
+  应用占到约 98% 时，握手有时 3 秒、有时超过 10 秒——同一份产物连跑两次，分别红了第一步和第四、五步；
+  CI 的 runner 空闲，在它上面从没红过。修法：两个驱动脚本共用一组护栏（握手与请求各 120 秒），门禁
+  用例自己的超时才是硬停；握手失败后先关客户端再退出——否则客户端拉起的子进程让事件循环排不空，
+  进程挂到外层护栏才被杀）。
 
 ### 1.10 平台相关测试基础设施缺陷
 
@@ -578,6 +585,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 以为在 `--import` 预加载里替换 `fs.statSync`，具名导入的那一方就会用到替身 | 想在本机伪造「POSIX 上的 `st.mode`」来复现 batch233：预加载里改了 `fs.lstatSync` / `fs.statSync`，脚本照常跑完、退出码 0，归档却还是 Windows 口径（全是 `0o644`）——被测模块写的是 `import { lstatSync } from 'node:fs'`，拿到的是原函数。实测（Node 26）：静态与动态 `import` 的具名绑定都**不等于**替换后的 `fs.statSync` | 伪造平台条件用模块加载钩子：`node --import` 里 `module.registerHooks` 的 `load` 只替换**取值的那一行源码**（找不到就抛），仓库文件不动；进程退出前断言「确实替换了 1 处」，否则非零退出。第一次静默无效就是这么被下一版的守卫兜住的——「伪造没生效」本身也要有断言 |
 | 把 `<<` 当成「往左挪若干位」 | JS 的位运算是 32 位**有符号**的：`0o100755 << 16`（`0x81ED0000`）最高位是 1，结果是负数 `-2115174400`；交给 `writeUInt32LE` 直接 `ERR_OUT_OF_RANGE`。夹具只用了 `0o644` / `0o755`（最高位是 0），怎么测都是绿的（batch233） | 结果要落进无符号字段（`writeUInt32LE`、`>>> 16` 读回）的左移，一律写成 `((x << n) >>> 0)`；夹具要带上「最高位是 1」的输入（POSIX 的 `st.mode` 都带 `S_IFREG` 类型位 `0o100000`） |
 | 门禁的结论跟着机器的系统语言走 | 面板探针按中文文案点（「扫码接入机器人」……），dsh 前端的界面语言却跟着浏览器的 `navigator.languages` 走。本机是中文系统，门禁一直绿；发版 runner 是英文系统，面板渲染成 `WeChat` / `Feishu`，18 条问题——探针接进发版流水线后第一次跑才照出来（batch234）。取证时先改宿主的语言（`DSH_IM_LANGUAGE=en`）：面板纹丝不动，页面的文字根本不由宿主决定 | 断言依赖的环境前提（语言、区域、时区）由门禁自己钉死，不继承 runner 的：探针起 Electron 时带 `--lang`。仿 CI 的条件不需要换机器——同一个开关把语言改成英文，先在同一份产物上复现出 CI 的失败，再确认修后通过 |
+| 握手失败后只设退出码、不关客户端 | 启动门禁第一步的驱动脚本在 `catch` 里写了 stderr、设了 `exitCode = 1`，但客户端拉起的 dsh 子进程还活着——事件循环排不空，进程一直挂到外层的 170 秒护栏才被杀；日志里看着像「握手超时之后又卡了三分钟」（batch235）。同一类：护栏时限按空闲机器的实测定（握手 10 秒），机器被别的应用占满时同一份产物时红时绿 | 失败路径也要 `close()` 客户端（`try / finally`）；护栏时限按「机器压满时多久」定，一组时限只写一份。内嵌在用例里的驱动字符串抽成模块，用一份假的 SDK 入口（构造时起一个没人清的定时器）把它当真脚本跑：修之前挂满外层超时，修之后毫秒级退出 |
 | 浏览器探针按固定像素点控件 | 面板探针的「设置页」按 `(1248, 16)` 点：本机隐藏窗口的视口 1264×735，点得到；发版 runner 上窗口更窄，坐标落到视口外——「找不到可点的元素」，而其余按可见文字点的步骤都照过（batch236） | 步骤一律按可访问名称 / 可见文字点；视口由探针自己钉死（CDP `Emulation.setDeviceMetricsOverride`），布局只取决于这一个值。仿 CI 的条件不需要换机器：把探针窗口临时开窄，先复现那一条失败，再确认修后通过 |
 
 ---
@@ -598,7 +606,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | pi-ai 与应用共用同一份依赖 | `npm run verify:vendor`（四个 SDK 两边字面一致 + 锁文件无嵌套副本）与 `tests/main/vendor-pins.test.ts`（含 dependabot ignore 同步） | ✅（均在 `verify:vendor` / `npm run test` 内） |
 | dsh 装配 | `npm run verify:dsh` | ✅ |
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
-| 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面，再在真实浏览器里把连接中心面板按路径点一遍（探针的浏览器语言钉成中文 `PANEL_LANGUAGE`，不跟 runner 的系统语言走——batch234；步骤按可访问名称 / 可见文字点、不按像素坐标，视口钉死 1280×800——batch236）；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住、面板探针的判定由 `tests/main/im-panel-probe.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
+| 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面，再在真实浏览器里把连接中心面板按路径点一遍（探针的浏览器语言钉成中文 `PANEL_LANGUAGE`，不跟 runner 的系统语言走——batch234；步骤按可访问名称 / 可见文字点、不按像素坐标，视口钉死 1280×800——batch236）；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住、面板探针的判定由 `tests/main/im-panel-probe.test.ts` 盯住、驱动脚本的护栏时限与握手失败的收尾由 `tests/main/dsh-handshake-driver.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
 | 官方界面包只留连接中心用到的 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留 IM 面板依赖闭包里的 9 个、要停用的 48 行，两份名单钉在当前 dsh 版本上；`npm run verify:dsh -- --dist` 核对归档里只剩例外、清单 `uiRowsDisabled` 与归档对得上 | ✅（release.yml 的 `verify:dsh --dist` 与 `dsh boot gate (win)`；名单变化在 `npm run test` 内先红） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具）；构建侧的 STORE 写入器 / 读取器 `tests/main/store-zip-read.test.ts`（含 POSIX `st.mode` 带类型位时外部属性按无符号写，batch233） | ✅ |
