@@ -42,6 +42,7 @@ type ZipEntry = {
   compressedSize: number
   uncompressedSize: number
   localOffset: number
+  mode: number
 }
 
 const BINARY = noise(300_000)
@@ -116,6 +117,35 @@ describe('readZipDirectory', () => {
     const broken = Buffer.from(good)
     broken.writeUInt32LE(0, 30 + 'a.txt'.length + TEXT.length)
     expect(() => readZipDirectory(zipFile(broken, 'broken.zip'))).toThrow(/truncated/)
+  })
+})
+
+describe('writeStoreZip', () => {
+  it('accepts POSIX stat modes (file-type bits included) and writes the mode unsigned', () => {
+    // batch233:runtime-archive 把带可执行位的文件的 st.mode 原样传进来 —— Linux / macOS 上
+    // 的 st.mode 带 S_IFREG 类型位(0o100755)。JS 的左移是有符号的 32 位运算,它进了高 16 位
+    // 就是负数,writeUInt32LE 拒收:发布流水线的 prepackage 在这两个平台上崩掉。
+    // Windows 的文件没有可执行位(永远走 0o644),本地打包发现不了。
+    const dir = tempDir('ea-store-zip-')
+    const path = join(dir, 'modes.zip')
+    expect(() =>
+      writeStoreZip(path, [
+        { name: 'a.txt', data: TEXT, mode: 0o100644 },
+        { name: 'bin/tool', data: BINARY, mode: 0o100755 },
+      ]),
+    ).not.toThrow()
+    expect(readZipDirectory(path) as ZipEntry[]).toMatchObject([{ mode: 0o100644 }, { mode: 0o100755 }])
+    // 中心目录里的外部属性:高 16 位是 unix mode(含类型位),按无符号 32 位写
+    // (期望值用乘法算,不用左移 —— 左移本身就会算出负数)
+    const bytes = readFileSync(path)
+    const centralAt = bytes.readUInt32LE(bytes.length - 22 + 16)
+    expect(bytes.readUInt32LE(centralAt + 38)).toBe(0o100644 * 0x10000)
+    expect(bytes.readUInt32LE(centralAt + 46 + 'a.txt'.length + 38)).toBe(0o100755 * 0x10000)
+    // 带 unix 类型位的条目照样能解:S_IFREG 不是符号链接
+    expect(readZipEntry(path, 'bin/tool').equals(BINARY)).toBe(true)
+    const dest = join(dir, 'out')
+    expect(extractZipSync(path, dest)).toEqual({ files: 2, bytes: TEXT.length + BINARY.length })
+    expect(readFileSync(join(dest, 'bin', 'tool')).equals(BINARY)).toBe(true)
   })
 })
 

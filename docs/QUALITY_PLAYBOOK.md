@@ -130,7 +130,14 @@
   `TEMP` / `TMP`，四个读 `process.env.TEMP` 的日志导出用例因此被挪进 `exportLog`
   按设计拦掉的 `/var`——Windows / Linux 全绿。修法是只改该平台 `os.tmpdir()` 真正
   读的变量，并给 `childEnv` 加平台参数，让 win32 / darwin / linux 三种取值都能在
-  本机的用例里覆盖）。两次都是推 `main` 前的三平台分支 CI 拦下的。
+  本机的用例里覆盖）。两次都是推 `main` 前的三平台分支 CI 拦下的；
+  batch233（本机平台照不出、分支 CI 也没跑的真实缺陷：batch224 起带可执行位的文件在归档里
+  保留完整的 `st.mode`——POSIX 上是带 `S_IFREG` 类型位的 `0o100755`；JS 的左移是 32 位**有符号**
+  运算，`0o100755 << 16` 落进符号位成了负数，`writeUInt32LE` 拒收。Windows 的文件没有可执行位、
+  一律 `0o644`，本地每次重新出包都是绿的；分支 CI 不跑 `prepackage`。`3.3.7-beta.12` 第一次
+  发版，Linux 与两个 macOS 任务同时死在这一行。修法一行（`>>> 0`），用例用 `0o100644` /
+  `0o100755` 两个 mode 写归档；本机验证靠加载钩子把「取权限」那一行换成一律 `0o100755`，拿真实的
+  11,524 + 2,130 个文件过完整条打包流水线）。
 
 ### 1.11 重复实现漂移
 
@@ -559,6 +566,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 测试进程里起了一个服务端，再用 `spawnSync` / `execFileSync` 起子进程去连它 | 假模型服务起在门禁进程里，子进程用随包 Node 发请求：请求永远到不了，60 秒后「Request timed out」，看着像运行时连不上回环（batch225）。根因是同步 spawn 把父进程的事件循环卡住了，同一个进程里的服务端没法应答 | 同进程里既有服务端又有子进程时，子进程一律异步起（`execFile` + promisify）。分不清是谁的锅时先写一个最小回环探针（同一个服务端、同一个 Node、一个 fetch），别急着怀疑被测的那一边 |
 | 门禁里复用同一个会话 id 跑第二轮 | 会话落在 `DSH_HOME` 里持久化：同一个目录下第二次用同名会话 `prompt`，报 `session "…" already exists`，第二轮一条事件都没有（batch225） | 每一轮给一个新的会话 id；或者每轮一个全新的 home。报错长这样时先看是不是「上一轮留下的状态」，不是运行时的问题 |
 | 从模型请求里抠「技能列表的第一项」 | 列表是 Markdown：`- `名字`: 说明`。正则写成了「破折号紧挨反引号」，漏了中间的空格，于是永远抠不到名字，假模型一直回文本、不点工具 —— 表现是「工具那步没执行」，看着像运行时的问题（batch225；同一个坑在探针阶段又踩了一次，因为补丁脚本是用 heredoc 写的，反斜杠被吃掉） | 先拿真实的请求体（假服务原样记下来）对着正则试一遍再接进流程；写含转义的内容用编辑器工具落文件，不走 heredoc |
+| 以为在 `--import` 预加载里替换 `fs.statSync`，具名导入的那一方就会用到替身 | 想在本机伪造「POSIX 上的 `st.mode`」来复现 batch233：预加载里改了 `fs.lstatSync` / `fs.statSync`，脚本照常跑完、退出码 0，归档却还是 Windows 口径（全是 `0o644`）——被测模块写的是 `import { lstatSync } from 'node:fs'`，拿到的是原函数。实测（Node 26）：静态与动态 `import` 的具名绑定都**不等于**替换后的 `fs.statSync` | 伪造平台条件用模块加载钩子：`node --import` 里 `module.registerHooks` 的 `load` 只替换**取值的那一行源码**（找不到就抛），仓库文件不动；进程退出前断言「确实替换了 1 处」，否则非零退出。第一次静默无效就是这么被下一版的守卫兜住的——「伪造没生效」本身也要有断言 |
+| 把 `<<` 当成「往左挪若干位」 | JS 的位运算是 32 位**有符号**的：`0o100755 << 16`（`0x81ED0000`）最高位是 1，结果是负数 `-2115174400`；交给 `writeUInt32LE` 直接 `ERR_OUT_OF_RANGE`。夹具只用了 `0o644` / `0o755`（最高位是 0），怎么测都是绿的（batch233） | 结果要落进无符号字段（`writeUInt32LE`、`>>> 16` 读回）的左移，一律写成 `((x << n) >>> 0)`；夹具要带上「最高位是 1」的输入（POSIX 的 `st.mode` 都带 `S_IFREG` 类型位 `0o100000`） |
 
 ---
 
@@ -581,7 +590,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面，再在真实浏览器里把连接中心面板按路径点一遍；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住、面板探针的判定由 `tests/main/im-panel-probe.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
 | 官方界面包只留连接中心用到的 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留 IM 面板依赖闭包里的 9 个、要停用的 48 行，两份名单钉在当前 dsh 版本上；`npm run verify:dsh -- --dist` 核对归档里只剩例外、清单 `uiRowsDisabled` 与归档对得上 | ✅（release.yml 的 `verify:dsh --dist` 与 `dsh boot gate (win)`；名单变化在 `npm run test` 内先红） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
-| 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
+| 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具）；构建侧的 STORE 写入器 / 读取器 `tests/main/store-zip-read.test.ts`（含 POSIX `st.mode` 带类型位时外部属性按无符号写，batch233） | ✅ |
 | 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts` 两条：直接 mkdtemp 的测试文件只许在 `NOT_YET_MIGRATED` 里、直接引用 `os.tmpdir()` 的只许在 `NOT_YET_MIGRATED` ∪ `READ_ONLY_TMPDIR` 里，两份名单只减不增（在 `npm run test` 内）；`npm test` 跑在私有临时目录里（Windows 改 `TEMP` / `TMP`，其余平台只改 `TMPDIR`），残留超过 `LEAK_BUDGET`（0）即失败并点名——助手建过、收尾之后又被写回来的目录由登记簿在整轮结束时补删（报出创建它的测试文件），不算残留；`tests/main/test-private-tmp.test.ts` / `temp-dir-helper.test.ts` / `temp-dir-fs-mock.test.ts` / `fake-resources-helper.test.ts` / `tests/e2e/harness-lazy-env.test.ts` 盯住助手与包装脚本的契约 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本；`childEnv` 把 win32 / darwin / linux 三种取值都覆盖到；预算为 0，哪个平台多一个目录都会红） |
 | 发布资产（同名 / 漏发） | `tests/main/release-assets.test.ts`（合并规则 + release.yml 的上传范围与步骤顺序；在 `npm run test` 内） | ✅（release.yml 发布任务：`stage-release-assets.mjs` 撞名即失败，上传后 `Verify release assets` 逐个核对） |
 | dsh 家族的 pin（四个直接依赖 / `allowScripts` 版本键 / 兜底版本 / dependabot ignore） | `tests/main/dsh-pins.test.ts`（在 `npm run test` 内） | ✅ |

@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1034 文件 / 7917 用例，其中 5 例默认跳过——打包产物的 dsh 启动门禁：
+npm run test             # 全量 vitest（当前 1034 文件 / 7918 用例，其中 5 例默认跳过——打包产物的 dsh 启动门禁：
                          # 握手 / IM 宿主 / 连接中心面板探针 / agent 循环（纯文本一轮、点一个随包技能一轮），
                          # 要经 npm run verify:dsh:boot -- <win-unpacked> 给了产物目录才跑；跑在私有临时目录里，
                          # 残留超预算（0）即红；退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
@@ -156,6 +156,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 229 | 依赖小批：`cross-spawn` 7.0.6 → 7.1.2（Windows 命令注入修复）；`sharp` 钉点对齐 | `npm outdated` 里区间内可升的两个，结局不同。**cross-spawn**：上游 2026-11-28/29 连发三个安全公告、三个补丁版本——经 cmd.exe 拉起批处理垫片时的命令注入 / 实参注入 / 对 7.1.0 转义的绕过。随包 dsh 运行时里 MCP stdio 客户端在 Windows 上拉起 `npx` 这类垫片走的就是这条路，实参来自 agent 的 MCP 配置。验证靠两个探针（`tmp/spawn-argv-probe.mjs`：`.exe` 目标 13 组实参往返，升级前后逐字相同——含空格、中文、尾部反斜杠、引号、`^ % ! & \| < >` 、换行；`tmp/spawn-batch-probe.mjs`：`.cmd` 目标 3 种拉法 × 14 组，7.0.6 下实参 `x" & echo INJECTED & "` 真能把命令执行出去、带换行的实参被静默截成第一行、带空格的中文名垫片按名字起不来，7.1.2 下零注入、换行直接报错、中文名垫片正常）。行为变化只在经 cmd.exe 的路径上（换行报错；`spawn('npm install')` 这种命令与实参写在同一个字符串里的写法报 ENOENT），仓库里没有这种写法；应用传给 `eaa.exe` 的自由文本本来就拒绝控制字符。`package.json` 的下限改 `^7.1.2`。**sharp**：0.35.6 出了（内存泄漏修复），但 `@deepseek-ai/dsh-attachment-local` 精确钉 0.35.5，树里靠恰好同版本共用一份——`npm update sharp` 不动它（取不到共同可升的版本），而 dependabot / 手动 `npm install sharp@latest` 会在 dsh-attachment-local 下装出第二份原生副本（dry-run 实测：多出 `sharp@0.35.5` 与 `@img/sharp-win32-x64@0.35.5` 两条）。决定不升：根钉成精确 `0.35.5`、dependabot ignore、`tests/main/sharp-pin.test.ts` 守三处一致（4 例，2 例先红后绿）；要升等 dsh 挪钉点。顺带把 `npm audit` 的两个 high 归位：`undici` 8.11.2 被 dsh 三个包精确钉住（候选 6）、`xlsx` 0.18.5（候选 17，下一批）。**验证**：全量 1032 文件 / 7908 例（7897 过、11 例跳过），残留 0；重新出包——归档里 `cross-spawn@7.1.2`（8 个文件 16.7 KB）、`sharp@0.35.5` 仍只有一份；`verify:dsh --dist` 83/83；`verify:dsh:boot` 5 例全过（整条 120 秒）；应用本体冒烟——全新用户目录启动新包，33 秒后进到连接中心、面板渲染正常、页面与渲染层各 0 报错；`Setup.exe` 285,117,769（上一个本地包 285,119,571）、`dsh-runtime.zip` 131,270,021（+4.8 KB） | 本轮提交 |
 | batch 230 | `xlsx` 0.18.5 → 0.20.3，依赖来源改为 SheetJS 官方 CDN（候选 17） | 缺陷形态：npm 上的 `xlsx` 停在 0.18.5（官方文档称「a known registry bug」），带两个 high 公告（原型污染 <0.19.3、ReDoS <0.20.2）；教师导入的、agent 读到的 Excel 都在主进程里经它解析。此前钉在 `^0.18.5`，`THIRD-PARTY-NOTICES.md` 写的理由是「后续版本改成了专有许可」。**先核对理由**：CDN 上 0.20.3 的 tarball 带的 LICENSE 与 0.18.5 的字节相同（sha256 一致，标准 Apache-2.0，SheetJS LLC）——改专有许可是 SheetJS Pro，不是社区版。于是 `package.json` 指向 `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`（官方安装文档推荐的做法），锁文件记 sha512；dependabot 升不了 tarball 依赖，列入 ignore；声明文字已改正。**升级暴露的兼容性断点**：0.20 的 ESM 入口（`xlsx.mjs`）不带 Node 的 fs，`XLSX.readFile` 在测试（经 vite-node 走 ESM）里报「Cannot access file」，22 例先红；主进程产物走 require（CJS 入口）又是好的——同一个调用两头结果不同。两处调用（花名册 / 成绩导入、agent 的 Excel 文件工具）收进 `src/main/services/files/xlsx-workbook.ts` 的 `readExcelWorkbook`：自己读字节再交给 `XLSX.read`；写盘早就只用 `XLSX.write` 拿 Buffer 再原子落盘。随包少了 8 个只在 0.18.5 里拆出来的传递依赖（`cfb` / `ssf` / `codepage` 等）。**守卫**：`tests/main/xlsx-pin.test.ts` 5 例——根声明是 CDN 的 https tarball 且与锁文件 `resolved` 字面一致、锁里有 integrity；装着的版本不低于 0.20.2；在 dependabot 的 ignore 里；源码注释之外不再出现 `XLSX.readFile(` / `XLSX.writeFile(`（第一版扫描连自己写的注释都照出来了，改成先剥注释）。**边界**：两个公告的公开页面都没有 PoC——用 `__proto__` 表头 / 工作表名 / 单元格的输入对两个版本各探了一遍，两版都没弄脏 `Object.prototype`，所以没有「恶意文件 → 旧版污染、新版干净」的用例，证据落在版本与来源上。**插曲**：核对 `app.asar` 时先用错了路径分隔符，以为 xlsx 没进包——`@electron/asar` 在 Windows 上 `extractFile` 要反斜杠路径、`listPackage` 给的也是反斜杠；换对之后确认在包里。**验证**：引用 xlsx 的 38 个测试文件 371 例全过；全量 1033 文件 / 7913 例（7902 过、11 例跳过），残留 0；重新出包——`app.asar` 里 `xlsx@0.20.3`（21 个条目，含 LICENSE），随包 Electron 以 Node 模式从 `app.asar` 里 require 它，解析一份真实工作簿（两张表、中文表头、小数、空行）并写回、开发树读回一致；`verify:dsh --dist` 83/83；应用本体冒烟零报错；`Setup.exe` 284,518,259（−0.6 MB）；`npm audit` high 2 → 1（剩 `undici`，候选 6） | 本轮提交 |
 | batch 231 | `agent-scheduler` 的覆盖写盘串成一条链（候选 16） | 缺陷形态：Agent 开关 / 改名后的保存（`persistUserOverrides` → `agents.user.yaml`）由 agent-service `void` 出去，谁也不持有它的 promise——连点两下是两笔并发写同一个文件；`AgentService.shutdown()` 不等它，退出时最后一笔可能没落盘。与 batch228 的 cron 写盘链同类，用同一套取证：可控闸门把 `atomicWrite` 卡在「已开写、没落盘」。修法：`AgentScheduler` 里每一笔排在上一笔之后（链子永不 reject，写盘失败只记日志），新增 `settleWrites()`；`AgentService.shutdown()` 在销毁 MCP 之后等它（整体 5 秒超时兜底，与 abortAll 同口径）。快照改为在真正开写时取（最新内存状态）。补 4 例：连点两下不并发（先红）、`settleWrites` 等在途（先红）、写盘失败不拖死链、`shutdown` 等在途（先红：把 settle 那一步关掉就「在途写盘还卡着，shutdown 已经返回了」）。候选 16 里「恢复流程显式 flush settings」没做：现在的调用链（安全备份前先 flush）保证得了，记档不立项。**验证**：补 4 例（写盘链 3、`shutdown` 等在途 1），`agent-scheduler` 相关 3 个文件 22 例全过；全量 1034 文件 / 7917 例（7906 过、11 例跳过），残留 0；typecheck / lint / doc:check / build / check:bundle / ipc:contract / prompt:lint / verify:dsh / verify:vendor 绿 | 本轮提交 |
+| batch 233 | 发版流水线在 Linux / macOS 上打运行时归档时崩溃（`3.3.7-beta.12` 第一次发版照出来的） | 缺陷形态：batch224 起 `runtime-archive` 对带可执行位的文件保留完整的 `st.mode`（POSIX 上带 `S_IFREG` 类型位，`0o100755`），`writeStoreZip` 写外部属性时用 `<< 16`——JS 的左移是 32 位有符号运算，结果成了负数，`writeUInt32LE` 抛 `ERR_OUT_OF_RANGE`。Windows 的文件没有可执行位（一律 `0o644`），本地打包照不出来；分支 CI 不跑 `prepackage`。发版 run 的四个任务：Linux 与两个 macOS 死在 `prepackage`，Windows 死在启动门禁的面板探针（依赖系统语言，batch234）。修法一行：`((item.mode & 0xffff) << 16) >>> 0`。配 1 例先红后绿（两个 POSIX mode 写归档：不抛、外部属性、读回的 mode、解压）。本机伪造 POSIX 条件的两种做法：① `--import` 预加载里替换 `fs.lstatSync` / `fs.statSync`——静默无效（实测 ESM 具名导入拿到的是原函数，静态与动态都是），归档还是 Windows 口径；② `module.registerHooks` 的 `load` 钩子只替换「取权限」那一行源码，并断言替换了 1 处——11,524 + 2,130 个条目全是 `0x81ED0000`，整条 `build-dsh-archives` 退出码 0。这份归档再直接调打包器（不经 npm 的 `prepackage` 钩子——`npm run package` 会自动先跑一遍、把伪造的归档覆盖掉，第一轮就是这样白跑的）、过 afterPack、体积门禁、`verify:dsh --dist` 83/83、启动门禁 5 例（92 秒）、应用本体冒烟零报错。顺带记下：归档的 sha256 按打包平台不同（权限位的字节不同），清单随每次构建生成，各平台自洽。**留下的**：候选 18（分支 CI 在 Linux / macOS 上跑 prepackage）、候选 19（构建成功之前就推 tag——这次远端上留了一个指向坏提交的 tag，重发前先删掉，让流水线在修好的提交上重建）。**验证**：全量 1034 文件 / 7918 例（7907 过、11 例跳过），残留 0；typecheck / lint / doc:check 绿 | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -282,6 +283,21 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     守着来源 / 版本下限 / dependabot ignore / 源码不调 `XLSX.readFile`。**留下的边界**：两个公告的公开页面
     都没有 PoC，探不进「恶意文件 → 旧版污染、新版干净」的用例，证据落在版本与来源上。`npm audit` 还剩
     一个 high：`undici`（候选 6）。
+18. **分支 CI 不跑 `prepackage` 与打包（batch233 照出来的）**：`ci.yml` 三平台只跑 typecheck / lint / test
+    等门禁，`prepackage`（随包 Node、office 组件、两份运行时归档）与 electron-builder 只在
+    `release.yml` 里跑。只在 POSIX 上走得到的分支（带可执行位的 `st.mode`、符号链接、路径分隔符）
+    本机的 Windows 照不出来，分支 CI 也不跑——要到发版才暴露，一次就是四个平台任务白跑半小时
+    （batch224 的缺陷隔了九个批次才在 `3.3.7-beta.12` 第一次发版时露头）。方向：分支 CI 的 Linux 与
+    macOS 任务在 test 之后加一步 `npm run prepackage`（CI 的 Node 就是钉点版本，不下载；归档按真实
+    依赖树打一遍，一两分钟），Windows 任务本机已经每次重新出包。顺带：`package:installer` 显式写了
+    `npm run prepackage`，而 npm 在 `npm run package:installer` 之前本来就会自动跑 `prepackage` 钩子
+    ——同一件事跑两遍，留档。
+19. **发版流水线在构建成功之前就推 tag**：`release.yml` 的 `prepare` 任务解析完版本就「tag 不存在就打
+    并推送」，构建排在后面。构建失败时 tag 已经在远端上、指向一个发不出去的提交；`3.3.7-beta.12`
+    第一次发版就是这样（Linux / macOS 三个任务死在 `prepackage`，Windows 死在启动门禁）。方向：
+    「推 tag」挪进 `publish` 任务、排在建 Release 之前——四个平台都过了才打；`prepare` 只解析版本。
+    在 `tests/main/release-assets.test.ts` 里钉住「推 tag 的步骤只在 publish 任务里、且排在 Create
+    release 之前」。发版落地后做。
 
 ---
 

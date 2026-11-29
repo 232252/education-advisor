@@ -87,7 +87,9 @@ export function writeStoreZip(outPath, entries) {
       central.writeUInt16LE(0, 32)
       central.writeUInt16LE(0, 34)
       central.writeUInt16LE(0, 36)
-      central.writeUInt32LE((item.mode & 0xffff) << 16, 38)
+      // mode may be a full POSIX st.mode (0o100755: file-type bits included). `<<` is a signed
+      // 32-bit shift, so the type bit lands in the sign bit; write the attributes unsigned.
+      central.writeUInt32LE(((item.mode & 0xffff) << 16) >>> 0, 38)
       central.writeUInt32LE(item.offset, 42)
       item.name.copy(central, 46)
       writeSync(fd, central)
