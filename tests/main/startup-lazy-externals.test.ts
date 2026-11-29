@@ -45,8 +45,14 @@ function findTopLevelLoads(): Array<[string, string, string[]]> {
 }
 
 describe('主进程启动闭包:只在个别功能里用到的外部包不许在模块顶层加载', () => {
-  it('名单就是这四个(都是 2026-11-29 的启动剖析里照出来的)', () => {
-    expect([...LAZY_EXTERNALS]).toEqual(['selfsigned', '@larksuiteoapi/node-sdk', 'xlsx', 'pinyin-pro'])
+  it('名单就是这五个(前四个是 batch242 的启动剖析照出来的,electron-updater 是 batch243)', () => {
+    expect([...LAZY_EXTERNALS]).toEqual([
+      'selfsigned',
+      '@larksuiteoapi/node-sdk',
+      'xlsx',
+      'pinyin-pro',
+      'electron-updater',
+    ])
   })
 
   it('src/main 里没有任何文件在模块顶层加载它们(静态 import、副作用 import、顶层变量接住加载调用都算)', () => {

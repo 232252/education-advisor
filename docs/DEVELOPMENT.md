@@ -679,15 +679,42 @@ main process, and reports how long the entry bundle took to load plus
 every npm package loaded during startup and who required each one. It
 then checks that the packages listed in
 `scripts/lib/startup-lazy-externals.mjs` (`selfsigned`,
-`@larksuiteoapi/node-sdk`, `xlsx`, `pinyin-pro`) were **not** loaded at
-startup and exits non-zero otherwise (`--assert-not none` to only look;
-`--wait <ms>` on a slow machine). Run `npm run build` first. This is
-local-only; CI keeps the source-level guard in
-`tests/main/startup-lazy-externals.test.ts` (under `src/main` those
-packages may only be loaded inside a function, never at module top
-level). Before adding a package to the list, measure with the profile
-that it really is loaded at startup and that the startup path does not
-need it.
+`@larksuiteoapi/node-sdk`, `xlsx`, `pinyin-pro`, `electron-updater`)
+were **not** loaded at startup and exits non-zero otherwise
+(`--assert-not none` to only look; `--wait <ms>` on a slow machine). Run
+`npm run build` first. This is local-only; CI keeps the source-level
+guard in `tests/main/startup-lazy-externals.test.ts` (under `src/main`
+those packages may only be loaded inside a function, never at module
+top level). Before adding a package to the list, measure with the
+profile that it really is loaded at startup and that the startup path
+does not need it.
+
+### Lazy imports of npm packages: names read off the namespace
+
+`tests/main/lazy-import-interop.test.ts` scans `src/main` for every
+`await import('<package>')` of an npm package, requires each package to
+be registered in its `LAZY_IMPORTS` table together with the names the
+source reads off the namespace (plus the ones the scan derives), and
+then loads every package **for real, in a clean Node child process with
+native `import()`**, asserting those names are not `undefined`. Native
+`import()` of a CommonJS package only exposes the named exports Node's
+static analysis can recognise; `electron-updater`'s `autoUpdater` is a
+lazily-constructing getter and is **not** among them, so
+`services/updater-lazy.ts` reads `default.autoUpdater` instead
+(`module.exports` is always reachable as `default`). Two things this
+guard exists because they are invisible elsewhere:
+
+- a `vi.mock('pkg', () => ({ name }))` factory returns whatever names
+  the test asks for, so mocked tests pass even when the real namespace
+  has no such name — mock the real shape (`{ default: { … } }` for a
+  name read via `default`);
+- inside the vitest process `import()` of a CommonJS package yields a
+  namespace with all `module.exports` properties, so measuring there
+  cannot show a missing named export.
+
+When you add a `await import()` of an npm package under `src/main`, the
+guard fails until the package is in the table; if a name is not visible
+natively, read it through `default` and list it under `viaDefault`.
 
 ---
 

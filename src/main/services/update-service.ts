@@ -11,9 +11,9 @@
 
 import https from 'node:https'
 import { app, dialog, shell } from 'electron'
-import { autoUpdater } from 'electron-updater'
 import { errText } from '../utils/err-text'
 import { settingsService } from './settings-service'
+import { loadAutoUpdater, type Updater } from './updater-lazy'
 
 interface UpdateInfo {
   hasUpdate: boolean
@@ -337,10 +337,10 @@ class UpdateService {
   }
 
   /** 接线 electron-updater 事件 → progressListener (仅接线一次) */
-  private ensureWired(): void {
+  private ensureWired(updater: Updater): void {
     if (this.wired) return
     this.wired = true
-    autoUpdater.on('download-progress', (info) => {
+    updater.on('download-progress', (info) => {
       this.emitProgress({
         status: 'downloading',
         percent: info.percent,
@@ -352,7 +352,7 @@ class UpdateService {
       })
     })
     // 下载完成事件仅在安装包 sha512 校验通过后才会触发
-    autoUpdater.on('update-downloaded', (info) => {
+    updater.on('update-downloaded', (info) => {
       this.emitProgress({
         status: 'downloaded',
         percent: 100,
@@ -363,7 +363,7 @@ class UpdateService {
         message: '',
       })
     })
-    autoUpdater.on('error', (err) => {
+    updater.on('error', (err) => {
       this.emitProgress({
         status: 'error',
         percent: 0,
@@ -377,11 +377,11 @@ class UpdateService {
   }
 
   /** 从仓库 URL 配置 electron-updater feed (GitHub provider) */
-  private configureFeed(repoUrl: string): boolean {
+  private configureFeed(updater: Updater, repoUrl: string): boolean {
     // 与 fetchLatestRelease 相同的 owner/repo 提取与校验(收口 parseGitHubRepo),防 URL 注入
     try {
       const { owner, repo } = parseGitHubRepo(repoUrl)
-      autoUpdater.setFeedURL({ provider: 'github', owner, repo })
+      updater.setFeedURL({ provider: 'github', owner, repo })
       return true
     } catch {
       return false
@@ -400,20 +400,22 @@ class UpdateService {
     if (!repoUrl) {
       return { success: false, error: '未配置更新源 (updateUrl)' }
     }
-    if (!this.configureFeed(repoUrl)) {
-      return { success: false, error: `Invalid GitHub repo URL: ${repoUrl}` }
-    }
-    this.ensureWired()
-    // 手动下载:checkForUpdates 发现新版本后不自动下载,由用户点击"下载并安装"
-    autoUpdater.autoDownload = false
-    // 下载完成后即使未点"重启安装",退出应用时也自动装上(提高安全修复到达率)
-    autoUpdater.autoInstallOnAppQuit = true
     try {
+      // electron-updater 用到才加载(updater-lazy.ts);加载失败也走这里,变成看得懂的提示
+      const updater = await loadAutoUpdater()
+      if (!this.configureFeed(updater, repoUrl)) {
+        return { success: false, error: `Invalid GitHub repo URL: ${repoUrl}` }
+      }
+      this.ensureWired(updater)
+      // 手动下载:checkForUpdates 发现新版本后不自动下载,由用户点击"下载并安装"
+      updater.autoDownload = false
+      // 下载完成后即使未点"重启安装",退出应用时也自动装上(提高安全修复到达率)
+      updater.autoInstallOnAppQuit = true
       // downloadUpdate 前必须先 checkForUpdates 填充 updateInfoAndProvider
       // (否则 electron-updater 抛 "Please check update first");
       // sha512 校验失败会 reject,不会触发 update-downloaded
-      await autoUpdater.checkForUpdates()
-      await autoUpdater.downloadUpdate()
+      await updater.checkForUpdates()
+      await updater.downloadUpdate()
       return { success: true }
     } catch (err) {
       const msg = errText(err)
@@ -427,7 +429,8 @@ class UpdateService {
       return { success: false, portable: true, error: '便携版请手动下载替换文件更新' }
     }
     try {
-      autoUpdater.quitAndInstall()
+      const updater = await loadAutoUpdater()
+      updater.quitAndInstall()
       return { success: true, portable: false }
     } catch (err) {
       const msg = errText(err)

@@ -7,7 +7,14 @@
 // 新增一个包时:先量它确实在启动时被加载、且启动路径用不到,再把它加进名单并改成用到才加载。
 // =============================================================
 
-export const LAZY_EXTERNALS = Object.freeze(['selfsigned', '@larksuiteoapi/node-sdk', 'xlsx', 'pinyin-pro'])
+export const LAZY_EXTERNALS = Object.freeze([
+  'selfsigned',
+  '@larksuiteoapi/node-sdk',
+  'xlsx',
+  'pinyin-pro',
+  // batch243:它和它的依赖占了启动时加载的 27 个 npm 包里的 15 个,只有「下载并安装」用得到;启动时的检查更新走 GitHub API,与它无关
+  'electron-updater',
+])
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const specifier = (pkg) => `['"]${pkg}(?:/[^'"]*)?['"]`

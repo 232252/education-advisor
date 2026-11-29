@@ -4,10 +4,11 @@
 // 覆盖: (a) 检查→下载→下载完成→quitAndInstall 完整流
 //       (b) 已是最新  (c) 下载失败错误处理  (d) 进度推送
 //       (e) portable 检测 (f) dev 模式 / 未配置源 / 非 GitHub URL
+//       (g) electron-updater 用到才加载:复用 / 加载失败不缓存
 // =============================================================
 
 import { EventEmitter } from 'node:events'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // ---- hoisted mocks (vi.mock 工厂提升后仍可引用) ----
 const mocks = vi.hoisted(() => {
@@ -38,11 +39,18 @@ const mocks = vi.hoisted(() => {
     general: { updateUrl: 'https://github.com/232252/education-advisor' },
   })
   const httpsGet = vi.fn()
-  return { handlers, electron, autoUpdater, getSettings, httpsGet }
+  // electron-updater 是 CJS 包:真实运行时 autoUpdater 挂在 module.exports(命名空间上的 default)上,
+  // 加载器(updater-lazy.ts)也是从 default 上取 —— mock 照这个形状给,不另造具名导出
+  const updaterModule = vi.fn(() => ({ autoUpdater }))
+  return { handlers, electron, autoUpdater, getSettings, httpsGet, updaterModule }
 })
 
 vi.mock('electron', () => mocks.electron)
-vi.mock('electron-updater', () => ({ autoUpdater: mocks.autoUpdater }))
+vi.mock('electron-updater', () => ({
+  get default() {
+    return mocks.updaterModule()
+  },
+}))
 vi.mock('../../src/main/services/settings-service', () => ({
   settingsService: { getSettings: mocks.getSettings },
 }))
@@ -108,6 +116,8 @@ beforeEach(() => {
   mocks.autoUpdater.downloadUpdate.mockClear()
   mocks.autoUpdater.downloadUpdate.mockResolvedValue(['/tmp/pending/setup.exe'])
   mocks.autoUpdater.quitAndInstall.mockClear()
+  mocks.updaterModule.mockReset()
+  mocks.updaterModule.mockReturnValue({ autoUpdater: mocks.autoUpdater })
   mocks.httpsGet.mockReset()
   mockRelease('v9.9.9')
 })
@@ -156,6 +166,49 @@ describe('M31 完整流: 检查 → 下载 → 下载完成 → quitAndInstall',
     const inst = await updateService.installUpdate()
     expect(inst).toEqual({ success: true, portable: false })
     expect(mocks.autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('M31 electron-updater 用到才加载(batch243)', () => {
+  // 加载器的缓存是模块级的;这几例看的是「第一次加载」的行为,每例拿一份全新的 update-service(连带加载器)。
+  // 新实例会在同一个 mock autoUpdater 上重新接线,把 handlers 指向自己 —— 用完要把原来的接线还回去。
+  let fresh: typeof updateService
+  let savedHandlers: Record<string, (...args: unknown[]) => void>
+  beforeEach(async () => {
+    savedHandlers = { ...mocks.handlers }
+    vi.resetModules()
+    fresh = (await import('../../src/main/services/update-service')).updateService
+  })
+  afterEach(() => {
+    for (const key of Object.keys(mocks.handlers)) delete mocks.handlers[key]
+    Object.assign(mocks.handlers, savedHandlers)
+  })
+
+  it('加载一次后复用:两次下载只加载一次', async () => {
+    await fresh.downloadUpdate()
+    await fresh.downloadUpdate()
+    expect(mocks.updaterModule).toHaveBeenCalledTimes(1)
+  })
+
+  it('加载失败 → { success:false, error },不留在缓存里,下一次调用重新加载', async () => {
+    mocks.updaterModule.mockImplementationOnce(() => {
+      throw new Error('Cannot find module electron-updater')
+    })
+    const first = await fresh.downloadUpdate()
+    expect(first).toEqual({ success: false, error: 'Cannot find module electron-updater' })
+    expect(mocks.autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+    const second = await fresh.downloadUpdate()
+    expect(second.success).toBe(true)
+    expect(mocks.autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('安装时加载失败 → { success:false, error },不抛出去', async () => {
+    mocks.updaterModule.mockImplementationOnce(() => {
+      throw new Error('boom')
+    })
+    const inst = await fresh.installUpdate()
+    expect(inst).toEqual({ success: false, portable: false, error: 'boom' })
+    expect(mocks.autoUpdater.quitAndInstall).not.toHaveBeenCalled()
   })
 })
 
