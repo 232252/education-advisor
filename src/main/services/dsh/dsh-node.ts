@@ -8,6 +8,7 @@
 
 import { execFileSync, type SpawnOptions } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { basename } from 'node:path'
 
 let cachedNode: string | null = null
 let hooked = false
@@ -94,13 +95,22 @@ export function resolveSystemNode(): string | undefined {
     const hit = listed
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .find((line) => line && existsSync(line) && !line.toLowerCase().includes('electron'))
+      .find((line) => line && existsSync(line) && !isElectronExecutable(line))
     cachedNode = hit ?? ''
     return hit
   } catch {
     cachedNode = ''
     return undefined
   }
+}
+
+/**
+ * where / which 列出来的是 node 的候选:只排除文件名本身是 Electron 本体的那一行。
+ * 不能拿整条路径去比 —— 装在 …\electronics\node.exe 这类目录下的真 node 也会被排除,
+ * 于是不装钩子,dsh 起不来。
+ */
+function isElectronExecutable(path: string): boolean {
+  return /^electron(\.exe)?$/i.test(basename(path))
 }
 
 /** SDK 写死用 process.execPath 起 dsh。在第一次 import SDK 之前换成系统 node。 */
@@ -121,6 +131,9 @@ export function installDshNodeSpawnHook(): void {
 
 function stripElectronRunAsNode(options: SpawnOptions | undefined): SpawnOptions {
   const env = { ...(options?.env ?? process.env) }
-  delete env.ELECTRON_RUN_AS_NODE
+  // Windows 的环境变量不分大小写:小写的 electron_run_as_node 对 Electron 同样生效
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') delete env[key]
+  }
   return { ...options, env }
 }
