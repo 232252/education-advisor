@@ -5,7 +5,7 @@
 // 契约: 同 /64 的失败共享额度;不同 /64 互不影响;IPv4 口径不变。
 // =============================================================
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAuthGuard } from '../../src/main/services/webui/security'
 
 describe('createAuthGuard — IPv6 /64 限流', () => {
@@ -42,6 +42,51 @@ describe('createAuthGuard — IPv6 /64 限流', () => {
   it('IPv4 映射地址与裸 IPv4 同键(回归锚)', () => {
     const guard = createAuthGuard()
     for (let i = 0; i < 12; i++) guard.fail('::ffff:192.168.1.10')
+    expect(guard.blocked('192.168.1.10')).toBe(true)
+  })
+})
+
+// batch251:失败计数以前只增不减(只有同来源认证成功、或锁过期才清)。教师手机书签里存着旧令牌时,
+// 每次从书签打开算一次失败,隔几天攒满 12 次就被锁 30 秒——这期间连对的链接也 429。
+// 契约:失败计数按时间窗,隔了超过窗口再错从头数起。
+describe('createAuthGuard — 失败计数按时间窗', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('隔了超过窗口再错:从头数起,零星的旧失败攒不成锁', () => {
+    const guard = createAuthGuard()
+    for (let i = 0; i < 11; i++) guard.fail('192.168.1.10')
+    vi.setSystemTime(Date.now() + 6 * 60 * 1000)
+    guard.fail('192.168.1.10')
+    expect(guard.blocked('192.168.1.10')).toBe(false)
+  })
+
+  it('窗口内攒满 12 次照锁;锁过期后从头数', () => {
+    const guard = createAuthGuard()
+    for (let i = 0; i < 12; i++) {
+      guard.fail('192.168.1.10')
+      vi.setSystemTime(Date.now() + 1000)
+    }
+    expect(guard.blocked('192.168.1.10')).toBe(true)
+    vi.setSystemTime(Date.now() + 31_000)
+    expect(guard.blocked('192.168.1.10')).toBe(false)
+    for (let i = 0; i < 11; i++) guard.fail('192.168.1.10')
+    expect(guard.blocked('192.168.1.10')).toBe(false)
+  })
+
+  it('窗口是滑动的:持续在错就一直累计', () => {
+    const guard = createAuthGuard()
+    for (let i = 0; i < 11; i++) {
+      guard.fail('192.168.1.10')
+      expect(guard.blocked('192.168.1.10')).toBe(false)
+      vi.setSystemTime(Date.now() + 4 * 60 * 1000)
+    }
+    // 每次都离上一次不到窗口:第 12 次照样锁(锁只有 30 秒,要在锁过期之前看)
+    guard.fail('192.168.1.10')
     expect(guard.blocked('192.168.1.10')).toBe(true)
   })
 })

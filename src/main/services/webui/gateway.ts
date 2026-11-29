@@ -26,7 +26,7 @@ import {
   remoteAllowed,
   securityHeaders,
   sessionCookie,
-  tokenFromRequest,
+  tokensFromRequest,
   tokensMatch,
   type WebUiBind,
   type WebUiProtocol,
@@ -321,7 +321,9 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
       if (res) write(res, 429, 'too many attempts', 'text/plain; charset=utf-8')
       return false
     }
-    if (!tokensMatch(tokenFromRequest(req), opts.token)) {
+    // batch251:几份凭据里有一份对就放行——以前只比第一份,书签里过期的 ?k= 会盖过浏览器
+    // 记住的有效 Cookie(401),还给这台设备记一次失败。只有全不对才算失败。
+    if (!tokensFromRequest(req).some((presented) => tokensMatch(presented, opts.token))) {
       guard.fail(ip)
       if (res) {
         write(

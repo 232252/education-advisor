@@ -8,7 +8,7 @@
 
 import type { IncomingMessage } from 'node:http'
 import { describe, expect, it } from 'vitest'
-import { tokenFromRequest } from '../../src/main/services/webui/security'
+import { tokenFromRequest, tokensFromRequest } from '../../src/main/services/webui/security'
 
 function reqWithCookie(cookie: string): IncomingMessage {
   return { headers: { cookie } } as unknown as IncomingMessage
@@ -38,5 +38,44 @@ describe('tokenFromRequest — Cookie 防呆', () => {
   it('无 cookie / 无 ea_k 返回空串', () => {
     expect(tokenFromRequest({ headers: {} } as unknown as IncomingMessage)).toBe('')
     expect(tokenFromRequest(reqWithCookie('other=1'))).toBe('')
+  })
+})
+
+// batch251:tokenFromRequest 只给「第一份」凭据(查询串优先),网关拿它去比对——书签里过期的 ?k=
+// 会盖过浏览器记住的有效 Cookie(401,还计一次失败)。网关要能看到请求带来的全部凭据。
+describe('tokensFromRequest — 请求带来的全部凭据', () => {
+  function req(url: string, headers: Record<string, string>): IncomingMessage {
+    return { url, headers } as unknown as IncomingMessage
+  }
+
+  it('查询串 / Bearer / X-EA-Token / Cookie 按这个顺序全给出来', () => {
+    expect(
+      tokensFromRequest(
+        req('/?k=from-query', {
+          authorization: 'Bearer from-bearer',
+          'x-ea-token': 'from-header',
+          cookie: 'other=1; ea_k=from-cookie',
+        }),
+      ),
+    ).toEqual(['from-query', 'from-bearer', 'from-header', 'from-cookie'])
+  })
+
+  it('只带其中一两种时只给带来的;什么都没有给空表', () => {
+    expect(tokensFromRequest(req('/', { cookie: 'ea_k=only-cookie' }))).toEqual(['only-cookie'])
+    expect(tokensFromRequest(req('/', { 'x-ea-token': 'only-header' }))).toEqual(['only-header'])
+    expect(tokensFromRequest(req('/?k=only-query', {}))).toEqual(['only-query'])
+    expect(tokensFromRequest(req('/', {}))).toEqual([])
+  })
+
+  it('畸形百分号编码的 Cookie 那一条跳过,不影响其余凭据', () => {
+    expect(
+      tokensFromRequest(req('/?k=from-query', { cookie: 'ea_k=%E0%A4%A' })),
+    ).toEqual(['from-query'])
+  })
+
+  it('tokenFromRequest = 列表的第一份(兼容旧调用方)', () => {
+    const r = req('/?k=from-query', { cookie: 'ea_k=from-cookie' })
+    expect(tokenFromRequest(r)).toBe(tokensFromRequest(r)[0])
+    expect(tokenFromRequest(req('/', { cookie: 'ea_k=only-cookie' }))).toBe('only-cookie')
   })
 })

@@ -173,27 +173,41 @@ export function parseRequestUrl(req: IncomingMessage): URL | null {
   }
 }
 
-export function tokenFromRequest(req: IncomingMessage): string {
+/**
+ * batch251:请求带来的全部凭据,按「查询串 k → Bearer → X-EA-Token → Cookie ea_k」的顺序。
+ * 网关拿它们逐个比对、有一份对就放行——以前只比第一份:教师刷新令牌后,手机书签里的旧 ?k=
+ * 会盖过浏览器记住的新 Cookie(401,还计一次失败)。
+ * 畸形百分号编码的那一条跳过,不影响其余凭据(防呆见下)。
+ */
+export function tokensFromRequest(req: IncomingMessage): string[] {
+  const out: string[] = []
   const url = parseRequestUrl(req)
   const q = url?.searchParams.get('k')
-  if (q) return q
+  if (q) out.push(q)
   const auth = req.headers.authorization
   if (typeof auth === 'string') {
     const m = /^Bearer\s+(\S+)/i.exec(auth.trim())
-    if (m?.[1]) return m[1]
+    if (m?.[1]) out.push(m[1])
   }
   const header = req.headers['x-ea-token']
-  if (typeof header === 'string' && header) return header
+  if (typeof header === 'string' && header) out.push(header)
   const cookie = req.headers.cookie || ''
   const m = /(?:^|;\s*)ea_k=([^;]+)/.exec(cookie)
-  if (!m) return ''
-  // 防呆: 畸形百分号编码(如 ea_k=%)使 decodeURIComponent 抛 URIError,
-  // 网关 admit 无 try-catch → 未鉴权请求即可崩溃主进程。回退空串走正常鉴权失败。
-  try {
-    return decodeURIComponent(m[1])
-  } catch {
-    return ''
+  if (m) {
+    // 防呆: 畸形百分号编码(如 ea_k=%)使 decodeURIComponent 抛 URIError,
+    // 网关 admit 无 try-catch → 未鉴权请求即可崩溃主进程。这一条丢弃,走正常鉴权失败。
+    try {
+      out.push(decodeURIComponent(m[1]))
+    } catch {
+      /* 丢弃这一条 */
+    }
   }
+  return out
+}
+
+/** 请求带来的第一份凭据(顺序见 tokensFromRequest);没有给空串 */
+export function tokenFromRequest(req: IncomingMessage): string {
+  return tokensFromRequest(req)[0] ?? ''
 }
 
 export function sessionCookie(token: string, secure: boolean): string {
@@ -220,6 +234,19 @@ export function securityHeaders(): Record<string, string> {
 
 const FAIL_LIMIT = 12
 const LOCK_MS = 30_000
+/**
+ * batch251:失败计数的时间窗(滑动)。以前计数只增不减,只有同来源认证成功、或锁过期才清:
+ * 教师手机书签里存着旧令牌时,每次从书签打开算一次失败,隔几天攒满 12 次就被锁 30 秒——
+ * 这期间连对的链接也 429。隔了超过这个窗再错,从头数起。
+ */
+const FAIL_WINDOW_MS = 5 * 60 * 1000
+
+interface AuthFailRow {
+  n: number
+  lockUntil: number
+  /** 最近一次失败的时刻 */
+  lastAt: number
+}
 
 /**
  * batch89: 限流键 — IPv6 按 /64 前缀计数(常规分配单位),
@@ -235,7 +262,7 @@ function authFailKey(ip: string): string {
 }
 
 export function createAuthGuard() {
-  const fails = new Map<string, { n: number; lockUntil: number }>()
+  const fails = new Map<string, AuthFailRow>()
   return {
     blocked(ip: string): boolean {
       const key = authFailKey(ip)
@@ -250,10 +277,15 @@ export function createAuthGuard() {
     },
     fail(ip: string): void {
       const key = authFailKey(ip)
-      const row = fails.get(key) || { n: 0, lockUntil: 0 }
+      const at = Date.now()
+      const row = fails.get(key)
+      if (!row || at - row.lastAt > FAIL_WINDOW_MS) {
+        fails.set(key, { n: 1, lockUntil: 0, lastAt: at })
+        return
+      }
       row.n += 1
-      if (row.n >= FAIL_LIMIT) row.lockUntil = Date.now() + LOCK_MS
-      fails.set(key, row)
+      row.lastAt = at
+      if (row.n >= FAIL_LIMIT) row.lockUntil = at + LOCK_MS
     },
     ok(ip: string): void {
       fails.delete(authFailKey(ip))
