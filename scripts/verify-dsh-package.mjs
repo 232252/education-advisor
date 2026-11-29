@@ -30,6 +30,9 @@
 //     （tests/main/dsh-dist-boot.test.ts，batch221），收尾时会提示去跑。
 //     另查连接中心宿主瘦身（batch222）：归档里的官方界面包只剩宿主例外，
 //     清单 uiRowsDisabled 与归档对得上。
+//  9. 运行时归档只装运行时文件（batch224）：两个 zip 里不含 source map / 类型声明 / .ts 源码 /
+//     @deepseek-ai/* 的 docs 与 README（规则在 scripts/lib/runtime-archive.mjs，打包时执行，
+//     这里对产物再核对一遍）。
 //
 // 用法: npm run verify:dsh [-- --dist release/win-unpacked]
 // 退出码: 0 全部通过 / 1 有失败项
@@ -46,6 +49,7 @@ import {
 } from './lib/install-layout.mjs'
 import { DSH_NODE_VERSION, bootsDsh, probeNodeVersion, satisfiesNodeRange } from './lib/node-runtime.mjs'
 import { checkNativeAddons } from './lib/dsh-native-check.mjs'
+import { junkInArchive } from './lib/runtime-archive.mjs'
 import { asarCoPinnedNested } from './lib/vendor-pins.mjs'
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -342,6 +346,26 @@ function verifyOfficialUi(dist, runtimeSet) {
   )
 }
 
+/**
+ * 运行时归档只装运行时文件（batch224）。规则在 scripts/lib/runtime-archive.mjs、打包时执行；
+ * 这里对产物再核对一遍：归档不是这次 prepackage 产出的、或者规则被人绕过，都在这里红。
+ */
+function verifyNoDevFiles(label, names) {
+  const offenders = junkInArchive([...names])
+  const byKind = new Map()
+  for (const item of offenders) byKind.set(item.kind, (byKind.get(item.kind) ?? 0) + 1)
+  check(
+    offenders.length === 0,
+    `${label} 不含开发文件（source map / 类型声明 / .ts 源码 / docs / README）`,
+    offenders.length === 0
+      ? ''
+      : `${[...byKind].map(([kind, count]) => `${kind} ×${count}`).join('; ')}，例如 ${offenders
+          .slice(0, 3)
+          .map((item) => item.name)
+          .join('、')}`,
+  )
+}
+
 function verifyDist(entry, binRel) {
   const at = process.argv.indexOf('--dist')
   if (at < 0) return
@@ -383,6 +407,8 @@ function verifyDist(entry, binRel) {
   check(pnpmZipHits.length === 0, 'runtime zip 不含 pnpm / @pnpm/exe', pnpmZipHits.slice(0, 5).join(', '))
   check(!existsSync(join(dist, 'resources', 'dsh-im', 'node_modules')), 'dsh-im 依赖没有再散落成目录')
   verifyOfficialUi(dist, runtimeSet)
+  verifyNoDevFiles('runtime zip', runtimeSet)
+  verifyNoDevFiles('dsh-im zip', imSet)
   let unpackedFiles = 0
   const countUnpacked = (dir) => {
     let entries

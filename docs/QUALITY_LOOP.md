@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1025 文件 / 7870 用例，其中 3 例默认跳过——打包产物的 dsh 启动门禁：
+npm run test             # 全量 vitest（当前 1026 文件 / 7883 用例，其中 3 例默认跳过——打包产物的 dsh 启动门禁：
                          # 握手 / IM 宿主 / 连接中心面板探针，
                          # 要经 npm run verify:dsh:boot -- <win-unpacked> 给了产物目录才跑；跑在私有临时目录里，
                          # 残留超预算（0）即红；退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
@@ -148,6 +148,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 221 | 打包产物的 dsh 启动门禁 `npm run verify:dsh:boot`（候选 9 第一步） | 缺陷形态：发布流程里的产物级校验 `verify:dsh --dist` 只跑 `dsh --version` 与「原生插件能不能加载」；而「显示层必去」的瘦身（`DSH_CORE_RUNTIME.md` §3.2，改 `NOT_SHIPPED`）动的是 web 宿主与 sdk profile 真正要执行的包——版本号对、插件能加载，都证明不了面板起得来。取证：照教师机首启的装配路径（`app-lifecycle` / `dsh-im-handlers`）在本机打好的 `win-unpacked` 上真实拉起一遍能通，「能不能拉起」可以做成门禁。修法三层：① 门禁本体 `tests/main/dsh-dist-boot.test.ts`——用生产的 `ensureExtractedArchive` 把 `dsh-runtime.zip` / `dsh-im.zip` 解到临时目录；sdk profile 用随包 Node 从解压后的 `dsh-sdk-client` 完成 `initialize` 握手（只握手、不发 prompt，不产生 token 消耗），并核对归档里的 dsh 版本 = 仓库钉的版本；IM web 宿主用生产的 `DshImWebHost` 拿到带 token 的本机地址，再照连接中心 iframe 的做法走一遍：带 token 的根地址 → 303 + 签名 cookie → 带 cookie 取回根页面。② 入口 `scripts/verify-dsh-boot.mjs` + `scripts/lib/dsh-boot-gate.mjs`（`bootGateDist`：产物目录归一成绝对路径、缺哪个文件点名；产物不完整退出码 2，不让用例以「跳过」收场），经私有临时目录的包装脚本起 vitest（dsh 子进程会往临时目录建东西）。③ 接线：`release.yml` Windows 打包任务新增 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；`verify:dsh --dist` 通过后提示接着跑它。用例本身默认跳过（要 import 生产的 TS 模块，只能在 vitest 里跑；没给产物目录就跳）——所以它在 `npm test` 里是绿的不代表验过。踩到五处：子进程的 `cwd` 不存在时 Node 报「spawn node.exe ENOENT」，看着像随包 Node 丢了；Node 的 `fetch` 不带 cookie 罐，直接跟 303 落到 401，要 `redirect: 'manual'` 手动接 cookie；`serverInfo.version` 是 SDK 协议服务端的版本（`0.0.1`），不是 dsh 包的版本，版本要另从归档里的 `package.json` 核对；全量跑结尾多一行「补删 2 个目录」——整组被跳过时 `describe` 顶层的 `tempDir()` 在收集阶段照常建目录，而一个用例都没跑的文件不执行任何钩子（与 batch219b 同一类，这次在 `describe.skipIf` 的顶层），建目录挪进 `beforeAll`，包装脚本的「补删」提示改写为两种成因（收尾之后被写回来 / 整组没跑、钩子没执行）；分支 CI 在 Windows 上红了一例——用例拿 `relative(cwd, 临时目录)` 造相对路径，而 GitHub 的 Windows runner 工作区在 D:、临时目录在 C:，跨盘时 `relative()` 给回的是带盘符的绝对路径（macOS / Linux 没有盘符、本机也在同一个盘上，只有 CI 的 Windows 照得出来），`bootGateDist` 的工作目录改成可注入的参数，用例按「产物所在目录」写相对路径。**边界（变异验证：逐个拿掉解压后闭包里的 72 个界面 / web / sdk 包，再跑这两步）**：红的只有 7 个——`dsh-app-boot`、`dsh-sdk-app`、`dsh-sdk-client`、`dsh-sdk-jsonrpc-server`、`dsh-sdk-protocol`（握手失败），`dsh-web-app`、`dsh-web-frontend`（宿主起不来）；其余 65 个照样绿，包括全部 60 个 `dsh-client-ui-*`（`dsh-sdk-minimal`、`dsh-web` 及三个 web 插件也一样）。这道门禁证明的是「两个 profile 起得来」，不是「面板的每个功能都在」——候选 9 的第二步（逐包判断）不能省，而且要在浏览器里量（看面板真正加载了哪些 `client-ui-*`），这道门禁量不出来。**验证**：本机打好的 `win-unpacked` 上 2 例全过、私有临时目录残留 0；不设 `EA_DSH_DIST` 的全量跑里整组跳过、不再出现「补删」；补 5 例（入口 4：用法 / 相对路径按给定工作目录归一 / 默认按当前工作目录 / 产物不完整点名；`release.yml` 的步骤顺序 1）；全量 1022 文件 / 7848 例（2 例按环境跳过），残留 0 | 本轮提交 |
 | batch 222 | 连接中心宿主瘦身：官方界面包按模式只留面板用到的 9 个（候选 9 第二步，dsh rc.5 的前置） | 缺陷形态：`runtimeArchivePackages` 把锁里全部 `@deepseek-ai/*` 都打进运行时归档，`DSH_CORE_RUNTIME.md` §3.2 写明「必去」的 60 个 `dsh-client-ui-*` 一个不少地随包（rc.1 里 26.9 MiB；rc.5 整层变大，归档 240.5 MB > 预算 230 MB，升级因此卡住）。取证（先量再裁）：① 按声明算——IM 插件与 `eaa-panel` 的 `dsh.client.inject` 沿官方包的依赖声明算闭包，界面包只有 9 个；② 按行为量——浏览器探针（仓库里的 Electron + CDP）对完整运行时与「拿掉 51 个、停用 54 行」的运行时各点一遍 18 步（初屏 / 手动接入 / 扫码 / 14 个频道 / 设置页）：页面文字逐步一致、输入框数一致、两边零报错，瘦身侧少发 13 个请求（全是官方界面自己的 API）；顺带量出 web profile 只由 `dsh-base` + `dsh-web-app` 两个 bundle 组成（官方 `PROFILE_TEMPLATES.web`），可选项束的行不在 profile 里。修法三层：① `scripts/lib/install-layout.mjs`——`OFFICIAL_UI_PREFIX` 按前缀不随包，`IM_PANEL_SEEDS` 的闭包为「宿主例外」（`webHostUiClosure` / `officialUiNotShipped`）；`uiRowsDisabledByArchive` 算要停的行：名字落在被裁包上的行 + 连坐（浏览器那一半落在这些包里的宿主包，传递），只取 web profile 的 bundle 的 patch，用 yaml 的 AST 取行（`!!js` 标签照常解析，预设树里的行不算）；② 清单 `dsh-runtime.json` 多一列 `uiRowsDisabled`，`src/main/services/dsh/im-host-ui.ts` 据此生成 `eaa-host-ui-off` 补丁（排在最后一份 `--patch`，后写才压得住），`dsh-im-handlers` 打包态传 `runtimeManifestPath`；③ 门禁——`verify:dsh --dist` 核对归档里的界面包只剩例外、清单与归档对得上；启动门禁多一步面板探针（`scripts/lib/im-panel-probe.mjs`，`judgePanel` 的每一条判定都有单测）。踩到两处：`excludeCandidates` 漏了被裁的包——第一次 prepackage 之后 electron-builder 的排除清单少了 58 行，其中 7 个是被裁界面包的依赖（zod、cosmokit…）：包不在「排除候选」里就被当成随包的 resident，其依赖跟着进 `app.asar`；停用行第一版扫了全部随包的 patch，多出 3 条来自实验束的行（`cot-translation` / `session-inspector` / `ui-voice-input`），那些 bundle 默认不在 web profile 里，去停只是换来 Loader 警告——改为只取 `PROFILE_TEMPLATES.web` 的 bundle，48 行。**验证**：`npm run verify:dsh --dist` 77/77；启动门禁 3 例全过（含面板探针，18 步零报错）；新产物的探针结果与裁之前的基线逐项对比，18/18 步文字一致、0 报错；应用本体冒烟——全新用户目录启动刚打出来的包，打开连接中心，21 秒后面板出现，页面与渲染层各 0 报错、无 Loader 警告；归档 175,328,945 → 149,310,193 字节（−26.0 MB、−1355 个文件），`Setup.exe` 284,775,182（上一个本地包 292,113,562，−7.3 MB）；补 19 例（界面包规则 7、宿主补丁 3、宿主接线 2、IPC 边界 1、面板探针判定 5、启动门禁 +1）；全量 1025 文件 / 7867 例（3 例默认跳过），残留 0 | 本轮提交 |
 | batch 223 | dsh 运行时 0.2.2-rc.1 → 0.2.2-rc.5（候选 6 ② 收口）；顺带修掉 office-kit 资产目录里旧版本 zip 不清的防呆缺口 | 缺陷形态：dsh rc.5 的兼容性在 2026-11-28 的实验里已经证明干净，卡在运行时归档 240.5 MB > 预算 230 MB；batch222 裁掉官方界面层之后预算卡点拆除，但升级本身还没落地，实验留在本地分支 `wip/dsh-rc.5-blocked-by-budget`。做法：新分支上 cherry-pick 实验提交（锁文件不沿用合并结果，回到主线锁重做「摘掉 dsh 家族再只重解析这一族」），对账——329 个包全部 rc.5、新增 15 / 移除 7，家族之外只有 `zod` 4.4.3 → 4.6.6（rc.5 全族逐字钉）与 `@deepseek-ai/libreoffice-kit*` 0.1.5 → 0.2.3（随家族升）两处跟着动。名单同步沿用实验的四处（`hardening.ts` 关 `tool-agent-team` / `tool-office`、`LIVE_MISSING_PEERS` 15 → 19、兜底版本用例改读已安装包、`welcome-notice` 常量正则），加上 batch222 的 `dsh-official-ui` 两份名单——按规程**先在新产物上把启动门禁跑绿，再重钉**：宿主例外仍是 9 个，裁掉的界面包 51 → 53、停用行 48 → 50（多出 `ui-account-notifications`、`ui-agent-team`）。取证：开发态宿主（`node_modules` 里的完整官方界面）与瘦身产物各跑一遍面板探针逐步对照——18/18 步页面文字相同、输入框数相同、两边 0 报错，产物少发 9 个官方壳的 API 请求。踩到一处（升级照出来的防呆缺口）：`build/office-kit` 里的资产 zip 文件名带组件版本，`libreoffice-kit` 升级后新版本的 zip 就位、旧版本的原地不动，打包按「恰有一个」数出两个就退出，提示「先跑 npm run prepackage」——而 prepackage 只认当前版本的文件名（缓存命中直接退出），重跑修不好。修法：`pack-budget.mjs` 新增 `staleKitAssets` / `removeStaleKitAssets`（与清旧 `win-unpacked` 目录共用同一段带重试的删除），资产脚本在查缓存之前清掉其它版本的 zip，删不掉就报错退出。**验证**：归档 191,634,012 字节 / 516 包 / 17,807 文件（预算内；rc.1 瘦身后 149,310,193——多出的 42 MB 主要是官方前端外壳 `dsh-web-frontend` 5.6 MB → 21.0 MB）；`Setup.exe` 295,525,772（预算 310,000,000）；`verify:dsh --dist` 81/81；`verify:dsh:boot` 3 例全过、连跑两轮；应用本体冒烟——全新用户目录启动新包，27 秒进到连接中心、面板正常、页面与渲染层各 0 报错；补 3 例（只删旧版本 zip、别的文件不动 / 只有当前版本或目录不存在时不做事 / 脚本里的清理排在缓存命中之前）；全量 1025 文件 / 7870 例（9 例跳过），残留 0；实验分支并入后删除。体积归因时量出下一刀：归档对 `@deepseek-ai/*` 包按顶层目录整份拷贝，不像别的包那样剔掉 `.map` / `.d.ts`——source map 一类 33.7 MB / 3,098 个文件（前端外壳里就有 15 MB），`@deepseek-ai/dsh/docs` 是开发者文档 5 MB | 本轮提交 |
+| batch 224 | 运行时归档只装运行时文件：`dsh-runtime.zip` 191.6 MB → 131.3 MB、文件数 17,807 → 11,524 | 缺陷形态：`build-dsh-archives` 对 `@deepseek-ai/*` 按顶层目录整份拷贝，「剔掉 source map / README」那一套只对别的包生效；别的包自己也还带着 `.ts` 源码（模型 SDK 的 `src/`）。取证（先量再裁）：对现有归档逐条分类——`@deepseek-ai/*` 一族 72.4 MiB 里 source map 33.7 MB / 3,098 个文件、类型声明 5.3 MB / 1,574 个、`docs/` 9.1 MB / 559 个；别的包里 `.ts` 源码 1,052 个；运行时代码不读 `docs/`（全族 `lib` / `dist` / `*.yml` / `package.json` 里没有对它的引用；`typescript` 不在归档里，也没有包在运行时读 `.d.ts`）。修法三层：① 规则收成一份 `scripts/lib/runtime-archive.mjs`（`isRuntimeArchivePath`）：所有包同一套「开发与调试文件不带」，`@deepseek-ai/*` 另有不带包根的 `docs/`；`package.json` 永远带，许可证留，README 的深度规则两族照旧（技能 / 参考资料目录里的 README 可能是写给模型看的）；② 裁之前的内容级守卫 `findBrokenImports`——Node 23.6 起默认能直接加载 `.ts`，「只带 `.ts` 不带 `.js`」的包是真会跑的，所以对每个随包 JS / JSON 文件的相对导入看「裁剪前能落到哪」，只剩 `.ts` 源码这一个目标的就点名退出；拿 `walkRuntimeFiles` 在真实依赖树上预演：0 处断链，唯一命中的两条是 `minisearch` 的 `*.test.js` 引用 `.ts`（上游仓库的写法，没有运行时代码加载测试文件）→ 测试文件不参与判定；③ 产物级核对——`verify:dsh --dist` 多两项（两个 zip 里不许再出现这几类文件）。每次打包把每类裁了多少打进日志。**验证**：归档 191,634,012 → 131,265,262 字节（−60.4 MB）、17,807 → 11,524 个文件；`dsh-im.zip` 72,850,227 → 72,318,414；`Setup.exe` 295,525,772 → 285,119,571；`verify:dsh --dist` 83/83；`verify:dsh:boot` 3 例全过，面板探针与开发态宿主（完整依赖树）逐步对照 18/18 相同、0 报错；应用本体冒烟 OK；补 13 例；全量 1026 文件 / 7883 例（7874 过、9 例跳过），残留 0 | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -189,14 +190,11 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
    界面闭包带进运行时归档，`docs/DSH_CORE_RUNTIME.md` §3.2 要求显示层必去。现在：打包按前缀只留
    IM 面板声明的依赖闭包里的 9 个界面包（rc.5 上裁 53 个、停用 50 行），归档 191.6 MB；
    `npm run verify:dsh:boot` 在真实浏览器里把面板按路径点一遍（batch221 的启动门禁 + batch222 的
-   面板探针）。**下一步**是归档里剩下两类不该随包的东西：① 运行时归档对 `@deepseek-ai/*` 包按顶层
-   目录整份拷贝，不带别的包那套「剔掉 `.map` / `.d.ts` / README」的过滤——batch223 归因时量出 source map
-   一类就有 33.7 MB / 3,098 个文件（`dsh-web-frontend` 一个包里 15 MB），`@deepseek-ai/dsh/docs` 是
-   开发者文档约 5 MB；文件数直接关系首启解压时间与安装后的磁盘占用。裁之前逐类确认运行时真的不读
-   （`.map` 只在 DevTools / 栈映射时用；`docs` 要查有没有 bundle 清单引用它），每条规则配内容级守卫，
-   再走 `verify:dsh --dist` + `verify:dsh:boot` + 应用本体冒烟三层。② 实验功能束 `dsh-experimental-*`
-   （rc.5 上 24 个包、约 5.5 MiB）与电脑操作 `dsh-cua*`（约 1 MiB）按 §3.3 应不进教师包，目前仍在归档里，
-   它们是独立的 bundle、默认不在 web / sdk profile 的加载列表里，裁之前要单独验。
+   面板探针）。归档里「不该随包的东西」已清两刀：官方界面层（batch222）与开发文件（batch224，
+   source map / 类型声明 / `.ts` 源码 / `docs`，−60 MB、−6,283 个文件），归档 131.3 MB。
+   **下一步**只剩一类：实验功能束 `dsh-experimental-*`（rc.5 上 24 个包、约 5.5 MiB）与电脑操作
+   `dsh-cua*`（约 1 MiB）按 §3.3 应不进教师包，目前仍在归档里，它们是独立的 bundle、默认不在
+   web / sdk profile 的加载列表里，裁之前要单独验。
    另有一处重复实现没动：`scripts/compute-unpack-closure.mjs` 与 `install-layout.mjs` 各有一份
    `NOT_SHIPPED` 清单（差一项），该收成一处。
 10. **主进程启动闭包瘦身**（2026-11-28 排查 batch203 时查明，未动）：`index.ts` 静态引用
@@ -243,6 +241,12 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     位置的固定名目录。生产环境走不到这个分支；留着它，只会让「mock 在 import 期返回空串」的测试
     悄悄往公共位置写。等候选 11 的 ① 把 userData mock 都迁到 `fileTmpDir()` / `electronMock()` 之后，
     把这个兜底收紧成明确报错（或至少不用固定名）。
+15. **启动门禁补第四步：在打包产物上跑一轮真实的 agent 循环（batch224 记下，未动）**：现在产物级只验到
+    「sdk 握手成功、IM 宿主起得来、面板点得动」。教师对话真正要走的 agent 循环、工具注册、教育插件加载，
+    在产物上一次都没有执行过（开发树里的测试跑的是 `node_modules`，不是归档）。batch224 裁掉六千多个文件、
+    靠的是「相对导入仍能解析」的守卫加三层门禁——守卫盖得住「加载即崩」，盖不住「某一轮对话里才走到的那条
+    路径」。做法：门禁里用随包 Node 从解压后的运行时发一次 `prompt`，模型指向本地一个假的流式服务（固定回一段
+    文本 + 一次工具调用），断言拿到完整的流式事件与工具结果；不产生 token 消耗、不联网。
 
 ---
 

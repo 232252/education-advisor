@@ -95,19 +95,33 @@ it calls `npm run prepackage` itself. The chain is:
    is not method 0, or contains `node_modules/pnpm/` or
    `node_modules/@pnpm/exe`. The log line
    `[build-dsh-archives] dsh-runtime … MB store` is the zip's own size,
-   not an uncompressed estimate. A clean runtime zip is about **149–192 MB**
+   not an uncompressed estimate. A clean runtime zip is about **131–192 MB**
    (CI Windows 3.3.7-beta.6 measured 178,512,965 bytes, 576 packages,
    15,335 files, before the official UI packages were slimmed; local
    3.3.7-beta.11 after batch222 measured 149,310,193 bytes, 511 packages,
    13,988 files, on dsh 0.2.2-rc.1; local after batch223 on dsh 0.2.2-rc.5
    measured 191,634,012 bytes, 516 packages, 17,807 files — rc.5 grew the
    official web frontend shell from 5.6 MB to 21.0 MB, and with the whole
-   UI layer rc.5 would have been 240,455,687 bytes, over budget). A clean
+   UI layer rc.5 would have been 240,455,687 bytes, over budget; local
+   after batch224, which stopped shipping development files, measured
+   **131,265,262 bytes, 516 packages, 11,524 files**). A clean
    `dsh-im.zip` is about **69–73 MB**.
-   `@deepseek-ai/libreoffice-kit-*` is not a member of this zip. The
+   `@deepseek-ai/libreoffice-kit-*` is not in this zip. The
    Windows kit is the separate office-kit deflate zip. Leaving the
    darwin kit in the runtime zip adds about 161 MB and fails the budget
    on macOS.
+
+   **Only runtime files go into either zip** (batch224). The rule is in
+   one place, `scripts/lib/runtime-archive.mjs`: no `*.map`, no type
+   declarations, no `.ts` / `.tsx` / `.mts` / `.cts` / `.jsx` sources, no
+   `.DS_Store`, and for `@deepseek-ai/*` also no package-root `docs/`.
+   `package.json` always ships, licences ship, and the README depth rule
+   is unchanged per family. Before anything is cut, `findBrokenImports`
+   checks every shipped JS / JSON file's relative imports: if one would
+   be left with only a `.ts` source as its target (Node 23.6+ loads `.ts`
+   by default), the build fails and names the importer. Each build logs
+   how many files and bytes were dropped per class. `verify:dsh --dist`
+   checks the produced zips again.
 
 `runtimeArchivePackages` deletes `pnpm` and `@pnpm/exe*` from the
 closure before the zip is written. `afterPack` checks the zip again.
@@ -233,7 +247,9 @@ change that. The workflow:
 5. Runs `npm run verify:dsh -- --dist release-v11/win-unpacked` on
    Windows (including the official-UI check: the runtime zip carries
    only the 9 `dsh-client-ui-*` packages the panel needs and the
-   manifest's `uiRowsDisabled` matches the archive), then
+   manifest's `uiRowsDisabled` matches the archive; and since batch224
+   the dev-file check: neither zip carries source maps, type
+   declarations, `.ts` sources, or `@deepseek-ai/*` docs), then
    `npm run verify:dsh:boot -- release-v11/win-unpacked` (batch221 /
    batch222). The boot gate extracts both dsh archives with the
    production code, completes the sdk `initialize` handshake with the
@@ -424,10 +440,11 @@ The bundled Node is part of the Setup budget. The v26.13.1 `node.exe` is
 local clean pack measured 292,113,562 bytes on 2026-11-29
 (287,948,424 before the Node upgrade; batch209 then stopped the vendored
 pi-ai from carrying a second copy of `typebox`, −0.4 MB). Later the same
-day batch222 (official UI slimmed) measured 284,775,182 and batch223
+day batch222 (official UI slimmed) measured 284,775,182, batch223
 (dsh 0.2.2-rc.1 → rc.5, with `libreoffice-kit` 0.1.5 → 0.2.3 and the
-office-kit zip 69.0 → 71.9 MB) measured 295,525,772, 14.5 MB under the
-ceiling.
+office-kit zip 69.0 → 71.9 MB) measured 295,525,772, and batch224
+(development files no longer shipped in the runtime archive) measured
+285,119,571, 24.9 MB under the ceiling.
 
 To raise a ceiling because a feature legitimately grew the pack:
 
