@@ -9,8 +9,7 @@ import type { IncomingMessage } from 'node:http'
 import http from 'node:http'
 import https from 'node:https'
 import { createRequire } from 'node:module'
-import path from 'node:path'
-import { resolveWithinRoot } from '../../bootstrap/app-protocol'
+import { mimeForPath, resolveWithinRoot } from '../../bootstrap/app-protocol'
 import { addWebUiFanoutListener } from '../../ipc/broadcast'
 import {
   createWebInvokeEvent,
@@ -56,24 +55,14 @@ type WsClient = {
   readyState: number
   send: (data: string) => void
   close: () => void
+  /** 立刻销毁底层套接字,不等对方回关闭帧 */
+  terminate: () => void
   on: (ev: string, cb: (...args: unknown[]) => void) => void
 }
 
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.map': 'application/json',
-  '.txt': 'text/plain; charset=utf-8',
-}
+// batch248:静态文件的 Content-Type 与 app:// 协议共用一张表(mimeForPath)——
+// 此前这里另抄了一份,少了 .ttf / .mp4 / .webp / .gif / .mjs:KaTeX 的字体与欢迎页的
+// 介绍视频在网页版里被当成 application/octet-stream 且带 nosniff。
 
 export interface GatewayOptions {
   port: number
@@ -192,8 +181,7 @@ function serveStatic(res: http.ServerResponse, rendererRoot: string, urlPath: st
     }
     resolved = fallback
   }
-  const ext = path.extname(resolved).toLowerCase()
-  const type = MIME[ext] || 'application/octet-stream'
+  const type = mimeForPath(resolved)
   res.writeHead(200, { 'Content-Type': type, ...securityHeaders() })
   // batch62: existsSync 与 open 之间文件可能被删/占用(EACCES/EBUSY) —
   // 读流 error 无监听会成 uncaughtException 崩主进程;响应头已发出,
@@ -206,11 +194,21 @@ function serveStatic(res: http.ServerResponse, rendererRoot: string, urlPath: st
 }
 
 async function handleWsMessage(ws: WsClient, raw: string): Promise<void> {
+  // 只在连接还开着时发;关了就丢(否则是对着已关闭的套接字说话)
+  const reply = (payload: unknown) => {
+    if (ws.readyState === 1) ws.send(JSON.stringify(payload))
+  }
   let msg: RpcRequest
   try {
     msg = JSON.parse(raw) as RpcRequest
   } catch {
-    ws.send(JSON.stringify({ type: 'error', message: 'invalid json' }))
+    reply({ type: 'error', message: 'invalid json' })
+    return
+  }
+  // batch248:合法 JSON 但不是对象(null / 数字 / 数组)——以前直接读 msg.channel 抛 TypeError,
+  // 成了没人处理的拒绝(全局兜底记一条日志),客户端什么也收不到
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+    reply({ type: 'error', message: 'invalid request' })
     return
   }
   const channel = typeof msg.channel === 'string' ? msg.channel : ''
@@ -227,25 +225,19 @@ async function handleWsMessage(ws: WsClient, raw: string): Promise<void> {
     return
   }
   if (msg.type !== 'invoke' || !msg.id) {
-    ws.send(JSON.stringify({ id: msg.id, type: 'error', message: 'invalid request' }))
+    reply({ id: msg.id, type: 'error', message: 'invalid request' })
     return
   }
   if (!hasInvokeHandler(channel)) {
-    ws.send(
-      JSON.stringify({ id: msg.id, type: 'error', message: `Unknown IPC channel: ${channel}` }),
-    )
+    reply({ id: msg.id, type: 'error', message: `Unknown IPC channel: ${channel}` })
     return
   }
   try {
     const data = await invokeRegisteredHandler(channel, event, args)
-    if (ws.readyState === 1) {
-      ws.send(JSON.stringify({ id: msg.id, type: 'result', data }))
-    }
+    reply({ id: msg.id, type: 'result', data })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    if (ws.readyState === 1) {
-      ws.send(JSON.stringify({ id: msg.id, type: 'error', message }))
-    }
+    reply({ id: msg.id, type: 'error', message })
   }
 }
 
@@ -425,8 +417,25 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
 
   wss.on('connection', (...args: unknown[]) => {
     const ws = args[0] as WsClient
+    if (closing) {
+      // 握手刚完成就赶上关停:直接断开,不入表
+      try {
+        ws.terminate()
+      } catch {
+        /* ignore */
+      }
+      return
+    }
     clients.add(ws)
+    // batch248:连接上没挂 error 监听——手机断网、协议出错时 ws 往连接上抛 error,
+    // 没人接就成了未捕获异常(主进程的全局兜底会记一条,但没必要走到那一步)。
+    // 这类错误之后连接自己会关,不用记日志。
+    ws.on('error', () => {
+      /* 连接自己会关 */
+    })
     ws.on('message', (...msg: unknown[]) => {
+      // batch248:关停已开始就不再处理——编排层此时已把 handle 置空、界面显示「未监听」
+      if (closing) return
       void handleWsMessage(ws, String(msg[0]))
     })
     ws.on('close', () => {
@@ -434,19 +443,33 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
     })
   })
 
+  /**
+   * batch248:关停要立刻见效。以前对每个客户端只发关闭帧、等对方回——ws 库给这一步兜了 30 秒,
+   * 期间 close() 的 Promise 不落定(编排层的 stop / 刷新令牌跟着卡住),旧网关也还在处理消息,
+   * 而界面已经显示「未监听」。手机离开 Wi-Fi、标签页还开着时正是这样。现在:
+   * 直接销毁 WS 套接字;HTTP 服务器 close() 之后把剩下的连接(keep-alive、握手中的)全切断。
+   */
+  let closing = false
   const close = () =>
     new Promise<void>((resClose) => {
+      closing = true
       unsubFanout()
       for (const ws of clients) {
         try {
-          ws.close()
+          ws.terminate()
         } catch {
           /* ignore */
         }
       }
       clients.clear()
       wss.close()
-      void Promise.all(servers.map(closeServer)).then(() => resClose())
+      const closed = servers.map((server) => {
+        const done = closeServer(server)
+        // 升级成 WS 的套接字不归 HTTP 服务器管,上面已经销毁;这里断的是普通连接
+        server.closeAllConnections?.()
+        return done
+      })
+      void Promise.all(closed).then(() => resClose())
     })
 
   return (async () => {
