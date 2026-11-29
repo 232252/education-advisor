@@ -447,7 +447,15 @@ conversation lives in `src/main/services/dsh/`:
   the panel starts, and then opens the connection center panel in a
   hidden Electron window and clicks through it (batch222:
   `scripts/lib/im-panel-probe.mjs`), because a booting host cannot prove
-  the panel still works once UI packages are removed.
+  the panel still works once UI packages are removed. Steps four and
+  five (batch225) send a real prompt through the extracted runtime with
+  the model pointed at a loopback fake server
+  (`scripts/lib/fake-model-server.mjs`, OpenAI-compatible SSE, no
+  network, no tokens): one text turn, then a turn in which the model
+  loads a bundled skill through the `skill` tool
+  (`scripts/lib/dsh-agent-turn-driver.cjs`). Teacher chat's path —
+  agent loop, system prompt, tool table, model request, stream events,
+  tool execution — had never run on the packaged build before this.
 - **SDK profile vs web profile.** Teacher chat uses the `sdk` profile
   (`dsh --profile sdk`); the connection center uses the `web` profile
   (see the next section). Both get the same hardening patch and the

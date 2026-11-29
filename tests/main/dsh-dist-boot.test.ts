@@ -1,5 +1,5 @@
 // =============================================================
-// batch 221 / 222 — 打包产物的 dsh 启动门禁(默认跳过)
+// batch 221 / 222 / 225 — 打包产物的 dsh 启动门禁(默认跳过)
 //
 // 缺陷形态:`verify:dsh --dist` 此前只跑 `dsh --version` 与「原生插件能不能加载」。而「显示层必去」
 // 的瘦身(docs/DSH_CORE_RUNTIME.md §3.2:官方界面包按模式只留连接中心用得到的 9 个,其余的行在宿主
@@ -13,7 +13,12 @@
 //   - IM web 宿主:生产的 DshImWebHost(随包 Node、解压后的 dsh 与 dsh-im、随包的 eaa-tools、运行时清单)
 //     open() 拿到带 token 的 127.0.0.1 地址,然后 stop();
 //   - 连接中心面板(batch222):仓库里的 Electron 开隐藏窗口打开这个地址,按 scripts/lib/im-panel-probe.mjs
-//     的路径逐个点(初屏 / 手动接入 / 扫码 / 每个频道 / 设置页),页面文字与零报错由 judgePanel 判定。
+//     的路径逐个点(初屏 / 手动接入 / 扫码 / 每个频道 / 设置页),页面文字与零报错由 judgePanel 判定;
+//   - agent 循环(batch225):随包 Node 起子进程,在解压后的运行时上发一次真实的 prompt —— 模型指向
+//     scripts/lib/fake-model-server.mjs 在本进程里起的本地假服务(OpenAI 兼容的 SSE,不联网、不耗 token),
+//     路由声明与加固补丁走生产的写法。第四步纯文本一轮:流式文字、用量、turn/end 是 completed;
+//     第五步让模型点一个随包的技能:运行时真的执行 skill 工具、把技能正文回给模型、再收到收尾的一句。
+//     判定在 scripts/lib/dsh-agent-turn-driver.cjs 的 judgeTurn(单测钉住)。
 //
 // 跑法: EA_DSH_DIST=release/win-unpacked npx vitest run tests/main/dsh-dist-boot.test.ts
 //   或   npm run verify:dsh:boot -- release/win-unpacked
@@ -23,19 +28,37 @@
 // dsh-sdk-client、dsh-sdk-jsonrpc-server、dsh-sdk-protocol(握手失败),dsh-web-app、dsh-web-frontend
 // (宿主起不来);60 个 dsh-client-ui-* 逐个拿掉前两步都照样绿(它们只在界面的具体功能里才加载)。
 // 所以前两步证明的是「两个 profile 起得来」;界面那一层由第三步(面板探针)盖住 —— 它也只能盖住
-// 走到的路径,改了面板的入口文字要先更新 PANEL_STEPS。
+// 走到的路径,改了面板的入口文字要先更新 PANEL_STEPS。第四、五步盖住的是教师对话那条路(agent 循环、
+// 系统提示拼装、工具表、模型请求、流式事件、工具执行);盖不住的:教育工具(要主进程里的 EAA 工具桥)、
+// 各家模型自己的线协议(假服务只会 OpenAI 兼容的那一种)。
 // =============================================================
 
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { firstListedSkill, startFakeModel } from '../../scripts/lib/fake-model-server.mjs'
 import { judgePanel, probeImPanel } from '../../scripts/lib/im-panel-probe.mjs'
 import { childEnv } from '../../scripts/lib/test-private-tmp.mjs'
 import { ensureExtractedArchive, dshRuntimeBin, dshSdkEntry } from '../../src/main/services/dsh/bundled-archive'
+import { ensureEaaHardeningPatch } from '../../src/main/services/dsh/hardening'
 import { DshImWebHost } from '../../src/main/services/dsh/im-host'
+import { writeProviderPatchFile } from '../../src/main/services/dsh/provider-patch'
 import { tempDir } from './helpers/temp-dir'
+
+// agent 循环那两步的判定与路由名在随包 Node 里跑的驱动脚本里(CommonJS,被这里 require 只拿纯函数)
+const { GATE, judgeTurn } = createRequire(import.meta.url)(
+  join(import.meta.dirname, '../../scripts/lib/dsh-agent-turn-driver.cjs'),
+) as {
+  GATE: { provider: string; model: string; keyEnv: string }
+  judgeTurn: (result: unknown, expect?: { finalText?: string; toolCall?: { name: string } }) => string[]
+}
+const AGENT_DRIVER = join(import.meta.dirname, '../../scripts/lib/dsh-agent-turn-driver.cjs')
+/** 假模型回的话;断言运行时把多条流式分片拼回了这一句 */
+const REPLY = '你好,老师!这是打包产物上跑出来的回复。'
 
 // 子进程的 cwd 各不相同:相对路径给的产物目录必须先变成绝对路径,否则随包 Node 用相对路径拉不起来
 const DIST = resolve(process.env.EA_DSH_DIST ?? '.')
@@ -199,4 +222,111 @@ describe.skipIf(!ready)(title, () => {
       host.stop()
     }
   }, 600_000)
+
+  /**
+   * agent 循环两步的公用:在解压后的运行时上发一次真实的 prompt。
+   * - 模型指向本进程里起的本地假服务(不联网、不耗 token);路由声明与加固补丁走生产的写法;
+   * - 子进程必须异步起:假服务就在这个进程里,同步 spawn 会把事件循环卡住、请求永远到不了;
+   * - 子进程的家目录指到本次专属的目录:只看随包带了什么技能,不读这台机器 ~/.agents/skills 里的东西
+   *   (换一台机器门禁的结论就变,不是门禁)。
+   */
+  const agentTurn = async (respond: unknown, sessionId: string, prompt: string) => {
+    const patchDir = join(work, 'agent-patches')
+    const sdkHome = join(work, 'dsh-agent-home')
+    const sdkCwd = join(work, 'agent-cwd')
+    const gateHome = join(work, 'agent-home')
+    for (const dir of [patchDir, sdkHome, sdkCwd, gateHome]) mkdirSync(dir, { recursive: true })
+    const hardening = ensureEaaHardeningPatch(patchDir)
+    const fake = await startFakeModel({ respond: respond as never })
+    try {
+      const provider = writeProviderPatchFile(patchDir, {}, {
+        providers: {
+          [GATE.provider]: {
+            apiKeyEnv: GATE.keyEnv,
+            api: 'openai-completions',
+            baseURL: fake.baseURL,
+            models: [
+              { id: GATE.model, name: 'EA gate fake model', contextWindow: 200_000, maxTokens: 8192, input: ['text'] },
+            ],
+            retryPolicy: { mode: 'normal', maxRetries: 0, backoff: { initialDelayMs: 1 } },
+            timeoutMs: 60_000,
+          },
+        },
+      })
+      const env = childEnv(process.env, childTmp)
+      env[GATE.keyEnv] = 'ea-gate-fake-key'
+      env.USERPROFILE = gateHome
+      env.HOME = gateHome
+      const run = await promisify(execFile)(
+        bundledNode,
+        [
+          AGENT_DRIVER,
+          dshSdkEntry(runtimeRoot)!,
+          dshRuntimeBin(runtimeRoot)!,
+          sdkHome,
+          sdkCwd,
+          sessionId,
+          prompt,
+          hardening,
+          provider,
+        ],
+        { timeout: 240_000, env, maxBuffer: 16 * 1024 * 1024 },
+      ).catch(
+        (err: Error & { stdout?: string; stderr?: string; code?: number; killed?: boolean }) => err,
+      )
+      const stdout = 'stdout' in run ? (run.stdout ?? '') : ''
+      const stderr = 'stderr' in run ? (run.stderr ?? '') : ''
+      const lastLine = stdout.trim().split('\n').at(-1) ?? ''
+      const result = lastLine.startsWith('{')
+        ? JSON.parse(lastLine)
+        : {
+            error: `驱动脚本没有给出结果:exit=${'code' in run ? run.code : '?'} killed=${'killed' in run ? run.killed : '?'} ${stderr.slice(-600)}`,
+          }
+      return { result, fake, stderr }
+    } finally {
+      await fake.close()
+    }
+  }
+
+  /** 失败时把这一轮走到哪、模型被请了几次一并带出来 */
+  const turnDigest = (result: Record<string, unknown>, fake: { requests: unknown[]; errors: string[] }) => [
+    `事件序列:${(result.types as string[] | undefined)?.join(' > ') ?? '(无)'}`,
+    `收尾:${JSON.stringify(result.end ?? null)};子进程报错:${String(result.error ?? '无')}`,
+    `模型请求 ${fake.requests.length} 次;假服务报错:${JSON.stringify(fake.errors)}`,
+    `文字:${JSON.stringify(result.texts ?? [])};工具调用:${JSON.stringify(result.toolCalls ?? [])}`,
+  ].join('\n')
+
+  it('随包 Node + 解压后的运行时:一轮真实的 agent 循环走通 —— 模型指向本地假服务,流式文字、用量、收尾都对', async () => {
+    const { result, fake } = await agentTurn(() => ({ text: REPLY }), 'ea-gate-text', '你好,请只回复一句话。')
+    const want = { finalText: REPLY }
+    expect(judgeTurn(result, want), turnDigest(result, fake)).toEqual([])
+    // 运行时真的来问过模型,而且带着加固后的工具表:教师侧的 sdk profile 里模型只看得见 skill 一个工具
+    expect(fake.requests, turnDigest(result, fake)).toHaveLength(1)
+    expect((fake.requests[0] as { body: { model: string; stream: boolean } }).body.model).toBe(GATE.model)
+    expect(result.toolsOffered).toEqual(['skill'])
+    expect(result.types).toContain('request/context')
+  }, 300_000)
+
+  it('模型点了一个随包的技能:运行时执行 skill 工具、把技能正文回给模型,再收到收尾的一句', async () => {
+    let skillName: string | undefined
+    const { result, fake } = await agentTurn(
+      (request: unknown, index: number) => {
+        skillName = firstListedSkill(request as never)
+        return index === 1 && skillName
+          ? { toolCall: { name: 'skill', arguments: { name: skillName } } }
+          : { text: REPLY }
+      },
+      'ea-gate-skill',
+      '请加载第一个可用的技能,然后回复一句话。',
+    )
+    const want = { finalText: REPLY, toolCall: { name: 'skill' } }
+    expect(judgeTurn(result, want), turnDigest(result, fake)).toEqual([])
+    // 随包的技能目录在,模型才点得了;点的是运行时自己列出来的第一个
+    expect(skillName, '运行时给模型列出的技能里一个都没有:随包的技能没带上?').toBeTruthy()
+    expect(fake.requests, turnDigest(result, fake)).toHaveLength(2)
+    const second = fake.requests[1] as { body: { messages: { role: string; content: unknown; tool_call_id?: string }[] } }
+    const toolMessage = second.body.messages.find((message) => message.role === 'tool')
+    expect(toolMessage?.tool_call_id, '第二次请求里没有工具结果').toBeTruthy()
+    expect(JSON.stringify(toolMessage?.content)).toContain('<skill_content')
+  }, 300_000)
 })

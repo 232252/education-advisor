@@ -153,7 +153,7 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 | dsh-im 合约 | `dshImClient.version` 与面板方法仍在，否则失败 | 连接中心跟官方插件小升 |
 | 随包形态 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留第 3.2 节的宿主例外（9 个），要停用的行（50 条）与归档对得上。名单变了先红——那是面板的依赖变了，重新量过再更新 | 防止以后打包脚本又把官方壳打回来，或把面板要用的包裁掉；宿主例外的闭包按声明算，不靠人记 |
 | 归档与清单一致 | `verify:dsh --dist`：产物里的运行时归档只剩宿主例外，清单 `uiRowsDisabled` 与归档对得上 | 归档与清单不是同一次 prepackage 产出的，连接中心就会去停不存在的行、或漏停已经裁掉的行 |
-| 打包产物的启动门禁（batch221 / 222） | `release.yml` 的 Windows 打包任务跑 `npm run verify:dsh:boot -- release-v11/win-unpacked`：用生产代码解压两个归档，随包 Node 真实完成 sdk `initialize` 握手，再拉起 IM web 宿主并取回根页面，最后在真实浏览器里把连接中心面板按路径点一遍（`scripts/lib/im-panel-probe.mjs`：入口 / 手动接入 / 每个频道 / 设置页，页面文字与零报错才判过）。红了先分清是握手、宿主起不来，还是面板哪一步不对，回到上一个绿的状态（pin / 界面包名单 / 装配脚本）。本地同样可以跑 | 版本号对、原生插件能加载，都证明不了面板起得来。前两步还证明不了面板能用——逐个拿掉闭包里的包做变异验证，只有 7 个会红，60 个 `dsh-client-ui-*` 全部照样绿；界面那一层靠第三步盖住，但它只盖住走到的路径 |
+| 打包产物的启动门禁（batch221 / 222 / 225） | `release.yml` 的 Windows 打包任务跑 `npm run verify:dsh:boot -- release-v11/win-unpacked`：用生产代码解压两个归档，随包 Node 真实完成 sdk `initialize` 握手，再拉起 IM web 宿主并取回根页面，在真实浏览器里把连接中心面板按路径点一遍（`scripts/lib/im-panel-probe.mjs`：入口 / 手动接入 / 每个频道 / 设置页，页面文字与零报错才判过），最后在解压后的运行时上真发一次 prompt（模型指向门禁自己起的本地假服务，不联网、不耗 token：纯文本一轮，再让模型点一个随包的技能一轮 —— `scripts/lib/fake-model-server.mjs` + `scripts/lib/dsh-agent-turn-driver.cjs`）。红了先分清是握手、宿主起不来、面板哪一步不对，还是 agent 循环哪一段断了，回到上一个绿的状态（pin / 界面包名单 / 装配脚本 / 归档裁剪规则）。本地同样可以跑 | 版本号对、原生插件能加载，都证明不了面板起得来；前两步还证明不了面板能用。agent 循环那两步盖住教师对话那条路：系统提示拼装、工具表、模型请求、流式事件、工具执行 —— 拿掉 `dsh-llm-pi-ai`、`dsh-agent-loop`、`dsh-system-prompt`、`openai`、`dsh-session`、`dsh-tool-skill` 都会红。盖不住的：教育工具（要走主进程的 EAA 工具桥）与各家模型自己的线协议（假服务只会 OpenAI 兼容的一种） |
 | 已有单测与打包 | 现有 hardening、preset、im-host、Quality gates 继续跑 | 回归 |
 
 一条建议的小升级操作顺序（写给以后的 Release / 手工 bump）：

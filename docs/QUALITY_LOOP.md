@@ -29,8 +29,8 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1026 文件 / 7883 用例，其中 3 例默认跳过——打包产物的 dsh 启动门禁：
-                         # 握手 / IM 宿主 / 连接中心面板探针，
+npm run test             # 全量 vitest（当前 1027 文件 / 7895 用例，其中 5 例默认跳过——打包产物的 dsh 启动门禁：
+                         # 握手 / IM 宿主 / 连接中心面板探针 / agent 循环（纯文本一轮、点一个随包技能一轮），
                          # 要经 npm run verify:dsh:boot -- <win-unpacked> 给了产物目录才跑；跑在私有临时目录里，
                          # 残留超预算（0）即红；退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run test:slow        # 渲染层在慢调度器下再跑一遍（时序竞态从偶发变必现；约 15 秒，见 1.9）
@@ -41,7 +41,7 @@ npm run prompt:lint      # agent prompt 规则
 node scripts/doc-stats.mjs --check   # 架构文档自动统计漂移
 npm run verify:vendor    # vendored 包与 API
 npm run verify:dsh       # dsh 运行时闭包（动 dsh/依赖时必跑）
-npm run verify:dsh:boot -- <win-unpacked>   # 产物的启动门禁:握手 / IM 宿主 / 面板探针（动 dsh、界面包名单、装配脚本后必跑）
+npm run verify:dsh:boot -- <win-unpacked>   # 产物的启动门禁:握手 / IM 宿主 / 面板探针 / agent 循环两轮（动 dsh、界面包名单、装配脚本、归档裁剪规则后必跑）
 npm run verify:eaa       # Rust 数据/脱敏引擎功能自证
 npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 ```
@@ -149,6 +149,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 222 | 连接中心宿主瘦身：官方界面包按模式只留面板用到的 9 个（候选 9 第二步，dsh rc.5 的前置） | 缺陷形态：`runtimeArchivePackages` 把锁里全部 `@deepseek-ai/*` 都打进运行时归档，`DSH_CORE_RUNTIME.md` §3.2 写明「必去」的 60 个 `dsh-client-ui-*` 一个不少地随包（rc.1 里 26.9 MiB；rc.5 整层变大，归档 240.5 MB > 预算 230 MB，升级因此卡住）。取证（先量再裁）：① 按声明算——IM 插件与 `eaa-panel` 的 `dsh.client.inject` 沿官方包的依赖声明算闭包，界面包只有 9 个；② 按行为量——浏览器探针（仓库里的 Electron + CDP）对完整运行时与「拿掉 51 个、停用 54 行」的运行时各点一遍 18 步（初屏 / 手动接入 / 扫码 / 14 个频道 / 设置页）：页面文字逐步一致、输入框数一致、两边零报错，瘦身侧少发 13 个请求（全是官方界面自己的 API）；顺带量出 web profile 只由 `dsh-base` + `dsh-web-app` 两个 bundle 组成（官方 `PROFILE_TEMPLATES.web`），可选项束的行不在 profile 里。修法三层：① `scripts/lib/install-layout.mjs`——`OFFICIAL_UI_PREFIX` 按前缀不随包，`IM_PANEL_SEEDS` 的闭包为「宿主例外」（`webHostUiClosure` / `officialUiNotShipped`）；`uiRowsDisabledByArchive` 算要停的行：名字落在被裁包上的行 + 连坐（浏览器那一半落在这些包里的宿主包，传递），只取 web profile 的 bundle 的 patch，用 yaml 的 AST 取行（`!!js` 标签照常解析，预设树里的行不算）；② 清单 `dsh-runtime.json` 多一列 `uiRowsDisabled`，`src/main/services/dsh/im-host-ui.ts` 据此生成 `eaa-host-ui-off` 补丁（排在最后一份 `--patch`，后写才压得住），`dsh-im-handlers` 打包态传 `runtimeManifestPath`；③ 门禁——`verify:dsh --dist` 核对归档里的界面包只剩例外、清单与归档对得上；启动门禁多一步面板探针（`scripts/lib/im-panel-probe.mjs`，`judgePanel` 的每一条判定都有单测）。踩到两处：`excludeCandidates` 漏了被裁的包——第一次 prepackage 之后 electron-builder 的排除清单少了 58 行，其中 7 个是被裁界面包的依赖（zod、cosmokit…）：包不在「排除候选」里就被当成随包的 resident，其依赖跟着进 `app.asar`；停用行第一版扫了全部随包的 patch，多出 3 条来自实验束的行（`cot-translation` / `session-inspector` / `ui-voice-input`），那些 bundle 默认不在 web profile 里，去停只是换来 Loader 警告——改为只取 `PROFILE_TEMPLATES.web` 的 bundle，48 行。**验证**：`npm run verify:dsh --dist` 77/77；启动门禁 3 例全过（含面板探针，18 步零报错）；新产物的探针结果与裁之前的基线逐项对比，18/18 步文字一致、0 报错；应用本体冒烟——全新用户目录启动刚打出来的包，打开连接中心，21 秒后面板出现，页面与渲染层各 0 报错、无 Loader 警告；归档 175,328,945 → 149,310,193 字节（−26.0 MB、−1355 个文件），`Setup.exe` 284,775,182（上一个本地包 292,113,562，−7.3 MB）；补 19 例（界面包规则 7、宿主补丁 3、宿主接线 2、IPC 边界 1、面板探针判定 5、启动门禁 +1）；全量 1025 文件 / 7867 例（3 例默认跳过），残留 0 | 本轮提交 |
 | batch 223 | dsh 运行时 0.2.2-rc.1 → 0.2.2-rc.5（候选 6 ② 收口）；顺带修掉 office-kit 资产目录里旧版本 zip 不清的防呆缺口 | 缺陷形态：dsh rc.5 的兼容性在 2026-11-28 的实验里已经证明干净，卡在运行时归档 240.5 MB > 预算 230 MB；batch222 裁掉官方界面层之后预算卡点拆除，但升级本身还没落地，实验留在本地分支 `wip/dsh-rc.5-blocked-by-budget`。做法：新分支上 cherry-pick 实验提交（锁文件不沿用合并结果，回到主线锁重做「摘掉 dsh 家族再只重解析这一族」），对账——329 个包全部 rc.5、新增 15 / 移除 7，家族之外只有 `zod` 4.4.3 → 4.6.6（rc.5 全族逐字钉）与 `@deepseek-ai/libreoffice-kit*` 0.1.5 → 0.2.3（随家族升）两处跟着动。名单同步沿用实验的四处（`hardening.ts` 关 `tool-agent-team` / `tool-office`、`LIVE_MISSING_PEERS` 15 → 19、兜底版本用例改读已安装包、`welcome-notice` 常量正则），加上 batch222 的 `dsh-official-ui` 两份名单——按规程**先在新产物上把启动门禁跑绿，再重钉**：宿主例外仍是 9 个，裁掉的界面包 51 → 53、停用行 48 → 50（多出 `ui-account-notifications`、`ui-agent-team`）。取证：开发态宿主（`node_modules` 里的完整官方界面）与瘦身产物各跑一遍面板探针逐步对照——18/18 步页面文字相同、输入框数相同、两边 0 报错，产物少发 9 个官方壳的 API 请求。踩到一处（升级照出来的防呆缺口）：`build/office-kit` 里的资产 zip 文件名带组件版本，`libreoffice-kit` 升级后新版本的 zip 就位、旧版本的原地不动，打包按「恰有一个」数出两个就退出，提示「先跑 npm run prepackage」——而 prepackage 只认当前版本的文件名（缓存命中直接退出），重跑修不好。修法：`pack-budget.mjs` 新增 `staleKitAssets` / `removeStaleKitAssets`（与清旧 `win-unpacked` 目录共用同一段带重试的删除），资产脚本在查缓存之前清掉其它版本的 zip，删不掉就报错退出。**验证**：归档 191,634,012 字节 / 516 包 / 17,807 文件（预算内；rc.1 瘦身后 149,310,193——多出的 42 MB 主要是官方前端外壳 `dsh-web-frontend` 5.6 MB → 21.0 MB）；`Setup.exe` 295,525,772（预算 310,000,000）；`verify:dsh --dist` 81/81；`verify:dsh:boot` 3 例全过、连跑两轮；应用本体冒烟——全新用户目录启动新包，27 秒进到连接中心、面板正常、页面与渲染层各 0 报错；补 3 例（只删旧版本 zip、别的文件不动 / 只有当前版本或目录不存在时不做事 / 脚本里的清理排在缓存命中之前）；全量 1025 文件 / 7870 例（9 例跳过），残留 0；实验分支并入后删除。体积归因时量出下一刀：归档对 `@deepseek-ai/*` 包按顶层目录整份拷贝，不像别的包那样剔掉 `.map` / `.d.ts`——source map 一类 33.7 MB / 3,098 个文件（前端外壳里就有 15 MB），`@deepseek-ai/dsh/docs` 是开发者文档 5 MB | 本轮提交 |
 | batch 224 | 运行时归档只装运行时文件：`dsh-runtime.zip` 191.6 MB → 131.3 MB、文件数 17,807 → 11,524 | 缺陷形态：`build-dsh-archives` 对 `@deepseek-ai/*` 按顶层目录整份拷贝，「剔掉 source map / README」那一套只对别的包生效；别的包自己也还带着 `.ts` 源码（模型 SDK 的 `src/`）。取证（先量再裁）：对现有归档逐条分类——`@deepseek-ai/*` 一族 72.4 MiB 里 source map 33.7 MB / 3,098 个文件、类型声明 5.3 MB / 1,574 个、`docs/` 9.1 MB / 559 个；别的包里 `.ts` 源码 1,052 个；运行时代码不读 `docs/`（全族 `lib` / `dist` / `*.yml` / `package.json` 里没有对它的引用；`typescript` 不在归档里，也没有包在运行时读 `.d.ts`）。修法三层：① 规则收成一份 `scripts/lib/runtime-archive.mjs`（`isRuntimeArchivePath`）：所有包同一套「开发与调试文件不带」，`@deepseek-ai/*` 另有不带包根的 `docs/`；`package.json` 永远带，许可证留，README 的深度规则两族照旧（技能 / 参考资料目录里的 README 可能是写给模型看的）；② 裁之前的内容级守卫 `findBrokenImports`——Node 23.6 起默认能直接加载 `.ts`，「只带 `.ts` 不带 `.js`」的包是真会跑的，所以对每个随包 JS / JSON 文件的相对导入看「裁剪前能落到哪」，只剩 `.ts` 源码这一个目标的就点名退出；拿 `walkRuntimeFiles` 在真实依赖树上预演：0 处断链，唯一命中的两条是 `minisearch` 的 `*.test.js` 引用 `.ts`（上游仓库的写法，没有运行时代码加载测试文件）→ 测试文件不参与判定；③ 产物级核对——`verify:dsh --dist` 多两项（两个 zip 里不许再出现这几类文件）。每次打包把每类裁了多少打进日志。**验证**：归档 191,634,012 → 131,265,262 字节（−60.4 MB）、17,807 → 11,524 个文件；`dsh-im.zip` 72,850,227 → 72,318,414；`Setup.exe` 295,525,772 → 285,119,571；`verify:dsh --dist` 83/83；`verify:dsh:boot` 3 例全过，面板探针与开发态宿主（完整依赖树）逐步对照 18/18 相同、0 报错；应用本体冒烟 OK；补 13 例；全量 1026 文件 / 7883 例（7874 过、9 例跳过），残留 0 | 本轮提交 |
+| batch 225 | 启动门禁第四、五步：在打包产物上跑一轮真实的 agent 循环（候选 15） | 缺陷形态：产物级只验到「握手、宿主、面板」，教师对话那条路（agent 循环、系统提示拼装、工具表、模型请求、流式事件、工具执行）在产物上一次都没执行过 —— 开发树里的测试跑的是 `node_modules`，不是归档；batch224 裁掉六千多个文件靠的是「相对导入仍能解析」，盖得住加载即崩、盖不住某一轮对话里才走到的路径。做法：`scripts/lib/fake-model-server.mjs` 起一个 OpenAI 兼容的 SSE 假模型服务（只听 127.0.0.1，请求体原样记下，回复按请求次序可控：文本 / 工具调用）；`scripts/lib/dsh-agent-turn-driver.cjs` 在随包 Node 里从解压后的 SDK 动态 import、握手、发 prompt、把 `session.event` 收成 `summarizeTurn`（文字 / 工具调用与结果 / 用量 / 步数 / 模型看得见的工具 / 收尾原因），`judgeTurn` 判定；门禁里路由声明走生产的 `writeProviderPatchFile`、加固补丁走 `ensureEaaHardeningPatch`，子进程家目录指到本次专属目录（只看随包的技能，不读机器上的 `~/.agents/skills`）。第四步纯文本一轮（流式分片拼回原句、用量、completed、工具表只剩 skill）；第五步假模型从请求里的技能列表点第一个随包技能，断言运行时执行了 `skill` 工具、技能正文回到了第二次模型请求。踩到三处：假服务在门禁进程里，子进程用了 `spawnSync` → 事件循环被卡住、请求永远到不了，表现是 60 秒后 Request timed out（很像运行时的问题，先用一个最小回环探针分清是谁的锅）；同名会话在同一个 `DSH_HOME` 里第二次 prompt 报 already exists → 每轮新 id；技能名的正则漏了 Markdown 列表破折号后的空格，假模型一直回文本不点工具。**变异验证**（对解压后的运行时逐个拿掉包）：`dsh-llm-pi-ai`（no adapter registered）、`dsh-agent-loop` / `dsh-system-prompt`（子进程断）、`openai`（Cannot find package）、`dsh-session` 两步全红；`dsh-tool-skill` / `dsh-skill` 第五步红、第四步工具表断言红；`dsh-skill-office`（还有别的随包技能）与不在路径上的实验包照样绿。**验证**：本机产物上 5 例全过（整条约 108 秒）；补 10 例（假服务 5、判定 5）；全量 1027 文件 / 7895 例（7884 过、11 例跳过，其中 5 例是默认跳过的启动门禁），残留 0 | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -241,12 +242,14 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     位置的固定名目录。生产环境走不到这个分支；留着它，只会让「mock 在 import 期返回空串」的测试
     悄悄往公共位置写。等候选 11 的 ① 把 userData mock 都迁到 `fileTmpDir()` / `electronMock()` 之后，
     把这个兜底收紧成明确报错（或至少不用固定名）。
-15. **启动门禁补第四步：在打包产物上跑一轮真实的 agent 循环（batch224 记下，未动）**：现在产物级只验到
-    「sdk 握手成功、IM 宿主起得来、面板点得动」。教师对话真正要走的 agent 循环、工具注册、教育插件加载，
-    在产物上一次都没有执行过（开发树里的测试跑的是 `node_modules`，不是归档）。batch224 裁掉六千多个文件、
-    靠的是「相对导入仍能解析」的守卫加三层门禁——守卫盖得住「加载即崩」，盖不住「某一轮对话里才走到的那条
-    路径」。做法：门禁里用随包 Node 从解压后的运行时发一次 `prompt`，模型指向本地一个假的流式服务（固定回一段
-    文本 + 一次工具调用），断言拿到完整的流式事件与工具结果；不产生 token 消耗、不联网。
+15. **启动门禁第四、五步：在打包产物上跑一轮真实的 agent 循环（batch225 已落地）**：此前产物级只验到
+    「sdk 握手成功、IM 宿主起得来、面板点得动」；现在 `verify:dsh:boot` 在解压后的运行时上真发 prompt，模型指向
+    门禁自己起的本地假服务（`scripts/lib/fake-model-server.mjs`，OpenAI 兼容、不联网、不耗 token）。**还盖不住的**：
+    ① 教育工具（花名册 / 成绩 / 批改）——要走主进程里的 EAA 工具桥（`tool-bridge.ts` 起 HTTP 的 MCP 服务端、
+    按运行挂端点、地址经环境变量交给 profile 里的四个 dsh-mcp-client 插件）；要做就在门禁里照生产的 `mountEaaAgentTools`
+    起一座桥、让假模型点一个无数据的工具（如 `class_list`，空数据目录返回空表），断言工具结果回到模型；
+    ② 各家模型自己的线协议——假服务只会 OpenAI 兼容的 chat/completions，Anthropic / Gemini / DeepSeek 官方那几种
+    接口的适配器没有被产物级门禁盖住。
 
 ---
 

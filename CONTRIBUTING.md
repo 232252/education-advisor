@@ -532,11 +532,14 @@ without spawning a real Electron process.
 - Gates on the packaged build are not part of `npm test`:
   `tests/main/dsh-dist-boot.test.ts` is skipped there and only runs
   through `npm run verify:dsh:boot -- <win-unpacked dir>` (release.yml
-  runs it on the Windows build). Green in `npm test` is not a pass.
+  runs it on the Windows build). Green in `npm test` is not a pass. The
+  gate has five steps: sdk handshake, IM web host, the panel probe, and
+  two real agent turns on the extracted runtime (text, then loading a
+  bundled skill) with the model pointed at a loopback fake server.
 - The official dsh UI packages the connection center keeps are pinned
   in `tests/main/dsh-official-ui.test.ts` (the 9 `dsh-client-ui-*`
-  packages the panel declares, and the 48 rows disabled at boot). When
-  a dsh upgrade turns it red, re-measure — build, run
+  packages the panel declares, and the 50 rows disabled at boot on
+  0.2.2-rc.5). When a dsh upgrade turns it red, re-measure — build, run
   `verify:dsh:boot` on the new build, compare the panel probe with the
   previous run — before updating the lists. Do not add names to make
   it green.

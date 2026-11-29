@@ -251,13 +251,20 @@ change that. The workflow:
    the dev-file check: neither zip carries source maps, type
    declarations, `.ts` sources, or `@deepseek-ai/*` docs), then
    `npm run verify:dsh:boot -- release-v11/win-unpacked` (batch221 /
-   batch222). The boot gate extracts both dsh archives with the
+   222 / 225). The boot gate extracts both dsh archives with the
    production code, completes the sdk `initialize` handshake with the
    bundled Node, starts the IM web host, and opens the connection center
    panel in a hidden Electron window to click through it (entry, manual
    setup, every channel, settings). `dsh --version` and native-addon
    loading cannot prove that the panel boots, and the first two steps
    cannot prove the panel still works once UI packages are removed.
+   Steps four and five send a real prompt through the extracted runtime
+   with the model pointed at a local fake server (OpenAI-compatible SSE,
+   loopback only, no network, no tokens): one text turn, then one turn
+   where the fake model loads a bundled skill through the `skill` tool.
+   Removing `dsh-llm-pi-ai`, `dsh-agent-loop`, `dsh-system-prompt`,
+   `openai`, `dsh-session` or `dsh-tool-skill` from the extracted runtime
+   turns them red. The whole command takes about two minutes.
 6. Uploads the artifacts only if those steps passed. The publish job
    then stages the release with `scripts/stage-release-assets.mjs`
    (one flat `artifacts/stage/` — the file name is the asset name;

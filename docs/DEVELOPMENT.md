@@ -237,16 +237,19 @@ batch223 在新分支上按下表重做并合入（实验分支的内容全部�
 升级随包的 Node 只改两处——`DSH_NODE_VERSION` 与 workflows 里的 `node-version`——然后
 `node scripts/stage-dsh-node.mjs`、全量测试、完整打包各跑一遍。
 
-`npm run verify:dsh:boot -- <win-unpacked>` 是打包产物的 **dsh 启动门禁**（batch221 + batch222）：
+`npm run verify:dsh:boot -- <win-unpacked>` 是打包产物的 **dsh 启动门禁**（batch221 + batch222 + batch225）：
 `verify:dsh --dist` 只跑 `dsh --version` 与原生插件加载，证明不了面板起得来。它照首启的
 装配路径真拉起一次——用生产的 `ensureExtractedArchive` 解压两个归档，随包 Node 从解压后的
-`dsh-sdk-client` 完成 `initialize` 握手（只握手、不发 prompt），再由生产的 `DshImWebHost`
-拿到带 token 的本机地址并把根页面取回来；最后用仓库里的 Electron 开一个隐藏窗口打开连接中心，
-按 `scripts/lib/im-panel-probe.mjs` 的路径把面板点一遍（入口 / 手动接入 / 每个频道 / 设置页），
-页面文字与零报错才判过。约 1.5 分钟，已接进 `release.yml`（Windows 打包任务，排在
-`verify:dsh --dist` 之后）。动 dsh 的 pin、运行时闭包的任何装配脚本之后都要跑它。**它的用例在
-`npm test` 里默认跳过**（要给产物目录），在那里是绿的不代表验过；产物不完整时命令直接失败，
-不会以「跳过」收场。要留着每一步的截图看：`EA_PANEL_PROBE_OUT=<目录>`。
+`dsh-sdk-client` 完成 `initialize` 握手，再由生产的 `DshImWebHost` 拿到带 token 的本机地址并把根页面
+取回来；然后用仓库里的 Electron 开一个隐藏窗口打开连接中心，按 `scripts/lib/im-panel-probe.mjs`
+的路径把面板点一遍（入口 / 手动接入 / 每个频道 / 设置页），页面文字与零报错才判过；最后在解压后的
+运行时上真发 prompt（batch225）：模型指向门禁自己起的本地假服务（`scripts/lib/fake-model-server.mjs`，
+OpenAI 兼容、只听回环、不联网、不耗 token），纯文本一轮，再让假模型点一个随包的技能一轮
+（`scripts/lib/dsh-agent-turn-driver.cjs` 收事件并判定）——教师对话那条路只有在产物上真跑过才算数。
+整条约 2 分钟，已接进 `release.yml`（Windows 打包任务，排在 `verify:dsh --dist` 之后）。动 dsh 的 pin、
+运行时闭包的任何装配脚本、归档的裁剪规则之后都要跑它。**它的用例在 `npm test` 里默认跳过**
+（要给产物目录），在那里是绿的不代表验过；产物不完整时命令直接失败，不会以「跳过」收场。
+要留着面板每一步的截图看：`EA_PANEL_PROBE_OUT=<目录>`。
 前两步的边界（变异验证，逐个拿掉解压后闭包里的包）：只有 7 个包拿掉会红——`dsh-app-boot`、
 `dsh-sdk-app`、`dsh-sdk-client`、`dsh-sdk-jsonrpc-server`、`dsh-sdk-protocol`（握手失败）与
 `dsh-web-app`、`dsh-web-frontend`（宿主起不来）；60 个 `dsh-client-ui-*` 逐个拿掉全部照样绿。
