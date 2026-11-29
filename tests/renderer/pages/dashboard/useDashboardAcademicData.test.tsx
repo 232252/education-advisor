@@ -49,25 +49,41 @@ describe('useDashboardAcademicData — 失败信封进 errors', () => {
     expect(result.current.exams).toEqual([])
   })
 
+  // examId 落定前 gradesEnabled 为 false:gradesReady 一开始就是 true、gradesLoading 一开始就是 false。
+  // 所以不能「等请求发出」再单独等某个状态 —— 慢调度器下第二次等会撞上两次提交之间的窗口
+  // (请求已发出、setLoading(true) 还没提交):那一刻 loading 仍是初始的 false、gradesReady 却已经是
+  // false(QUALITY_PLAYBOOK 1.9;CI 的 macOS 上红过,本机 EA_SLOW_SCHEDULER_DELAY_MS=60 六次全红)。
+  // 「请求发过 + 没在加载 + 就绪」三条并进同一个 waitFor 才算落定:窗口里第三条不成立,落定后三条都成立。
+  const waitForGradesSettled = async (
+    result: { current: ReturnType<typeof useDashboardAcademicData> },
+    check: (value: ReturnType<typeof useDashboardAcademicData>) => void,
+  ) => {
+    await waitFor(() => {
+      expect(mocks.getClassGrades).toHaveBeenCalledTimes(1)
+      const value = result.current
+      expect(value.gradesLoading).toBe(false)
+      expect(value.gradesReady).toBe(true)
+      check(value)
+    })
+  }
+
   it('班级成绩回失败信封 → errors.classGrades;gradesReady 落定', async () => {
     mocks.getClassGrades.mockResolvedValue({ success: false, error: 'names invalid' })
     const { result } = renderHook(() =>
       useDashboardAcademicData({ enabled: true, studentNames: ['张三'] }),
     )
-    // examId 落定前 gradesEnabled 为 false,gradesReady 一开始就是 true —— 先等真的发起了请求
-    await waitFor(() => expect(mocks.getClassGrades).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(result.current.errors.classGrades?.message).toContain('names invalid'))
-    expect(result.current.gradesReady).toBe(true)
-    expect(result.current.classGrades).toEqual({})
+    await waitForGradesSettled(result, (value) => {
+      expect(value.errors.classGrades?.message).toContain('names invalid')
+      expect(value.classGrades).toEqual({})
+    })
   })
 
   it('全部成功 → errors 为空', async () => {
     const { result } = renderHook(() =>
       useDashboardAcademicData({ enabled: true, studentNames: ['张三'] }),
     )
-    await waitFor(() => expect(mocks.getClassGrades).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(result.current.gradesLoading).toBe(false))
-    expect(result.current.errors).toEqual({})
-    expect(result.current.gradesReady).toBe(true)
+    await waitForGradesSettled(result, (value) => {
+      expect(value.errors).toEqual({})
+    })
   })
 })
