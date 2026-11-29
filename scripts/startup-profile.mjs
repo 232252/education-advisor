@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
-import { judgeStartupProfile } from './lib/startup-profile.mjs'
+import { attributeEntryLoad, judgeStartupProfile } from './lib/startup-profile.mjs'
 import { LAZY_EXTERNALS } from './lib/startup-lazy-externals.mjs'
 
 const nativeRequire = createRequire(import.meta.url)
@@ -88,6 +88,14 @@ console.log(`启动期间加载过的 npm 包 ${report.packages.length} 个`)
 // 入口包直接 require 的,就是启动闭包里的静态依赖;其余是它们带起来的
 const direct = report.packages.filter((name) => (report.importers?.[name] ?? []).includes('dist/main'))
 console.log(`其中由入口包直接 require 的 ${direct.length} 个:${direct.join(', ')}`)
+// (batch244)哪些包占的是入口包求值的时间(挪走它们才省启动时间),哪些是之后才加载的
+const attribute = (rows) => rows.map((row) => `${row.name} ${row.ms}ms`).join(', ')
+const { duringEntry, afterEntry } = attributeEntryLoad(report)
+if (duringEntry.length > 0 || afterEntry.length > 0) {
+  const entryTotal = duringEntry.reduce((sum, row) => sum + row.ms, 0)
+  console.log(`入口包求值期间加载的 npm 包(各含自己带起来的下级,按耗时;合计 ${Math.round(entryTotal * 10) / 10} ms):${attribute(duringEntry) || '无'}`)
+  console.log(`入口包求值之后、出报告之前才加载的(挪走它们不省启动时间):${attribute(afterEntry) || '无'}`)
+}
 if (forbidden.length > 0) console.log(`不该在启动时加载的名单:${forbidden.join(', ')}`)
 for (const problem of problems) console.error(`✗ ${problem}`)
 if (problems.length === 0 && forbidden.length > 0) console.log('✓ 名单上的包都没有在启动时加载')

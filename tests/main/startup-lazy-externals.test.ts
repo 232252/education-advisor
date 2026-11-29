@@ -45,7 +45,7 @@ function findTopLevelLoads(): Array<[string, string, string[]]> {
 }
 
 describe('主进程启动闭包:只在个别功能里用到的外部包不许在模块顶层加载', () => {
-  it('名单就是这五个(前四个是 batch242 的启动剖析照出来的,electron-updater 是 batch243)', () => {
+  it('名单就是这五个(前四个是 batch242 的启动剖析照出来的,electron-updater 是 batch243;cross-spawn 启动时真用得到,不进名单——见脚本里的说明)', () => {
     expect([...LAZY_EXTERNALS]).toEqual([
       'selfsigned',
       '@larksuiteoapi/node-sdk',

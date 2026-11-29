@@ -6,11 +6,15 @@
 // =============================================================
 
 import { describe, expect, it } from 'vitest'
-import type { StartupLoadRow, StartupReport } from '../../scripts/lib/startup-profile.mjs'
-import { judgeStartupProfile } from '../../scripts/lib/startup-profile.mjs'
+import type { StartupLoadRow, StartupPackageRow, StartupReport } from '../../scripts/lib/startup-profile.mjs'
+import { attributeEntryLoad, judgeStartupProfile } from '../../scripts/lib/startup-profile.mjs'
 
 const FORBIDDEN = ['selfsigned', '@larksuiteoapi/node-sdk', 'xlsx']
-const report = (packages: string[], entryLoads: StartupLoadRow[] = [{ request: 'C:/app/dist/main/index.cjs', ms: 412.3, at: 3 }]): StartupReport => ({
+const report = (
+  packages: string[],
+  entryLoads: StartupLoadRow[] = [{ request: 'C:/app/dist/main/index.cjs', ms: 412.3, at: 3 }],
+  packageLoads: StartupPackageRow[] = [],
+): StartupReport => ({
   node: 'v24.22.3',
   electron: '45.5.0',
   elapsedMs: 15000,
@@ -18,6 +22,7 @@ const report = (packages: string[], entryLoads: StartupLoadRow[] = [{ request: '
   outermostLoads: 3,
   topLevelMs: 450,
   packages,
+  packageLoads,
 })
 
 describe('judgeStartupProfile — 读启动报告下结论', () => {
@@ -52,5 +57,40 @@ describe('judgeStartupProfile — 读启动报告下结论', () => {
     const verdict = judgeStartupProfile(report([], []), { forbidden: [] })
     expect(verdict.entryMs).toBeNull()
     expect(verdict.problems).toEqual([])
+  })
+})
+
+describe('attributeEntryLoad — 入口包那段时间花在哪些 npm 包上(batch244)', () => {
+  it('启动期间加载的包分成「入口包求值期间」与「之后才加载」两组,各按耗时从大到小', () => {
+    const verdict = attributeEntryLoad(
+      report(
+        ['protobufjs', 'ws', 'yaml', '@scope/pkg'],
+        undefined,
+        [
+          { name: 'yaml', ms: 95.8, at: 420, duringEntry: false },
+          { name: 'ws', ms: 28.4, at: 60, duringEntry: true },
+          { name: '@scope/pkg', ms: 12, at: 65, duringEntry: true },
+          { name: 'protobufjs', ms: 59.2, at: 70, duringEntry: true },
+        ],
+      ),
+    )
+    expect(verdict).toEqual({
+      duringEntry: [
+        { name: 'protobufjs', ms: 59.2 },
+        { name: 'ws', ms: 28.4 },
+        { name: '@scope/pkg', ms: 12 },
+      ],
+      afterEntry: [{ name: 'yaml', ms: 95.8 }],
+    })
+  })
+
+  it('没有报告、或旧报告没记每个包的耗时:两组都是空,不猜', () => {
+    expect(attributeEntryLoad(null)).toEqual({ duringEntry: [], afterEntry: [] })
+    expect(attributeEntryLoad(report(['ws']))).toEqual({ duringEntry: [], afterEntry: [] })
+  })
+
+  it('耗时不是数字的行丢掉(写报告时被截断之类的)', () => {
+    const broken = [{ name: 'ws', ms: Number.NaN, at: 1, duringEntry: true }] as unknown as StartupPackageRow[]
+    expect(attributeEntryLoad(report(['ws'], undefined, broken))).toEqual({ duringEntry: [], afterEntry: [] })
   })
 })

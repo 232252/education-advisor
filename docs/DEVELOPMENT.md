@@ -682,12 +682,21 @@ then checks that the packages listed in
 `@larksuiteoapi/node-sdk`, `xlsx`, `pinyin-pro`, `electron-updater`)
 were **not** loaded at startup and exits non-zero otherwise
 (`--assert-not none` to only look; `--wait <ms>` on a slow machine). Run
-`npm run build` first. This is local-only; CI keeps the source-level
-guard in `tests/main/startup-lazy-externals.test.ts` (under `src/main`
-those packages may only be loaded inside a function, never at module
-top level). Before adding a package to the list, measure with the
-profile that it really is loaded at startup and that the startup path
-does not need it.
+`npm run build` first. It also splits the packages loaded during startup
+into those loaded **while the entry bundle was evaluating** (with each
+one's inclusive cost, i.e. including the packages it pulled in) and
+those loaded only afterwards: only the first group costs entry-bundle
+time, so only those are worth making lazy. "Loaded during startup" is
+not the same as "loaded by the entry bundle" — `cross-spawn`, for
+example, is loaded by the `doctor` probe that `eaaBridge.initialize()`
+fires, so making it lazy only moves its cost to the first spawn (this
+was tried and reverted, see QUALITY_LOOP candidate 10). This is
+local-only; CI keeps the source-level guard in
+`tests/main/startup-lazy-externals.test.ts` (under `src/main` those
+packages may only be loaded inside a function, never at module top
+level). Before adding a package to the list, measure with the profile
+that it really is loaded at startup, that the startup path does not
+need it, and that the profile still passes afterwards.
 
 ### Lazy imports of npm packages: names read off the namespace
 

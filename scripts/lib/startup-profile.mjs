@@ -27,3 +27,19 @@ export function judgeStartupProfile(report, { forbidden }) {
   }
   return { entryMs: entry || null, problems }
 }
+
+/**
+ * (batch244)启动期间加载的 npm 包,按「入口包求值期间」与「之后才加载」分组,各按耗时从大到小。
+ * 每个包的耗时含它带起来的所有下级(首次加载那一次的包含耗时)——入口包那段时间里哪些包最贵、哪个包其实
+ * 不在入口包求值里(挪它不省启动时间),看这里。报告里没记每个包的耗时(旧报告)时两组都是空。
+ */
+export function attributeEntryLoad(report) {
+  const duringEntry = []
+  const afterEntry = []
+  for (const row of report?.packageLoads ?? []) {
+    if (!row || typeof row.name !== 'string' || !Number.isFinite(row.ms)) continue
+    ;(row.duringEntry ? duringEntry : afterEntry).push({ name: row.name, ms: row.ms })
+  }
+  const byCost = (a, b) => b.ms - a.ms || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+  return { duringEntry: duringEntry.sort(byCost), afterEntry: afterEntry.sort(byCost) }
+}

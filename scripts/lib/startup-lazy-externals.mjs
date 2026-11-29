@@ -16,6 +16,10 @@ export const LAZY_EXTERNALS = Object.freeze([
   'electron-updater',
 ])
 
+// 不进名单的一个(2026-11-29 按包归因量过):cross-spawn 一家在入口包求值期间约 17–30 毫秒,是剩下最贵的;
+// 但启动路径真的用得到它——eaaBridge.initialize() 里有一条不等结果的 doctor 探活会起子进程。改成用到才加载
+// 只是把它从「入口包求值」挪到「首次起子进程」,同样在出窗口之前,启动时间不变,所以不动。
+
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const specifier = (pkg) => `['"]${pkg}(?:/[^'"]*)?['"]`
 
