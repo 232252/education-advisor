@@ -464,6 +464,29 @@ describe('planMirrorAssets — 哪些附件进得了镜像', () => {
     expect(plan.skipped.duplicate).toEqual([{ name: KIT.name, holder: 'v9.9.8' }])
   })
 
+  // batch261(2026-11-30 实战,run 46305986750):beta.14 的 latest.yml / SHA256SUMS 与 beta.13 上的同名、
+  // 字节数也相同(版本号 beta.13 → beta.14 长度一样),被 batch259 的规则当成「同一份」——
+  // 筛附件那一步把 5 个文件全删了,镜像上 beta.14 一个附件都没剩,核对还按同一份(错的)计划判了齐全。
+  it('文件名里不带版本号的(latest.yml / SHA256SUMS):同名同大小也不算重复 —— 每版内容都变,只是长度常常相同', () => {
+    const sizeOf = (name: string) => RELEASED_ASSETS.find((a) => a.name === name)!.size
+    const plan = planMirrorAssets({
+      githubAssets: RELEASED_ASSETS,
+      giteeReleases: [MIRROR_OF('v9.9.13', [...SMALL_NAMES, KIT.name].map((name) => ({ name, size: sizeOf(name) })))],
+    })
+    expect(plan.skipped.duplicate).toEqual([{ name: KIT.name, holder: 'v9.9.13' }])
+    expect(plan.expected).toEqual(SMALL_NAMES)
+  })
+
+  it('「带版本号」的口径:office-kit 这种算;更新清单、校验和、安装包不算', () => {
+    const { versionedName } = MIRROR_RULE
+    expect(versionedName.test('office-kit-win32-x64-0.2.3.zip')).toBe(true)
+    expect(versionedName.test('foo-3.3.7-beta.14.zip')).toBe(true)
+    expect(versionedName.test('latest.yml')).toBe(false)
+    expect(versionedName.test('latest-linux.yml')).toBe(false)
+    expect(versionedName.test('SHA256SUMS')).toBe(false)
+    expect(versionedName.test('Education-Advisor-Setup.exe')).toBe(false)
+  })
+
   it('同名但大小不同(同一版本名重新打包过):不算重复,照常进', () => {
     const plan = planMirrorAssets({
       githubAssets: RELEASED_ASSETS,
@@ -596,6 +619,22 @@ describe('runGiteeSyncAssets — 下载之后、建 Release 之前筛一遍', ()
     const written = readFileSync(file, 'utf8')
     expect(written).toContain(`MIRROR_SKIPPED_QUOTA=${KIT.name}`)
     expect(written).toContain('Gitee 仓库附件配额')
+  })
+
+  it('batch261:上一版有同名同大小的更新清单与校验和:这些照常留下(只有 office-kit 当重复删掉)', async () => {
+    const file = envFile()
+    const io = memIo(localSizes())
+    const sizeOf = (name: string) => RELEASED_ASSETS.find((a) => a.name === name)!.size
+    const { fetchImpl } = fakeApis([
+      GITEE_LIST,
+      { ...GITEE_OTHER_FILES, body: MIRRORED.map((name) => ({ name, size: sizeOf(name) })) },
+      GITEE_FILES,
+    ])
+    const result = await runGiteeSyncAssets({ env: { ...ENV_FOR_ASSETS, GITHUB_ENV: file }, io, fetchImpl, apiRoots: API_ROOTS })
+    expect(result.removed).toEqual([KIT.name])
+    const written = readFileSync(file, 'utf8')
+    expect(written).toContain(`MIRROR_EXPECTED=${SMALL_NAMES.join(' ')}`)
+    expect(written).toContain(`MIRROR_SKIPPED_DUPLICATE=${KIT.name}\n`)
   })
 
   it('下载步骤预检删掉的超限文件:并进同一份 SKIPPED_ASSETS 与说明', async () => {
@@ -755,7 +794,11 @@ describe('判定与筛附件共用一份镜像现状', () => {
       fetchImpl,
       apiRoots: API_ROOTS,
     })
-    expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual({ tag: 'v9.9.9', giteeReleases: [OTHER_MIRROR] })
+    expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual({
+      tag: 'v9.9.9',
+      giteeReleases: [OTHER_MIRROR],
+      ownAttachmentNames: MIRRORED,
+    })
   })
 
   it('缓存写不进去(路径不存在)不算错:判定照常出', async () => {
@@ -781,6 +824,22 @@ describe('判定与筛附件共用一份镜像现状', () => {
     })
     expect(result.removed).toEqual([KIT.name])
     expect(readFileSync(envOut, 'utf8')).toContain(`MIRROR_EXPECTED=${SMALL_NAMES.join(' ')}`)
+  })
+
+  it('筛附件那一步把「同步前本 Release 已有的附件」写成 MIRROR_BEFORE(来自缓存)', async () => {
+    const cache = newFile('ea-gitee-sync-cache-', 'mirror.json')
+    writeFileSync(
+      cache,
+      JSON.stringify({ tag: 'v9.9.9', giteeReleases: [], ownAttachmentNames: SMALL_NAMES }),
+    )
+    const envOut = newFile('ea-gitee-sync-cache-', 'env')
+    await runGiteeSyncAssets({
+      env: { ...ENV_FOR_ASSETS, GITHUB_ENV: envOut, GITEE_SYNC_CACHE: cache },
+      io: ioWithRealReads(),
+      fetchImpl: fakeApis([]).fetchImpl,
+      apiRoots: API_ROOTS,
+    })
+    expect(readFileSync(envOut, 'utf8')).toContain(`MIRROR_BEFORE=${SMALL_NAMES.join(' ')}\n`)
   })
 
   it('缓存的 tag 对不上 / 读不到 / 解析不了:当作没有,自己扫', async () => {
@@ -850,5 +909,42 @@ describe('runGiteeSyncVerify — 照筛附件留下的名单查', () => {
     })
     expect(result.ok).toBe(false)
     expect(result.warning).toMatch(/502/)
+  })
+
+  // batch261 的实战形状:计划把 4 个小文件当重复删了(MIRROR_EXPECTED 为空),
+  // 核对若只看计划就判了齐全 —— 与计划无关的保险必须红
+  it('与计划无关的保险:同步前有的小文件同步后没了 → 不 ok,哪怕计划说一个都不用传', async () => {
+    const { fetchImpl } = fakeApis([GITEE_LIST, { ...GITEE_FILES, body: [] }])
+    const result = await runGiteeSyncVerify({
+      env: {
+        TAG: 'v9.9.9',
+        GITEE_OWNER: 'go',
+        GITEE_REPO: 'gr',
+        GITEE_TOKEN: 'gitee-secret',
+        MIRROR_EXPECTED: '',
+        MIRROR_BEFORE: SMALL_NAMES.join(' '),
+      },
+      fetchImpl,
+      apiRoots: API_ROOTS,
+    })
+    expect(result.ok).toBe(false)
+    expect(result.missing).toEqual(SMALL_NAMES)
+  })
+
+  it('保险只管文件名不带版本号的:同步前的 office-kit 作为重复被去掉,不算缺口', async () => {
+    const { fetchImpl } = fakeApis([GITEE_LIST, GITEE_FILES])
+    const result = await runGiteeSyncVerify({
+      env: {
+        TAG: 'v9.9.9',
+        GITEE_OWNER: 'go',
+        GITEE_REPO: 'gr',
+        GITEE_TOKEN: 'gitee-secret',
+        MIRROR_EXPECTED: SMALL_NAMES.join(' '),
+        MIRROR_BEFORE: MIRRORED.join(' '),
+      },
+      fetchImpl,
+      apiRoots: API_ROOTS,
+    })
+    expect(result).toEqual({ ok: true, missing: [], skipped: null, warning: null })
   })
 })

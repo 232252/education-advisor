@@ -212,5 +212,9 @@ describe('gitee-sync:进不了镜像的附件在建 Release 之前就筛掉', ()
     expect(bodyOf(indexOf(/Verify the Gitee mirror has every attachment/))).toContain(
       'MIRROR_EXPECTED: ${{ env.MIRROR_EXPECTED }}',
     )
+    // batch261:同步前已有的附件也要交给核对(与计划无关的保险)
+    expect(bodyOf(indexOf(/Verify the Gitee mirror has every attachment/))).toContain(
+      'MIRROR_BEFORE: ${{ env.MIRROR_BEFORE }}',
+    )
   })
 })

@@ -144,7 +144,8 @@ jobs:
           du -h assets/* 2>/dev/null || echo "（无可同步附件）"
 
       # batch259:下载完再筛一遍。决定权只有一处:scripts/lib/gitee-mirror-sync.mjs 的 planMirrorAssets ——
-      #   别的 Release 上已有同名同大小的文件(office-kit 一个版本在多个版本里是同一份)不重传;
+      #   别的 Release 上已有同名同大小的文件不重传(只对文件名带版本号的:office-kit 一个版本在多个
+      #   版本里是同一份;latest.yml / SHA256SUMS 每版都变、长度却常常相同,batch261 实战照出来的);
       #   仓库附件总配额(Gitee 免费版 1 GB,2026-11-30 实测被拒)放不下的不传。
       # 进不了的从 assets/ 删掉;名单与说明写进 SKIPPED_ASSETS / SKIPPED_NOTE,建 Release 时写进描述。
       # 读不到 Gitee 的现状就停在这里 —— 还没动镜像,停下来是安全的。
@@ -318,5 +319,7 @@ jobs:
           TAG: ${{ env.TAG }}
           # 筛附件那一步留下的「要传的名单」:照它查,只读本 Release 的附件,不再扫全部 Release
           MIRROR_EXPECTED: ${{ env.MIRROR_EXPECTED }}
+          # 同步前本 Release 已有的附件:与计划无关的一道保险(同步后有 → 无的小文件一律算缺口,batch261)
+          MIRROR_BEFORE: ${{ env.MIRROR_BEFORE }}
         shell: bash
         run: node scripts/gitee-sync-verify.mjs

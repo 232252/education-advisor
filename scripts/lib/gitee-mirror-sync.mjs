@@ -53,6 +53,10 @@ export const MIRROR_RULE = Object.freeze({
   maxAttachmentBytes: 100 * MB,
   // Gitee 免费版仓库附件总配额 1 GB(batch259,实测是 1024 MiB):放不下的不传
   repoQuotaBytes: 1024 * MB,
+  // 「同名同大小就是同一份文件」只对文件名里带版本号的成立(office-kit-win32-x64-0.2.3.zip:一个版本就是
+  // 同一份)。latest.yml / SHA256SUMS 每版内容都变、字节数却常常相同 —— batch261(2026-11-30 实战,
+  // run 46305986750):batch259 没有这条限制,beta.14 的 5 个附件全被当成重复删掉,镜像上一个都没剩。
+  versionedName: /-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\./,
 })
 
 const globToRegExp = (glob) =>
@@ -91,7 +95,10 @@ export function planMirrorAssets({ githubAssets, giteeReleases = [] }) {
       tooLarge.push(asset.name)
       continue
     }
-    const holder = holderByKey.get(`${asset.name}\0${asset.size}`)
+    // 只有文件名带版本号的才敢按「同名同大小」认重复(见 MIRROR_RULE.versionedName)
+    const holder = MIRROR_RULE.versionedName.test(asset.name)
+      ? holderByKey.get(`${asset.name}\0${asset.size}`)
+      : undefined
     if (holder !== undefined) {
       duplicate.push({ name: asset.name, holder })
       continue
@@ -348,7 +355,15 @@ export async function runGiteeSyncPlan({
   if (env.GITEE_SYNC_CACHE) {
     // 写不进去不算错:筛附件那一步找不到缓存会自己再扫一遍
     try {
-      await writeFile(env.GITEE_SYNC_CACHE, JSON.stringify({ tag: env.TAG, giteeReleases: inputs.giteeReleases }))
+      await writeFile(
+        env.GITEE_SYNC_CACHE,
+        JSON.stringify({
+          tag: env.TAG,
+          giteeReleases: inputs.giteeReleases,
+          // 同步前本 Release 已有的附件:末尾核对拿它当一道与计划无关的保险(batch261)
+          ownAttachmentNames: inputs.giteeAttachmentNames,
+        }),
+      )
     } catch {
       // 下一步自己扫
     }
@@ -400,7 +415,7 @@ async function readMirrorCache(io, file, tag) {
   try {
     const cached = JSON.parse(await io.readFile(file))
     if (cached?.tag !== tag || !Array.isArray(cached?.giteeReleases)) return null
-    return cached.giteeReleases
+    return { giteeReleases: cached.giteeReleases, ownAttachmentNames: cached.ownAttachmentNames ?? [] }
   } catch {
     return null
   }
@@ -428,8 +443,9 @@ export async function runGiteeSyncAssets({
     const file = `${dir}/${name}`
     if (await io.isFile(file)) local.push({ name, size: await io.stat(file) })
   }
+  const cached = await readMirrorCache(io, env.GITEE_SYNC_CACHE, env.TAG)
   const giteeReleases =
-    (await readMirrorCache(io, env.GITEE_SYNC_CACHE, env.TAG)) ??
+    cached?.giteeReleases ??
     (
       await loadGiteeMirrorState({
         tag: env.TAG,
@@ -459,6 +475,8 @@ export async function runGiteeSyncAssets({
     `MIRROR_SKIPPED_QUOTA=${quota.join(' ')}`,
     // 留下要传的名单:末尾核对照它查,不必再扫一遍全部 Release
     `MIRROR_EXPECTED=${plan.expected.join(' ')}`,
+    // 同步前本 Release 已有的附件:末尾核对拿它当一道与计划无关的保险
+    `MIRROR_BEFORE=${(cached?.ownAttachmentNames ?? []).join(' ')}`,
     'SKIPPED_NOTE<<EA_SKIPPED_NOTE',
     buildSkippedNote({ tooLarge: [...prechecked, ...tooLarge], duplicate, quota }, {
       giteeOwner: env.GITEE_OWNER,
@@ -478,6 +496,9 @@ const VERIFY_REQUIRED_WITHOUT_RECORDED = Object.freeze(['GITHUB_REPOSITORY', 'GH
  * 「齐」按同一份计划算:进不了镜像的(超限 / 重复 / 配额)不算缺口,但随结果带出去给汇总看。
  * 筛附件那一步留下名单(MIRROR_EXPECTED)时照名单查,只读本 Release 的附件(两次请求);
  * 没有名单(单独核对)才从头算计划。
+ * 另有一道与计划无关的保险(batch261):同步前本 Release 上已有的附件(MIRROR_BEFORE)里,
+ * 文件名不带版本号的,同步后必须还在 —— 计划本身错了也得红
+ * (2026-11-30 实战:计划把 4 个小文件当重复,核对按同一份计划判了齐全,镜像上一个附件都没剩)。
  * 与判定那一步相反,这里取不到数不下「齐全」的结论 —— 核对不了就是没核对(ok=false)。
  * 接线不全(缺环境变量)直接抛错;报错与告警都不带凭证。
  */
@@ -487,14 +508,18 @@ export async function runGiteeSyncVerify({
   apiRoots = DEFAULT_API_ROOTS,
   pacing = DEFAULT_PACING,
 }) {
-  const recorded = (env.MIRROR_EXPECTED ?? '').split(/\s+/).filter(Boolean)
+  const names = (value) => (value ?? '').split(/\s+/).filter(Boolean)
+  const recorded = names(env.MIRROR_EXPECTED)
+  const before = names(env.MIRROR_BEFORE)
   const required =
-    recorded.length > 0 ? VERIFY_REQUIRED_ENV : [...VERIFY_REQUIRED_ENV, ...VERIFY_REQUIRED_WITHOUT_RECORDED]
+    recorded.length > 0 || before.length > 0
+      ? VERIFY_REQUIRED_ENV
+      : [...VERIFY_REQUIRED_ENV, ...VERIFY_REQUIRED_WITHOUT_RECORDED]
   const missingEnv = required.filter((name) => !env[name])
   if (missingEnv.length > 0) throw new Error(`缺少环境变量 ${missingEnv.join(' ')}`)
   const gitee = { giteeOwner: env.GITEE_OWNER, giteeRepo: env.GITEE_REPO, giteeToken: env.GITEE_TOKEN }
   const mirrorArgs = { ...gitee, tag: env.TAG, fetchImpl, apiRoots, pacing }
-  if (recorded.length > 0) {
+  if (recorded.length > 0 || before.length > 0) {
     let own
     try {
       own = (await loadGiteeMirrorState({ ...mirrorArgs, includeOthers: false })).own
@@ -502,8 +527,11 @@ export async function runGiteeSyncVerify({
       return { ok: false, missing: [], skipped: null, warning: `镜像里的附件核对不了(${error?.message ?? error})` }
     }
     const present = new Set((own?.attachments ?? []).map(({ name }) => name))
-    const missing = recorded.filter((name) => !present.has(name))
-    return { ok: missing.length === 0, missing, skipped: null, warning: null }
+    const missing = [
+      ...recorded.filter((name) => !present.has(name)),
+      ...before.filter((name) => !MIRROR_RULE.versionedName.test(name) && !present.has(name)),
+    ]
+    return { ok: missing.length === 0, missing: [...new Set(missing)].sort(), skipped: null, warning: null }
   }
   let inputs
   try {
