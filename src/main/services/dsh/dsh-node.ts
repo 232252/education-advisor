@@ -8,7 +8,6 @@
 
 import { execFileSync, type SpawnOptions } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { basename } from 'node:path'
 
 let cachedNode: string | null = null
 let hooked = false
@@ -107,10 +106,11 @@ export function resolveSystemNode(): string | undefined {
 /**
  * where / which 列出来的是 node 的候选:只排除文件名本身是 Electron 本体的那一行。
  * 不能拿整条路径去比 —— 装在 …\electronics\node.exe 这类目录下的真 node 也会被排除,
- * 于是不装钩子,dsh 起不来。
+ * 于是不装钩子,dsh 起不来。两种分隔符都认,不依赖当前平台的 path.basename。
  */
 function isElectronExecutable(path: string): boolean {
-  return /^electron(\.exe)?$/i.test(basename(path))
+  const fileName = path.split(/[\\/]/).pop() ?? ''
+  return /^electron(\.exe)?$/i.test(fileName)
 }
 
 /** SDK 写死用 process.execPath 起 dsh。在第一次 import SDK 之前换成系统 node。 */

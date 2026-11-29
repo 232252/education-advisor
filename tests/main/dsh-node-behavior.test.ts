@@ -105,12 +105,13 @@ describe('resolveSystemNode — 去哪找系统 node', () => {
     expect(world.finder.calls).toHaveLength(1)
   })
 
-  it('都没有就去 PATH 里找(where / which node):跳过文件名是 electron 的那一行', async () => {
+  it('都没有就去 PATH 里找(where / which node):跳过文件名是 electron 的那一行(两种分隔符都认)', async () => {
     asElectron('45.0.0')
-    const found = process.platform === 'win32' ? 'C:\\nodejs\\node.exe' : '/usr/local/bin/node'
+    const found = '/usr/local/bin/node'
     world.files.add(found)
     world.files.add('C:\\tools\\electron.exe')
-    world.finder.output = `C:\\tools\\electron.exe\r\n${found}\r\n`
+    world.files.add('/opt/electron/dist/electron')
+    world.finder.output = `C:\\tools\\electron.exe\r\n/opt/electron/dist/electron\r\n${found}\r\n`
     const mod = await fresh()
     expect(mod.resolveSystemNode()).toBe(found)
     expect(world.finder.calls).toHaveLength(1)
@@ -119,11 +120,12 @@ describe('resolveSystemNode — 去哪找系统 node', () => {
 
   it('路径里带 electron 字样(比如装在 …\\electronics\\node.exe)不影响:只看文件名', async () => {
     asElectron('45.0.0')
-    const found = 'C:\\Users\\electronics\\node.exe'
-    world.files.add(found)
-    world.finder.output = `${found}\n`
-    const mod = await fresh()
-    expect(mod.resolveSystemNode()).toBe(found)
+    for (const found of ['C:\\Users\\electronics\\node.exe', '/home/electronics/node']) {
+      world.files.add(found)
+      world.finder.output = `${found}\n`
+      const mod = await fresh()
+      expect(mod.resolveSystemNode(), found).toBe(found)
+    }
   })
 
   it('列表里的路径实际不存在:跳过,算没找到', async () => {
