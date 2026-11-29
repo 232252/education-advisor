@@ -356,7 +356,10 @@
   本来就是对的，没有「先红后绿」可看：用假清单的用例证明门禁查得到范围写法、漏声明、版本不一致）；
   batch229（`sharp`：根写 `^0.35.5`、dsh-attachment-local 精确钉 `0.35.5`，树里靠「恰好同版本」共用一份。
   `npm update` 不会动它（取不到共同可升的版本），dependabot / 手动升根却会装出第二份原生副本——
-  把「隐含的共用」变成三处明文：根钉精确版本、dependabot ignore、测试守着字面一致与「锁里只有一份」）。
+  把「隐含的共用」变成三处明文：根钉精确版本、dependabot ignore、测试守着字面一致与「锁里只有一份」）；
+  batch230（**「为什么不升」的说明也会过期**：`xlsx` 钉在 0.18.5 的理由写的是「后续版本改成了专有许可」，
+  把 CDN tarball 里的 LICENSE 与旧版逐字一比——字节相同的 Apache-2.0。钉着的代价是两个 high 公告。
+  依赖升级被文档里的理由挡住时，先去核对那个理由的原始证据）。
 
 ### 1.25 fire-and-forget 的写盘没人等（shutdown / 外部替换 / 测试收尾之后晚到的写）
 
@@ -443,6 +446,9 @@ npx vitest run tests/main/dsh-pins.test.ts
 
 # 被包精确钉住、整棵树共用一份的依赖(sharp):根的声明与 dsh-attachment-local 字面一致、锁里只有一份、在 dependabot ignore 里(见 1.24)
 npx vitest run tests/main/sharp-pin.test.ts
+
+# 只在厂商 CDN 上的依赖(xlsx):来源是 SheetJS CDN 的 tarball、锁里有 integrity、版本不低于安全修复版、源码不调 XLSX.readFile(见 1.24)
+npx vitest run tests/main/xlsx-pin.test.ts
 
 # 慢调度器审计:渲染层时序竞态从偶发变必现(约 15 秒;CI 每个平台都跑;见 1.9)
 npm run test:slow                                   # 渲染层全部

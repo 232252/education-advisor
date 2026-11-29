@@ -189,6 +189,18 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 | `sharp` | 根 `package.json`（精确版本） | 与 `@deepseek-ai/dsh-attachment-local` 声明的 `sharp` **字面一致**（dsh 0.2.2-rc.5 钉 `0.35.5`），整棵树共用一份——连同它的原生二进制。根单独升上去（`npm outdated` 会提示、dependabot 每周会开 PR），npm 就在 dsh-attachment-local 下面再装一份旧版，两份都进产物（batch209 的 `typebox` 同型）。`npm update sharp` 反而不会动它（有一方精确钉着，取不到共同可升的版本），所以更隐蔽。要升就等 dsh 把钉点挪走，两处一起改；`tests/main/sharp-pin.test.ts` 守着根、锁文件、dependabot ignore 三处一致。同型的还有 `undici`（三个 dsh 包精确钉 8.11.2，见 `docs/QUALITY_LOOP.md` 候选 6）。 |
 | `@anthropic-ai/sdk` `@google/genai` `@aws-sdk/client-bedrock-runtime` `@smithy/node-http-handler` `typebox` | 根 `package.json` 与 `vendor/pi-ai/package.json`：前四个**字面一致**；`typebox` 的 pi-ai 钉点必须落在根的区间内 | 这些是 vendored pi-ai 1.4.0 自己的运行时 `dependencies`，由 npm **单独解析**：根里同一个包一旦升到 pi-ai 的声明之外，npm 就在 `vendor/pi-ai/node_modules/` 下再装一份——应用与 pi-ai 各用一份，打包后两份都进 `app.asar`（batch209 查实 `typebox` 就这么漂过：根 `^1.4.7`、pi-ai 一份 `1.4.3`）。`npm run verify:vendor` 把关：四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本；`verify:dsh --dist` 再查一遍产物。要升就一起升两份清单 → `npm install` → `node scripts/update-vendor-pi-provenance.mjs`，重跑 `verify:vendor` + 全量测试 + `verify:dsh`。这五个依赖列在 `.github/dependabot.yml` 的 ignore 里（dependabot 只会升根），`tests/main/vendor-pins.test.ts` 守住 ignore 与两份清单同步。 |
 | `@deepseek-ai/dsh-*` `@deepseek-ai/cordis-plugin-group` | 根 `package.json` | 必须与随包 dsh 运行时（`dsh-runtime.zip`）同版本；版本漂移由 `verify:dsh` 与安全门禁三件套守卫。四个直接依赖彼此用精确的 peer 版本钉死：`tests/main/dsh-pins.test.ts` 守住「四个 pin、`allowScripts` 的版本键、`dsh-version.ts` 的兜底值是同一个版本」。这四个列在 `.github/dependabot.yml` 的 ignore 里——dependabot 逐个升，每个 PR 都在 `npm ci` 因 peer 冲突倒下；升级按下面的「dsh 小升级实操」整组走。 |
+
+### 只在厂商 CDN 上的依赖：`xlsx`
+
+npm 上的 `xlsx` 停在 0.18.5（两个 high 公告：原型污染、ReDoS），SheetJS 社区版的新版本只发布在
+`https://cdn.sheetjs.com/`（官方文档称 npm 停更是「a known registry bug」）。根 `package.json` 里写的是
+tarball 的 https 地址，锁文件记 `resolved` + sha512 `integrity`。升级：把 `package.json` 里的 URL 换成新版本
+的地址 → `npm install` → 重跑门禁；
+dependabot 升不了 tarball 依赖，`xlsx` 在它的 ignore 里。CDN tarball 带的 LICENSE 是标准 Apache-2.0
+（0.20.3 与 0.18.5 的逐字相同——`diff` 过）。`tests/main/xlsx-pin.test.ts` 守着：来源与锁文件一致、
+版本不低于 0.20.2、在 dependabot 的 ignore 里、源码不调 `XLSX.readFile` / `XLSX.writeFile`
+（0.20 的 ESM 入口不带 Node 的 fs：测试里走 ESM 直接报错，主进程产物走 require 又是好的——
+读盘一律自己读字节再交给 `XLSX.read`，见 `src/main/services/files/xlsx-workbook.ts`）。
 | `better-sqlite3` `@napi-rs/canvas` `sharp` 等原生包 | 根 `package.json` | 升级后需要重新验证原生二进制可加载（N-API 预编译包通常免重编，但 `electron-rebuild` 路径要在打包机验证）。 |
 | `electron` | 根 `package.json` + `allowScripts` | 同 major 内升级（如 45.3→45.5）ABI 不变；跨 major 必须重跑 `npm run rebuild` 与真机收发冒烟。`allowScripts` 里的版本键要同步改，否则安装脚本被门禁挡住（症状：`node_modules/electron/dist` 缺失、`patch-electron-icon` 报 electron.exe not found）。 |
 

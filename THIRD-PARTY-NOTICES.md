@@ -135,9 +135,13 @@ Installed via npm; license texts are available in each package under
 | BlueOak-1.0.0 | `rimraf` |
 | MIT OR Apache-2.0 | `@biomejs/biome` (dual-licensed; used under MIT) |
 
-**`xlsx@0.18.5` is Apache-2.0.** Note that SheetJS moved later releases off npm
-under a proprietary license; this project pins the last Apache-2.0 release
-published to the public registry.
+**`xlsx` is Apache-2.0 (SheetJS Community Edition, © SheetJS LLC).** npm's copy
+stopped at 0.18.5, which carries two high-severity advisories; since batch230 this
+project installs the SheetJS CDN tarball
+(`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`, pinned in `package-lock.json`
+with its hash). The LICENSE shipped in that tarball is byte-identical to 0.18.5's.
+(An earlier note here said later releases had moved to a proprietary license; that
+applies to SheetJS Pro, not to the Community Edition.)
 
 ### Fonts — SIL Open Font License 1.1
 

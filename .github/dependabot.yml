@@ -66,6 +66,11 @@ updates:
       # second copy under dsh-attachment-local and both ship. To upgrade, wait for dsh to move its pin
       # and change both at once. tests/main/sharp-pin.test.ts keeps root, lockfile and this list aligned.
       - dependency-name: "sharp"
+      # xlsx comes from the SheetJS CDN tarball (npm stopped at 0.18.5, which carries two high
+      # advisories; later releases are only on https://cdn.sheetjs.com). Dependabot cannot bump a
+      # tarball spec. To upgrade, change the URL in package.json and the lockfile together.
+      # tests/main/xlsx-pin.test.ts keeps source, version floor and this list aligned.
+      - dependency-name: "xlsx"
       # The @deepseek-ai/dsh-* family peer-pins each other to one exact version (about 330
       # packages in the lockfile move together). Dependabot bumps these four one at a time, and
       # every such PR fails at `npm ci` with conflicting peer dependencies — it can never merge.

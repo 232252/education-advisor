@@ -20,6 +20,7 @@ import {
   validateFilePath,
 } from './security'
 import { textResult, truncateForResult } from './shared'
+import { readExcelWorkbook } from './xlsx-workbook'
 
 // =============================================================
 // Schema 定义
@@ -76,11 +77,11 @@ export const readExcelTool: AgentTool<typeof readExcelParams> = {
       throw new Error(`不支持的文件格式: ${ext}，仅支持 .xlsx 和 .xls`)
     }
 
-    // 注意：XLSX.readFile 是同步阻塞调用，会阻塞 Electron 主进程事件循环
+    // 注意：读 Excel 是同步阻塞调用，会阻塞 Electron 主进程事件循环
     // xlsx 库未提供异步版本；此处保持同步实现，但不应在高频路径调用，且用 try/catch 防止崩溃
     let workbook: XLSX.WorkBook
     try {
-      workbook = XLSX.readFile(resolvedPath)
+      workbook = readExcelWorkbook(resolvedPath)
     } catch (err) {
       throw new Error(`读取 Excel 文件失败: ${resolvedPath} - ${(err as Error).message}`)
     }

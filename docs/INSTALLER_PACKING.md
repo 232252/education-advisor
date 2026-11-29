@@ -452,8 +452,9 @@ day batch222 (official UI slimmed) measured 284,775,182, batch223
 (dsh 0.2.2-rc.1 → rc.5, with `libreoffice-kit` 0.1.5 → 0.2.3 and the
 office-kit zip 69.0 → 71.9 MB) measured 295,525,772, and batch224
 (development files no longer shipped in the runtime archive) measured
-285,119,571, and batch229 (`cross-spawn` 7.1.2) measured 285,117,769,
-24.9 MB under the ceiling.
+285,119,571, batch229 (`cross-spawn` 7.1.2) measured 285,117,769, and
+batch230 (`xlsx` 0.18.5 → SheetJS CDN 0.20.3, a standalone build that drops
+eight transitive packages) measured 284,518,259, 25.5 MB under the ceiling.
 
 To raise a ceiling because a feature legitimately grew the pack:
 

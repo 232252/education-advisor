@@ -24,6 +24,7 @@ import type {
   StudentImportRowError,
 } from '@shared/types'
 import * as XLSX from 'xlsx'
+import { readExcelWorkbook } from '../../services/files/xlsx-workbook'
 import { decodeTextBuffer } from '../../services/grading/sample-ingest'
 import { sanitizeName, validatePathSafety } from '../../utils/sanitize'
 
@@ -255,7 +256,7 @@ export function readExcelSheets(filePath: string): ExcelSheetMatrix[] {
   const isCsv = path.extname(filePath).toLowerCase() === '.csv'
   const workbook = isCsv
     ? XLSX.read(decodeTextBuffer(readFileSync(filePath)), { type: 'string' })
-    : XLSX.readFile(filePath)
+    : readExcelWorkbook(filePath)
   if (workbook.SheetNames.length === 0) {
     throw new Error('Excel 文件中没有工作表')
   }
