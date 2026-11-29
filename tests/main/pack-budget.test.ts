@@ -12,8 +12,10 @@ import {
   isStaleUnpackedName,
   packWantsWindows,
   readDirectoriesOutput,
+  removeStaleKitAssets,
   removeStaleUnpacked,
   shouldRetryPack,
+  staleKitAssets,
   strayAppRootFiles,
   removeStrayAppRootFiles,
   toolchainZipHits,
@@ -124,6 +126,45 @@ describe('pack invocation rules', () => {
     expect(cleaned.errors).toEqual([])
     expect(cleaned.removed).toEqual([join(dir, 'win-unpacked')])
     expect(readFileSync(join(dir, 'Education-Advisor-Setup.exe'), 'utf8')).toBe('previous')
+  })
+})
+
+describe('office-kit asset directory', () => {
+  const current = 'office-kit-win32-x64-0.2.3.zip'
+
+  it('keeps only the current kit zip: older-version zips go, anything else stays', () => {
+    const dir = tempDir()
+    mkdirSync(join(dir, 'office-kit-win32-x64-0.1.5.zip.dir'), { recursive: true })
+    writeFileSync(join(dir, 'office-kit-win32-x64-0.1.5.zip'), 'stale')
+    writeFileSync(join(dir, current), 'current')
+    writeFileSync(join(dir, 'notes.txt'), 'not an asset')
+    expect(staleKitAssets(dir, current)).toEqual([join(dir, 'office-kit-win32-x64-0.1.5.zip')])
+
+    const cleaned = removeStaleKitAssets(dir, current)
+    expect(cleaned.errors).toEqual([])
+    expect(cleaned.removed).toEqual([join(dir, 'office-kit-win32-x64-0.1.5.zip')])
+    expect(readdirSync(dir).sort()).toEqual([
+      'notes.txt',
+      'office-kit-win32-x64-0.1.5.zip.dir',
+      current,
+    ])
+    expect(readFileSync(join(dir, current), 'utf8')).toBe('current')
+  })
+
+  it('a directory holding only the current zip, or no directory at all, is left alone', () => {
+    expect(staleKitAssets(join(root, 'no-such-dir'), current)).toEqual([])
+    const dir = tempDir()
+    writeFileSync(join(dir, current), 'current')
+    expect(removeStaleKitAssets(dir, current)).toEqual({ removed: [], errors: [] })
+  })
+
+  it('build-office-kit-asset clears older zips before it can hit the cache and exit', () => {
+    const script = readFileSync(join(root, 'scripts/build-office-kit-asset.mjs'), 'utf8')
+    const cleanup = script.indexOf('removeStaleKitAssets(OUT_DIR, asset)')
+    const cacheHit = script.indexOf('info(`缓存命中')
+    expect(cleanup).toBeGreaterThan(0)
+    expect(cacheHit).toBeGreaterThan(cleanup)
+    expect(script.indexOf('process.exit(0)', cacheHit)).toBeGreaterThan(cacheHit)
   })
 })
 

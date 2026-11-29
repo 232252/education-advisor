@@ -100,9 +100,9 @@ files:
   - "!node_modules/@deepseek-ai/dsh-agent-loop/**"
   - "!node_modules/@deepseek-ai/dsh-agent-preset/**"
   - "!node_modules/@deepseek-ai/dsh-agent-preset-registry/**"
+  - "!node_modules/@deepseek-ai/dsh-agent-team/**"
   - "!node_modules/@deepseek-ai/dsh-agent-tool-presentation/**"
   - "!node_modules/@deepseek-ai/dsh-anonymous-user-id/**"
-  - "!node_modules/@deepseek-ai/dsh-api-account-controller/**"
   - "!node_modules/@deepseek-ai/dsh-api-gateway/**"
   - "!node_modules/@deepseek-ai/dsh-api-job-controller/**"
   - "!node_modules/@deepseek-ai/dsh-api-remote-access/**"
@@ -130,8 +130,10 @@ files:
   - "!node_modules/@deepseek-ai/dsh-client-product-analytics/**"
   - "!node_modules/@deepseek-ai/dsh-client-resources/**"
   - "!node_modules/@deepseek-ai/dsh-client-shortcuts/**"
+  - "!node_modules/@deepseek-ai/dsh-client-ui-account-notifications/**"
   - "!node_modules/@deepseek-ai/dsh-client-ui-action-cards/**"
   - "!node_modules/@deepseek-ai/dsh-client-ui-agent-preset/**"
+  - "!node_modules/@deepseek-ai/dsh-client-ui-agent-team/**"
   - "!node_modules/@deepseek-ai/dsh-client-ui-approval/**"
   - "!node_modules/@deepseek-ai/dsh-client-ui-attachment/**"
   - "!node_modules/@deepseek-ai/dsh-client-ui-brand-official/**"
@@ -199,28 +201,30 @@ files:
   - "!node_modules/@deepseek-ai/dsh-compaction-basic/**"
   - "!node_modules/@deepseek-ai/dsh-compaction-image-offload/**"
   - "!node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner/**"
+  - "!node_modules/@deepseek-ai/dsh-computer-use/**"
   - "!node_modules/@deepseek-ai/dsh-config-editor/**"
   - "!node_modules/@deepseek-ai/dsh-cordis-client-runner/**"
   - "!node_modules/@deepseek-ai/dsh-cordis-host-runner/**"
   - "!node_modules/@deepseek-ai/dsh-creation-recommendations/**"
   - "!node_modules/@deepseek-ai/dsh-credentials/**"
   - "!node_modules/@deepseek-ai/dsh-credentials-local/**"
+  - "!node_modules/@deepseek-ai/dsh-cua/**"
+  - "!node_modules/@deepseek-ai/dsh-cua-bundle/**"
   - "!node_modules/@deepseek-ai/dsh-deepseek-account/**"
-  - "!node_modules/@deepseek-ai/dsh-deepseek-account-platform/**"
+  - "!node_modules/@deepseek-ai/dsh-deepseek-chat-import/**"
   - "!node_modules/@deepseek-ai/dsh-deepseek-llm-api-extensions/**"
   - "!node_modules/@deepseek-ai/dsh-deliverable-file-references/**"
   - "!node_modules/@deepseek-ai/dsh-deque/**"
-  - "!node_modules/@deepseek-ai/dsh-experimental-agent-team/**"
-  - "!node_modules/@deepseek-ai/dsh-experimental-agent-team-profile/**"
+  - "!node_modules/@deepseek-ai/dsh-error/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-api-speech-to-text/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-auto-review/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-badge-skill-bundle/**"
-  - "!node_modules/@deepseek-ai/dsh-experimental-client-ui-agent-team/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-client-ui-cot-translation/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-client-ui-forge/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-client-ui-stats/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-client-ui-voice-input/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-cot-translation-bundle/**"
+  - "!node_modules/@deepseek-ai/dsh-experimental-cua-macos/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-forge/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-forge-bundle/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-forge-github/**"
@@ -237,7 +241,6 @@ files:
   - "!node_modules/@deepseek-ai/dsh-experimental-speech-to-text/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-terminal-bundle/**"
-  - "!node_modules/@deepseek-ai/dsh-experimental-tool-agent-team/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-tool-worktree/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-translator/**"
   - "!node_modules/@deepseek-ai/dsh-experimental-voice-input-bundle/**"
@@ -276,11 +279,12 @@ files:
   - "!node_modules/@deepseek-ai/dsh-llm-pi-ai/**"
   - "!node_modules/@deepseek-ai/dsh-llm-retry/**"
   - "!node_modules/@deepseek-ai/dsh-mcp-client/**"
+  - "!node_modules/@deepseek-ai/dsh-mcp-manager/**"
   - "!node_modules/@deepseek-ai/dsh-mcp-resources/**"
   - "!node_modules/@deepseek-ai/dsh-message-feedback/**"
   - "!node_modules/@deepseek-ai/dsh-message-quotes/**"
   - "!node_modules/@deepseek-ai/dsh-native-command/**"
-  - "!node_modules/@deepseek-ai/dsh-office-to-pdf/**"
+  - "!node_modules/@deepseek-ai/dsh-office-kit/**"
   - "!node_modules/@deepseek-ai/dsh-official-bundles/**"
   - "!node_modules/@deepseek-ai/dsh-otel/**"
   - "!node_modules/@deepseek-ai/dsh-output-retention/**"
@@ -357,10 +361,12 @@ files:
   - "!node_modules/@deepseek-ai/dsh-system-prompt/**"
   - "!node_modules/@deepseek-ai/dsh-terminal/**"
   - "!node_modules/@deepseek-ai/dsh-terminal-bash/**"
+  - "!node_modules/@deepseek-ai/dsh-terminal-panel/**"
   - "!node_modules/@deepseek-ai/dsh-time-context/**"
   - "!node_modules/@deepseek-ai/dsh-timeout/**"
   - "!node_modules/@deepseek-ai/dsh-tmux-context/**"
   - "!node_modules/@deepseek-ai/dsh-token-meter/**"
+  - "!node_modules/@deepseek-ai/dsh-tool-agent-team/**"
   - "!node_modules/@deepseek-ai/dsh-tool-ask-user/**"
   - "!node_modules/@deepseek-ai/dsh-tool-bash/**"
   - "!node_modules/@deepseek-ai/dsh-tool-bash-persistent/**"
@@ -372,6 +378,7 @@ files:
   - "!node_modules/@deepseek-ai/dsh-tool-fs-search/**"
   - "!node_modules/@deepseek-ai/dsh-tool-goal/**"
   - "!node_modules/@deepseek-ai/dsh-tool-jobs/**"
+  - "!node_modules/@deepseek-ai/dsh-tool-office/**"
   - "!node_modules/@deepseek-ai/dsh-tool-present/**"
   - "!node_modules/@deepseek-ai/dsh-tool-pwsh/**"
   - "!node_modules/@deepseek-ai/dsh-tool-pwsh-persistent/**"
@@ -396,6 +403,7 @@ files:
   - "!node_modules/@deepseek-ai/dsh-user-questions/**"
   - "!node_modules/@deepseek-ai/dsh-util-code-language/**"
   - "!node_modules/@deepseek-ai/dsh-util-crypto/**"
+  - "!node_modules/@deepseek-ai/dsh-util-ripgrep/**"
   - "!node_modules/@deepseek-ai/dsh-util-time/**"
   - "!node_modules/@deepseek-ai/dsh-util-values/**"
   - "!node_modules/@deepseek-ai/dsh-util-workspace-path/**"
@@ -706,7 +714,7 @@ extraResources:
   - from: vendor/eaa-llm-providers/
     to: eaa-llm-providers/
     filter: ["**/*"]
-  # dsh 0.2.2-rc.1 仍拒绝 Electron 45.0.0 的运行时指纹。打包前由 scripts/stage-dsh-node.mjs 放入。
+  # dsh 0.2.2（rc.1 与 rc.5 相同）仍拒绝 Electron 45 的运行时指纹。打包前由 scripts/stage-dsh-node.mjs 放入。
   - from: vendor/dsh-node/
     to: dsh-node/
     filter: ["node.exe", "node"]
@@ -766,7 +774,7 @@ nsis:
 npmRebuild: false
 
 asar: true
-# Electron 45.0.0 跑不了 dsh 0.2.2-rc.1（requireBuiltin 拒绝该指纹）。
+# Electron 45 跑不了 dsh 0.2.2（requireBuiltin 拒绝该指纹；rc.1 与 rc.5 相同）。
 # 子进程继续用 resources/dsh-node。dsh 的 JS 闭包在 dsh-runtime.zip 里，
 # 不在 app.asar，也不在这里解成上万个文件。asarUnpack 只留操作系统要映射的原生文件。
 asarUnpack:

@@ -191,28 +191,28 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 | `better-sqlite3` `@napi-rs/canvas` `sharp` 等原生包 | 根 `package.json` | 升级后需要重新验证原生二进制可加载（N-API 预编译包通常免重编，但 `electron-rebuild` 路径要在打包机验证）。 |
 | `electron` | 根 `package.json` + `allowScripts` | 同 major 内升级（如 45.3→45.5）ABI 不变；跨 major 必须重跑 `npm run rebuild` 与真机收发冒烟。`allowScripts` 里的版本键要同步改，否则安装脚本被门禁挡住（症状：`node_modules/electron/dist` 缺失、`patch-electron-icon` 报 electron.exe not found）。 |
 
-### dsh 小升级实操（2026-11-28 实测到 0.2.2-rc.5，未合入）
+### dsh 小升级实操（2026-11-28 实验到 0.2.2-rc.5；batch222 拆掉预算卡点后，batch223 已合入）
 
-规程见 [DSH_CORE_RUNTIME.md §4](./DSH_CORE_RUNTIME.md)。实测结论：**兼容性这关是干净的，
-卡在打包体积预算**。实验完整保留在本地分支 `wip/dsh-rc.5-blocked-by-budget`（未合并、
-未推送），日后再升可直接从它接着做。2026-11-29 之后预算这个卡点已拆（见下面的 (a)），
-rc.1 上归档 175.3 MB → 149.3 MB；rc.5 的归档要重新打包才知道，预期能回到 230 MB 之内。
+规程见 [DSH_CORE_RUNTIME.md §4](./DSH_CORE_RUNTIME.md)。rc.1 → rc.5 这一次分两步走完：
+2026-11-28 的实验证明**兼容性这关是干净的，卡在打包体积预算**（rc.5 把官方网页整层撑大，
+归档 240.5 MB > 230 MB）；batch222 把连接中心宿主的官方界面层裁掉之后预算回到线内，
+batch223 在新分支上按下表重做并合入（实验分支的内容全部并入，分支已删）。下一次小升级照这张表走，
+「体积」一行是这次新加的前置。
 
 | 步骤 | 实测情况 |
 | --- | --- |
 | 改 pin | `package.json` 四个 `dsh-*` + `allowScripts` 键 + `dsh-version.ts` 的 `FALLBACK_VERSION`。 |
-| 解析锁文件 | **直接 `npm install` 会 `ERESOLVE`**：这组包彼此用 peer 依赖锁死，解析器会把现有 `node_modules` 里的旧版当成候选，与新版冲突（报错形如 `Found: dsh-sdk-client@旧版 … Conflicting peer dependency`）。`--package-lock-only` 同样会撞。**解法**：从旧锁里删掉整个 `node_modules/@deepseek-ai/dsh*` 家族的条目，再 `npm install --package-lock-only` 让 npm 只重解析这一族；不要删掉整份锁从零解析——那会顺带把 100 多个无关传递依赖升到区间内最新（包括 vendored pi-ai 的 `pi-telemetry`）。之后 `npm install` 增量同步即可。 |
-| 名单同步 | 守卫测试会指出全部要改的地方，都是「名单 / pin」类：`dsh-tool-row-audit`（新增的模型可见官方工具行必须显式关或留）、`LIVE_MISSING_PEERS`（仅 peer 的包集合随版本变）、`dsh-version-pin` / `sys-runtime-versions`（兜底版本）、`welcome-notice`（官方常量的引号写法）。 |
-| 验证 | typecheck、biome、全量测试（含真实拉起 dsh 子进程的 `sdk-integration` / `im-web-tools`）、build、`verify:vendor` 全绿。 |
-| **体积门禁** | `npm run prepackage` 失败：rc.5 的 `dsh-runtime.zip` 为 **240,455,687 字节 / 21,588 文件**，预算 230,000,000。对比 rc.1 的 173.8 MB / 15,299 文件多了 66.7 MB——新包本身很小（15 个合计约 2.7 MiB），增长来自 rc.2 功能版把官方网页整体撑大（`dsh-web-frontend` +14.7 MiB、`dsh-client-ui-sidebar-documentpreview` +7.9 MiB、其余 `client-ui-*` 各 +0.5~2 MiB），由连接中心依赖的官方 web 宿主带进来。只被官方启动器当可选功能束引用的低风险可裁项合计仅 6.5 MiB，不够。 |
+| 解析锁文件 | **直接 `npm install` 会 `ERESOLVE`**：这组包彼此用 peer 依赖锁死，解析器会把现有 `node_modules` 里的旧版当成候选，与新版冲突（报错形如 `Found: dsh-sdk-client@旧版 … Conflicting peer dependency`）。`--package-lock-only` 同样会撞。**解法**：从旧锁里删掉整个 `node_modules/@deepseek-ai/dsh*` 家族的条目，再 `npm install --package-lock-only` 让 npm 只重解析这一族；不要删掉整份锁从零解析——那会顺带把 100 多个无关传递依赖升到区间内最新（包括 vendored pi-ai 的 `pi-telemetry`）。之后 `npm install` 增量同步即可。**解析完要对账**：拿改前的锁跑一遍差异（`tmp/lockdiff.mjs` 那样按包比版本），家族之外只许出现被家族逐字钉死的传递依赖（这次是 `zod` 4.4.3 → 4.6.6）和随家族升的组件（这次是 `@deepseek-ai/libreoffice-kit*` 0.1.5 → 0.2.3）；多出别的就是解析范围漏了，回头查。 |
+| 名单同步 | 守卫测试会指出全部要改的地方，都是「名单 / pin」类：`dsh-tool-row-audit`（新增的模型可见官方工具行必须显式关或留）、`LIVE_MISSING_PEERS`（仅 peer 的包集合随版本变）、`dsh-version-pin` / `sys-runtime-versions`（兜底版本）、`welcome-notice`（官方常量的引号写法）。batch222 之后还有 `dsh-official-ui` 的两份名单（宿主例外、停用行）——它们钉的是「在真实浏览器里验证过的那一版」，**先在新产物上跑绿 `npm run verify:dsh:boot`，再按实测重钉**，顺序不能反。 |
+| 组件跟着升 | dsh 家族升级可能把 `libreoffice-kit` 一起带走：`build-office-kit` 里旧版本的资产 zip 由 `build-office-kit-asset.mjs` 自己清掉（batch223 修；此前新旧并存，打包报「先跑 npm run prepackage」而重跑修不好）。 |
+| 验证 | 开发树：typecheck、biome、全量测试（含真实拉起 dsh 子进程的 `sdk-integration` / `im-web-tools`）、build、`verify:vendor`。产物（本地 `npm run package:installer` 之后）：`npm run verify:dsh -- --dist release-v11/win-unpacked`、`npm run verify:dsh:boot -- release-v11/win-unpacked`（握手 / 宿主 / 面板探针三步），再用开发态宿主（`node_modules` 里的完整官方界面）跑一次同样的面板探针，与产物的探针结果逐步对照（页面文字、输入框数、报错数）——名单重钉的依据就是这一份对照。 |
+| **体积** | 先看 `prepackage` 打出的 `dsh-runtime.zip`（预算 230 MB，见 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md)）。rc.5：整层界面时 240,455,687 字节 / 21,588 文件（超）；界面裁掉后 **191,634,012 / 17,807**（rc.1 瘦身后是 149,310,193）。多出来的 42 MB 主要是官方前端外壳 `dsh-web-frontend` 5.6 MB → 21.0 MB（面板跑在它里面，裁不得），其次是启动器与新增的工具包。超预算时不要抬上限：先按 `DSH_CORE_RUNTIME.md` §3.2 的排除规则看还有哪一层该裁。 |
 
-所以合入 rc.5 之前要先解决体积，两条路里走的是 (a)：
+当时体积卡住时考虑过两条路，走的是 (a)：
 
 - (a) **连接中心宿主瘦身（已落地，batch222）**：官方界面包 `dsh-client-ui-*` 按前缀只留 IM 面板
-  声明的依赖闭包里的 9 个，其余 51 个不随包、对应的 48 行在宿主启动时停用（规则、名单与验证见
-  [DSH_CORE_RUNTIME.md §3.2](./DSH_CORE_RUNTIME.md)）。升级后 `tests/main/dsh-official-ui.test.ts`
-  的两份名单（宿主例外、停用行）大概率要重钉——重钉前必须在新产物上把 `npm run verify:dsh:boot`
-  跑绿，名单变了就是面板的依赖变了；
+  声明的依赖闭包里的 9 个，其余的不随包、对应的行在宿主启动时停用（规则、名单与验证见
+  [DSH_CORE_RUNTIME.md §3.2](./DSH_CORE_RUNTIME.md)）。rc.5 上裁 53 个、停用 50 行，归档回到预算内；
 - (b) 重新核定运行时预算，并在 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) 写明理由——不走这条：
   预算是防「整树原样打包」的棘轮，不为了绿灯放宽。
 
@@ -598,7 +598,7 @@ patch or a `UPSTREAM.json` sha256 mismatch away from being caught.
 ## The dsh agent runtime
 
 Model calls no longer run inside the Electron main process. The agent
-loop talks to a **dsh subprocess** (`@deepseek-ai/dsh` 0.2.2-rc.1)
+loop talks to a **dsh subprocess** (`@deepseek-ai/dsh` 0.2.2-rc.5)
 through `@deepseek-ai/dsh-sdk-client`, and the code owning that
 conversation lives in `src/main/services/dsh/`:
 

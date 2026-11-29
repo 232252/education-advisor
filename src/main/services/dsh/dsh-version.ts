@@ -10,7 +10,7 @@
 // =============================================================
 
 /** 与 package.json 中 @deepseek-ai/dsh-sdk-client 等 dsh-* pin 保持一致。 */
-const FALLBACK_VERSION = '0.2.2-rc.1'
+const FALLBACK_VERSION = '0.2.2-rc.5'
 
 let configured = ''
 

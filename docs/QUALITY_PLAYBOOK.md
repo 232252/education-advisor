@@ -240,6 +240,10 @@
   ① `dist/main` 里同名不同哈希的 chunk 成串出现（`identify-papers-<hash>.cjs` × 20），
   `app.asar` 多出 44 MiB；② `win-unpacked` 根目录并排两份约 250 MB 的可执行文件
   （`Education Advisor.exe` + `electron.exe.orig`），`Setup.exe` 多出约 80 MB。
+  ③ 不一定变胖，也可能是打不出来：文件名带版本的产物（`build/office-kit/office-kit-win32-x64-<版本>.zip`）
+  在依赖升级后新旧并存，下游按「恰有一个」计数直接退出，而报错里给的修复动作（「先跑 npm run prepackage」）
+  重跑多少遍都修不好——生成方按当前版本的文件名做缓存，命中就退出，旧版本的文件永远不会被它看到（batch223，
+  dsh 升级把 `libreoffice-kit` 从 0.1.5 带到 0.2.3 时照出来的；全新检出的 CI 同样看不到）。
 - **成因**：一个步骤在自己的目录里留下了文件，另一个步骤把这个目录**整目录**拿走——
   Vite 因 main / preload 共用 `dist/main` 不能清空它；`EA_ELECTRON_DIST` 把
   `node_modules/electron/dist` 整目录抄进 `win-unpacked`。全新检出的 CI 两处都看不到。
@@ -250,13 +254,16 @@
   - `app.asar` 按包聚合：`asar.getRawHeader(file).header` 递归 `files`，按
     `node_modules/<pkg>` 与 `dist/<子目录>` 汇总，分清「依赖胖了」还是「产物目录脏了」。
 - **模板**：① 源头不留——产出方自己负责收（Vite 插件在 `writeBundle` 回收旧 chunk；
-  补丁脚本替换成功即删备份，失败把原文件放回去）；② 拿走的一方兜底——只认自己该带的
+  补丁脚本替换成功即删备份，失败把原文件放回去；**文件名带版本的产物，产出方在查缓存之前先清掉
+  同目录里别的版本**——`removeStaleKitAssets`）；② 拿走的一方兜底——只认自己该带的
   （afterPack 剔除应用根目录上的 `*.orig` / `*.bak` / …）；③ 打包前再拦一次
   （`run-electron-builder.mjs` 的 `dist/main` 预检）。判定只看产物自身的引用闭包，
-  无入口 / 读不出 = 无法判定，一律不删。
+  无入口 / 读不出 = 无法判定，一律不删。④ 报错里写「先跑 X」时，X 必须真的能修：
+  下游的检查红过一次之后，照着提示做一遍，还在红就是缺口。
 - **实例**：batch203（`scripts/lib/dist-orphans.mjs`、`ea:gc-main-outdir`、包装脚本预检、
   `check:bundle` 第三道）；batch204（`patch-electron-icon.mjs` 不留备份、
-  `pack-budget.strayAppRootFiles` + afterPack 剔除）。
+  `pack-budget.strayAppRootFiles` + afterPack 剔除）；batch223（`pack-budget.staleKitAssets`
+  / `removeStaleKitAssets`，`build-office-kit-asset.mjs` 在缓存检查之前清旧版本的 zip）。
 
 ### 1.21 随包的工具链版本没有口径（「已暂存就复用」）
 
@@ -498,6 +505,9 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 裁掉的包只从「运行时归档」里拿掉，忘了它还在另一份清单里 | 第一次 prepackage 之后 `electron-builder.yml` 的排除清单少了 58 行，其中 7 个是被裁界面包的依赖（zod、cosmokit…）：这些界面包本来就在发货树里（靠排除清单挡着），从「排除候选」里消失后就被当成随包的 resident，依赖跟着进 `app.asar`（batch222） | 一个包不随包，要同时检查它出现在哪几份清单里（归档集合、打包器排除清单、asar 落盘清单）；生成文件改完先 `git diff` 看变了什么，少了行和多了一样要解释 |
 | 去 patch 里停用「所有引用了这个包」的行 | 第一版扫了全部随包的 patch，多出 3 条来自实验束的行（`cot-translation` / `session-inspector` / `ui-voice-input`）；那些 bundle 默认不在 web profile 里，行根本不存在，去停只是每次启动换来一条 Loader 警告（batch222） | 先查清这个 profile 由哪几个 bundle 组成（官方 `PROFILE_TEMPLATES.web`，现为 `dsh-base` + `dsh-web-app`），只在它们的 patch 里找行；清单跟着官方常量走，不手写 |
 | 用正则从 YAML 里抠「行 id → 包名」 | patch 文件里有 `!!js` 标签、单双引号混用、预设树里还有同名的嵌套行；正则一碰到写法变了就漏（batch222 的实验探针用正则，落地时改成了 AST） | 用 `yaml` 的 AST（`!!js` 用自定义标签接住，取表达式原文），只走「顶层数组 + insert 列表」这两层——预设树（`config.plugins`）里的行不在 `--patch` 能改的那一层 |
+| 锁文件只重解析「一族」之后就当作只有这一族变了 | 从旧锁里摘掉 `@deepseek-ai/dsh*` 再让 npm 重解析，看起来只有 dsh 家族与逐字钉死的 `zod` 变了；但 `libreoffice-kit*` 六个条目也跟着家族从 0.1.5 升到了 0.2.3——实验提交的记录里没提它，升级当天也没有任何守卫报出来，直到出包时 `build/office-kit` 里新旧 zip 并存才暴露（batch223） | 重解析之后拿改前的锁逐包对账，**家族之外出现的每一个条目都要能说出「为什么必须跟着动」**（被家族逐字钉死 / 随家族升的组件）；对账脚本按顶层包分组打印，不要只看 `changed / added / removed` 三个计数。随家族升的组件要过一遍「它的产物是怎么生成、缓存在哪、文件名带不带版本」 |
+| 升级之后直接把钉死的名单改成新值 | `dsh-official-ui` 钉的是「在真实浏览器里验证过的那一版」。升级让它变红是设计如此——红了就照新值改回去，等于把守卫改成「永远记录现状」：面板依赖其实变了也不会有人知道（batch223 升 rc.5 时的两条新停用行） | 顺序固定：先在新产物上跑绿产物级门禁（`verify:dsh --dist` → `verify:dsh:boot`），再拿开发态宿主（完整依赖树）跑一遍同样的探针与产物逐步对照，最后才按实测重钉名单，并在名单的注释里写下这次验证的版本与数字 |
+| 把升级实验分支的锁文件直接 cherry-pick 过来 | 实验是在旧主线上做的，主线此后又动过锁文件；git 能把两边的 hunk 自动合并，合出来的锁「看着」两边都对，却不是 npm 解析出来的东西（batch223） | 代码与名单可以 cherry-pick，锁文件回到主线版本重做一遍解析（规程在 `DEVELOPMENT.md`「dsh 小升级实操」），生成物（`electron-builder.yml` 的清单段）同理——让它由脚本重新生成，再 `git diff` 看是不是只有预期的行 |
 
 ---
 

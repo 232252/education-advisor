@@ -17,6 +17,10 @@
 // kit 预解压成约 735 个散文件。清单与 zip 同一次生成；两者都没变时
 // 可以跳过重打。runtime 的 STORE zip 没有这个缓存，每次 prepackage 都重写。
 //
+// zip 的文件名带 kit 版本：libreoffice-kit 升级后，旧版本的那份在这里
+// 清掉（缓存命中与否都清）。不清的话目录里就有两个 zip，打包会报
+// 「先跑 npm run prepackage」，而重跑多少遍都还是两个。
+//
 // 非 win32 平台跳过（该平台包只服务 Windows 教师机）。
 // zip 用系统 bsdtar（Windows 10+ 自带 System32/tar.exe）；
 // 缺席时报错退出，不静默产出坏资产。
@@ -34,9 +38,10 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { removeStaleKitAssets } from './lib/pack-budget.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dirname, '..')
@@ -73,6 +78,11 @@ const dshVersion = (() => {
 
 const asset = `office-kit-win32-x64-${kitVersion}.zip`
 const zipPath = join(OUT_DIR, asset)
+
+// ---- 旧版本的 zip 先清掉（下面缓存命中会直接退出，所以必须排在它前面）----
+const stale = removeStaleKitAssets(OUT_DIR, asset)
+for (const path of stale.removed) info(`清掉旧版本资产：${basename(path)}`)
+for (const error of stale.errors) fail(`旧版本资产删不掉，打包时会数出两个 zip：${error}`)
 
 // ---- 缓存：清单与 zip 都在且 zip 未变（大小一致 + 源目录未更新则信任）----
 if (existsSync(MANIFEST_PATH) && existsSync(zipPath)) {

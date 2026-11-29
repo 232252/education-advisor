@@ -129,22 +129,66 @@ export function staleUnpackedDirs(outputDir, fs = { existsSync, readdirSync, sta
   return found
 }
 
+/** Delete a path, retrying a few times (Windows file locks). Null when it is gone. */
+function removeWithRetry(target) {
+  let lastError = null
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      rmSync(target, { recursive: true, force: true })
+      return null
+    } catch (err) {
+      lastError = err
+    }
+  }
+  return `${target}: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+}
+
 /** Delete unpacked app dirs before electron-builder. Never deletes Setup.exe. */
 export function removeStaleUnpacked(outputDir) {
   const removed = []
   const errors = []
   for (const target of staleUnpackedDirs(outputDir)) {
-    let lastError = null
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        rmSync(target, { recursive: true, force: true })
-        lastError = null
-        break
-      } catch (err) {
-        lastError = err
-      }
+    const error = removeWithRetry(target)
+    if (error) errors.push(error)
+    else removed.push(target)
+  }
+  return { removed, errors }
+}
+
+// build/office-kit must hold exactly one zip when electron-builder runs
+// (run-electron-builder.mjs and afterPack both count them). The zip's name
+// carries the kit version, so after libreoffice-kit is upgraded the new zip
+// sits next to the old one. The pack then says "run npm run prepackage", but
+// prepackage only looks for the current name, so rerunning it never clears
+// the old file (dsh 0.2.2-rc.5 took libreoffice-kit 0.1.5 → 0.2.3).
+export function isStaleKitAssetName(name, keep) {
+  return /^office-kit-.*\.zip$/i.test(name) && name !== keep
+}
+
+export function staleKitAssets(dir, keep, fs = { existsSync, readdirSync, statSync }) {
+  if (!fs.existsSync(dir)) return []
+  const found = []
+  for (const name of fs.readdirSync(dir)) {
+    if (!isStaleKitAssetName(name, keep)) continue
+    const target = join(dir, name)
+    let st
+    try {
+      st = fs.statSync(target)
+    } catch {
+      continue
     }
-    if (lastError) errors.push(`${target}: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
+    if (st.isFile()) found.push(target)
+  }
+  return found
+}
+
+/** Delete kit zips of other versions before electron-builder. Never deletes the current asset. */
+export function removeStaleKitAssets(dir, keep) {
+  const removed = []
+  const errors = []
+  for (const target of staleKitAssets(dir, keep)) {
+    const error = removeWithRetry(target)
+    if (error) errors.push(error)
     else removed.push(target)
   }
   return { removed, errors }

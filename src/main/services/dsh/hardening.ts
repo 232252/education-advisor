@@ -62,6 +62,12 @@ export const EAA_DISABLED_DSH_ROWS: readonly string[] = [
   'tool-subagent-fork',
   'tool-subagent-control',
   'tool-subagent-list-agents',
+  // dsh 0.2.2-rc.2 起实验性的 agent-team 转为正式工具行：多代理协作
+  // (具名成员 / 多层委派)，与上面四个 subagent 行同族，一并关闭。
+  'tool-agent-team',
+  // dsh 0.2.2-rc.5 新增的官方 Office 文档工具(经官方 office-kit)。未经审视的
+  // 新能力按最严处理：教师侧文档需求由本项目自有的 EAA 教育工具承担。
+  'tool-office',
   'mcp-resources',
 ]
 

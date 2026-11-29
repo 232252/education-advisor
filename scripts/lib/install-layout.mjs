@@ -9,7 +9,7 @@
 // scripts/build-server.mjs (MIT): pnpm deploy with auto-install-peers=false
 // drops dsh-scope, dsh-fs, and the rest of the peer closure.
 //
-// Smoke test on this tree (Electron 45.0.0, dsh 0.2.2-rc.1):
+// Smoke test on this tree (Electron 45, dsh 0.2.2-rc.1 and rc.5):
 //   ELECTRON_RUN_AS_NODE=1 electron -e "require('node-addon-require-builtin').requireBuiltin('internal/modules/esm/loader')"
 // rejects with "unsupported Electron runtime fingerprint" (supported:
 // 43.0.0, 44.0.0, 44.7.0, 45.0.0-alpha.6). Stock node accepts it.
@@ -25,13 +25,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 export const NATIVE_GLOBS = ['**/*.node', '**/*.dll', '**/*.exe', '**/*.dylib', '**/*.so']
 
-/** Packages the live Windows install could not import. Peer-only; not in dsh's dependencies. */
+/**
+ * Packages the live Windows install could not import. Peer-only; not in dsh's dependencies.
+ * Recomputed for dsh 0.2.2-rc.5 (2026-11-28): `dsh-deepseek-account` became a regular
+ * dependency, and rc.2–rc.5 moved bash / jobs / workflow / error / workspace-path to
+ * peer-only. Keep this list equal to `runtimeArchivePackages(lock) − dependencyShipSet(lock)`.
+ */
 export const LIVE_MISSING_PEERS = [
   '@deepseek-ai/dsh-scope',
   '@deepseek-ai/dsh-anonymous-user-id',
   '@deepseek-ai/dsh-attachment',
   '@deepseek-ai/dsh-compaction',
-  '@deepseek-ai/dsh-deepseek-account',
+  '@deepseek-ai/dsh-error',
   '@deepseek-ai/dsh-fs',
   '@deepseek-ai/dsh-llm-deepseek',
   '@deepseek-ai/dsh-ptc-runtime',
@@ -42,6 +47,11 @@ export const LIVE_MISSING_PEERS = [
   '@deepseek-ai/dsh-session-title-llm',
   '@deepseek-ai/dsh-shell',
   '@deepseek-ai/dsh-spill',
+  // new in 0.2.2-rc.2..rc.5
+  '@deepseek-ai/dsh-bash-local',
+  '@deepseek-ai/dsh-jobs',
+  '@deepseek-ai/dsh-workflow',
+  '@deepseek-ai/dsh-util-workspace-path',
 ]
 
 /** Must be in the runtime zip. A lockfile link (vendor/pi-ai) can hide these from a naive walk. */

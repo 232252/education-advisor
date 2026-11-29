@@ -1,10 +1,10 @@
 // Extract a STORE zip shipped under resources/ into userData.
 //
-// Electron 45.0.0 is not a fingerprint dsh 0.2.2-rc.1 accepts, so the child
-// stays on the staged node.exe and cannot read app.asar. The install copies
-// one zip; the first launch (or the startup warmup) expands it to a real
-// directory. A matching sha256 stamp skips that rewrite on later launches
-// and on upgrades that did not change the archive.
+// Electron 45 is not a fingerprint dsh 0.2.2 accepts (checked on rc.1 and
+// rc.5), so the child stays on the staged node.exe and cannot read app.asar.
+// The install copies one zip; the first launch (or the startup warmup) expands
+// it to a real directory. A matching sha256 stamp skips that rewrite on later
+// launches and on upgrades that did not change the archive.
 //
 // 解压走 utils/zip-extract(不用 extract-zip:它在 Node 26 上解「压缩数据超过 32 KiB」的
 // DEFLATE 条目会挂死,见 zip-extract 的头注释)。

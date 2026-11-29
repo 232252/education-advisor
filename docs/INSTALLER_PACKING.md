@@ -71,7 +71,13 @@ it calls `npm run prepackage` itself. The chain is:
 3. `scripts/build-office-kit-asset.mjs` — one deflate zip under
    `build/office-kit/`. Non-Windows hosts skip. The zip and its manifest
    are cached when unchanged. Do not write this zip under `dist/`;
-   `files: dist/**/*` would put a second copy in `app.asar`.
+   `files: dist/**/*` would put a second copy in `app.asar`. The zip's
+   name carries the kit version, so a dsh upgrade that moves
+   `@deepseek-ai/libreoffice-kit` leaves the previous version's zip next
+   to the new one. The script removes every other
+   `office-kit-win32-x64-*.zip` before it checks its cache; a pack needs
+   exactly one (batch223 — before that, rerunning prepackage could not
+   clear it).
 4. `scripts/compute-unpack-closure.mjs` — walks the dependency closure
    and rewrites the two sentinels in `electron-builder.yml` via
    `scripts/lib/install-layout.mjs`. `asarUnpack` stays the five native
@@ -89,11 +95,15 @@ it calls `npm run prepackage` itself. The chain is:
    is not method 0, or contains `node_modules/pnpm/` or
    `node_modules/@pnpm/exe`. The log line
    `[build-dsh-archives] dsh-runtime … MB store` is the zip's own size,
-   not an uncompressed estimate. A clean runtime zip is about **149–178 MB**
+   not an uncompressed estimate. A clean runtime zip is about **149–192 MB**
    (CI Windows 3.3.7-beta.6 measured 178,512,965 bytes, 576 packages,
    15,335 files, before the official UI packages were slimmed; local
    3.3.7-beta.11 after batch222 measured 149,310,193 bytes, 511 packages,
-   13,988 files). A clean `dsh-im.zip` is about **69–73 MB**.
+   13,988 files, on dsh 0.2.2-rc.1; local after batch223 on dsh 0.2.2-rc.5
+   measured 191,634,012 bytes, 516 packages, 17,807 files — rc.5 grew the
+   official web frontend shell from 5.6 MB to 21.0 MB, and with the whole
+   UI layer rc.5 would have been 240,455,687 bytes, over budget). A clean
+   `dsh-im.zip` is about **69–73 MB**.
    `@deepseek-ai/libreoffice-kit-*` is not a member of this zip. The
    Windows kit is the separate office-kit deflate zip. Leaving the
    darwin kit in the runtime zip adds about 161 MB and fails the budget
@@ -413,8 +423,11 @@ The bundled Node is part of the Setup budget. The v26.13.1 `node.exe` is
 100,089,160 bytes against 86,997,320 for the v22.23.2 it replaced; the
 local clean pack measured 292,113,562 bytes on 2026-11-29
 (287,948,424 before the Node upgrade; batch209 then stopped the vendored
-pi-ai from carrying a second copy of `typebox`, −0.4 MB), 17.9 MB under
-the ceiling.
+pi-ai from carrying a second copy of `typebox`, −0.4 MB). Later the same
+day batch222 (official UI slimmed) measured 284,775,182 and batch223
+(dsh 0.2.2-rc.1 → rc.5, with `libreoffice-kit` 0.1.5 → 0.2.3 and the
+office-kit zip 69.0 → 71.9 MB) measured 295,525,772, 14.5 MB under the
+ceiling.
 
 To raise a ceiling because a feature legitimately grew the pack:
 

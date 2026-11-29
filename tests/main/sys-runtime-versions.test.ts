@@ -6,6 +6,8 @@
 // 升级必漂移（Electron 43.2 vs 实际 45 已经漂移）。
 // =============================================================
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
@@ -81,6 +83,11 @@ describe('sys:get-runtime-versions', () => {
 
     configureDshRuntimeVersion('')
     const fallback = (await handler?.({} as never)) as { dsh: string }
-    expect(fallback.dsh).toBe('0.2.2-rc.1')
+    // 兜底值必须等于已安装的 @deepseek-ai/dsh 版本(与 dsh-version-pin 同口径),
+    // 这样 dsh 小升级时这里不需要跟着改字面量
+    const installed = (
+      JSON.parse(readFileSync(join(import.meta.dirname, '../../node_modules/@deepseek-ai/dsh/package.json'), 'utf8')) as { version: string }
+    ).version
+    expect(fallback.dsh).toBe(installed)
   })
 })

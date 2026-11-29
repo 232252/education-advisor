@@ -1,9 +1,9 @@
 // =============================================================
-// dsh 0.2.2-rc.1 的 node-addon-require-builtin 仍只认 43.0.0 / 44.0.0 /
-// 44.7.0 / 45.0.0-alpha.6。本应用是 Electron 45.0.0，用它自己的 exe 加
-// ELECTRON_RUN_AS_NODE 去跑 dsh，requireBuiltin 直接拒绝。机器上的独立
-// node（打包态是 resources/dsh-node）可以。闭包本身放在 runtime zip 里，
-// 首启解到 userData，不进 app.asar。
+// dsh 0.2.2 带的 node-addon-require-builtin 只认 43.0.0 / 44.0.0 / 44.7.0 /
+// 45.0.0-alpha.6（rc.1 与 rc.5 相同，electron-fingerprint 用例对着真实安装包守着）。
+// 本应用是 Electron 45，用它自己的 exe 加 ELECTRON_RUN_AS_NODE 去跑 dsh，
+// requireBuiltin 直接拒绝。机器上的独立 node（打包态是 resources/dsh-node）
+// 可以。闭包本身放在 runtime zip 里，首启解到 userData，不进 app.asar。
 // =============================================================
 
 import { execFileSync, type SpawnOptions } from 'node:child_process'

@@ -416,7 +416,7 @@ reactions off, group @-mention still required).
 
 The agent loop no longer runs inside the Electron main process. Model
 calls execute in a separate **dsh subprocess** (`@deepseek-ai/dsh`
-0.2.2-rc.1); the Electron host stays thin — it owns the window, the
+0.2.2-rc.5); the Electron host stays thin — it owns the window, the
 API keys, and the plugin assembly. Everything that owns the
 conversation lives in `src/main/services/dsh/`:
 

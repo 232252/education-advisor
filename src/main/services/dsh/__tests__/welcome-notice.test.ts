@@ -23,8 +23,10 @@ describe('连接中心跳过预览版说明', () => {
     const file = require.resolve('@deepseek-ai/dsh-client-ui-settings-models/package.json')
     const client = join(file, '..', 'lib', 'client.js')
     return readFile(client, 'utf8').then((text) => {
-      const match = text.match(/WELCOME_NOTICE_VERSION = "([^"]+)"/)
-      expect(match?.[1]).toBe(DSH_WELCOME_NOTICE_VERSION)
+      // 官方打包器对引号风格与空格不作保证(0.2.2-rc.5 起是不带空格的反引号写法),
+      // 三种引号、等号两侧空白可有可无
+      const match = text.match(/WELCOME_NOTICE_VERSION\s*=\s*(["'`])([^"'`]+)\1/)
+      expect(match?.[2]).toBe(DSH_WELCOME_NOTICE_VERSION)
     })
   })
 

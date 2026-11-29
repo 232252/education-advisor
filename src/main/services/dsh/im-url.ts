@@ -1,7 +1,7 @@
 // =============================================================
 // 从 `dsh web` 启动日志里取出带进程 token 的根 URL。
 //
-// 0.2.2-rc.1 的 web-app 在 Loader 就绪后打印一行：
+// 0.2.2-rc.1 起（rc.5 相同）的 web-app 在 Loader 就绪后打印一行：
 //   dsh web: http://127.0.0.1:<port>/?token=...
 //   dsh web: http://127.0.0.1:<port>/?token=... (LAN: http://...)
 // 连接中心的 iframe 必须打开这一行，裸端口没有签名 cookie。

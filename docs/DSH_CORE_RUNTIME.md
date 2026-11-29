@@ -95,10 +95,10 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 
 - 名单不写死在打包脚本里：`scripts/lib/install-layout.mjs` 从两份 `dsh.client.inject` 出发，沿官方包的 `dependencies` / `peerDependencies` / `client inject` 算闭包。`tests/main/dsh-official-ui.test.ts` 把结果钉在当前版本上 —— 升级后闭包变了会先红，重新跑过门禁再更新名单。
 - 归档里没有的界面包，web profile 里对应的行在连接中心启动时停用：`src/main/services/dsh/im-host-ui.ts` 按 `dsh-runtime.json` 的 `uiRowsDisabled` 生成 `--patch`。行 id 是打包时从 web profile 的两个 bundle（`dsh-base` + `dsh-web-app`）的 patch 里取的；浏览器那一半落在这些包里的宿主行（`dsh-message-quotes` → `ui-chat` 这种）连坐，否则浏览器会去加载不存在的模块。
-- 0.2.2-rc.1 上：裁 51 个包（24.5 MiB、1355 个文件）、停用 48 行，运行时归档 175.3 MB → 149.3 MB。
-- 验证靠行为、不靠名单：`npm run verify:dsh:boot` 在真实浏览器里把面板按路径点一遍（`scripts/lib/im-panel-probe.mjs`：入口、手动接入、每个频道、设置页），页面文字与零报错才判过。启动门禁的前两步量不出界面这一层 —— 60 个界面包逐个拿掉它们都照样绿。
+- 数字随版本变，当前（0.2.2-rc.5）：裁 53 个包、停用 50 行。rc.1 上是 51 / 48，宿主例外两版相同。体积上这一刀对 rc.5 更要紧：整层界面时归档 240.5 MB，超出 230 MB 预算，升级因此先停在实验分支上；裁掉之后 191.6 MB（rc.1 瘦身后是 149.3 MB）。
+- 验证靠行为、不靠名单：`npm run verify:dsh:boot` 在真实浏览器里把面板按路径点一遍（`scripts/lib/im-panel-probe.mjs`：入口、手动接入、每个频道、设置页），页面文字与零报错才判过。启动门禁的前两步量不出界面这一层 —— 60 个界面包逐个拿掉它们都照样绿。dsh 升级之后名单重钉的依据也是它：新产物上跑绿，再拿开发态宿主（完整官方界面）跑一次同样的探针逐步对照。
 
-还没裁的：实验功能束 `dsh-experimental-*`（28 个包，约 4.2 MiB）按 3.3 应当不进教师包，目前仍在归档里。它们是独立的 bundle，默认不在 web / sdk profile 的加载列表里；裁之前要单独验。
+还没裁的：实验功能束 `dsh-experimental-*`（0.2.2-rc.5 上 24 个包，约 5.5 MiB；rc.1 上是 28 个、4.2 MiB）与电脑操作 `dsh-cua*`（约 1 MiB）按 3.3 应当不进教师包，目前仍在归档里。它们是独立的 bundle，默认不在 web / sdk profile 的加载列表里；裁之前要单独验。
 
 ### 3.3 现在不预装、但不禁止未来用
 
@@ -121,7 +121,7 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 
 ### 4.1 升级单元
 
-- **只在一处锁定官方版本**（当前是 `0.2.2-rc.1` 这一组 `dsh-*` / `dsh-sdk-*`，以及单独锁定的 `@xmanrui/dsh-im`）。 bump 时改这一处，由现有打包脚本展开闭包。
+- **只在一处锁定官方版本**（当前是 `0.2.2-rc.5` 这一组 `dsh-*` / `dsh-sdk-*`，以及单独锁定的 `@xmanrui/dsh-im`）。 bump 时改这一处，由现有打包脚本展开闭包。实操步骤与每一步的实测情况见 [DEVELOPMENT.md](./DEVELOPMENT.md)「dsh 小升级实操」。
 - **运行时按官方 `sdk` profile 取功能闭包**，再按第 3.2 节的模式去掉显示层。不要改成「我们自己点名要哪 80 个包」——那会让每次官方加包都变成一次规划。
 - **连接中心跟 dsh-im 的发布走**，继续用约定的 `dshImClient` 接口（当前 v1：`render` / `setSettingsVisible`），不在主程序里打补丁改插件源码。
 
@@ -149,7 +149,7 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 | 官方 sdk 工具 / 插件行清单 | 新出现的模型侧工具行未进入「允许」或「关闭」名单则失败 | 官方新加工具时，补一行 id，避免漏关导致教师机暴露 shell |
 | SDK 客户端表面 | `HarnessClient` 仍暴露约定方法，否则失败 | 小更新改了方法名，会在 CI 暴露，而不是装到教师机才坏 |
 | dsh-im 合约 | `dshImClient.version` 与面板方法仍在，否则失败 | 连接中心跟官方插件小升 |
-| 随包形态 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留第 3.2 节的宿主例外（9 个），要停用的行（48 条）与归档对得上。名单变了先红——那是面板的依赖变了，重新量过再更新 | 防止以后打包脚本又把官方壳打回来，或把面板要用的包裁掉；宿主例外的闭包按声明算，不靠人记 |
+| 随包形态 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留第 3.2 节的宿主例外（9 个），要停用的行（50 条）与归档对得上。名单变了先红——那是面板的依赖变了，重新量过再更新 | 防止以后打包脚本又把官方壳打回来，或把面板要用的包裁掉；宿主例外的闭包按声明算，不靠人记 |
 | 归档与清单一致 | `verify:dsh --dist`：产物里的运行时归档只剩宿主例外，清单 `uiRowsDisabled` 与归档对得上 | 归档与清单不是同一次 prepackage 产出的，连接中心就会去停不存在的行、或漏停已经裁掉的行 |
 | 打包产物的启动门禁（batch221 / 222） | `release.yml` 的 Windows 打包任务跑 `npm run verify:dsh:boot -- release-v11/win-unpacked`：用生产代码解压两个归档，随包 Node 真实完成 sdk `initialize` 握手，再拉起 IM web 宿主并取回根页面，最后在真实浏览器里把连接中心面板按路径点一遍（`scripts/lib/im-panel-probe.mjs`：入口 / 手动接入 / 每个频道 / 设置页，页面文字与零报错才判过）。红了先分清是握手、宿主起不来，还是面板哪一步不对，回到上一个绿的状态（pin / 界面包名单 / 装配脚本）。本地同样可以跑 | 版本号对、原生插件能加载，都证明不了面板起得来。前两步还证明不了面板能用——逐个拿掉闭包里的包做变异验证，只有 7 个会红，60 个 `dsh-client-ui-*` 全部照样绿；界面那一层靠第三步盖住，但它只盖住走到的路径 |
 | 已有单测与打包 | 现有 hardening、preset、im-host、Quality gates 继续跑 | 回归 |

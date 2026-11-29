@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 const electron = join(import.meta.dirname, '../../node_modules/electron/dist/electron')
 
-describe('Electron cannot host dsh 0.2.2-rc.1', () => {
+describe('Electron cannot host dsh 0.2.2 (checked on rc.1 and rc.5)', () => {
   it('requireBuiltin 拒绝 Electron 45 的指纹，stock node 可以', () => {
     if (!existsSync(electron)) return
     const script = `

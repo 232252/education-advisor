@@ -36,7 +36,7 @@ const root = join(import.meta.dirname, '../..')
 const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'))
 const short = (name: string) => name.slice('@deepseek-ai/'.length)
 
-/** 宿主例外:IM 面板声明的 client inject 的依赖闭包里、真实存在的界面包(2026-11-29 对着 0.2.2-rc.1 量出来的) */
+/** 宿主例外:IM 面板声明的 client inject 的依赖闭包里、真实存在的界面包(2026-11-29 对着 0.2.2-rc.1 量出来的;rc.5 上闭包未变) */
 const HOST_UI_EXCEPTIONS = [
   'dsh-client-ui-context-menu',
   'dsh-client-ui-conversation',
@@ -50,16 +50,19 @@ const HOST_UI_EXCEPTIONS = [
 ]
 
 /**
- * 归档里不再有界面包之后,web profile 里要停用的行(0.2.2-rc.1 的 dsh-base + dsh-web-app)。
- * 在真实浏览器里验证过:停掉这些行、拿掉那 51 个包,连接中心 18 步(初屏 / 手动接入 / 扫码 /
- * 14 个频道 / 设置页)的页面文字与完整运行时逐步一致、零报错。
+ * 归档里不再有界面包之后,web profile 里要停用的行(0.2.2-rc.5 的 dsh-base + dsh-web-app)。
+ * 在真实浏览器里验证过(rc.1 上 48 行 / 51 个包,rc.5 上 50 行 / 53 个包,各验证一次):
+ * 停掉这些行、拿掉这些包,连接中心 18 步(初屏 / 手动接入 / 扫码 / 14 个频道 / 设置页)的
+ * 页面文字与完整运行时逐步一致、零报错。rc.5 新增的两行:ui-account-notifications、ui-agent-team。
  */
 const ROWS_DISABLED = [
   'directory-picker',
   'entry-customization',
   'message-quotes',
   'session-log-download',
+  'ui-account-notifications',
   'ui-agent-preset',
+  'ui-agent-team',
   'ui-approval',
   'ui-attachment',
   'ui-brand-official',
@@ -244,7 +247,7 @@ describe('official UI packages: pattern rule with host exceptions', () => {
   })
 })
 
-describe('pinned against the installed dsh (0.2.2-rc.1)', () => {
+describe('pinned against the installed dsh (0.2.2-rc.5)', () => {
   it('web profile 由 dsh-base + dsh-web-app 组成,两者都在归档里', () => {
     const bundles = webProfileBundles(root)
     expect(bundles).toEqual(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
@@ -260,12 +263,12 @@ describe('pinned against the installed dsh (0.2.2-rc.1)', () => {
     for (const name of IM_PANEL_SEEDS) expect(closure.has(name), name).toBe(true)
   })
 
-  it('其余 51 个界面包全部不随包;归档里的界面包只剩例外', () => {
+  it('其余 53 个界面包全部不随包;归档里的界面包只剩例外', () => {
     const gone = officialUiNotShipped(lock)
     const archive = runtimeArchivePackages(lock)
     const uiInArchive = [...archive].filter((name) => name.startsWith(OFFICIAL_UI_PREFIX))
     expect(uiInArchive.map(short).sort()).toEqual(HOST_UI_EXCEPTIONS)
-    expect(gone.size).toBe(51)
+    expect(gone.size).toBe(53)
     for (const name of gone) expect(archive.has(name), name).toBe(false)
     for (const name of HOST_UI_EXCEPTIONS) expect(archive.has(`@deepseek-ai/${name}`), name).toBe(true)
   })

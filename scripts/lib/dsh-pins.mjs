@@ -45,7 +45,7 @@ export function dshPinMismatches(pkg) {
 }
 
 /**
- * npm 安装脚本白名单(pkg.allowScripts,形如 { "@deepseek-ai/dsh-subprocess-local@0.2.2-rc.1": true })
+ * npm 安装脚本白名单(pkg.allowScripts,形如 { "@deepseek-ai/dsh-subprocess-local@0.2.2-rc.5": true })
  * 里 name 的版本键。
  * @returns {string[]}
  */

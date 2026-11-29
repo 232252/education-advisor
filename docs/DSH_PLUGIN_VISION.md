@@ -2,7 +2,7 @@
 
 随包范围（要功能、不要官方界面）和小升级走 GitHub CI 的做法，以 [DeepSeek 核心运行时规划](./DSH_CORE_RUNTIME.md) 为准。官方插件写法和各功能是否做成插件，以 [官方插件标准与产品插件化计划](./DSH_PLUGIN_STANDARD.md) 为准。
 
-桌面端的 Agent 循环已经走 DeepSeek Harness **0.2.2-rc.1**（`createDshAgent`），不再创建 Pi Agent。连接中心的页面是官方 **dsh-im 5.10.0**（`vendor/dsh-im`，与 npm 发布产物一致）。宿主只负责窗口、密钥、dsh 进程和插件目录。
+桌面端的 Agent 循环已经走 DeepSeek Harness **0.2.2-rc.5**（`createDshAgent`；2026-11-29 由 rc.1 升上来），不再创建 Pi Agent。连接中心的页面是官方 **dsh-im 5.10.0**（`vendor/dsh-im`，与 npm 发布产物一致）。宿主只负责窗口、密钥、dsh 进程和插件目录。
 
 官方 `integrations/desktop-panel` 只在桌面 iframe 里启用（`window.parent !== window`）。教育参谋用的是顶层 `WebContentsView`（登录 cookie 是 SameSite=Strict，跨源 iframe 会丢），所以侧栏入口放在 `vendor/dsh-im/integrations/eaa-panel`，槽位和 `dshImClient` v1 与官方接入说明一致。
 

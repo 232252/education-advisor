@@ -341,8 +341,8 @@ function sessionIdOf(n: DshNotification): string | undefined {
  *
  * Electron 专属项：
  * - dshBin：归档内路径对纯 node 子进程不可见，必须换成 app.asar.unpacked 的真实路径。
- * - ELECTRON_RUN_AS_NODE：SDK 写死用 process.execPath。dsh 0.2.2-rc.1 拒绝
- *   Electron 45.0.0 的指纹，所以真正拉起前会改走独立 node，并去掉这个变量。
+ * - ELECTRON_RUN_AS_NODE：SDK 写死用 process.execPath。dsh 0.2.2-rc.1 起拒绝
+ *   Electron 45 的指纹，所以真正拉起前会改走独立 node，并去掉这个变量。
  *   只有找不到 node 时才仍用 Electron 自己的 exe，这时必须带上它，否则起的是
  *   第二个应用窗口。
  */

@@ -5,10 +5,10 @@
 // 每步记 DOM 概况、页面文字、报错增量,并截图。最后由 judgePanel 判定。
 //
 // 为什么需要它:打包时官方界面包只留连接中心用得到的 9 个(scripts/lib/install-layout.mjs),
-// 其余 51 个的行在宿主启动时停用。「面板还能不能用」只有真在浏览器里点一遍才知道 ——
+// 其余的行在宿主启动时停用。「面板还能不能用」只有真在浏览器里点一遍才知道 ——
 // 启动门禁(batch221)量不出这一层:60 个界面包逐个拿掉它都照样绿。
 //
-// 用法(通常经 tests/main/dsh-dist-panel.test.ts,接在 npm run verify:dsh:boot 里):
+// 用法(通常经 tests/main/dsh-dist-boot.test.ts,接在 npm run verify:dsh:boot 里):
 //   node scripts/lib/im-panel-probe.mjs <url> <outDir>
 // 契约:
 //   - probeImPanel({ url, outDir, … }) → result(见下);Electron 起不来 / 连不上 CDP 直接抛;

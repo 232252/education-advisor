@@ -20,7 +20,7 @@ const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')) a
   packages: Record<string, unknown>
 }
 describe('dsh runtime closure', () => {
-  it('15 个线上缺失的 peer 在闭包里，但不在 electron-builder 的 dependencies 遍历里', () => {
+  it('线上缺失的 peer（仅 peer、不在依赖遍历里）都在闭包里，且不在 dependencies 遍历里', () => {
     const archive = runtimeArchivePackages(lock)
     const ship = dependencyShipSet(lock)
     for (const name of LIVE_MISSING_PEERS) {
