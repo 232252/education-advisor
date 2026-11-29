@@ -10,13 +10,14 @@
 //     grades 由 AcademicsPage 自身的 loadGrades + useEffect 维护。
 //   - useMultiLoader 不调用 toast；原 loadInitialData 里有 toast.error
 //     兜底，迁移后改为通过 errors 暴露（与 hook 设计一致）。
+//   - batch255：errors / readyKeys 真的交回页面（此前算出来就丢了）；配置与考试列表
+//     失败时 fetcher throw —— 以前落成 null / []，学业页显示「没有考试」。
 // =============================================================
 
 import type { AcademicConfig, ClassEntity, EAAStudent, ExamDef } from '@shared/types'
 import { useMemo } from 'react'
 import { useMultiLoader } from '../../../hooks/useMultiLoader'
-import { unwrapApiData } from '../../../lib/academics'
-import { getAPI } from '../../../lib/ipc-client'
+import { fetchAcademicConfig, fetchExamCatalog } from '../../../lib/academic-catalog'
 import { useClassStore } from '../../../stores/class/store'
 import { useStudentStore } from '../../../stores/student/store'
 
@@ -30,10 +31,13 @@ interface AcademicsInitialData {
 interface UseAcademicsDataResult {
   data: AcademicsInitialData
   loading: boolean
+  /** 各 key 的失败原因（成功的 key 不在对象中），页面据此画「N 项数据加载失败」条 */
+  errors: Partial<Record<keyof AcademicsInitialData, Error>>
+  readyKeys: Set<keyof AcademicsInitialData & string>
   reload: () => void
 }
 
-/** useMultiLoader fetcher 解包 IPC 结果；失败时 fetcher 抛错，由 hook 记入 errors */
+/** useMultiLoader fetcher；主进程回失败信封时 throw，由 hook 记入 errors */
 async function unwrapStudents(): Promise<EAAStudent[]> {
   // M20: 复用共享 studentStore — 与 Students/Classes/Dashboard 跨页共享(TTL 3s)
   const students = await useStudentStore.getState().fetchItems()
@@ -43,14 +47,6 @@ async function unwrapStudents(): Promise<EAAStudent[]> {
 async function unwrapClassList(): Promise<ClassEntity[]> {
   // M20: 复用共享 classStore
   return useClassStore.getState().fetchItems()
-}
-
-async function unwrapConfig(): Promise<AcademicConfig | null> {
-  return unwrapApiData(await getAPI().academic.getConfig(), null)
-}
-
-async function unwrapExams(): Promise<ExamDef[]> {
-  return unwrapApiData(await getAPI().academic.listExams(), [])
 }
 
 const FALLBACKS = {
@@ -65,13 +61,16 @@ export function useAcademicsData(): UseAcademicsDataResult {
     () => ({
       students: unwrapStudents,
       classList: unwrapClassList,
-      config: unwrapConfig,
-      exams: unwrapExams,
+      config: fetchAcademicConfig,
+      exams: fetchExamCatalog,
     }),
     [],
   )
 
-  const { data, loading, reload } = useMultiLoader(fetchers, { deps: [], fallbacks: FALLBACKS })
+  const { data, loading, reload, errors, readyKeys } = useMultiLoader(fetchers, {
+    deps: [],
+    fallbacks: FALLBACKS,
+  })
 
-  return { data: data as AcademicsInitialData, loading, reload }
+  return { data: data as AcademicsInitialData, loading, reload, errors, readyKeys }
 }

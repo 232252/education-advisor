@@ -39,6 +39,26 @@ describe('getErrorMessage — 优先级', () => {
     const long = 'x'.repeat(1000)
     expect(getErrorMessage({ data: long, stderr: 'short' })).toBe(long)
   })
+
+  // batch255:handleIpc 兜底的失败信封是 { success:false, error },个别 handler 用 message ——
+  // 原来只认 data / stderr,主进程抛的错到提示里一律成「未知错误」
+  it('data / stderr 都空时取 error(主进程 handleIpc 的失败信封)', () => {
+    expect(getErrorMessage({ success: false, error: 'db locked' })).toBe('db locked')
+  })
+
+  it('error 也没有时取 message', () => {
+    expect(getErrorMessage({ success: false, message: 'Agent not found: x' })).toBe(
+      'Agent not found: x',
+    )
+  })
+
+  it('error 与 stderr 同时有值时仍以 stderr 为先(原有优先级不变)', () => {
+    expect(getErrorMessage({ stderr: 'raw stderr', error: 'wrapped' })).toBe('raw stderr')
+  })
+
+  it('四个字段都空时才返回 fallback', () => {
+    expect(getErrorMessage({ data: '', stderr: '', error: '', message: '' }, 'none')).toBe('none')
+  })
 })
 
 describe('getAPI — window.api 可用性', () => {

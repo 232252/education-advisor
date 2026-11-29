@@ -11,10 +11,9 @@
 // 不是「班主任 / 科任」身份切换——班主任也可以切到成绩优先。
 // =============================================================
 
-import { AlertTriangle, RotateCw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button } from '../../components/Button'
+import { LoadFailedBanner } from '../../components/LoadFailedBanner'
 import { PageHeader } from '../../components/PageHeader'
 import { PageSkeleton } from '../../components/Skeleton'
 import { useLocalStorage } from '../../hooks/useLocalStorage'
@@ -107,12 +106,11 @@ export function DashboardPage() {
     }
   }, [loading, errors])
 
-  const failedSources = [
-    ...Object.keys(errors),
-    ...(isGrades ? Object.keys(academic.errors) : []),
-  ].join(', ')
-  const failedCount =
-    Object.keys(errors).length + (isGrades ? Object.keys(academic.errors).length : 0)
+  // batch255:失败条抽成共用件 LoadFailedBanner(学业页 / 班级成绩分析也用它)
+  const allErrors = useMemo(
+    () => ({ ...errors, ...(isGrades ? academic.errors : {}) }),
+    [errors, isGrades, academic.errors],
+  )
 
   // 备忘卡片独立于 lens/班级筛选,挂全局刷新即可(refreshKey 递增触发重载)
   const [memoRefreshKey, setMemoRefreshKey] = useState(0)
@@ -169,25 +167,7 @@ export function DashboardPage() {
         }
       />
       <div className="p-6 space-y-6">
-        {failedCount > 0 && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-300/60 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 px-4 py-2.5">
-            <div className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>
-                {t('page.dashboard.partialLoadFailed', `${failedCount} 项数据加载失败`)}:
-                <span className="ml-1 font-mono opacity-75">{failedSources}</span>
-              </span>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              icon={<RotateCw className="h-3.5 w-3.5" />}
-              onClick={handleRefresh}
-            >
-              {t('common.retry', '重试')}
-            </Button>
-          </div>
-        )}
+        <LoadFailedBanner errors={allErrors} onRetry={handleRefresh} />
 
         {isGrades ? (
           <AcademicDashboardBody

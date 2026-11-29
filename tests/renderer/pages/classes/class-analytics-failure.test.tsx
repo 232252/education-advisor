@@ -68,3 +68,27 @@ describe('useClassGradesAnalytics — 全部考试部分失败', () => {
     expect(result.current.errors.classGrades).toBeTruthy()
   })
 })
+
+// batch255:目录(考试列表 / 配置)经旧 unwrapApiData 落成 [] / null —— 考试下拉是空的、
+// catalogReady 照常落定、errors 里却没有它,页面还劝人「去建考试」。
+describe('useClassGradesAnalytics — 目录加载失败', () => {
+  it('考试列表回失败信封 → errors.exams,catalogReady 落定', async () => {
+    mocks.listExams.mockResolvedValue({ success: false, error: 'db locked' })
+    const { result } = renderHook(() =>
+      useClassGradesAnalytics({ enabled: true, students, classId: 'G7-1' }),
+    )
+    await waitFor(() => expect(result.current.catalogReady).toBe(true))
+    expect(result.current.errors.exams?.message).toContain('db locked')
+    expect(result.current.exams).toEqual([])
+  })
+
+  it('配置回失败信封 → errors.config,科目回落默认目录', async () => {
+    mocks.getConfig.mockResolvedValue({ success: false, error: 'config broken' })
+    const { result } = renderHook(() =>
+      useClassGradesAnalytics({ enabled: true, students, classId: 'G7-1' }),
+    )
+    await waitFor(() => expect(result.current.catalogReady).toBe(true))
+    expect(result.current.errors.config?.message).toContain('config broken')
+    expect(result.current.subjects.length).toBeGreaterThan(0)
+  })
+})

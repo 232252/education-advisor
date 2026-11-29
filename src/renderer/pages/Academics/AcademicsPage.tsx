@@ -21,6 +21,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/Button'
 import { EmptyState } from '../../components/EmptyState'
+import { LoadFailedBanner } from '../../components/LoadFailedBanner'
 import { PageHeader } from '../../components/PageHeader'
 import { CardSkeleton, PageSkeleton } from '../../components/Skeleton'
 import { Tabs } from '../../components/Tabs'
@@ -65,7 +66,8 @@ export function AcademicsPage() {
   ]
 
   // ===== 初始并行加载 (students / classList / config / exams) =====
-  const { data: initialData, loading, reload } = useAcademicsData()
+  // batch255:errors 交回页面 —— 考试列表 / 配置拉不下来时要看得见,以前显示成「没有考试」
+  const { data: initialData, loading, reload, errors: initialErrors } = useAcademicsData()
   const { students, classList, config, exams } = initialData
 
   // ===== 本地状态 =====
@@ -270,6 +272,7 @@ export function AcademicsPage() {
 
         {/* Tab 内容(tab chunk 加载窗口显示卡片骨架) */}
         <div className="p-6">
+          <LoadFailedBanner errors={initialErrors} onRetry={reload} />
           <Suspense
             fallback={
               <div className="space-y-4">

@@ -11,7 +11,6 @@ import {
   EXAM_TYPE_BADGE,
   EXAM_TYPE_LABEL,
   sortByDateDesc,
-  unwrapApiData,
 } from '../../../../src/renderer/lib/academics'
 import {
   DEFAULT_EXAM_TYPES,
@@ -70,22 +69,8 @@ describe('sortByDateDesc', () => {
   })
 })
 
-// ---------- unwrapApiData ----------
-
-describe('unwrapApiData', () => {
-  it('成功且有数据 → 返回 data', () => {
-    expect(unwrapApiData({ success: true, data: ['x'] }, [])).toEqual(['x'])
-  })
-
-  it('失败 → 返回 fallback', () => {
-    expect(unwrapApiData({ success: false, data: ['x'] }, [])).toEqual([])
-  })
-
-  it('成功但无 data → 返回 fallback', () => {
-    expect(unwrapApiData<string[]>({ success: true }, [])).toEqual([])
-    expect(unwrapApiData<null>({ success: true }, null)).toBeNull()
-  })
-})
+// ---------- unwrapApiData 已删除(batch255):失败落兜底让失败和「没数据」长得一样,
+//            解包统一走 lib/ipc-envelope 的 unwrapOrThrow,用例见 tests/renderer/lib/ipc-envelope.test.ts ----------
 
 // ---------- DEFAULT_SUBJECTS / DEFAULT_EXAM_TYPES ----------
 

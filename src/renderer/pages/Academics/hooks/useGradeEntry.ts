@@ -190,10 +190,16 @@ export function useGradeEntry({
             singleBaselineRef.current = { ...singleBaselineRef.current, ...incoming }
             return merged
           })
+        } else {
+          // batch255:全班成绩拉不下来要说 —— 上面的 effect 已经把表清空,这里再不出声,
+          // 整班看起来像「都还没录」,教师可能重录一遍
+          toast.error(
+            tr('page.academics.toast.classGradesLoadFailed', { error: getErrorMessage(res) }),
+          )
         }
       } catch (err) {
         if (classGradesGenRef.current !== gen) return
-        console.warn('[GradeEntry] Load class grades failed:', err)
+        toast.error(tr('page.academics.toast.classGradesLoadFailed', { error: errText(err) }))
       }
     },
     [students],

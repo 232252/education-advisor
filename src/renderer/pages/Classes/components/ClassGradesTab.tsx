@@ -14,6 +14,7 @@ import { Button } from '../../../components/Button'
 import { Card } from '../../../components/Card'
 import { DeltaBadge } from '../../../components/DeltaBadge'
 import { EmptyState } from '../../../components/EmptyState'
+import { LoadFailedBanner } from '../../../components/LoadFailedBanner'
 import { ClassGradeSheetDocument } from '../../../components/print/ClassGradeSheetDocument'
 import { PrintOverlay } from '../../../components/print/PrintOverlay'
 import { useT } from '../../../i18n'
@@ -83,6 +84,7 @@ export function ClassGradesTab({
     catalogReady,
     gradesReady,
     compareReady,
+    errors,
     reload,
   } = analytics
 
@@ -159,6 +161,10 @@ export function ClassGradesTab({
   }
 
   if (exams.length === 0) {
+    // batch255:考试列表是「拉失败了」而不是「没有」—— 给失败条与重试,不劝人去建考试
+    if (errors.exams) {
+      return <LoadFailedBanner errors={errors} onRetry={reload} />
+    }
     return (
       <EmptyState
         icon={<BookOpen size={28} />}
@@ -175,6 +181,8 @@ export function ClassGradesTab({
 
   return (
     <div className="space-y-4">
+      {/* batch255:成绩 / 对比 / 趋势任一份拉失败都在这里说(此前 hook 记了 errors,页面不读) */}
+      <LoadFailedBanner errors={errors} onRetry={reload} />
       <div className="flex flex-wrap items-center gap-2">
         <select
           value={examId}

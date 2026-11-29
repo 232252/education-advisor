@@ -10,12 +10,8 @@ import type { AcademicConfig, EAAStudent, ExamDef, GradeRecord, SubjectDef } fro
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useExamPairSelection } from '../../../hooks/useExamPair'
 import { useMultiLoader } from '../../../hooks/useMultiLoader'
-import {
-  computeStudentComparisons,
-  sortByDateAsc,
-  sortByDateDesc,
-  unwrapApiData,
-} from '../../../lib/academics'
+import { fetchAcademicConfig, fetchExamCatalog } from '../../../lib/academic-catalog'
+import { computeStudentComparisons, sortByDateAsc, sortByDateDesc } from '../../../lib/academics'
 import { getAPI } from '../../../lib/ipc-client'
 import { SUBJECT_FILTER_ALL } from '../../Dashboard/dashboard-lens'
 import { buildClassAvgTrend, pickTrendExams } from '../lib/class-avg-trend'
@@ -40,14 +36,6 @@ const TREND_FALLBACKS = {
   gradesByExam: {} as Record<string, Record<string, GradeRecord[]>>,
 }
 
-async function unwrapExams(): Promise<ExamDef[]> {
-  return unwrapApiData(await getAPI().academic.listExams(), [])
-}
-
-async function unwrapConfig(): Promise<AcademicConfig | null> {
-  return unwrapApiData(await getAPI().academic.getConfig(), null)
-}
-
 export function useClassGradesAnalytics({
   enabled = true,
   students,
@@ -66,8 +54,8 @@ export function useClassGradesAnalytics({
 
   const catalog = useMultiLoader(
     {
-      exams: unwrapExams,
-      config: unwrapConfig,
+      exams: fetchExamCatalog,
+      config: fetchAcademicConfig,
     },
     { enabled, fallbacks: CATALOG_FALLBACKS },
   )

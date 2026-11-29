@@ -35,9 +35,5 @@ export function sortByDateDesc<T extends { date?: string }>(arr: T[]): T[] {
   return [...arr].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))
 }
 
-/** IPC 结果解包: 成功且有 data 用 data,否则用 fallback */
-export function unwrapApiData<T>(res: { success: boolean; data?: T }, fallback: T): T {
-  // 防呆: 用真值判断会把合法 0/''/false 当缺失落兜底;
-  // 仅 undefined/null 视为缺失。
-  return res.success && res.data !== undefined && res.data !== null ? res.data : fallback
-}
+// IPC 信封解包已并入 lib/ipc-envelope 的 unwrapOrThrow(batch255):失败信封要 throw,
+// 这里的 unwrapApiData(失败落兜底)让失败和「没有数据」长得一样,已删除。

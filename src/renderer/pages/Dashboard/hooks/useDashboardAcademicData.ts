@@ -9,8 +9,10 @@ import type { AcademicConfig, ExamDef, GradeRecord, SubjectDef } from '@shared/t
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocalStorage } from '../../../hooks/useLocalStorage'
 import { useMultiLoader } from '../../../hooks/useMultiLoader'
-import { sortByDateDesc, unwrapApiData } from '../../../lib/academics'
+import { fetchAcademicConfig, fetchExamCatalog } from '../../../lib/academic-catalog'
+import { sortByDateDesc } from '../../../lib/academics'
 import { getAPI } from '../../../lib/ipc-client'
+import { unwrapOrThrow } from '../../../lib/ipc-envelope'
 import { pickLatestExamId } from '../dashboard-academic-stats'
 import { DASHBOARD_SUBJECT_KEY, EXAM_FILTER_ALL, SUBJECT_FILTER_ALL } from '../dashboard-lens'
 
@@ -21,14 +23,6 @@ const CATALOG_FALLBACKS = {
 
 const GRADES_FALLBACKS = {
   classGrades: {} as Record<string, GradeRecord[]>,
-}
-
-async function unwrapExams(): Promise<ExamDef[]> {
-  return unwrapApiData(await getAPI().academic.listExams(), [])
-}
-
-async function unwrapConfig(): Promise<AcademicConfig | null> {
-  return unwrapApiData(await getAPI().academic.getConfig(), null)
 }
 
 export function useDashboardAcademicData({
@@ -46,8 +40,8 @@ export function useDashboardAcademicData({
 
   const catalog = useMultiLoader(
     {
-      exams: unwrapExams,
-      config: unwrapConfig,
+      exams: fetchExamCatalog,
+      config: fetchAcademicConfig,
     },
     { enabled, fallbacks: CATALOG_FALLBACKS },
   )
@@ -86,7 +80,8 @@ export function useDashboardAcademicData({
           studentNames,
           examId === EXAM_FILTER_ALL ? '' : examId,
         )
-        return res.success && res.data ? res.data : {}
+        // batch255:失败信封 throw —— 以前落成 {},成绩视图显示空排行而 errors 里没有它
+        return unwrapOrThrow(res, {}, 'classGrades')
       },
     },
     { enabled: gradesEnabled, deps: [examId, namesKey], fallbacks: GRADES_FALLBACKS },

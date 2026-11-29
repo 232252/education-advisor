@@ -5,6 +5,7 @@
 // =============================================================
 
 import { translateEaaError } from './eaa-error-messages'
+import { envelopeFailureText, type IpcEnvelope } from './ipc-envelope'
 import type { WindowAPI } from './window-api'
 
 export type { WindowAPI } from './window-api'
@@ -27,20 +28,17 @@ export function errText(err: unknown): string {
 
 /**
  * 从 EAAResult 中提取最有用的错误信息。
- * TEXT_OUTPUT_COMMANDS 失败时 CLI 详细错误在 data（字符串），
- * JSON 命令失败时在 stderr。按优先级选取。
+ * 失败原因落在哪个字段上由 envelopeFailureText 统一决定(data → stderr → error → message)。
  *
  * D9 错误可观测性: 选取后经 EAA 错误翻译层处理 —
  * Rust AppError / bridge 层英文错误翻译为当前语言的用户可读提示,
  * 已是中文的消息与未知消息原样透传。
  */
 export function getErrorMessage(
-  result: { data?: unknown; stderr?: string },
+  result: Partial<IpcEnvelope<unknown>>,
   fallback = '未知错误',
 ): string {
-  let raw = ''
-  if (typeof result.data === 'string' && result.data.length > 0) raw = result.data
-  else if (result.stderr && result.stderr.length > 0) raw = result.stderr
+  const raw = envelopeFailureText(result)
   if (!raw) return fallback
   return translateEaaError(raw) ?? raw
 }

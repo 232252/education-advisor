@@ -2,6 +2,8 @@
 // useDashboardData — Dashboard 数据加载
 // 封装原 DashboardPage 的 8 个 Promise.allSettled 并行加载 + setState 样板。
 // 设计：使用 useMultiLoader，fetcher 在本层解包 {success, data?}。
+// batch255：解包走 unwrapOrThrow —— 主进程把抛错转成 {success:false} 信封，以前 fetcher
+// 把它落成 null / []，errors 恒空，页面那条「N 项数据加载失败」从来没出现过。
 // =============================================================
 
 import type {
@@ -9,6 +11,7 @@ import type {
   EAAEventRecord,
   EAAInfoData,
   EAARankItem,
+  EAARankingData,
   EAAStatsData,
   EAAStudent,
   EAASummaryData,
@@ -17,6 +20,7 @@ import type {
 import { useMultiLoader } from '../../../hooks/useMultiLoader'
 import { t } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
+import { unwrapOrThrow } from '../../../lib/ipc-envelope'
 import { formatDate, todayISO } from '../../../lib/ui-utils'
 import { useClassStore } from '../../../stores/class/store'
 import { useStudentStore } from '../../../stores/student/store'
@@ -41,32 +45,25 @@ let rangeTruncationWarned = false
 export function useDashboardData() {
   const { data, loading, errors, readyKeys, reload } = useMultiLoader(
     {
-      stats: async (): Promise<EAAStatsData | null> => {
-        const r = await getAPI().eaa.stats()
-        return r.success && r.data ? r.data : null
-      },
-      summary: async (): Promise<EAASummaryData | null> => {
-        const r = await getAPI().eaa.summary()
-        return r.success && r.data ? r.data : null
-      },
+      stats: async (): Promise<EAAStatsData | null> =>
+        unwrapOrThrow(await getAPI().eaa.stats(), null, 'stats'),
+      summary: async (): Promise<EAASummaryData | null> =>
+        unwrapOrThrow(await getAPI().eaa.summary(), null, 'summary'),
       ranking: async (): Promise<EAARankItem[]> => {
         // 拉全量排行(不传 n), 由前端按班级过滤后再 slice(0,10) 展示。
         // 修复: 之前 ranking(10) 只取全校前10, 班级过滤在 top10 之外的学生全部丢失,
         // 导致"班级对比/班级筛选看不到数据"(数据越多越明显)。
         const r = await getAPI().eaa.ranking()
-        return r.success && r.data?.ranking ? r.data.ranking : []
+        return unwrapOrThrow(r, null as EAARankingData | null, 'ranking')?.ranking ?? []
       },
-      eaaInfo: async (): Promise<EAAInfoData | null> => {
-        const r = await getAPI().eaa.info()
-        return r.success && r.data ? r.data : null
-      },
+      eaaInfo: async (): Promise<EAAInfoData | null> =>
+        unwrapOrThrow(await getAPI().eaa.info(), null, 'eaaInfo'),
       tagData: async (): Promise<EAATagListData | null> => {
-        const r = await getAPI().eaa.tag()
+        const data = unwrapOrThrow(await getAPI().eaa.tag(), null, 'tagData')
         // 保留原 isTagListData 类型守卫语义
-        if (r.success && r.data && Array.isArray((r.data as EAATagListData).tags)) {
-          return r.data as EAATagListData
-        }
-        return null
+        return data && Array.isArray((data as EAATagListData).tags)
+          ? (data as EAATagListData)
+          : null
       },
       allStudents: async (): Promise<EAAStudent[]> => {
         // M20: 复用共享 studentStore — 与 Students/Classes/Academics 跨页共享(TTL 3s)
@@ -88,7 +85,7 @@ export function useDashboardData() {
           rangeTruncationWarned = true
           toast.warning(t('toast.eaa.rangeTruncated'))
         }
-        return r.success && r.data?.events ? r.data.events : []
+        return unwrapOrThrow(r, null, 'allEvents')?.events ?? []
       },
       // fallbacks 模式: 未加载/失败 key 直接落兜底,删除原 resolved 归一化 useMemo
     },
