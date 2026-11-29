@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **套打的可打印页独立成文件，并第一次有了直接测试（batch246）**：`OverlayPrintDocument.tsx` 从 1145 行减到 912 行——把真正送去打印的两页（试卷页、校准页）原样搬到同目录的 `OverlayPrintPages.tsx`，代码逐字不变。这两页此前没有任何直接测试，现在有 6 个渲染用例盯着：校准页的刻度与四角十字、分数 / 批注 / 总分落在纸上的毫米位置、底图按四点拉正。打印结果不变。
+
 ## [3.3.7-beta.13] — 2026-11-30
 
 > 预发布版（batch 237–245）。**对教师可见的变化只有一条：启动更快**——主进程「加载入口包」这一步从约
