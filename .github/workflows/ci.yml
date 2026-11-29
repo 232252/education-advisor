@@ -128,6 +128,20 @@ jobs:
         shell: bash
         run: npm run verify:eaa
 
+      # 运行时归档在每个平台上真打一遍（batch240）。此前 prepackage 只在发版流水线里跑：Windows 的文件没有
+      # 可执行位，POSIX 才走得到的分支（带执行位的 st.mode、符号链接、路径分隔符）本机照不出来，分支 CI 也
+      # 不跑——3.3.7-beta.12 第一次发版就死在 Linux / macOS 的这一步（batch233）。CI 的 Node 就是钉点版本，
+      # 不下载随包 Node；发版流水线上这一步各平台 11–20 秒。排在其余门禁之后：不改变前面步骤看到的工作区。
+      - name: Runtime archives (prepackage)
+        shell: bash
+        run: npm run prepackage
+
+      # 打完归档再验一遍装配：干净检出上被 SKIP 的「office-kit 清单在位」这时是真的。
+      # 接线由 tests/main/ci-runtime-archives.test.ts 钉住。
+      - name: dsh assembly check after prepackage
+        shell: bash
+        run: npm run verify:dsh
+
       - name: Upload build artifacts
         if: matrix.os == 'ubuntu-latest' && github.event_name == 'push'
         uses: actions/upload-artifact@v7

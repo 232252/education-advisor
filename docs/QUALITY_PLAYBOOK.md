@@ -146,7 +146,8 @@
   batch233（本机平台照不出、分支 CI 也没跑的真实缺陷：batch224 起带可执行位的文件在归档里
   保留完整的 `st.mode`——POSIX 上是带 `S_IFREG` 类型位的 `0o100755`；JS 的左移是 32 位**有符号**
   运算，`0o100755 << 16` 落进符号位成了负数，`writeUInt32LE` 拒收。Windows 的文件没有可执行位、
-  一律 `0o644`，本地每次重新出包都是绿的；分支 CI 不跑 `prepackage`。`3.3.7-beta.12` 第一次
+  一律 `0o644`，本地每次重新出包都是绿的；分支 CI 当时也不跑 `prepackage`（batch240 起三平台都跑）。
+  `3.3.7-beta.12` 第一次
   发版，Linux 与两个 macOS 任务同时死在这一行。修法一行（`>>> 0`），用例用 `0o100644` /
   `0o100755` 两个 mode 写归档；本机验证靠加载钩子把「取权限」那一行换成一律 `0o100755`，拿真实的
   11,524 + 2,130 个文件过完整条打包流水线）；
@@ -613,7 +614,8 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | vendor 补丁 | `npm run verify:vendor` | ✅ |
 | pi-ai 与应用共用同一份依赖 | `npm run verify:vendor`（四个 SDK 两边字面一致 + 锁文件无嵌套副本）与 `tests/main/vendor-pins.test.ts`（含 dependabot ignore 同步） | ✅（均在 `verify:vendor` / `npm run test` 内） |
 | dsh 装配 | `npm run verify:dsh` | ✅ |
-| 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
+| 运行时归档能在本平台打出来 | `npm run prepackage`（随包 Node、office 组件、两份 STORE zip；Windows 的文件没有可执行位，POSIX 才走得到的分支本机照不出来——batch233） | ✅（ci.yml 三平台门禁任务末尾各跑一遍、再 `verify:dsh`——batch240，接线由 `tests/main/ci-runtime-archives.test.ts` 钉住；release.yml 走同一 prepackage） |
+| 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（ci.yml 与 release.yml 走同一 prepackage；产物上的 `--dist` 校验在 release.yml） |
 | 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面，再在真实浏览器里把连接中心面板按路径点一遍（探针的浏览器语言钉成中文 `PANEL_LANGUAGE`，不跟 runner 的系统语言走——batch234；步骤按可访问名称 / 可见文字点、不按像素坐标，视口钉死 1280×800——batch236）；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住、面板探针的判定由 `tests/main/im-panel-probe.test.ts` 盯住、驱动脚本的护栏时限与握手失败的收尾由 `tests/main/dsh-handshake-driver.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
 | 官方界面包只留连接中心用到的 | `tests/main/dsh-official-ui.test.ts`（在 `npm run test` 内）：`dsh-client-ui-*` 只留 IM 面板依赖闭包里的 9 个、要停用的 48 行，两份名单钉在当前 dsh 版本上；`npm run verify:dsh -- --dist` 核对归档里只剩例外、清单 `uiRowsDisabled` 与归档对得上 | ✅（release.yml 的 `verify:dsh --dist` 与 `dsh boot gate (win)`；名单变化在 `npm run test` 内先红） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |

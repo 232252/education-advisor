@@ -649,7 +649,12 @@ npx vitest --run src/main/services/dsh
 
 `npm run prepackage` is the pack staging chain. npm runs it
 automatically only before the script named `package`.
-`package:installer` calls it explicitly. The steps are
+`package:installer` calls it explicitly (there is no
+`prepackage:installer` hook, so this runs the chain once, not twice).
+CI runs the chain once on every platform at the end of the
+`quality-gates` job, then `verify:dsh` again, so a POSIX-only break in
+the archives fails on a branch instead of at release time (batch 240;
+`tests/main/ci-runtime-archives.test.ts` keeps that wiring). The steps are
 `prebuild-check`, `stage-dsh-node`, `build-office-kit-asset`,
 `compute-unpack-closure`, `stage-dsh-im-deps`, and
 `build-dsh-archives` (the two STORE zips). The teacher pack does not
