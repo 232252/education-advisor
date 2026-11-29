@@ -26,21 +26,23 @@ vi.mock('electron', () => ({
 
 const { settingsService } = await import('../../src/main/services/settings-service')
 
+// 文件级收尾(batch263 挪到顶格):节流写盘的定时器挂在服务上,不落定就删目录,它会在文件跑完之后
+// 把目录建回来。顶格的 afterAll 晚于 temp-dir 助手登记的清理注册、先于它执行
+// (test-teardown-hygiene 守着这一条)。
+afterAll(async () => {
+  await settingsService.flush()
+  try {
+    await fsp.rm(tmpDir, { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+  vi.restoreAllMocks()
+})
+
 describe('stress: settings-service 快速连续 update', () => {
   beforeAll(async () => {
     await fsp.mkdir(tmpDir, { recursive: true })
     settingsService.reset()
-  })
-
-  afterAll(async () => {
-    // 节流写盘的定时器挂在服务上:不落定就删目录,它会在文件跑完之后把目录建回来
-    await settingsService.flush()
-    try {
-      await fsp.rm(tmpDir, { recursive: true, force: true })
-    } catch {
-      /* ignore */
-    }
-    vi.restoreAllMocks()
   })
 
   it('连续 100 次 update 同一字段, flush 后值正确', async () => {

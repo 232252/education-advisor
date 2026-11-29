@@ -31,21 +31,18 @@ vi.mock('electron', () => ({
 
 import { settingsService } from '../../src/main/services/settings-service'
 
+// batch263:文件级收尾先把挂着的写盘落定。最后一组用例里的 reset() 是「立即写盘」且不等结果 ——
+// 文件跑完时它可能还没落盘,temp-dir 助手删了目录之后它再把目录建回来(全量结尾偶发一行
+// 「补删 ← settings-service-reject.test.ts」)。以前只有第一组 describe 的收尾落定了写盘,后面几组没人等。
+// 顶格的 afterAll 晚于助手登记的清理注册、先于它执行(test-teardown-hygiene 守着这一条)。
+afterAll(async () => {
+  await settingsService.flush()
+})
+
 describe('settingsService.update — 类型拒绝', () => {
   beforeAll(async () => {
     await fsp.mkdir(mocks.userDataDir, { recursive: true })
     settingsService.reset()
-  })
-
-  afterAll(async () => {
-    settingsService.reset()
-    // 节流写盘的定时器挂在服务上:不落定就删目录,它会在文件跑完之后把目录建回来
-    await settingsService.flush()
-    try {
-      await fsp.rm(mocks.userDataDir, { recursive: true, force: true })
-    } catch {
-      /* ignore */
-    }
   })
 
   it('拒绝 null', () => {
