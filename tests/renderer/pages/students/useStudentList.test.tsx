@@ -10,7 +10,7 @@ import { setWindowApi, clearWindowApi } from '../../helpers/window-api'
 import { toastMocks } from '../../helpers/mock-toast'
 import { act } from 'react'
 import { renderHook, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClassEntity, EAAStudent } from '@shared/types'
 import { useStudentList } from '../../../../src/renderer/pages/Students/hooks/useStudentList'
@@ -65,9 +65,14 @@ function createWrapper(initialEntries: string[]) {
 
 function setup(initialEntries: string[] = ['/']) {
   const setSelectedStudent = vi.fn()
-  const utils = renderHook(() => useStudentList(setSelectedStudent), {
-    wrapper: createWrapper(initialEntries),
-  })
+  const utils = renderHook(
+    () => {
+      // batch262: 顺带把当前的查询串交出来 —— 跳转参数有没有被清掉,从这里看
+      const [searchParams] = useSearchParams()
+      return { ...useStudentList(setSelectedStudent), query: searchParams.toString() }
+    },
+    { wrapper: createWrapper(initialEntries) },
+  )
   return { ...utils, setSelectedStudent }
 }
 
@@ -239,6 +244,48 @@ describe('useStudentList', () => {
         expect(setSelectedStudent).not.toHaveBeenCalled()
       })
       expect(toastMocks.warning).not.toHaveBeenCalled()
+    })
+
+    // batch262: 首次拉取失败后的空列表,与「真的没有学生」长得一样 ——
+    // 原 effect 这时也提示「学生列表为空」并把参数清掉,刷新成功后不会再选中。
+    it('首次拉取回失败信封: 不说「学生列表为空」、参数留着; 刷新成功后选中', async () => {
+      apiMocks.listStudents.mockResolvedValueOnce({ success: false, error: 'db locked' })
+      const { result, setSelectedStudent } = setup(['/?entity_id=e1'])
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false)
+      })
+      await act(async () => {})
+      expect(toastMocks.warning).not.toHaveBeenCalled()
+      expect(result.current.query).toBe('entity_id=e1')
+      expect(setSelectedStudent).not.toHaveBeenCalled()
+
+      await act(async () => {
+        await result.current.loadStudents()
+      })
+      await waitFor(() => {
+        expect(setSelectedStudent).toHaveBeenCalledWith(s1)
+      })
+      expect(result.current.query).toBe('')
+    })
+
+    it('首次拉取抛错: 只报加载失败, 不说「学生列表为空」; 刷新成功后选中', async () => {
+      apiMocks.listStudents.mockRejectedValueOnce(new Error('ipc down'))
+      const { result, setSelectedStudent } = setup(['/?entity_id=e1'])
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false)
+      })
+      await act(async () => {})
+      expect(toastMocks.error).toHaveBeenCalledTimes(1)
+      expect(toastMocks.warning).not.toHaveBeenCalled()
+      expect(result.current.query).toBe('entity_id=e1')
+
+      await act(async () => {
+        await result.current.loadStudents()
+      })
+      await waitFor(() => {
+        expect(setSelectedStudent).toHaveBeenCalledWith(s1)
+      })
+      expect(result.current.query).toBe('')
     })
   })
 })

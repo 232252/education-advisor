@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({ sys: { readFile: mocks.readFile } }),
+  // batch262: 逐文件的 catch 用它取原因(与真实现同义)
+  errText: (err: unknown) => (err instanceof Error ? err.message : String(err)),
 }))
 
 vi.mock('../../../src/renderer/lib/dialog', () => ({
@@ -191,6 +193,28 @@ describe('useFileUpload', () => {
     const errText = String(toastMocks.error.mock.calls[0]?.[0] ?? '')
     expect(errText).toContain('bad.txt')
     expect(errText).toContain('too large')
+  })
+
+  // batch262: 多选里一个文件的读取调用直接抛错(IPC 通道没了 / 预加载坏了),
+  // 原实现整个循环被外层 catch 接走 —— 后面的文件全不读,提示说的是「选择文件失败」。
+  it('多文件里一个读取时抛错:不中断其余文件,失败汇总里带原因', async () => {
+    mocks.pickFiles.mockResolvedValue(['/tmp/ok.txt', '/tmp/boom.txt', '/tmp/last.md'])
+    mocks.readFile.mockImplementation(async (p: string) => {
+      if (p.endsWith('boom.txt')) throw new Error('ipc channel closed')
+      return { success: true, name: p.split('/').pop(), size: 10, content: 'c', mimeType: 'text/plain' }
+    })
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.handleUpload()
+    })
+    expect(result.current.uploadedFiles.map((f) => f.name)).toEqual(['ok.txt', 'last.md'])
+    expect(toastMocks.success).toHaveBeenCalledTimes(1)
+    expect(toastMocks.error).toHaveBeenCalledTimes(1)
+    const errText = String(toastMocks.error.mock.calls[0]?.[0] ?? '')
+    expect(errText).toContain('boom.txt')
+    expect(errText).toContain('ipc channel closed')
+    // 说的是「读取失败」,不是外层那句「选择文件失败」
+    expect(errText).not.toMatch(/选择文件失败|Failed to select file/)
   })
   it('removeFile 按索引移除', async () => {
     const { result } = renderHook(() => useFileUpload())

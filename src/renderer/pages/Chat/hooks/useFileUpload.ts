@@ -5,11 +5,23 @@
 import { useState } from 'react'
 import { tr, useT } from '../../../i18n'
 import { pickFiles } from '../../../lib/dialog'
-import { getAPI } from '../../../lib/ipc-client'
+import { errText, getAPI } from '../../../lib/ipc-client'
 import { toast } from '../../../stores/toastStore'
 import type { UploadedFile } from '../lib/chat-message'
 
 const ARCHIVE_OR_SCAN = /\.(pdf|zip|jpe?g|png|webp|bmp)$/i
+
+/**
+ * 读一个文本/代码文件。调用本身抛错(通道没了 / 预加载坏了)时转成失败信封 ——
+ * 与主进程 handler 报错的形状一致,逐文件的循环里按「这一个文件失败」处理。
+ */
+async function readTextFile(filePath: string) {
+  try {
+    return await getAPI().sys.readFile(filePath)
+  } catch (err) {
+    return { success: false as const, error: errText(err) }
+  }
+}
 
 function mimeOf(fileName: string): string {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? ''
@@ -116,7 +128,9 @@ export function useFileUpload() {
           readOk.push(uploaded)
           continue
         }
-        const fileResult = await getAPI().sys.readFile(filePath)
+        // batch262: 以前这一句抛错会被最外层 catch 接走 —— 后面的文件全不读,
+        // 已经读进列表的文件没有汇总,提示说的还是「选择文件失败」
+        const fileResult = await readTextFile(filePath)
         if (!fileResult.success || !fileResult.content) {
           failed.push({
             name: fileName,

@@ -8,13 +8,13 @@
 
 import type { ClassEntity } from '@shared/types'
 import { School } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useCallback, useMemo, useState } from 'react'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
 import { TableSkeleton } from '../../components/Skeleton'
 import { useCtxMenuAction } from '../../hooks/useCtxMenuAction'
+import { useLocateTarget } from '../../hooks/useLocateTarget'
 import { tr, useT } from '../../i18n'
 import { btnStyle } from '../../lib/ui-utils'
 import { ClassProfile } from './ClassProfile'
@@ -26,23 +26,20 @@ import { useClassForm } from './hooks/useClassForm'
 
 export function ClassesPage() {
   const { t } = useT()
-  const { classes, allStudents, counts, loading, loadClasses } = useClassesData()
+  const { classes, allStudents, counts, loading, ready, loadClasses } = useClassesData()
   const [selectedClass, setSelectedClass] = useState<ClassEntity | null>(null)
   const [showArchived, setShowArchived] = useState(false)
-  const [searchParams, setSearchParams] = useSearchParams()
 
   // 全局搜索(Ctrl+K)跳转: 班级列表加载完成后按 class_id 自动打开详情
-  useEffect(() => {
-    const targetId = searchParams.get('class_id')
-    if (!targetId || loading) return
-    if (classes.length === 0) {
-      setSearchParams({}, { replace: true })
-      return
-    }
-    const match = classes.find((c) => c.class_id === targetId || c.id === targetId)
-    setSearchParams({}, { replace: true })
-    if (match) setSelectedClass(match)
-  }, [classes, loading, searchParams, setSearchParams])
+  // (batch262:收进 useLocateTarget —— 列表成功拿到之前不消费参数)
+  useLocateTarget({
+    param: 'class_id',
+    loading,
+    ready,
+    items: classes,
+    match: (cls, targetId) => cls.class_id === targetId || cls.id === targetId,
+    onLocate: (cls) => setSelectedClass(cls),
+  })
 
   const {
     formOpen,

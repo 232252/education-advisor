@@ -354,10 +354,13 @@ export function useStudentActions({
     if (!preview || excelImport.importing) return
     setExcelImport((prev) => ({ ...prev, importing: true, progress: null }))
     // 仅导入期间订阅进度事件（主进程串行 spawn 较慢，实时推送）
-    const unsubscribe = getAPI().students.onImportProgress((data) => {
-      setExcelImport((prev) => ({ ...prev, progress: data }))
-    })
+    // batch262: 订阅放进 try —— 订阅本身出事时也走下面同一条收尾(报错、复位、退订);
+    // 放在 try 外时 importing 停在 true,对话框关不掉(导入中禁止关闭)
+    let unsubscribe = () => {}
     try {
+      unsubscribe = getAPI().students.onImportProgress((data) => {
+        setExcelImport((prev) => ({ ...prev, progress: data }))
+      })
       const result = await getAPI().students.importExcel({
         rows: preview.rows.map((r) => ({
           row: r.row,

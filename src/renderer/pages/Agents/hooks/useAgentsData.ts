@@ -2,8 +2,7 @@
 // useAgentsData — Agent 列表数据加载与 store 订阅
 // =============================================================
 
-import { useEffect } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocateTarget } from '../../../hooks/useLocateTarget'
 import { useAgentStore } from '../../../stores/agent/store'
 
 export function useAgentsData() {
@@ -25,22 +24,21 @@ export function useAgentsData() {
   const saveSoul = useAgentStore((s) => s.saveSoul)
   const saveRules = useAgentStore((s) => s.saveRules)
 
-  const [searchParams, setSearchParams] = useSearchParams()
-
   // 初始加载由 App 级 bootstrap 负责(见 App.tsx);fetchAgents 仅供刷新按钮等手动触发
 
-  // 全局搜索(Ctrl+K)跳转: agents 加载完成后按 agent_id 自动选中
-  useEffect(() => {
-    const targetId = searchParams.get('agent_id')
-    if (!targetId || loading) return
-    if (agents.length === 0) {
-      setSearchParams({}, { replace: true })
-      return
-    }
-    const match = agents.find((a) => a.id === targetId)
-    setSearchParams({}, { replace: true })
-    if (match) selectAgent(match.id)
-  }, [agents, loading, searchParams, setSearchParams, selectAgent])
+  // 全局搜索(Ctrl+K)与通知的跳转: agents 加载完成后按 agent_id 自动选中。
+  // store 没有「成功拿到过」的标志:列表非空即算拿到了;还是空的就先把参数留着
+  // (batch262:拉取失败后也是空列表,以前这时把参数清掉,刷新拿到列表也不会再选中)
+  useLocateTarget({
+    param: 'agent_id',
+    loading,
+    ready: agents.length > 0,
+    items: agents,
+    match: (agent, targetId) => agent.id === targetId,
+    onLocate: (agent) => {
+      void selectAgent(agent.id)
+    },
+  })
 
   return {
     agents,

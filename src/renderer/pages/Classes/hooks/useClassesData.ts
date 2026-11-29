@@ -25,6 +25,7 @@ export function useClassesData() {
   const classesLoading = useClassStore((s) => s.loading)
   const classesSettled = useClassStore((s) => s.settled)
   const classesError = useClassStore((s) => s.error)
+  const classesLoadedAt = useClassStore((s) => s.lastFetchedAt)
   // 原始全量学生(含 Deleted) — 人数统计口径与原实现一致
   const allStudents = useStudentStore((s) => s.items)
 
@@ -64,6 +65,9 @@ export function useClassesData() {
   }, [allStudents])
 
   const loading = classesLoading || !classesSettled
+  // 班级列表成功拿到过(batch262):class_id 跳转在拿到之前不消费参数 ——
+  // 拉取失败(IPC 抛错 / 失败信封)后那份空列表不算「没有这个班」
+  const ready = classesLoadedAt > 0
 
-  return { classes, allStudents, counts, loading, loadClasses }
+  return { classes, allStudents, counts, loading, ready, loadClasses }
 }

@@ -13,7 +13,7 @@
 
 import type { EAAStudent } from '@shared/types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocateTarget } from '../../../hooks/useLocateTarget'
 import { tr, useT } from '../../../i18n'
 import { buildClassIdToNameMap } from '../../../lib/class-utils'
 import { getAPI } from '../../../lib/ipc-client'
@@ -35,13 +35,12 @@ export function useStudentList(
   const studentsLoading = useStudentStore((s) => s.loading)
   const studentsSettled = useStudentStore((s) => s.settled)
   const studentsError = useStudentStore((s) => s.error)
+  const studentsLoadedAt = useStudentStore((s) => s.lastFetchedAt)
   const classList = useClassStore((s) => s.items)
   // 导出格式：从 EAA 动态获取（fallback 到内置列表）
   // C-2 修复: fallback 列表必须与 EAA Rust 端 cmd_export 一致 (csv/jsonl/html)
   // 之前包含 json 和 markdown,EAA 不支持,选了会报"未知导出格式"错误
   const [exportFormats, setExportFormats] = useState<string[]>(['csv', 'jsonl', 'html'])
-  // 从 Dashboard 排行榜跳转时,通过 query param 携带 entity_id 自动选中学生
-  const [searchParams, setSearchParams] = useSearchParams()
 
   // 初始 loading 语义与原实现一致: 首次拉取完成前保持 loading
   const loading = studentsLoading || !studentsSettled
@@ -95,29 +94,27 @@ export function useStudentList(
   }, [])
 
   // 从 Dashboard 排行榜跳转过来时,学生列表加载完成后按 entity_id 自动选中并打开详情
-  useEffect(() => {
-    const targetId = searchParams.get('entity_id')
-    if (!targetId || loading) return
-    // LOW 修复: students 列表为空时(加载完成但无数据),也清除 URL param 并提示,
-    // 避免之前直接 return 导致 entity_id param 残留在 URL 中。
-    if (students.length === 0) {
-      setSearchParams({}, { replace: true })
-      toast.warning(tr('page.students.locate.empty', { id: targetId }))
-      return
-    }
-    const match = students.find((s) => s.entity_id === targetId)
-    const locateTab = parseStudentProfileTab(searchParams.get('tab'))
-    if (match) {
-      setSelectedStudent(match)
-      onLocateTab?.(locateTab)
-      // 清除 query param,避免刷新或返回时重复选中
-      setSearchParams({}, { replace: true })
-    } else {
-      // entity_id 不存在: 清除 URL param 避免残留,并提示用户
-      setSearchParams({}, { replace: true })
-      toast.warning(tr('page.students.locate.notFound', { id: targetId }))
-    }
-  }, [students, loading, searchParams, setSearchParams, setSelectedStudent, onLocateTab])
+  // (batch262:收进 useLocateTarget —— 列表成功拿到之前不消费参数;拉取失败后的那份
+  // 空列表不再被说成「学生列表为空」,刷新成功后照常选中)
+  useLocateTarget({
+    param: 'entity_id',
+    loading,
+    ready: studentsLoadedAt > 0,
+    items: students,
+    match: (student, targetId) => student.entity_id === targetId,
+    onLocate: (student, params) => {
+      setSelectedStudent(student)
+      onLocateTab?.(parseStudentProfileTab(params.get('tab')))
+    },
+    // 列表为空(加载完成但无数据)时也清除 URL param 并提示,避免参数残留在 URL 中
+    onMissing: (targetId) => {
+      toast.warning(
+        tr(students.length === 0 ? 'page.students.locate.empty' : 'page.students.locate.notFound', {
+          id: targetId,
+        }),
+      )
+    },
+  })
 
   // 已存档的班级 class_id 集合（用于默认隐藏这些班级的学生）
   const archivedClassIds = useMemo(
