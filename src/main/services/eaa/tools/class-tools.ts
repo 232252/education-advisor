@@ -18,6 +18,7 @@ import {
 import { sanitizeClassId, sanitizeName } from '../../../utils/sanitize'
 import { invalidateClassContextCache } from '../../agent/class-context'
 import { classService } from '../../class-service'
+import { getErrorMessage } from '../../eaa/types'
 import { eaaBridge } from '../../eaa-bridge'
 import {
   applyStudentRosterProfile,
@@ -309,7 +310,12 @@ interface ListedStudent {
 
 async function listActiveStudents(): Promise<ListedStudent[]> {
   const result = await eaaBridge.execute({ command: 'list-students', args: [] })
-  if (!result?.success) return []
+  // batch267: 拿不到名单就是拿不到,不能当成「没有学生」。导入前的「已存在名单」与 replace_class 的
+  // 移出都靠它 —— 以前失败时返回 []:Excel 预览把谁都标成新增;replace_class 一个人都不移,结果里
+  // 却不提,Agent 照样对教师说「导入完成」。这里抛出去:动数据之前先停;移出那一步的失败由调用方记进 failed。
+  if (!result?.success) {
+    throw new Error(`读取现有学生名单失败: ${getErrorMessage(result ?? {})}`)
+  }
   const students = (result.data as { students?: ListedStudent[] } | null)?.students ?? []
   return students.filter((s) => s.status !== 'Deleted')
 }
@@ -572,7 +578,17 @@ export const importStudentsTool: AgentTool<typeof importStudentsParams> = {
       // 教师只看到失败计数,班级成员却被悄悄改动;纠正错导名单时一次抖动就能
       // 把几个学生踢出班。`seen` 在循环里对每个通过姓名清洗的条目登记。
       const keep = new Set(seen)
-      const current = await listActiveStudents()
+      // batch267: 拿不到本班名单就移不了人 —— 这要进 failed 名单说清楚,不能让结果看起来像完成了
+      let current: ListedStudent[]
+      try {
+        current = await listActiveStudents()
+      } catch (err) {
+        failed.push({
+          name: '(班级名单)',
+          error: `未能移出名单外的学生: ${err instanceof Error ? err.message : String(err)}`,
+        })
+        current = []
+      }
       for (const s of current) {
         if (s.class_id !== classId) continue
         if (keep.has(s.name)) continue
