@@ -216,6 +216,7 @@ describe('settings/persistence — scheduleSave/saveNow/flush', () => {
       writing: false,
       needsResave: false,
       lastError: null,
+      suspendDepth: 0,
     }
   }
 
@@ -298,5 +299,49 @@ describe('settings/persistence — scheduleSave/saveNow/flush', () => {
     const state = makeState()
     await expect(flush(state, () => ({}) as never)).resolves.toBeUndefined()
     expect(fs.existsSync(state.settingsPath)).toBe(false)
+  })
+
+  // batch264: 外部替换 settings.json 期间(备份恢复)的写盘闸门。恢复靠「挂起 → flush 等在途 →
+  // 替换 → 以磁盘为准重载 → 恢复」堵住「旧内存的写盘晚于替换落地」这个窗口(与 cron 的 write-gate 同型)。
+  it('suspendDepth > 0: scheduleSave 不起写盘(立即与节流都丢弃)', async () => {
+    const state = makeState()
+    state.suspendDepth = 1
+    scheduleSave(state, () => ({ a: 1 }) as never, true)
+    scheduleSave(state, () => ({ a: 1 }) as never)
+    expect(state.saveTimer).toBeNull()
+    await flush(state, () => ({ a: 1 }) as never)
+    expect(fs.existsSync(state.settingsPath)).toBe(false)
+  })
+
+  it('挂起前挂上的节流定时器:到点后丢弃(没人 flush 也不会落在替换窗口里)', async () => {
+    const state = makeState()
+    scheduleSave(state, () => ({ armed: 'before-suspend' }) as never)
+    state.suspendDepth = 1
+    await sleep(450)
+    expect(state.saveTimer).toBeNull()
+    expect(fs.existsSync(state.settingsPath)).toBe(false)
+  })
+
+  it('挂起之后 flush: 把挂起前挂上的那一笔落定(恢复靠它等在途写盘)', async () => {
+    const state = makeState()
+    scheduleSave(state, () => ({ armed: 'before-suspend' }) as never)
+    state.suspendDepth = 1
+    await flush(state, () => ({ armed: 'before-suspend' }) as never)
+    expect(state.saveTimer).toBeNull()
+    const written = JSON.parse(await fsp.readFile(state.settingsPath, 'utf-8'))
+    expect(written.armed).toBe('before-suspend')
+  })
+
+  it('suspendDepth 回到 0 之后照常写盘', async () => {
+    const state = makeState()
+    state.suspendDepth = 2
+    state.suspendDepth = 1
+    scheduleSave(state, () => ({ a: 1 }) as never, true)
+    await flush(state, () => ({ a: 1 }) as never)
+    expect(fs.existsSync(state.settingsPath)).toBe(false)
+    state.suspendDepth = 0
+    scheduleSave(state, () => ({ a: 1 }) as never, true)
+    await flush(state, () => ({ a: 1 }) as never)
+    expect(fs.existsSync(state.settingsPath)).toBe(true)
   })
 })

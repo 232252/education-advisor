@@ -48,6 +48,9 @@ vi.mock('../../src/main/services/settings-service', () => ({
     getSettings: () => ({ general: { schedulerEnabled: true }, backup: { keep: 7 } }),
     update: vi.fn(),
     flush: vi.fn(async () => {}),
+    // batch264: 恢复含 settings.json 时挂起 / 重开写盘闸门
+    suspendWrites: vi.fn(),
+    resumeWrites: vi.fn(),
     reloadFromDisk: vi.fn(),
   },
 }))

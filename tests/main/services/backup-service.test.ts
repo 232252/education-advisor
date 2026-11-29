@@ -52,6 +52,9 @@ vi.mock('../../../src/main/services/settings-service', () => ({
     flush: mocks.settingsFlush,
     // batch60: restoreFromZip 恢复含 settings.json 时重载内存缓存
     reloadFromDisk: vi.fn(),
+    // batch264: 恢复含 settings.json 时挂起 / 重开写盘闸门
+    suspendWrites: vi.fn(),
+    resumeWrites: vi.fn(),
   },
 }))
 

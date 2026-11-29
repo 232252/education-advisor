@@ -43,6 +43,9 @@ vi.mock('../../src/main/services/eaa-bridge', () => ({
 vi.mock('../../src/main/services/settings-service', () => ({
   settingsService: {
     reloadFromDisk: vi.fn(),
+    // batch264: 恢复含 settings.json 时挂起 / 重开写盘闸门
+    suspendWrites: vi.fn(),
+    resumeWrites: vi.fn(),
     flush: vi.fn(async () => {}),
     update: vi.fn(),
     getSettings: () => ({ backup: { keep: 7 } }),

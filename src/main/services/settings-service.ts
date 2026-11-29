@@ -58,6 +58,7 @@ class SettingsService {
       writing: false,
       needsResave: false,
       lastError: null,
+      suspendDepth: 0,
     }
 
     // M4: feishu.* → channels.feishu.* 一次性迁移(幂等;变更前自动备份)
@@ -144,11 +145,28 @@ class SettingsService {
   }
 
   /**
+   * batch264: 外部要整体替换 settings.json（备份恢复）时先挂起写盘，可嵌套、按深度计数。
+   * 挂起之后不再起写盘（update / reset 照样改内存，只是不落盘）；挂起前挂上的、已在途的那一笔
+   * 由调用方 flush() 落定。恢复流程：suspendWrites → flush → 替换文件 → reloadFromDisk → resumeWrites
+   * （放在 finally 里，中途失败也重开）。与 cron/write-gate 同一把规矩 —— 替换期间落地的写盘内容是
+   * 恢复前的旧内存，落地就把恢复值盖回去。
+   */
+  suspendWrites(): void {
+    this.persistence.suspendDepth += 1
+  }
+
+  /** 与 suspendWrites 成对调用 */
+  resumeWrites(): void {
+    this.persistence.suspendDepth = Math.max(0, this.persistence.suspendDepth - 1)
+  }
+
+  /**
    * batch60: 从磁盘重载(备份恢复后调用)。
    * 恢复把 settings.json 写盘但内存缓存不更新 — 此后任何 update()
    * (如自动备份记 lastAutoAt)节流写盘都会用旧内存整体覆盖恢复值。
-   * 丢弃挂起的节流写盘(内容=恢复前旧内存),重读磁盘;在途写入完成后
-   * 同样以磁盘为准再读一次,防旧值 rename 晚于恢复落盘。
+   * 丢弃挂起的节流写盘(内容=恢复前旧内存),重读磁盘;若此时还有在途写入,等它落完再读一次。
+   * 注意后半句只保证内存与磁盘一致,保不住刚恢复的文件 —— 在途那一笔若晚于替换落地,读到的就是旧值。
+   * 所以恢复流程先挂起写盘、等在途落定再替换(batch264,见 suspendWrites);这里的等待是给别的调用方兜底。
    */
   reloadFromDisk(): void {
     if (this.persistence.saveTimer) {

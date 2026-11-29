@@ -23,10 +23,16 @@ export interface PersistenceState {
   needsResave: boolean
   /** 上次错误信息 */
   lastError: string | null
+  /**
+   * 外部整体替换 settings.json 期间的闸门深度（batch264；> 0 时不再起写盘，立即与节流都丢弃）。
+   * 备份恢复的顺序：挂起 → flush 等在途落定 → 替换文件 → 以磁盘为准重载 → 恢复。
+   * 与 cron/write-gate 同一把规矩：替换期间落地的写盘内容是恢复前的旧内存，会把恢复值盖回去。
+   */
+  suspendDepth: number
 }
 
 /**
- * 节流保存：500ms 内的多次 update 合并为一次写入
+ * 节流保存：300ms 内的多次 update 合并为一次写入
  * 立即保存可用 saveNow()（fire-and-forget）
  */
 export function scheduleSave(
@@ -38,11 +44,15 @@ export function scheduleSave(
     clearTimeout(state.saveTimer)
     state.saveTimer = null
   }
+  // 闸门关着：这次写盘丢弃 —— 调用方随后会以磁盘为准重建内存（见 suspendDepth）
+  if (state.suspendDepth > 0) return
   if (immediate) {
     void saveNow(state, getSettings)
   } else {
     state.saveTimer = setTimeout(() => {
       state.saveTimer = null
+      // 定时器挂上之后才挂起的：到点时闸门关着，同样丢弃（没人 flush 也不会落进替换窗口）
+      if (state.suspendDepth > 0) return
       void saveNow(state, getSettings)
     }, 300)
   }

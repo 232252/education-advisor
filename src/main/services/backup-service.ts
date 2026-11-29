@@ -358,11 +358,16 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
   // 就把恢复进来的任务覆盖回旧内存(batch96 同型窗口;高负载/慢机器下偶发,
   // 全量并行跑测时表现为 cron-reload-after-restore 偶发红灯)。重建完成后
   // reloadUserTasksFromDisk 以磁盘为准重建内存,被丢弃的写盘无副作用。
-  // 恢复含 cron 的文件时才有这整段的事(settings.json 那边由上面的安全备份先 flush 过)。
   const restoresCron = targets.some(
     (t) => t.name === 'cron.user.json' || t.name === 'cron.schedule-overrides.json',
   )
+  // batch264: settings.json 是同一种「先写文件、再让服务以磁盘为准重载」,之前只靠上面安全备份里顺带的
+  // 那一次 flush:它之后到替换之前起的一笔写盘(旧内存)晚于替换落地,或 settings.json 替换完之后、
+  // 重载之前到点的节流写盘,都会把恢复值盖回去(reloadFromDisk 只是等它落完再读盘)。同一把闸门:
+  // 挂起 → 等在途落定 → 替换 → 重载 → 恢复(finally 里,中途失败也重开)。
+  const restoresSettings = targets.some((t) => t.name === 'settings.json')
   suspendCronWrites()
+  if (restoresSettings) settingsService.suspendWrites()
   try {
     // batch228: 闸门只拦得到"还没到点"的定时器;过了节流、已经开写的那一笔仍会落地。
     // 它若晚于替换落盘,就把恢复进来的文件盖回旧内存 —— 先等在途写盘落定,再动文件。
@@ -370,6 +375,7 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
       const { cronService } = await import('./cron-service')
       await cronService.settleWrites()
     }
+    if (restoresSettings) await settingsService.flush()
     try {
       for (const t of targets) {
         await fsp.mkdir(path.dirname(t.target), { recursive: true })
@@ -416,6 +422,7 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
     }
   } finally {
     resumeCronWrites()
+    if (restoresSettings) settingsService.resumeWrites()
   }
 
   return { restoredFiles: entries.length - 1, safetyBackupPath }
