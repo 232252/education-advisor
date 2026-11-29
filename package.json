@@ -53,6 +53,7 @@
     "verify:dsh": "node scripts/verify-dsh-package.mjs",
     "verify:dsh:boot": "node scripts/verify-dsh-boot.mjs",
     "bench:install": "node scripts/bench-install.mjs",
+    "startup:profile": "node scripts/startup-profile.mjs",
     "verify:eaa": "node scripts/verify-eaa-engine.mjs",
     "update:vendor:submitty": "node scripts/update-vendor-submitty.mjs",
     "start": "npm run build && electron .",

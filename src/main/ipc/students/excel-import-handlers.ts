@@ -15,9 +15,9 @@ import type {
   StudentImportTemplateResult,
 } from '@shared/types'
 import type { IpcMainInvokeEvent } from 'electron'
-import * as XLSX from 'xlsx'
 import { classService } from '../../services/class-service'
 import { eaaBridge } from '../../services/eaa-bridge'
+import { loadXlsx } from '../../services/files/xlsx-workbook'
 import {
   applyStudentRosterProfile,
   isAlreadyExistsError,
@@ -215,13 +215,14 @@ export function registerStudentExcelHandlers(): void {
       if (!validated.ok) {
         return { success: false, error: validated.error }
       }
-      const workbook = XLSX.utils.book_new()
-      const worksheet = XLSX.utils.aoa_to_sheet([[...TEMPLATE_HEADERS]])
+      const { utils, write } = loadXlsx()
+      const workbook = utils.book_new()
+      const worksheet = utils.aoa_to_sheet([[...TEMPLATE_HEADERS]])
       worksheet['!cols'] = TEMPLATE_HEADERS.map((h) => ({ wch: Math.max(12, h.length + 4) }))
-      XLSX.utils.book_append_sheet(workbook, worksheet, TEMPLATE_SHEET_NAME)
+      utils.book_append_sheet(workbook, worksheet, TEMPLATE_SHEET_NAME)
       // batch185: 原子写 —— XLSX.writeFile 会先截断目标文件,写盘失败(磁盘满/
       // 被占用)时教师原文件被毁、只剩半份 xlsx(打不开也看不出原因)。
-      const buf = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+      const buf = write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
       await atomicWrite(filePath, buf)
       return { success: true, filePath }
     },

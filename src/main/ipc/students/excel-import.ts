@@ -23,8 +23,7 @@ import type {
   StudentImportRow,
   StudentImportRowError,
 } from '@shared/types'
-import * as XLSX from 'xlsx'
-import { readExcelWorkbook } from '../../services/files/xlsx-workbook'
+import { loadXlsx, readExcelWorkbook } from '../../services/files/xlsx-workbook'
 import { decodeTextBuffer } from '../../services/grading/sample-ingest'
 import { sanitizeName, validatePathSafety } from '../../utils/sanitize'
 
@@ -254,15 +253,16 @@ export function readExcelSheets(filePath: string): ExcelSheetMatrix[] {
     )
   }
   const isCsv = path.extname(filePath).toLowerCase() === '.csv'
+  const { read, utils } = loadXlsx()
   const workbook = isCsv
-    ? XLSX.read(decodeTextBuffer(readFileSync(filePath)), { type: 'string' })
+    ? read(decodeTextBuffer(readFileSync(filePath)), { type: 'string' })
     : readExcelWorkbook(filePath)
   if (workbook.SheetNames.length === 0) {
     throw new Error('Excel 文件中没有工作表')
   }
   return workbook.SheetNames.map((name) => {
     const worksheet = workbook.Sheets[name]
-    const matrix = XLSX.utils.sheet_to_json(worksheet, {
+    const matrix = utils.sheet_to_json(worksheet, {
       header: 1,
       defval: '',
       blankrows: true,

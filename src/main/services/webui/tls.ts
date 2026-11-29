@@ -11,12 +11,23 @@ import os from 'node:os'
 import path from 'node:path'
 import { domainToASCII } from 'node:url'
 
-const requireSelfsigned = createRequire(import.meta.url)
-const selfsigned = requireSelfsigned('selfsigned') as {
+type SelfsignedModule = {
   generate: (
     attrs: Array<{ name: string; value: string }>,
     opts: Record<string, unknown>,
   ) => Promise<{ private: string; cert: string }>
+}
+
+const requireSelfsigned = createRequire(import.meta.url)
+let selfsignedModule: SelfsignedModule | null = null
+
+/**
+ * 用到才加载(batch242):selfsigned 连带 @peculiar/x509 / asn1 一整串,只有生成证书时用得上,
+ * 本模块却挂在启动闭包里 —— 以前在模块顶层 require,主进程一启动就把它整份加载了。
+ */
+function loadSelfsigned(): SelfsignedModule {
+  selfsignedModule ??= requireSelfsigned('selfsigned') as SelfsignedModule
+  return selfsignedModule
 }
 
 /** @deprecated 绑定地址改由 webUiBind + webUiIpv6 决定 */
@@ -164,7 +175,7 @@ async function generatePems(): Promise<{ private: string; cert: string }> {
     ...ips.map((ip) => ({ type: 7 as const, ip })),
   ]
   // selfsigned v5 异步生成（native webcrypto），有效期默认 365 天
-  const pems = await selfsigned.generate(
+  const pems = await loadSelfsigned().generate(
     [{ name: 'commonName', value: 'Education Advisor WebUI' }],
     {
       keySize: 2048,

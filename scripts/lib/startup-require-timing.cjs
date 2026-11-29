@@ -1,0 +1,76 @@
+// 主进程启动剖析的预加载脚本:包住 Module._load,记两样东西,到点写进 EA_REQUIRE_TIMING_OUT 指定的文件。
+//   - 最外层 require 的耗时(入口包同步加载花了多久,含它带起来的所有下级与顶层求值)
+//   - 加载过的所有 npm 包(按 node_modules/<包名> 归并,带 scope 的取两段),以及各是「谁」require 的
+//     (记直接父模块:dist/main/index.cjs 说明是入口包自己顶层 require 的,node_modules/… 说明是另一个包带起来的)
+// 用法由 scripts/startup-profile.mjs 负责(NODE_OPTIONS=--require <本文件>),不要手工挂。
+// NODE_OPTIONS 对所有进程生效:只剖析主进程(browser),渲染进程与 utility 进程不挂。
+const { writeFileSync } = require('node:fs')
+const Module = require('node:module')
+
+const out = process.env.EA_REQUIRE_TIMING_OUT
+if (out && !(process.versions.electron && process.type !== 'browser')) {
+  const rows = []
+  const packages = new Map()
+  let depth = 0
+  const packageName = (filename) => {
+    const text = String(filename).replace(/\\/g, '/')
+    const at = text.lastIndexOf('/node_modules/')
+    if (at < 0) return null
+    const segments = text.slice(at + '/node_modules/'.length).split('/')
+    return segments[0].startsWith('@') ? `${segments[0]}/${segments[1]}` : segments[0]
+  }
+  const describe = (filename) => {
+    const text = String(filename ?? '').replace(/\\/g, '/')
+    const name = packageName(text)
+    if (name) return `node_modules/${name}`
+    return /[\\/]dist[\\/]main[\\/]/.test(text) ? 'dist/main' : text.split('/').pop() || '(unknown)'
+  }
+  const record = (request, parent) => {
+    try {
+      const name = packageName(Module._resolveFilename(request, parent))
+      if (!name) return
+      const importers = packages.get(name) ?? new Set()
+      importers.add(describe(parent?.filename))
+      packages.set(name, importers)
+    } catch {
+      // 解析不出文件名的(内置模块的别名等)不记
+    }
+  }
+  const originalLoad = Module._load
+  Module._load = function timedLoad(request, parent, isMain) {
+    if (depth > 0) {
+      const exports = originalLoad.call(this, request, parent, isMain)
+      record(request, parent)
+      return exports
+    }
+    depth += 1
+    const started = performance.now()
+    try {
+      return originalLoad.call(this, request, parent, isMain)
+    } finally {
+      depth -= 1
+      const ms = performance.now() - started
+      rows.push({ request, ms: Math.round(ms * 100) / 100, at: Math.round(started) })
+      record(request, parent)
+    }
+  }
+
+  setTimeout(() => {
+    const total = rows.reduce((sum, row) => sum + row.ms, 0)
+    const payload = {
+      node: process.version,
+      electron: process.versions.electron ?? null,
+      elapsedMs: Math.round(performance.now()),
+      entryLoads: rows.filter((row) => /[\\/]dist[\\/]main[\\/]index\.cjs$/.test(row.request)),
+      outermostLoads: rows.length,
+      topLevelMs: Math.round(total),
+      packages: [...packages.keys()].sort(),
+      importers: Object.fromEntries([...packages].map(([name, importers]) => [name, [...importers].sort()])),
+    }
+    try {
+      writeFileSync(out, JSON.stringify(payload, null, 1))
+    } catch (error) {
+      process.stderr.write(`[startup-profile] 报告写不出: ${error.message}\n`)
+    }
+  }, Number(process.env.EA_REQUIRE_TIMING_MS || 15000))
+}

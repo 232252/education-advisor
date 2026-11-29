@@ -10,7 +10,7 @@ import type { AgentTool } from '@main/services/llm-contracts'
 import { findGradeSheetHeaderRow } from '@shared/grade-sheet'
 import { findRosterHeaderRow, isPiiRosterHeader } from '@shared/roster-profile'
 import { Type } from 'typebox'
-import * as XLSX from 'xlsx'
+import type * as XLSX from 'xlsx'
 import { atomicWrite } from '../../utils/atomic-write'
 import {
   assertReadableTarget,
@@ -20,7 +20,7 @@ import {
   validateFilePath,
 } from './security'
 import { textResult, truncateForResult } from './shared'
-import { readExcelWorkbook } from './xlsx-workbook'
+import { loadXlsx, readExcelWorkbook } from './xlsx-workbook'
 
 // =============================================================
 // Schema 定义
@@ -97,6 +97,7 @@ export const readExcelTool: AgentTool<typeof readExcelParams> = {
     }
 
     const worksheet = workbook.Sheets[targetSheet]
+    const { utils } = loadXlsx()
     // batch109: maxRows 守卫 — 原 `|| 5000` 不拒负数:-1 时 slice(0,-1)
     // 静默丢末行且回执称「已截断为 -1 行」;0.5 → 空表;超大值无上限。
     let maxRows = MAX_EXCEL_ROWS
@@ -108,7 +109,7 @@ export const readExcelTool: AgentTool<typeof readExcelParams> = {
       maxRows = Math.min(Math.max(1, Math.floor(n)), MAX_EXCEL_ROWS)
     }
 
-    const data = XLSX.utils.sheet_to_json(worksheet, {
+    const data = utils.sheet_to_json(worksheet, {
       header: 1,
       defval: '',
       blankrows: false,
@@ -120,7 +121,7 @@ export const readExcelTool: AgentTool<typeof readExcelParams> = {
     const sheetOverview = sheetNames.map((name) => {
       const ws = workbook.Sheets[name]
       const count = (
-        XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false }) as unknown[][]
+        utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false }) as unknown[][]
       ).length
       return `${name}(${count}行)`
     })
@@ -213,21 +214,22 @@ export const writeExcelTool: AgentTool<typeof writeExcelParams> = {
       throw new Error(`创建目录失败: ${dir} - ${(err as Error).message}`)
     }
 
-    const workbook = XLSX.utils.book_new()
+    const { utils, write } = loadXlsx()
+    const workbook = utils.book_new()
 
     for (const sheet of params.sheets) {
       // F1 修复: 逐 sheet 循环中协作式中止检查点
       if (signal?.aborted) return textResult('已取消')
       const data: unknown[][] = [sheet.headers, ...sheet.rows]
-      const worksheet = XLSX.utils.aoa_to_sheet(data)
-      XLSX.utils.book_append_sheet(workbook, worksheet, sheet.name)
+      const worksheet = utils.aoa_to_sheet(data)
+      utils.book_append_sheet(workbook, worksheet, sheet.name)
     }
 
     // batch186: 原子写 —— XLSX.writeFile 会先截断教师原文件,写盘失败(磁盘满/
     // 被占用)时原文件被毁、只剩半份打不开的 xlsx。先写 buffer 再原子落盘。
     // 注:XLSX.write 仍是同步阻塞调用(xlsx 库未提供异步版本),不在高频路径用。
     try {
-      const buf = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+      const buf = write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
       await atomicWrite(resolvedPath, buf)
     } catch (err) {
       throw new Error(`写入 Excel 文件失败: ${resolvedPath} - ${(err as Error).message}`)

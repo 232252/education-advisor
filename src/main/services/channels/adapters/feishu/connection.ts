@@ -18,7 +18,7 @@
 
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
-import * as lark from '@larksuiteoapi/node-sdk'
+import type * as lark from '@larksuiteoapi/node-sdk'
 import type { ReplySession } from '@shared/types'
 import { app, type BrowserWindow, powerMonitor } from 'electron'
 import { errText } from '../../../../utils/err-text'
@@ -173,8 +173,11 @@ class FeishuBotService extends EventEmitter {
     appSecret = appSecret.trim()
     // 根据域名版本设置 base(单例:fetchRequest / validateCredentials 读取该模块级变量)
     setFeishuBase(domain)
+    // SDK 本身用到才加载(batch242):它连带 axios / protobufjs,没配飞书机器人时主进程用不着;
+    // 本模块挂在启动闭包里,以前在顶层 import,一启动就整份加载
+    const sdk = await import('@larksuiteoapi/node-sdk')
     // SDK 使用的 Domain 枚举
-    const larkDomain = domain === 'lark' ? lark.Domain.Lark : lark.Domain.Feishu
+    const larkDomain = domain === 'lark' ? sdk.Domain.Lark : sdk.Domain.Feishu
     // 已在运行且 appId 相同 → 跳过
     if (this.client && this.currentAppId === appId && this.currentStatus === 'connected') {
       log('info', 'feishu-bot', `already connected with appId=${appId}, skip`)
@@ -314,8 +317,8 @@ class FeishuBotService extends EventEmitter {
 
     // 事件分发器:注册消息接收事件(register 接收单个 handles 对象)
     // 回调逻辑(去重/排队限流/繁忙回复)见 adapters/feishu/event-handler.ts
-    const eventDispatcher = new lark.EventDispatcher({
-      loggerLevel: lark.LoggerLevel.warn,
+    const eventDispatcher = new sdk.EventDispatcher({
+      loggerLevel: sdk.LoggerLevel.warn,
     }).register({
       'im.message.receive_v1': createMessageReceiveHandler({
         dedup: this.dedup,
@@ -341,10 +344,10 @@ class FeishuBotService extends EventEmitter {
 
     // SDK Client:用于按 message_id 回复消息
     // httpInstance 用 fetch 实现,绕过 axios 在高版本 Node 上的 400 bug
-    this.sdkClient = new lark.Client({
+    this.sdkClient = new sdk.Client({
       appId,
       appSecret,
-      appType: lark.AppType.SelfBuild,
+      appType: sdk.AppType.SelfBuild,
       domain: larkDomain,
       httpInstance: fetchHttpInstance,
     })
@@ -352,12 +355,12 @@ class FeishuBotService extends EventEmitter {
     // 长连接客户端(eventDispatcher 在 start() 时传入,不在构造时)
     // 通过回调跟踪 SDK 内部连接状态,正确反映 connecting/connected/重连
     // httpInstance 用 fetch 实现(同上,绕过 axios 400 bug)
-    this.client = new lark.WSClient({
+    this.client = new sdk.WSClient({
       appId,
       appSecret,
       domain: larkDomain,
       httpInstance: fetchHttpInstance,
-      loggerLevel: lark.LoggerLevel.warn,
+      loggerLevel: sdk.LoggerLevel.warn,
       autoReconnect: true,
       // M2 修复: 系统休眠后 TCP 半开连接不触发 close 事件,SDK 无感知。
       // pingTimeout: 发出 ping 后 120s 无任何入站帧 → 判定连接死亡,自动走重连

@@ -671,6 +671,24 @@ every time. Re-stage the connection-center dependencies by deleting
 `vendor/dsh-im/node_modules/`. Deleting `vendor/dsh-node/` is no longer
 needed: bump the pin and the next `prepackage` replaces the binary.
 
+### Startup profile
+
+`npm run startup:profile` launches the built app from the dev tree (a
+temporary user data dir, a window flashes), hooks `Module._load` in the
+main process, and reports how long the entry bundle took to load plus
+every npm package loaded during startup and who required each one. It
+then checks that the packages listed in
+`scripts/lib/startup-lazy-externals.mjs` (`selfsigned`,
+`@larksuiteoapi/node-sdk`, `xlsx`, `pinyin-pro`) were **not** loaded at
+startup and exits non-zero otherwise (`--assert-not none` to only look;
+`--wait <ms>` on a slow machine). Run `npm run build` first. This is
+local-only; CI keeps the source-level guard in
+`tests/main/startup-lazy-externals.test.ts` (under `src/main` those
+packages may only be loaded inside a function, never at module top
+level). Before adding a package to the list, measure with the profile
+that it really is loaded at startup and that the startup path does not
+need it.
+
 ---
 
 ## The vendored Submitty schema reference

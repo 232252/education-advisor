@@ -8,8 +8,8 @@
 // =============================================================
 
 import { mkdirSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
-import { pinyin } from 'pinyin-pro'
 import { stringify } from 'yaml'
 import { atomicWriteSync } from '../../utils/atomic-write'
 import { readInstalledRowConfig } from './hardening'
@@ -17,6 +17,20 @@ import { rewriteToolNames } from './tool-names'
 
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const EAA_SKILL_PATCH_FILE = 'eaa-skills.cordis.patch.yml'
+
+type PinyinFn = (
+  text: string,
+  options: { toneType: 'none'; type: 'array'; nonZh: 'consecutive' },
+) => string[]
+
+const requirePinyin = createRequire(import.meta.url)
+let pinyinFn: PinyinFn | null = null
+
+/** 用到才加载(batch242):pinyin-pro 只在名字里有汉字时才调得到,却曾在模块顶层 import,主进程一启动就加载 */
+function pinyin(text: string, options: Parameters<PinyinFn>[1]): string[] {
+  pinyinFn ??= (requirePinyin('pinyin-pro') as { pinyin: PinyinFn }).pinyin
+  return pinyinFn(text, options)
+}
 
 /**
  * 名字里的汉字转无声调拼音（逐字短横线），其余字符原样保留。
