@@ -1,6 +1,7 @@
 // =============================================================
 // batch 208 — 测试临时目录助手:建了就登记,用例结束即删
 // batch 211 — 加 scope: 'file':整组共用、或 import 阶段就被用到的目录,文件跑完再删
+// batch 239 — 删目录的两个收尾钩子带显式的护栏时限(满载时删一万多个小文件会超过默认的 60 秒)
 // =============================================================
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -8,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { TRACKED_FILE } from '../../scripts/lib/test-private-tmp.mjs'
-import { fileTmpDir, tempDir, tempDirAsync } from './helpers/temp-dir'
+import { CLEANUP_TIMEOUT_MS, fileTmpDir, tempDir, tempDirAsync } from './helpers/temp-dir'
 
 // vi.hoisted 只能写在模块顶层(vitest 把它提到所有 import 之前):在 hoisted 块里动态 import 助手
 const inHoist = await vi.hoisted(async () => (await import('./helpers/temp-dir')).fileTmpDir())
@@ -95,5 +96,35 @@ describe('fileTmpDir:本文件专用的「临时目录根」(batch219)', () => {
     // 同步的 vi.hoisted 块早于 import,那里调它会撞上「导入的绑定还没初始化」—— 最初六个文件的翻车方式
     expect(inHoist).toBe(fileTmpDir())
     expect(existsSync(inHoist)).toBe(true)
+  })
+})
+
+// batch239 — 收尾钩子的时限也是护栏,不是被测行为:本机 CPU 被别的应用占到约 98% 时,删一个有一万多个
+// 小文件的目录超过了 vitest 默认的 60 秒钩子时限(Hook timed out),用例本身都是过的。与 batch232 / 235
+// 同一条规矩:按「机器压满时多久」定。这里盯的是「两个钩子都带显式时限,且不低于那个数」。
+describe('收尾钩子的护栏时限(batch239)', () => {
+  it('afterEach 与 afterAll 都带显式时限,不吃 vitest 默认的 60 秒', async () => {
+    const registered: { hook: 'afterEach' | 'afterAll'; timeout: number | undefined }[] = []
+    const spy =
+      (hook: 'afterEach' | 'afterAll') =>
+      (fn: unknown, timeout?: number): void => {
+        registered.push({ hook, timeout })
+      }
+    vi.resetModules()
+    vi.doMock('vitest', async (loadOriginal) => {
+      const actual = await loadOriginal<typeof import('vitest')>()
+      return { ...actual, afterEach: spy('afterEach'), afterAll: spy('afterAll') }
+    })
+    try {
+      await import('./helpers/temp-dir')
+    } finally {
+      vi.doUnmock('vitest')
+      vi.resetModules()
+    }
+    expect(registered.map((entry) => entry.hook)).toEqual(['afterEach', 'afterAll'])
+    expect(CLEANUP_TIMEOUT_MS).toBeGreaterThanOrEqual(300_000)
+    for (const entry of registered) {
+      expect(entry.timeout, `${entry.hook} 的时限`).toBe(CLEANUP_TIMEOUT_MS)
+    }
   })
 })

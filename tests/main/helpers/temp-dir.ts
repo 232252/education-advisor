@@ -19,6 +19,7 @@
 //   //  在 vi.hoisted 里(早于 import)要用它:await vi.hoisted(async () => { const { fileTmpDir } = await import(…); … })
 // 收尾之后目录还可能被写回来(被测代码里挂着的定时器):跑在私有临时目录里时建过的目录会登记到登记簿,
 // 整轮跑完再删一遍,见 scripts/lib/test-private-tmp.mjs 的 recordTrackedDir。
+// 收尾钩子带显式的护栏时限 CLEANUP_TIMEOUT_MS(batch239):满载时删一万多个小文件会超过默认的 60 秒。
 // 直接调用 mkdtemp 的测试文件由 tests/main/test-temp-dir-hygiene.test.ts 盘点。
 // =============================================================
 
@@ -99,5 +100,12 @@ async function removeAll(dirs: string[]): Promise<void> {
   if (failure) throw failure.reason
 }
 
-afterEach(() => removeAll(perTest))
-afterAll(() => removeAll(perFile))
+/**
+ * 删目录的两个收尾钩子的护栏时限(batch239)。不是被测行为,只防卡死:本机 CPU 被别的应用占到约 98% 时,
+ * 删一个有一万多个小文件的目录超过了 vitest 默认的 60 秒钩子时限(Hook timed out),用例本身都是过的。
+ * 与 batch232 / 235 同一条规矩——按「机器压满时多久」定,不按空闲机器的实测。
+ */
+export const CLEANUP_TIMEOUT_MS = 300_000
+
+afterEach(() => removeAll(perTest), CLEANUP_TIMEOUT_MS)
+afterAll(() => removeAll(perFile), CLEANUP_TIMEOUT_MS)
