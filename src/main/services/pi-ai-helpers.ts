@@ -94,7 +94,8 @@ export function isAuthRejectedError(message: string): boolean {
 /** 当前探测模型对这张密钥的套餐未开放,可换更便宜/更通用的模型再试。 */
 export function isModelPlanDeniedError(message: string): boolean {
   return (
-    message.includes('1311') ||
+    // 错误码要独立成数:请求号、时间、token 数里也会出现「1311」
+    /\b1311\b/.test(message) ||
     message.includes('暂未开放') ||
     (message.includes('套餐') && message.includes('权限')) ||
     /does not have access/i.test(message) ||
@@ -249,16 +250,14 @@ export function backoffDelayMs(baseDelayMs: number, attempt: number): number {
  *     用户主动停止不会误重试 — 调用方以 signal.aborted 先行拦截。
  *   - /timed?\s*out/i: openai SDK 超时文案为 "Request timed out."(含空格),
  *     历史的 includes('timeout') 匹配不到。
+ * batch272: 状态码改成独立成数才认(原来 includes)——token 数(max_tokens 1500)、
+ *   请求号(…042912…)、时间(15:00)里的同样数字会被判成可重试,白重试一轮。
  */
 export function isRetryableError(message: string): boolean {
   return (
     message.includes('timeout') ||
     message.includes('network') ||
-    message.includes('429') ||
-    message.includes('500') ||
-    message.includes('502') ||
-    message.includes('503') ||
-    message.includes('504') ||
+    /\b(?:429|500|502|503|504)\b/.test(message) ||
     message.includes('ECONNRESET') ||
     message.includes('ECONNREFUSED') ||
     message.includes('Request was aborted') ||
