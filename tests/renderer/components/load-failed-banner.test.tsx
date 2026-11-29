@@ -16,16 +16,22 @@ describe('LoadFailedBanner', () => {
     expect(container.innerHTML).toBe('')
   })
 
-  it('有失败的 key → 画 N 项与 key 名,点重试调 onRetry', () => {
+  it('有失败的 key → 画 N 项与名字(batch260 起是教师看得懂的名字),点重试调 onRetry', () => {
     const onRetry = vi.fn()
     render(
       <LoadFailedBanner errors={{ stats: new Error('x'), ranking: new Error('y') }} onRetry={onRetry} />,
     )
     const banner = screen.getByRole('status')
     expect(banner.textContent).toContain('2 项数据加载失败')
-    expect(banner.textContent).toContain('stats')
-    expect(banner.textContent).toContain('ranking')
+    expect(banner.textContent).toContain('操行统计')
+    expect(banner.textContent).toContain('排行榜')
+    expect(banner.textContent).not.toContain('stats')
     fireEvent.click(screen.getByText('重试'))
     expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+
+  it('值为 undefined 的 key 不算失败', () => {
+    render(<LoadFailedBanner errors={{ stats: undefined }} onRetry={() => {}} />)
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })
