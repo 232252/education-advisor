@@ -7,10 +7,42 @@
 // =============================================================
 
 import { fileTmpDir } from './helpers/temp-dir'
+import { deferred } from './helpers/deferred'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+/** batch231: 把下一笔 atomicWrite 卡在「已开写、没落盘」,复现在途写盘(一次性) */
+const writeGate = vi.hoisted(() => ({
+  hold: null as null | { entered: () => void; release: Promise<void> },
+}))
+let releaseHeld: (() => void) | null = null
+vi.mock('../../src/main/utils/atomic-write', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/main/utils/atomic-write')>()
+  return {
+    ...actual,
+    async atomicWrite(
+      filePath: string,
+      data: string | Buffer,
+      encoding?: BufferEncoding,
+    ): Promise<void> {
+      const hold = writeGate.hold
+      if (hold) {
+        writeGate.hold = null
+        hold.entered()
+        await hold.release
+      }
+      await actual.atomicWrite(filePath, data, encoding)
+    },
+  }
+})
+afterEach(() => {
+  // 用例半路断了也要放行:卡着的写盘会把写盘链后面的(含 shutdown 的等待)一起拖住
+  releaseHeld?.()
+  releaseHeld = null
+  writeGate.hold = null
+})
 
 // AgentService 的 constructor 在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原。
 // 返回值就是 constructor 钉住的那个目录 —— 下面的 beforeAll 要往里写 agents.yaml
@@ -167,5 +199,28 @@ describe('toggleAgent(真实已加载 agent)', () => {
 
   it('未加载 fs 时 agents.user.yaml 不存在也不报错(容错)', () => {
     expect(fs.existsSync(path.join(userDataDir, 'agents.user.yaml.done'))).toBe(false)
+  })
+})
+
+describe('shutdown 收尾(batch231;放在最后 —— shutdown 之后服务不可再用)', () => {
+  it('关停前等在途的覆盖写盘落定:刚点过的启停不随进程退出丢掉', async () => {
+    const entered = deferred()
+    const release = deferred()
+    writeGate.hold = { entered: () => entered.resolve(), release: release.promise }
+    expect(agentService.toggleAgent('plain-agent', false).success).toBe(true) // 覆盖写盘:开写、卡住
+    await entered.promise
+    releaseHeld = () => release.resolve()
+
+    let done = false
+    const shutdown = agentService.shutdown().then(() => {
+      done = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(done, '在途写盘还卡着,shutdown 已经返回了').toBe(false)
+
+    release.resolve()
+    releaseHeld = null
+    await shutdown
+    expect(done).toBe(true)
   })
 })

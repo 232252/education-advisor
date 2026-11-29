@@ -96,10 +96,35 @@ export class AgentScheduler {
   }
 
   /**
-   * 持久化 user overrides(写回 agents.user.yaml)
+   * batch231: 覆盖写盘的串行链。每一次落盘排在上一笔之后;关停(AgentService.shutdown)与要动这个文件的
+   * 人先经 settleWrites 等它走完。此前调用方 `void` 出去就不管了:连点两下启停是两笔并发写同一个
+   * agents.user.yaml(谁后 rename 不定);关停时最后一笔可能没落盘。链子本身永不 reject
+   * (写盘失败在 writeUserOverridesFile 里记日志),前一笔失败不拖死后面的写。
+   */
+  private writeChain: Promise<void> = Promise.resolve()
+
+  /** 把一笔写盘排到在途写入之后;返回的 promise 落定即这笔写已落盘 */
+  private enqueueWrite(write: () => Promise<void>): Promise<void> {
+    const run = this.writeChain.then(write)
+    this.writeChain = run.catch(() => {})
+    return run
+  }
+
+  /** 等在途写盘全部落定(AgentService.shutdown 返回前调用) */
+  settleWrites(): Promise<void> {
+    return this.writeChain
+  }
+
+  /**
+   * 持久化 user overrides(写回 agents.user.yaml;排在在途写入之后)
    * R6-1: 持久化 mcpServers 用 snake_case mcp_servers(与加载侧一致)
    */
   async persistUserOverrides(): Promise<void> {
+    await this.enqueueWrite(() => this.writeUserOverridesFile())
+  }
+
+  /** 此刻内存里的覆盖 → agents.user.yaml(不排队:调用方负责把它排到写盘链上;失败只记日志) */
+  private async writeUserOverridesFile(): Promise<void> {
     const list = Array.from(this.userOverrides.entries())
       .filter(([, v]) => v && Object.keys(v).length > 0)
       .map(([id, v]) => {

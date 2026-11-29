@@ -380,7 +380,9 @@
 - **实例**：batch60 / batch96 / batch142 / batch160（settings 与 cron 的恢复窗口，闸门拦「还没到点」
   的写）；batch228（拦不住的「在途」那一笔：cron 写盘链 + 恢复前 settle + 测试收尾门禁。顺带照出
   一个测试文件把 userData 给成空串，服务把任务文件写到了仓库根——cron 现在和 settings 一样，
-  空 userData 直接报错）。
+  空 userData 直接报错）；batch231（同一类巡检到 `agent-scheduler`：Agent 开关 / 改名的保存也是
+  `void` 出去的，改成写盘链 + `AgentService.shutdown` 返回前 `settleWrites`——巡检命令就是下面那条 grep，
+  照着它逐个问「谁会动同一个文件」）。
 
 ---
 

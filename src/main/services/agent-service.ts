@@ -614,6 +614,17 @@ class AgentService {
     } catch (err) {
       console.warn('[AgentService] shutdown: mcpService.destroy failed:', err)
     }
+    // batch231: 等在途的覆盖写盘落定 —— 刚点过的启停/改名不能随进程退出丢掉。
+    // 整体 5 秒超时兜底, 同 abortAll: 写盘链本身不 reject, 只防 fs 卡死拖住退出。
+    if (this.scheduler) {
+      await withTimeout(
+        this.scheduler.settleWrites(),
+        5000,
+        'AgentService.shutdown settleWrites',
+      ).catch(() => {
+        console.warn('[AgentService] shutdown: settleWrites timed out after 5s, forcing exit')
+      })
+    }
     console.log('[AgentService] shutdown complete')
   }
 
