@@ -16,7 +16,6 @@
 //   P1-27: 防御性处理中间节点为 undefined 的情况
 // =============================================================
 
-import os from 'node:os'
 import path from 'node:path'
 import type { UnifiedSettings } from '@shared/types'
 import { app } from 'electron'
@@ -40,14 +39,18 @@ class SettingsService {
   private persistence: PersistenceState
 
   constructor() {
-    // 测试态兜底:部分 agent 测试的 hoisted mock 在 import 期返回 ''(beforeAll
-    // 才切到 tmp),直接绑定会把 settings.json 写进 cwd(仓库根出现脏文件)。
-    // 生产环境 userData 永不为空,此分支仅测试可达。
+    // 生产环境 userData 永不为空;为空说明 electron 的 mock / 运行环境不对,直接点名。
+    // 此前这里兜底到 <系统临时目录>/ea-settings-fallback-userdata —— 一个公共位置的固定名目录,
+    // 并行跑的测试文件共用同一份 settings.json。全量实测没有任何测试依赖这个兜底(batch227),
+    // 所以不再兜:测试里用 tests/main/helpers 的 electronMock() 给出本文件专属的 userData。
     const userData = app.getPath('userData')
-    this.settingsPath = path.join(
-      userData || path.join(os.tmpdir(), 'ea-settings-fallback-userdata'),
-      'settings.json',
-    )
+    if (!userData) {
+      throw new Error(
+        "[settings] app.getPath('userData') 为空:设置无处落盘。生产环境不应出现;" +
+          '测试里用 tests/main/helpers 的 electronMock() 给出本文件专属的 userData',
+      )
+    }
+    this.settingsPath = path.join(userData, 'settings.json')
     this.settings = loadOrDefaultSync(this.settingsPath)
     this.persistence = {
       settingsPath: this.settingsPath,

@@ -29,7 +29,7 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1027 文件 / 7895 用例，其中 5 例默认跳过——打包产物的 dsh 启动门禁：
+npm run test             # 全量 vitest（当前 1028 文件 / 7897 用例，其中 5 例默认跳过——打包产物的 dsh 启动门禁：
                          # 握手 / IM 宿主 / 连接中心面板探针 / agent 循环（纯文本一轮、点一个随包技能一轮），
                          # 要经 npm run verify:dsh:boot -- <win-unpacked> 给了产物目录才跑；跑在私有临时目录里，
                          # 残留超预算（0）即红；退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
@@ -151,6 +151,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 224 | 运行时归档只装运行时文件：`dsh-runtime.zip` 191.6 MB → 131.3 MB、文件数 17,807 → 11,524 | 缺陷形态：`build-dsh-archives` 对 `@deepseek-ai/*` 按顶层目录整份拷贝，「剔掉 source map / README」那一套只对别的包生效；别的包自己也还带着 `.ts` 源码（模型 SDK 的 `src/`）。取证（先量再裁）：对现有归档逐条分类——`@deepseek-ai/*` 一族 72.4 MiB 里 source map 33.7 MB / 3,098 个文件、类型声明 5.3 MB / 1,574 个、`docs/` 9.1 MB / 559 个；别的包里 `.ts` 源码 1,052 个；运行时代码不读 `docs/`（全族 `lib` / `dist` / `*.yml` / `package.json` 里没有对它的引用；`typescript` 不在归档里，也没有包在运行时读 `.d.ts`）。修法三层：① 规则收成一份 `scripts/lib/runtime-archive.mjs`（`isRuntimeArchivePath`）：所有包同一套「开发与调试文件不带」，`@deepseek-ai/*` 另有不带包根的 `docs/`；`package.json` 永远带，许可证留，README 的深度规则两族照旧（技能 / 参考资料目录里的 README 可能是写给模型看的）；② 裁之前的内容级守卫 `findBrokenImports`——Node 23.6 起默认能直接加载 `.ts`，「只带 `.ts` 不带 `.js`」的包是真会跑的，所以对每个随包 JS / JSON 文件的相对导入看「裁剪前能落到哪」，只剩 `.ts` 源码这一个目标的就点名退出；拿 `walkRuntimeFiles` 在真实依赖树上预演：0 处断链，唯一命中的两条是 `minisearch` 的 `*.test.js` 引用 `.ts`（上游仓库的写法，没有运行时代码加载测试文件）→ 测试文件不参与判定；③ 产物级核对——`verify:dsh --dist` 多两项（两个 zip 里不许再出现这几类文件）。每次打包把每类裁了多少打进日志。**验证**：归档 191,634,012 → 131,265,262 字节（−60.4 MB）、17,807 → 11,524 个文件；`dsh-im.zip` 72,850,227 → 72,318,414；`Setup.exe` 295,525,772 → 285,119,571；`verify:dsh --dist` 83/83；`verify:dsh:boot` 3 例全过，面板探针与开发态宿主（完整依赖树）逐步对照 18/18 相同、0 报错；应用本体冒烟 OK；补 13 例；全量 1026 文件 / 7883 例（7874 过、9 例跳过），残留 0 | 本轮提交 |
 | batch 225 | 启动门禁第四、五步：在打包产物上跑一轮真实的 agent 循环（候选 15） | 缺陷形态：产物级只验到「握手、宿主、面板」，教师对话那条路（agent 循环、系统提示拼装、工具表、模型请求、流式事件、工具执行）在产物上一次都没执行过 —— 开发树里的测试跑的是 `node_modules`，不是归档；batch224 裁掉六千多个文件靠的是「相对导入仍能解析」，盖得住加载即崩、盖不住某一轮对话里才走到的路径。做法：`scripts/lib/fake-model-server.mjs` 起一个 OpenAI 兼容的 SSE 假模型服务（只听 127.0.0.1，请求体原样记下，回复按请求次序可控：文本 / 工具调用）；`scripts/lib/dsh-agent-turn-driver.cjs` 在随包 Node 里从解压后的 SDK 动态 import、握手、发 prompt、把 `session.event` 收成 `summarizeTurn`（文字 / 工具调用与结果 / 用量 / 步数 / 模型看得见的工具 / 收尾原因），`judgeTurn` 判定；门禁里路由声明走生产的 `writeProviderPatchFile`、加固补丁走 `ensureEaaHardeningPatch`，子进程家目录指到本次专属目录（只看随包的技能，不读机器上的 `~/.agents/skills`）。第四步纯文本一轮（流式分片拼回原句、用量、completed、工具表只剩 skill）；第五步假模型从请求里的技能列表点第一个随包技能，断言运行时执行了 `skill` 工具、技能正文回到了第二次模型请求。踩到三处：假服务在门禁进程里，子进程用了 `spawnSync` → 事件循环被卡住、请求永远到不了，表现是 60 秒后 Request timed out（很像运行时的问题，先用一个最小回环探针分清是谁的锅）；同名会话在同一个 `DSH_HOME` 里第二次 prompt 报 already exists → 每轮新 id；技能名的正则漏了 Markdown 列表破折号后的空格，假模型一直回文本不点工具。**变异验证**（对解压后的运行时逐个拿掉包）：`dsh-llm-pi-ai`（no adapter registered）、`dsh-agent-loop` / `dsh-system-prompt`（子进程断）、`openai`（Cannot find package）、`dsh-session` 两步全红；`dsh-tool-skill` / `dsh-skill` 第五步红、第四步工具表断言红；`dsh-skill-office`（还有别的随包技能）与不在路径上的实验包照样绿。**验证**：本机产物上 5 例全过（整条约 108 秒）；补 10 例（假服务 5、判定 5）；全量 1027 文件 / 7895 例（7884 过、11 例跳过，其中 5 例是默认跳过的启动门禁），残留 0 | 本轮提交 |
 | batch 226 | `NOT_SHIPPED` 两处重复收成一份（候选 9 的尾项） | 缺陷形态：`compute-unpack-closure.mjs` 与 `install-layout.mjs` 各写一份「不随包的包」，前者 10 项、后者 12 项。排除清单（`filesToExclude`）按 12 项写，闭包脚本的账目（`unreachable` / `expectedUnpacked` / `asarOnly`）按 10 项算 —— 装了的 `libreoffice-kit-wasm` / `sherpa-onnx-linux-x64` 被记成「会进 asar」，其实早被排除。修法：闭包脚本改为 `import { NOT_SHIPPED }`，删掉自己那份；接线用例 1 条（脚本里不许再出现自己的 `NOT_SHIPPED`）。**验证**：`node scripts/compute-unpack-closure.mjs` 重跑，`electron-builder.yml` 无差异（排除清单本来就来自 install-layout）；`packaging-release` / `dsh-runtime-archive` 24 例全过 | 本轮提交 |
+| batch 227 | `settings-service` 不再兜底「userData 为空」（候选 14） | 缺陷形态：constructor 里 `app.getPath('userData')` 为空时落到 `<系统临时目录>/ea-settings-fallback-userdata`——公共位置的固定名目录，并行跑的测试文件共用同一份 `settings.json`。生产环境走不到这个分支（Electron 的 userData 永不为空），留着它只会让「mock 在 import 期返回空串」的测试悄悄往公共位置写。取证：把兜底临时改成直接抛错跑一轮全量，7896 例里没有一例因为它红（唯一一例是 `im-web-tools` 的起进程时限，单跑 3 次都过）——batch216–220 把 userData mock 迁完之后已经没有测试依赖它。修法：为空直接抛错点名（生产不应出现；测试里用 `tests/main/helpers` 的 `electronMock()` 给出本文件专属的 userData），`import os` 一并去掉。新用例先红后绿：mock 只把 `userData` 给成空串，断言 import 被拒、报错点名 userData。用例第一版为了断言「兜底目录没被建出来」引用了 `os.tmpdir()`，被 batch220 的静态门禁当场照出来——那条断言本来就是多余的（谁把兜底加回来，import 就会成功，`rejects` 先红），去掉。**验证**：全量 1028 文件 / 7897 例（7886 过、11 例跳过，其中 5 例是默认跳过的启动门禁），残留 0。**顺带记下**：那一轮全量结尾打印「补删 1 个目录 ← `cron-service-expressions.test.ts`」——cron 服务的节流写盘是 `void` 出去的在途写入，`shutdown()` 不等它（候选 11 ②，下一批修根因）；`im-web-tools`「dsh web 没有在时限内打印地址」在整轮加压时偶发超时（真实起 `dsh web` 子进程、按墙钟时限等一行输出），时限类测试在慢机器上的余量值得复核 | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -217,8 +218,8 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
        「建目录 + 清理」的样板（失败路径上仍可能漏）——每个文件都有自己的清理代码，要手改，不能脚本换；
     ② 看到打印「补删」就去修根因，两种成因：那个测试的收尾先把挂着的异步工作落定（真实 `settingsService` 的 `flush()`）；
        或者它在收集阶段（模块顶层 / `describe` 顶层）建了目录而整组没跑、钩子没执行——建目录挪进 `beforeAll`
-       （batch221 在启动门禁的用例上又踩了一次；提示里现在把两种成因都写明了）；
-    ③ `settings-service` constructor 里那个只在测试可达的兜底（候选 14）。
+       （batch221 在启动门禁的用例上又踩了一次；提示里现在把两种成因都写明了）。
+    （原来的第 ③ 项——`settings-service` constructor 里那个只在测试可达的兜底——batch227 已收紧，见候选 14。）
 12. **不走 mkdtemp 的另一类测试临时目录（batch208 盘点时查明，batch212 已从根上断）**：
     盘点时以为只有「时间戳 + 随机数」拼路径的十来个文件，细查是 202 个——electron 的 mock 把
     应用目录指到 `os.tmpdir()`、固定名字的目录、时间戳随机名，写法太多、逐个改也拦不住新的。
@@ -236,11 +237,13 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     （`__probe_del` 在本地留了 `refs/archive/gitee-probe-del-2026-05`，不推送）；gitee `main` 快进到主线；
     gitee 上 9 个被发布同步工作流错标到旧 `main` 的 release tag（`v3.3.4` … `v3.3.7-beta.8`）已对齐到
     与 origin 相同的提交（根因见 batch210，工作流以后会自己推 tag 并校验）。
-14. **`settings-service` 的 constructor 里有一个只在测试可达的兜底（batch219 记下，未动）**：
-    `app.getPath('userData')` 为空时落到 `<系统临时目录>/ea-settings-fallback-userdata`——又一个公共
-    位置的固定名目录。生产环境走不到这个分支；留着它，只会让「mock 在 import 期返回空串」的测试
-    悄悄往公共位置写。等候选 11 的 ① 把 userData mock 都迁到 `fileTmpDir()` / `electronMock()` 之后，
-    把这个兜底收紧成明确报错（或至少不用固定名）。
+14. **`settings-service` 的 constructor 里那个只在测试可达的兜底（batch227 已收紧）**：`app.getPath('userData')`
+    为空时此前落到 `<系统临时目录>/ea-settings-fallback-userdata`——又一个公共位置的固定名目录。取证：把兜底
+    临时改成直接抛错跑一轮全量，7896 例里没有一例是因为它红的（唯一一例是 `im-web-tools` 的起进程时限，
+    单跑 3 次都过），说明 batch216–220 把 userData mock 都迁到 `fileTmpDir()` / `electronMock()` 之后，已经没有
+    测试依赖它。现在为空直接报错点名（生产环境 userData 永不为空；测试里用 `electronMock()` 给出本文件专属的
+    userData）。顺带记下那次全量里照出来的一处偶发：`im-web-tools`「dsh web 没有在时限内打印地址」在整轮加压时
+    超时（真实起 `dsh web` 子进程、按墙钟时限等一行输出），单跑稳定 —— 时限类测试在慢机器上的余量值得复核。
 15. **启动门禁第四、五步：在打包产物上跑一轮真实的 agent 循环（batch225 已落地）**：此前产物级只验到
     「sdk 握手成功、IM 宿主起得来、面板点得动」；现在 `verify:dsh:boot` 在解压后的运行时上真发 prompt，模型指向
     门禁自己起的本地假服务（`scripts/lib/fake-model-server.mjs`，OpenAI 兼容、不联网、不耗 token）。**还盖不住的**：

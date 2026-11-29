@@ -332,7 +332,9 @@
   一个 electron mock 助手，逐个实测残留全部为 0；预算 80 → 70）；batch219（实测在漏的 46 个文件迁到
   `fileTmpDir()`，22 个手写的假 `resourcesPath` 收成 `pinFakeResourcesPath()`；整轮残留 0，预算 70 → 0）；
   batch219b（预算 0 让三平台 CI 照出 macOS / Linux 各自特有的残留）；batch220（门禁扩到所有写法、
-  先红 114 个文件，再迁 115 个文件把它压绿；`NOT_YET_MIGRATED` 42、`READ_ONLY_TMPDIR` 6）。
+  先红 114 个文件，再迁 115 个文件把它压绿；`NOT_YET_MIGRATED` 42、`READ_ONLY_TMPDIR` 6）；
+  batch227（**被测代码里**给测试留的兜底也是同一类：`settings-service` 在 userData 为空时落到公共位置的
+  固定名目录——收口前先取证「把兜底改成抛错、全量没有一例因为它红」，再收紧成报错点名）。
 
 ### 1.24 成文约束没有门禁在查（文档写了「必须一致」，没人把关）
 
