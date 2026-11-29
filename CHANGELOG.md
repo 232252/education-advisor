@@ -12,6 +12,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.13] — 2026-11-30
+
+> 预发布版（batch 237–245）。**对教师可见的变化只有一条：启动更快**——主进程「加载入口包」这一步从约
+> 460–540 毫秒降到约 120 毫秒，出窗口从约 850–910 毫秒降到约 360–450 毫秒（同一台机器实测；机器忙的时候
+> 这些数字都会放大）。做法是把五个只在个别功能里才用到的外部包（WebUI 自签证书、飞书 SDK、Excel 读写、
+> 拼音、自动更新库）改成用到才加载；读 Excel、导入花名册、生成证书、连飞书机器人、下载并安装更新的行为
+> 不变。工程侧：发布流程两处修正——发版 tag 改到四个平台都构建通过之后才推；Gitee 镜像不再为「没有新
+> 发布」的那一轮空跑而重建（此前每推一次 `main` 就重传约 70 MB、耗时 54–103 分钟，期间镜像缺附件）；
+> 分支 CI 每个平台都真跑一遍运行时归档；新增两条守卫，分别盯住「这些包不许在模块顶层加载」与「懒加载
+> 的包在真实运行时拿得到代码读的名字」。没有新的设置项，没有数据格式变化。
+
 ### Changed
 
 - **主进程启动时不再加载自动更新库 `electron-updater`（batch243）**：它和它的依赖占了启动时加载的 27 个 npm 包里的 15 个，而只有「下载并安装更新」这一步用得到——启动时的检查更新走的是 GitHub API。改成用到才加载后，启动时加载的包降到 12 个；同一台机器上交替实测三轮，入口包加载从 172–297 毫秒降到 108–142 毫秒（中位数 215 → 119），出窗口的中位数从 426 毫秒降到 391 毫秒。同时补了一条守卫：`src/main` 里每一处「用到才加载」的外部包，都在一个干净的 Node 进程里真加载一遍，核对代码读的名字拿得到——改这一批时正是靠它照出了问题：`electron-updater` 的 `autoUpdater` 在原生 `import()` 下是 `undefined`（它是个惰性构造的 getter），单测里 mock 给了这个名字所以全绿，真实应用里点「下载并安装」却会直接报错；现已改成从 `default` 上取，并用真实 Electron 核对过。现有的 11 个懒加载外部包（含上一批的飞书 SDK）全部通过。加载失败时会变成看得懂的提示，下次点击会重新加载；「下载并安装」、便携版提示的行为不变。
@@ -539,7 +550,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.12...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.13...HEAD
+[3.3.7-beta.13]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.12...v3.3.7-beta.13
 [3.3.7-beta.12]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.11...v3.3.7-beta.12
 [3.3.7-beta.11]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.10...v3.3.7-beta.11
 [3.3.7-beta.10]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.9...v3.3.7-beta.10
