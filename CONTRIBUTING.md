@@ -606,6 +606,15 @@ otherwise Gitee pins a new tag to the head of its own, lagging `main` — and
 verifies at the end that both remotes point at the same commit
 (`tests/main/gitee-sync-tag-mirror.test.ts` keeps that contract).
 
+The Release workflow also runs — and succeeds without publishing — on every
+push to `main` once that version is already released. The sync therefore
+decides first (`scripts/gitee-sync-plan.mjs`): it rebuilds the mirror only
+when that run actually published something (a tag push, a manual run, or a
+run whose commit is the tagged commit) or when the mirror is missing
+attachments; otherwise it only mirrors the tag. The decision itself lives in
+`scripts/lib/gitee-mirror-sync.mjs` with its own tests
+(`tests/main/gitee-mirror-sync.test.ts`).
+
 ---
 
 ## Questions?

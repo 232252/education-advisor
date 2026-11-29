@@ -18,6 +18,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MIRROR_RULE } from '../../scripts/lib/gitee-mirror-sync.mjs'
 
 const text = readFileSync(join(import.meta.dirname, '../../.github/workflows/gitee-sync.yml'), 'utf8')
 /** 步骤名按出现顺序;以及每个步骤的正文(到下一个步骤头为止) */
@@ -59,5 +60,64 @@ describe('gitee-sync:Release 的 tag 必须指向 GitHub 上同一个提交', ()
     const body = bodyOf(verify)
     expect(body).toContain('ls-remote')
     expect(body).toMatch(/::error::/)
+  })
+})
+
+// =============================================================
+// batch 237 — Release 工作流「空跑」(版本已发过)之后,gitee-sync 不该再把镜像删重建、重传
+//
+// 契约(workflow 的接线;判定本身在 scripts/lib/gitee-mirror-sync.mjs,另有用例):
+//   - 检出之后、推 tag 之前,由脚本判定这一轮要不要重建;要跳过时它写 SKIP_SYNC=1;
+//   - 下载 / 删重建 / 上传 / 汇总四步带「没打标记才跑」的条件;
+//   - 推 tag 与校验 tag 不带条件(便宜、不破坏;校验失败必须让人看见);
+//   - 下载后的清理规则与「哪些附件进镜像」是同一份规则。
+// =============================================================
+
+describe('gitee-sync:Release 工作流空跑之后不再重建镜像', () => {
+  const onlyWhenNeeded = /if: \$\{\{ env\.SKIP_SYNC != '1' \}\}/
+  const decide = indexOf(/Decide whether the mirror needs rebuilding/)
+
+  it('判定那一步排在检出之后、推 tag 之前;触发方式与上游那一轮交给脚本', () => {
+    expect(decide).toBeGreaterThan(indexOf(/Check out/))
+    expect(decide).toBeLessThan(indexOf(/Mirror the tag to Gitee/))
+    const body = bodyOf(decide)
+    expect(body).toContain('run: node scripts/gitee-sync-plan.mjs')
+    expect(body).toContain('TRIGGER_EVENT: ${{ github.event_name }}')
+    expect(body).toContain('UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}')
+    expect(body).toContain('HEAD_SHA: ${{ github.event.workflow_run.head_sha }}')
+  })
+
+  it('下载、删重建、上传、汇总四步都带「没打标记才跑」的条件', () => {
+    for (const pattern of [
+      /Download GitHub release assets/,
+      /Recreate Gitee release/,
+      /Upload assets to Gitee/,
+      /^Summary$/,
+    ]) {
+      const index = indexOf(pattern)
+      expect(index, `找不到步骤 ${pattern}`).toBeGreaterThanOrEqual(0)
+      expect(bodyOf(index).split('\n').slice(0, 4).join('\n'), `${pattern} 这一步没有带条件`).toMatch(onlyWhenNeeded)
+    }
+  })
+
+  it('推 tag 与最后的校验不带条件', () => {
+    for (const pattern of [/Mirror the tag to Gitee/, /Verify the Gitee tag/]) {
+      expect(bodyOf(indexOf(pattern)).split('\n').slice(0, 4).join('\n'), String(pattern)).not.toMatch(onlyWhenNeeded)
+    }
+  })
+
+  it('SKIP_SYNC 只有脚本写:工作流里别处不给它赋值', () => {
+    expect(text).not.toContain('SKIP_SYNC=1')
+    const lib = readFileSync(join(import.meta.dirname, '../../scripts/lib/gitee-mirror-sync.mjs'), 'utf8')
+    expect(lib).toContain("'SKIP_SYNC=1\\n'")
+  })
+
+  it('下载后的清理规则与「哪些附件进镜像」是同一份规则', () => {
+    const download = bodyOf(indexOf(/Download GitHub release assets/))
+    const cleanLine = download.split('\n').find((line) => line.includes('rm -f assets/'))
+    expect(cleanLine, '找不到下载后清理那一行').toBeDefined()
+    const globs = [...cleanLine!.matchAll(/assets\/(\S+)/g)].map((match) => match[1])
+    expect(globs).toEqual([...MIRROR_RULE.skipGlobs])
+    expect(download).toContain(`MAX_BYTES=$((${MIRROR_RULE.maxAttachmentBytes / 1024 / 1024} * 1024 * 1024))`)
   })
 })

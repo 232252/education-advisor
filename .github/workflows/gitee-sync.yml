@@ -72,6 +72,23 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      # batch237:Release 工作流每次推 main 都会跑;版本已发过时它只解析版本就「成功结束」。
+      # 这一轮没有新发布、且 Gitee 镜像完好时,下面带 SKIP_SYNC 条件的四步(下载 / 删重建 / 上传 / 汇总)
+      # 都不跑 —— 以前每次推 main 都把镜像删掉重建、把 69 MB 的 office-kit 重传一遍(约半小时,
+      # 期间镜像缺附件;真发布的那次同步还得排队)。推 tag 与校验 tag 不受影响(便宜、不破坏)。
+      # 判定与取数在 scripts/gitee-mirror-sync.mjs(有用例):手动指定 tag、手动补发的 Release、
+      # 真发布了、或镜像缺附件,都照常同步。
+      - name: Decide whether the mirror needs rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          TAG: ${{ env.TAG }}
+          TRIGGER_EVENT: ${{ github.event_name }}
+          UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: node scripts/gitee-sync-plan.mjs
+
       # Gitee 建 Release 时若 tag 还不存在,会把它打在默认分支当前的头提交上;gitee 的 main
       # 比主线落后几百个提交,v3.3.4 … v3.3.7-beta.8 九个 tag 就因此指到了同一个旧提交。
       # 所以先把 GitHub 上的 tag 原样推过去(强制更新:已经错标的也一并纠正)。
@@ -89,7 +106,10 @@ jobs:
           git -c "credential.helper=$HELPER" push "$GITEE_GIT" "refs/remotes/origin/main:refs/heads/main" \
             || echo "::warning::gitee main 未能快进,请人工核对"
 
+      # 「哪些附件进镜像」只有 scripts/lib/gitee-mirror-sync.mjs 里一处定义:下面清理与预检的两条规则
+      # 与它一致(gitee-sync-tag-mirror.test.ts 钉着),别只改一边。
       - name: Download GitHub release assets
+        if: ${{ env.SKIP_SYNC != '1' }}
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -118,6 +138,7 @@ jobs:
           du -h assets/* 2>/dev/null || echo "（无可同步附件）"
 
       - name: Recreate Gitee release
+        if: ${{ env.SKIP_SYNC != '1' }}
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GH_TOKEN: ${{ github.token }}
@@ -171,6 +192,7 @@ jobs:
           echo "Gitee release id: $RELEASE_ID"
 
       - name: Upload assets to Gitee
+        if: ${{ env.SKIP_SYNC != '1' }}
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
         shell: bash
@@ -199,6 +221,7 @@ jobs:
           echo "TOTAL_COUNT=$total" >> "$GITHUB_ENV"
 
       - name: Summary
+        if: ${{ env.SKIP_SYNC != '1' }}
         shell: bash
         run: |
           {
