@@ -42,11 +42,8 @@ export async function init(ctx: McpServiceContext): Promise<void> {
  */
 export async function reloadConfig(ctx: McpServiceContext): Promise<void> {
   return ctx.configStore.serializeWrite(async () => {
-    // 断开所有现有连接
+    // 断开所有现有连接;进行中的连接由连接池按代数作废,连完后不会把旧配置的 client 插回来
     await ctx.clientPool.disconnectAll()
-    // R5-1 / 泄漏 #3 修复: 清理进行中的连接锁,避免 inflight doConnect 在
-    // disconnectAll 后又把 stale client 插回 this.clients(用旧 config)。
-    ctx.clientPool.clearConnectingLocks()
     ctx.configStore.resetConfig()
     ctx.initialized = false
     await init(ctx)
@@ -71,24 +68,11 @@ export async function connectServer(ctx: McpServiceContext, serverId: string): P
 
 /**
  * 断开指定 server。
- * 同样走 serializeWrite,与 connect/update 的断开顺序保持一致。
+ * 同样走 serializeWrite,与 connect/update 的断开顺序保持一致;
+ * 「等它进行中的连接结束 → 断开 → 移出」在连接池里(McpClientPool.disconnect),与改配置 / 删除共用。
  */
 export async function disconnectServer(ctx: McpServiceContext, serverId: string): Promise<void> {
-  return ctx.configStore.serializeWrite(async () => {
-    // 若该 server 正在连接中,先等连接结束再断开,避免留下半连接
-    const inflight = ctx.clientPool.connectingMap.get(serverId)
-    if (inflight) {
-      try {
-        await inflight
-      } catch {
-        // 连接失败也无所谓,下面正常清理
-      }
-    }
-    const client = ctx.clientPool.clientsMap.get(serverId)
-    if (!client) return
-    await ctx.clientPool.disconnectClient(client)
-    ctx.clientPool.deleteClientEntry(serverId)
-  })
+  return ctx.configStore.serializeWrite(() => ctx.clientPool.disconnect(serverId))
 }
 
 /**
@@ -97,8 +81,6 @@ export async function disconnectServer(ctx: McpServiceContext, serverId: string)
 export async function destroy(ctx: McpServiceContext): Promise<void> {
   console.log(`[McpService] destroy() — disconnecting ${ctx.clientPool.clientsMap.size} servers`)
   await ctx.clientPool.disconnectAll()
-  // R1-3: 清理可能残留的连接锁(正常情况 finally 已清,这里兜底防止 reloadConfig 循环累积)
-  ctx.clientPool.clearConnectingLocks()
   ctx.configStore.resetConfig()
   ctx.initialized = false
 }

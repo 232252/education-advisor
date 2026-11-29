@@ -28,8 +28,8 @@ interface CtxHarness {
   written: McpServerConfig[][]
   userServers: McpServerConfig[]
   globalServers: McpServerConfig[]
-  disconnectClient: ReturnType<typeof vi.fn>
-  deleteClientEntry: ReturnType<typeof vi.fn>
+  /** 连接池的 disconnect 替身:「等进行中的连接 → 断开 → 移出」在连接池里(mcp-pool.test.ts) */
+  disconnect: ReturnType<typeof vi.fn>
   serializeWrite: ReturnType<typeof vi.fn>
 }
 
@@ -42,8 +42,7 @@ function makeCtx(
     written: [],
     userServers: [...userServers],
     globalServers,
-    disconnectClient: vi.fn(async () => {}),
-    deleteClientEntry: vi.fn(),
+    disconnect: vi.fn(async () => {}),
     serializeWrite: vi.fn((fn: () => Promise<unknown>) => fn()),
     ctx: null as unknown as McpServiceContext,
   }
@@ -62,8 +61,7 @@ function makeCtx(
     clientPool: {
       clientsMap: new Map(),
       connectingMap: new Map(),
-      disconnectClient: harness.disconnectClient,
-      deleteClientEntry: harness.deleteClientEntry,
+      disconnect: harness.disconnect,
     },
     configPath: '/fake/config/mcp.yaml',
     initialized: true,
@@ -185,17 +183,24 @@ describe('updateServer', () => {
     expect(ctx.configStore.configList[0]).toMatchObject({ source: 'user' })
   })
 
-  it('已连接的 server 先等待 inflight 并断开清理', async () => {
+  it('连着的 server 先交给连接池断开清理', async () => {
     const existing = cfg({ source: 'user' })
-    const { ctx, disconnectClient, deleteClientEntry } = makeCtx([existing], [existing])
-    const client = fakeClient()
-    ctx.clientPool.clientsMap.set('srv1', client as never)
-    ctx.clientPool.connectingMap.set('srv1', Promise.reject(new Error('still connecting')))
+    const { ctx, disconnect } = makeCtx([existing], [existing])
+    ctx.clientPool.clientsMap.set('srv1', fakeClient() as never)
 
     await updateServer(ctx, 'srv1', { name: 'X' })
 
-    expect(disconnectClient).toHaveBeenCalledWith(client)
-    expect(deleteClientEntry).toHaveBeenCalledWith('srv1')
+    expect(disconnect).toHaveBeenCalledWith('srv1')
+  })
+
+  it('正在首连(还不在 clients 里)的 server 同样交给连接池 —— 原先按 clientsMap.has 判断会整段跳过', async () => {
+    const existing = cfg({ source: 'user' })
+    const { ctx, disconnect } = makeCtx([existing], [existing])
+    ctx.clientPool.connectingMap.set('srv1', new Promise(() => {}))
+
+    await updateServer(ctx, 'srv1', { name: 'X' })
+
+    expect(disconnect).toHaveBeenCalledWith('srv1')
   })
 
   it('patch 中的原型污染 key 被净化', async () => {
@@ -267,16 +272,14 @@ describe('removeServer', () => {
     expect(ctx.configStore.configList).toHaveLength(0)
   })
 
-  it('删除已连接 server: 先断开清理 client', async () => {
+  it('删除连着的 server: 先交给连接池断开清理', async () => {
     const existing = cfg({ source: 'user' })
-    const { ctx, disconnectClient, deleteClientEntry } = makeCtx([existing], [existing])
-    const client = fakeClient()
-    ctx.clientPool.clientsMap.set('srv1', client as never)
+    const { ctx, disconnect } = makeCtx([existing], [existing])
+    ctx.clientPool.clientsMap.set('srv1', fakeClient() as never)
 
     await removeServer(ctx, 'srv1')
 
-    expect(disconnectClient).toHaveBeenCalledWith(client)
-    expect(deleteClientEntry).toHaveBeenCalledWith('srv1')
+    expect(disconnect).toHaveBeenCalledWith('srv1')
   })
 
   it('操作经 serializeWrite 队列串行执行', async () => {

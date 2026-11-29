@@ -82,24 +82,11 @@ async function updateServerInternal(
     throw new Error(`Server ${id} url failed SSRF check`)
   }
 
-  // 若正在连接,先断开(新配置下次连接生效)。
-  // 注意: 这里直接调 disconnectClient 而非 disconnectServer,因为本方法已运行在
+  // 若连着或正在连接,先断开(新配置下次连接生效)。
+  // 注意: 这里调连接池的 disconnect 而非 lifecycle 的 disconnectServer,因为本方法已运行在
   // serializeWrite 队列内,若再调 disconnectServer(也入队)会造成队列自等待死锁。
-  if (ctx.clientPool.clientsMap.has(id)) {
-    const inflight = ctx.clientPool.connectingMap.get(id)
-    if (inflight) {
-      try {
-        await inflight
-      } catch {
-        // 忽略连接失败,继续清理
-      }
-    }
-    const client = ctx.clientPool.clientsMap.get(id)
-    if (client) {
-      await ctx.clientPool.disconnectClient(client)
-      ctx.clientPool.deleteClientEntry(id)
-    }
-  }
+  // 不能先看 clientsMap.has(id):正在首连的 server 还不在 clients 里,会被整段跳过。
+  await ctx.clientPool.disconnect(id)
 
   const userServers = await ctx.configStore.readUserConfig()
   const userIdx = userServers.findIndex((s) => s.id === id)
@@ -158,23 +145,9 @@ async function removeServerInternal(ctx: McpServiceContext, id: string): Promise
   const existing = ctx.configStore.configList.find((s) => s.id === id)
   if (!existing) throw new Error(`Server ${id} not found`)
 
-  // 断开连接。
-  // 同 updateServerInternal: 不调 disconnectServer(避免队列自等待),直接清理。
-  if (ctx.clientPool.clientsMap.has(id)) {
-    const inflight = ctx.clientPool.connectingMap.get(id)
-    if (inflight) {
-      try {
-        await inflight
-      } catch {
-        // 忽略连接失败,继续清理
-      }
-    }
-    const client = ctx.clientPool.clientsMap.get(id)
-    if (client) {
-      await ctx.clientPool.disconnectClient(client)
-      ctx.clientPool.deleteClientEntry(id)
-    }
-  }
+  // 断开连接(连着的、正在连接的都算)。
+  // 同 updateServerInternal: 走连接池的 disconnect,不调 lifecycle 的 disconnectServer(避免队列自等待)。
+  await ctx.clientPool.disconnect(id)
 
   const userServers = await ctx.configStore.readUserConfig()
   const userIdx = userServers.findIndex((s) => s.id === id)

@@ -11,7 +11,8 @@
 //   - 不碰配置(那是 McpConfigStore 的职责)
 //
 // 历史修复标记全部保留: R1-3/B1(互斥锁)、R5-1/泄漏#2(失败清理)、
-// 泄漏#3(disconnectAll)。
+// 泄漏#3(disconnectAll → 连接代数:全部断开时进行中的连接一并作废)。
+// 移除条目只有一条路:disconnect / disconnectAll(clientsMap 是只读视图)。
 // =============================================================
 
 import type { McpServerConfig } from '@shared/types'
@@ -27,33 +28,22 @@ export class McpClientPool {
    * 避免产生重复子进程 / 孤儿进程。
    */
   private connecting: Map<string, Promise<MCPClient>> = new Map()
+  /**
+   * 连接代数:每次「全部断开」(reloadConfig / destroy)加一。
+   * 进行中的连接带着发起时的代数;连完一看代数变了,说明配置已经重载 / 连接池被整体断开,
+   * 手里这个 client 用的是旧配置 —— 自己收尾、不进池、向调用方报错。
+   * (只清 connecting 这个 Map 拦不住 doConnect:它的 Promise 照样会 resolve 并把 client 插回来。)
+   */
+  private generation = 0
 
   /** 暴露 clients 给协调器(listServers 读连接状态) */
   get clientsMap(): ReadonlyMap<string, MCPClient> {
     return this.clients
   }
 
-  /** 暴露 connecting 给协调器(update/remove/reload 需清理锁) */
+  /** 暴露 connecting(诊断 / 测试用:哪些 server 正在连接) */
   get connectingMap(): ReadonlyMap<string, Promise<MCPClient>> {
     return this.connecting
-  }
-
-  /**
-   * 从 clients map 移除指定 server 的条目(供协调器 update/remove/disconnect 后清理)。
-   * 仅删 map 条目,不断开连接(断开用 disconnectClient)。clientsMap 是只读视图,
-   * 协调器不能直接 delete,必须走此方法。
-   */
-  deleteClientEntry(serverId: string): void {
-    this.clients.delete(serverId)
-  }
-
-  /**
-   * 清理所有进行中的连接锁(供 reloadConfig/destroy 调用)。
-   * R5-1 / 泄漏 #3 修复:避免 inflight doConnect 在 disconnectAll 后又把
-   * stale client 插回 this.clients(用旧 config)。
-   */
-  clearConnectingLocks(): void {
-    this.connecting.clear()
   }
 
   /**
@@ -73,15 +63,17 @@ export class McpClientPool {
     if (inflight) return inflight
 
     // 发起新连接,把 Promise 缓存,无论成功失败都清理
-    const p = this.doConnect(server).finally(() => {
-      this.connecting.delete(server.id)
+    const generation = this.generation
+    const p = this.doConnect(server, generation).finally(() => {
+      // 只清自己这把锁:期间若被 disconnectAll 清过、又有新一轮连接,别误删别人的
+      if (this.connecting.get(server.id) === p) this.connecting.delete(server.id)
     })
     this.connecting.set(server.id, p)
     return p
   }
 
   /** ensureConnected 的实际连接实现(由 ensureConnected 保证单线程进入) */
-  private async doConnect(server: McpServerConfig): Promise<MCPClient> {
+  private async doConnect(server: McpServerConfig, generation: number): Promise<MCPClient> {
     const existing = this.clients.get(server.id)
     if (existing?.connected) return existing
     if (existing) await disconnectClient(existing)
@@ -110,6 +102,18 @@ export class McpClientPool {
       }
       throw err
     }
+    // 连接期间配置被重载 / 连接池被整体断开:这个 client 用的是旧配置,不能插回池里。
+    // 先清掉已持有的传输(子进程 / ws),再向调用方报错 —— 下一次调用会按新配置重连。
+    if (generation !== this.generation) {
+      try {
+        await disconnectClient(client)
+      } catch {
+        // 清理失败不掩盖「连接已作废」
+      }
+      throw new Error(
+        `MCP server ${server.id} connection superseded: config was reloaded while connecting`,
+      )
+    }
     this.clients.set(server.id, client)
 
     // 连接成功后列出工具
@@ -126,13 +130,6 @@ export class McpClientPool {
   }
 
   /**
-   * 请求工具列表 — 委托 mcp/protocol.ts
-   */
-  async requestListTools(client: MCPClient) {
-    return requestListTools(client)
-  }
-
-  /**
    * 内部工具调用实现 — 委托 mcp/protocol.ts
    */
   async callToolInternal(client: MCPClient, toolName: string, args: Record<string, unknown>) {
@@ -140,21 +137,37 @@ export class McpClientPool {
   }
 
   /**
-   * 断开单个 client — 委托 mcp/connection.ts
+   * 断开指定 server:先等它进行中的连接结束(成功、失败都等),再断开并移出。
+   * 手动断开、改配置、删除三处共用。「正在连接」的 server 还不在 clients 里 ——
+   * 只看 clients 会把它漏掉:连完之后旧配置的 client 照样进池。
    */
-  async disconnectClient(client: MCPClient): Promise<void> {
-    return disconnectClient(client)
+  async disconnect(serverId: string): Promise<void> {
+    const inflight = this.connecting.get(serverId)
+    if (inflight) {
+      try {
+        await inflight
+      } catch {
+        // 连接失败也继续清理下面已有的条目
+      }
+    }
+    const client = this.clients.get(serverId)
+    if (!client) return
+    await disconnectClient(client)
+    // 断开期间若有新 client 顶替进来(惰性重连),只移除旧的那条
+    if (this.clients.get(serverId) === client) this.clients.delete(serverId)
   }
 
   /**
-   * 断开所有连接
+   * 断开所有连接。进行中的连接一并作废(见 generation):锁当场放下,它们连完后自己收尾、不进池。
    */
   async disconnectAll(): Promise<void> {
-    const disconnectPromises: Promise<void>[] = []
-    for (const [, client] of this.clients) {
-      disconnectPromises.push(this.disconnectClient(client))
+    this.generation += 1
+    this.connecting.clear()
+    const snapshot = [...this.clients]
+    await Promise.allSettled(snapshot.map(([, client]) => disconnectClient(client)))
+    // 只移除刚才断开的那几条:等待期间新一代连进来的 client 不动(清空整个 Map 会让它失联、再也断不掉)
+    for (const [serverId, client] of snapshot) {
+      if (this.clients.get(serverId) === client) this.clients.delete(serverId)
     }
-    await Promise.allSettled(disconnectPromises)
-    this.clients.clear()
   }
 }
