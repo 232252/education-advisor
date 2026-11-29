@@ -187,6 +187,48 @@ describe('updateAgent 校验分支(真实已加载 agent)', () => {
   it('不存在的 agent → 拒绝', () => {
     expect(agentService.updateAgent('ghost', { name: 'x' }).success).toBe(false)
   })
+
+  // batch273: name / description / modelTier 原来不校验 —— 空名、非文本、拼错的档位直接写进配置;
+  // 且逐字段「查一个改一个」,后面的字段校验失败时前面的已经改进内存(界面提示保存失败,名字却变了;
+  // override 没落盘,重启又变回去)。契约:先全部校验,再统一落地。
+  it('name 空白 / 非字符串 → 拒绝,名字不变', () => {
+    const before = agentService.listAgents().find((x) => x.id === 'test-agent')?.name
+    const blank = agentService.updateAgent('test-agent', { name: '   ' })
+    expect(blank.success).toBe(false)
+    expect(blank.error).toMatch(/名称/)
+    expect(agentService.updateAgent('test-agent', { name: 42 as never }).success).toBe(false)
+    expect(agentService.listAgents().find((x) => x.id === 'test-agent')?.name).toBe(before)
+  })
+
+  it('description 非文本 → 拒绝', () => {
+    const r = agentService.updateAgent('test-agent', { description: { x: 1 } as never })
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/描述/)
+  })
+
+  it('modelTier 不在两档里(拼错的 high-quality)→ 拒绝,而不是悄悄当成省钱的档', () => {
+    const r = agentService.updateAgent('test-agent', { modelTier: 'high-quality' as never })
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/档位/)
+    expect(agentService.listAgents().find((x) => x.id === 'test-agent')?.modelTier).not.toBe(
+      'high-quality',
+    )
+  })
+
+  it('后面的字段校验失败时,前面的字段也不许落地(失败不留半截修改)', () => {
+    const before = agentService.listAgents().find((x) => x.id === 'test-agent')?.name
+    const r = agentService.updateAgent('test-agent', {
+      name: '改了一半',
+      capabilities: 'bad' as never,
+    })
+    expect(r.success).toBe(false)
+    expect(agentService.listAgents().find((x) => x.id === 'test-agent')?.name).toBe(before)
+  })
+
+  it('合法的 name 去掉首尾空白后落地', () => {
+    expect(agentService.updateAgent('test-agent', { name: '  新名字  ' }).success).toBe(true)
+    expect(agentService.listAgents().find((x) => x.id === 'test-agent')?.name).toBe('新名字')
+  })
 })
 
 describe('toggleAgent(真实已加载 agent)', () => {

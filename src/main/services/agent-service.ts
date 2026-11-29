@@ -40,6 +40,7 @@ import { buildAgentConfig, type RawAgentEntry } from './agent/config'
 import type { DelegateToolDeps } from './agent/delegate-tool'
 import type { EscalationToolDeps } from './agent/escalation-tool'
 import { executeAgentRun } from './agent/execution'
+import { normalizeAgentPatch, validateAgentPatch } from './agent/patch-validation'
 import type { PrivacyGuard } from './agent/privacy-guard'
 import {
   loadProjectContext,
@@ -309,35 +310,20 @@ class AgentService {
   ): { success: boolean; error?: string } {
     const config = this.agents.get(id)
     if (!config) return { success: false, error: 'Agent not found' }
-    if (patch.name !== undefined) config.name = patch.name
-    if (patch.description !== undefined) config.description = patch.description
-    if (patch.modelTier !== undefined) config.modelTier = patch.modelTier
-    if (patch.capabilities !== undefined) {
-      // 校验 capabilities 必须是字符串数组,防止非数组值导致 getToolsByCapability 崩溃
-      if (!Array.isArray(patch.capabilities)) {
-        return { success: false, error: 'capabilities must be an array of strings' }
-      }
-      const validCaps = patch.capabilities.filter((c) => typeof c === 'string')
-      if (validCaps.length !== patch.capabilities.length) {
-        return { success: false, error: 'capabilities must contain only strings' }
-      }
-      config.capabilities = validCaps
-    }
+    // batch273: 先全部校验、再统一落地 —— 失败的更新不留半截修改(见 agent/patch-validation.ts)
+    const invalid = validateAgentPatch(patch)
+    if (invalid) return { success: false, error: invalid }
+    const next = normalizeAgentPatch(patch)
+    if (next.name !== undefined) config.name = next.name
+    if (next.description !== undefined) config.description = next.description
+    if (next.modelTier !== undefined) config.modelTier = next.modelTier
+    if (next.capabilities !== undefined) config.capabilities = next.capabilities
     // R6-1: 支持通过 updateAgent 配置 agent 级 MCP server 引用。
     // 此前 mcpServers 只能手编 config/agents.yaml,UI 完全无法接线 agent↔MCP,
     // 导致 MCP 功能对终端用户实际不可用(管道正确但无入口)。
-    if (patch.mcpServers !== undefined) {
-      if (!Array.isArray(patch.mcpServers)) {
-        return { success: false, error: 'mcpServers must be an array of strings' }
-      }
-      const validIds = patch.mcpServers.filter((s) => typeof s === 'string')
-      if (validIds.length !== patch.mcpServers.length) {
-        return { success: false, error: 'mcpServers must contain only strings' }
-      }
-      config.mcpServers = validIds
-    }
+    if (next.mcpServers !== undefined) config.mcpServers = next.mcpServers
     // 持久化到 user overrides(委托给 scheduler)
-    this.scheduler.setOverride(id, patch)
+    this.scheduler.setOverride(id, next)
     void this.scheduler.persistUserOverrides()
     this.syncSchedules()
     return { success: true }

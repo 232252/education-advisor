@@ -46,7 +46,8 @@ export function registerAgentHandlers(win: BrowserWindow) {
       if (!id || typeof id !== 'string') {
         return { success: false, error: 'id must be a non-empty string' }
       }
-      if (!patch || typeof patch !== 'object') {
+      // 数组也是 typeof 'object':「patch 必须是对象」要拦得住
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
         return { success: false, error: 'patch must be a non-null object' }
       }
       const result = agentService.updateAgent(
