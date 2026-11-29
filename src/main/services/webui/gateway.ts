@@ -32,7 +32,7 @@ import {
   type WebUiProtocol,
 } from './security'
 import type { TlsMaterial } from './tls'
-import { receiveUpload } from './upload'
+import { createUploadPruner, createUploadSlots, receiveUpload } from './upload'
 
 const requireWs = createRequire(import.meta.url)
 const { WebSocketServer } = requireWs('ws') as {
@@ -72,8 +72,10 @@ export interface GatewayOptions {
   ipv6: boolean
   tls?: TlsMaterial
   rendererRoot: string
-  /** 浏览器上传落盘目录(聊天附件 / 花名册 / 试卷) */
+  /** 浏览器上传落盘目录(聊天附件 / 花名册 / 试卷)。暂存性质:按修改时间清理,只留 7 天 */
   uploadsDir: string
+  /** 清理暂存目录时不许删的文件(设置里引用的证书/私钥,网页版里选的落在暂存目录) */
+  protectedUploads?: string[]
   devProxyUrl?: string
 }
 
@@ -293,6 +295,9 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
   const clients = new Set<WsClient>()
   const guard = createAuthGuard()
   const prefixes = localIpv6Prefix64s()
+  // batch249:同时在收的上传有上限;暂存目录启动时清一次,之后收完文件顺手清
+  const uploadSlots = createUploadSlots()
+  const uploadPruner = createUploadPruner(opts.uploadsDir)
   const unsubFanout = addWebUiFanoutListener((channel, payload) => {
     const frame = JSON.stringify({ type: 'event', channel, data: payload })
     for (const ws of clients) {
@@ -354,23 +359,41 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
         write(res, 405, 'method not allowed', 'text/plain; charset=utf-8')
         return
       }
+      if (!uploadSlots.tryAcquire()) {
+        // batch249:正在收的上传已到上限——不排队也不读正文,让客户端稍后再发。
+        // 正文没读,连接必须随响应关掉。
+        write(res, 503, 'too many concurrent uploads', 'text/plain; charset=utf-8', {
+          'Retry-After': '2',
+          Connection: 'close',
+        })
+        return
+      }
       void (async () => {
         try {
           const result = await receiveUpload(req, opts.uploadsDir)
-          if (!result.ok) {
-            write(res, result.status, result.error, 'text/plain; charset=utf-8')
+          if (result.ok) {
+            // 收完顺手清一次旧文件(有间隔,不会每收一个就扫一遍目录)
+            void uploadPruner.sweep(opts.protectedUploads ?? [])
+            write(
+              res,
+              200,
+              JSON.stringify({
+                success: true,
+                path: result.path,
+                name: result.name,
+                size: result.size,
+              }),
+              'application/json',
+            )
             return
           }
+          // 413 时正文没读完:连接随响应关掉,否则剩下的正文会被当成下一条请求
           write(
             res,
-            200,
-            JSON.stringify({
-              success: true,
-              path: result.path,
-              name: result.name,
-              size: result.size,
-            }),
-            'application/json',
+            result.status,
+            result.error,
+            'text/plain; charset=utf-8',
+            result.status === 413 ? { Connection: 'close' } : undefined,
           )
         } catch (err) {
           write(
@@ -379,6 +402,8 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
             err instanceof Error ? err.message : 'upload failed',
             'text/plain; charset=utf-8',
           )
+        } finally {
+          uploadSlots.release()
         }
       })()
       return
@@ -474,6 +499,9 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
 
   return (async () => {
     try {
+      // batch249:启动时清一次暂存目录(过期的旧文件、崩溃留下的半截文件);
+      // 设置里引用的证书/私钥保留。清理失败静默,不影响监听。
+      void uploadPruner.sweep(opts.protectedUploads ?? [], true)
       const primary = createAppServer(opts, onRequest)
       attach(primary)
       let port: number

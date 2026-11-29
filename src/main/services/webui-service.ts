@@ -314,6 +314,10 @@ class WebUiService {
             tls,
             rendererRoot: this.rendererRoot(),
             uploadsDir: path.join(resolveAppDataDir(), 'webui-uploads'),
+            // batch249:暂存目录会按天清理;网页版里选的证书/私钥路径存在设置里、指向暂存目录,要保住
+            protectedUploads: [s.general.webUiTlsCertPath, s.general.webUiTlsKeyPath].filter(
+              (p): p is string => typeof p === 'string' && p.trim() !== '',
+            ),
             devProxyUrl,
           })
           lastErr = null

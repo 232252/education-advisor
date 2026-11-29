@@ -345,6 +345,8 @@ dsh 的 MCP 客户端会把工具名改成 `mcp__<serverName>__<rawName>`。分�
 
 上传注释写明：否则 `read_excel` / `eaa_grading_from_files` 看不到另一台设备上传的文件（`src/main/services/webui/upload.ts`）。WebUI 上传是给这些工具补路径，不是第二套批改 API。
 
+上传落在暂存目录 `webui-uploads`，是暂存不是存储（batch249）：边收边写、同时在收的最多 4 个、单文件 200 MB、保留 7 天（与渠道收到的附件同口径，清理件共用 `src/main/utils/prune-old-files.ts`，网页服务启动时清、运行中按小时顺手清）。需要长期用的内容要自己拷走——批改导入的试卷、套打样卷在校验后就拷进了任务目录。目前唯一被长期引用的是设置里的 WebUI 证书 / 私钥路径（网页版里选的落在这里），编排层把它们作为保留名单交给网关，不会清。
+
 ### 5.16 打印 / PDF / Office
 
 - 批改页：批阅痕迹、套打原卷、带批注 PDF、汇总 CSV（`useGradingMarksPrint`、`grading` IPC 的 overlay / export）。

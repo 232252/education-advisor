@@ -10,6 +10,7 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { truncateUtf16Safe } from '@shared/text-truncate'
 import { log } from '../../../utils/logger'
+import { pruneOldFiles } from '../../../utils/prune-old-files'
 
 /** 保存成功的附件信息 */
 export interface SavedAttachment {
@@ -99,25 +100,7 @@ export async function writeAttachmentBytes(opts: {
   }
 }
 
-/** 清理过期接收文件(默认保留 7 天);失败静默 */
+/** 清理过期接收文件(默认保留 7 天);实现见 utils/prune-old-files(与 WebUI 上传暂存共用) */
 export async function cleanExpiredFiles(dir: string, retentionDays = 7): Promise<void> {
-  try {
-    const root = path.resolve(dir)
-    const entries = await fsp.readdir(root)
-    const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000
-    for (const entry of entries) {
-      try {
-        const full = joinWithinDir(root, entry)
-        if (!full) continue
-        const stat = await fsp.stat(full)
-        if (stat.isFile() && stat.mtimeMs < cutoff) {
-          await fsp.unlink(full)
-        }
-      } catch {
-        /* 单个文件清理失败忽略 */
-      }
-    }
-  } catch {
-    /* 目录不存在等忽略 */
-  }
+  await pruneOldFiles(dir, retentionDays)
 }

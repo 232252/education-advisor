@@ -2201,5 +2201,6 @@
   "page.grading.overlay.shiftX": "Left/right",
   "page.grading.overlay.shiftY": "Up/down",
   "page.grading.overlay.calibOpen": "Print calibration sheet",
-  "page.grading.overlay.calibBack": "Back to preview"
+  "page.grading.overlay.calibBack": "Back to preview",
+  "toast.webui.uploadTooLarge": "File too large: the web version accepts up to 200 MB per file. Pick this file on the computer running the app instead."
 }

@@ -2201,5 +2201,6 @@
   "page.grading.overlay.shiftX": "左右",
   "page.grading.overlay.shiftY": "上下",
   "page.grading.overlay.calibOpen": "打印校准页",
-  "page.grading.overlay.calibBack": "返回预览"
+  "page.grading.overlay.calibBack": "返回预览",
+  "toast.webui.uploadTooLarge": "文件太大：网页版单个文件最大 200 MB，请在运行应用的电脑上选择这个文件"
 }

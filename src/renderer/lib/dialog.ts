@@ -7,6 +7,7 @@
 // 不能走 Electron showOpenDialog — 那会在跑应用的电脑上弹框,手机选不到。
 // =============================================================
 
+import { t } from '../i18n'
 import { getAPI } from './ipc-client'
 import { isWebUiRuntime, readWebUiToken } from './runtime-env'
 
@@ -65,6 +66,13 @@ function pickBrowserFiles(opts: { multiple: boolean; accept: string }): Promise<
   })
 }
 
+/** 网关同时在收的上传到上限时回 503:稍等再发(File 可以原样重发),间隔逐次加倍 */
+const UPLOAD_BUSY_RETRY_DELAYS_MS = [500, 1000, 2000, 4000]
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
 async function uploadBrowserFile(file: File): Promise<string> {
   const token = readWebUiToken()
   const headers: Record<string, string> = {
@@ -72,21 +80,39 @@ async function uploadBrowserFile(file: File): Promise<string> {
     'X-Filename': encodeURIComponent(file.name),
   }
   if (token) headers['X-EA-Token'] = token
-  const res = await fetch('/upload', {
-    method: 'POST',
-    headers,
-    body: file,
-    credentials: 'include',
-  })
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(text || `upload failed: ${res.status}`)
+  for (let attempt = 0; ; attempt++) {
+    const retryDelay = UPLOAD_BUSY_RETRY_DELAYS_MS[attempt]
+    const res = await fetch('/upload', {
+      method: 'POST',
+      headers,
+      body: file,
+      credentials: 'include',
+    })
+    if (res.status === 503 && retryDelay !== undefined) {
+      // batch249:网关正忙(同时在收的上传已到上限)——两台设备同时传文件就会碰到。
+      // 原实现一律当失败抛出;等一下再发就好。先把这次响应的正文放掉,连接才能回收。
+      await res.body?.cancel().catch(() => {})
+      await delay(retryDelay)
+      continue
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      // 413:服务端文本是英文的「max N bytes」,教师看不懂要怎么办
+      throw new Error(
+        res.status === 413
+          ? t(
+              'toast.webui.uploadTooLarge',
+              '文件太大：网页版单个文件最大 200 MB，请在运行应用的电脑上选择这个文件',
+            )
+          : text || `upload failed: ${res.status}`,
+      )
+    }
+    const data = (await res.json()) as { success?: boolean; path?: string; error?: string }
+    if (!data.success || !data.path) {
+      throw new Error(data.error || 'upload failed')
+    }
+    return data.path
   }
-  const data = (await res.json()) as { success?: boolean; path?: string; error?: string }
-  if (!data.success || !data.path) {
-    throw new Error(data.error || 'upload failed')
-  }
-  return data.path
 }
 
 async function pickViaBrowser(multiple: boolean, filters?: FileDialogFilter[]): Promise<string[]> {

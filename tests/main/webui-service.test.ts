@@ -116,6 +116,27 @@ describe('webUiService 编排层', () => {
     expect(mocks.startWebUiGateway).toHaveBeenCalledTimes(1)
   })
 
+  // batch249:暂存目录 webui-uploads 会按修改时间清理;网页版里选的证书/私钥路径存在设置里、
+  // 指向暂存目录 —— 网关必须拿到保留名单,否则过几天证书被清掉、HTTPS 悄悄退回自签证书。
+  it('启动网关时把设置里的证书/私钥路径交给网关保留;空白项不进名单', async () => {
+    mocks.getSettings.mockReturnValue(
+      settings({
+        webUiMode: 'always',
+        webUiTlsCertPath: 'C:\\data\\webui-uploads\\1700000000000-ab12cd34-cert.pem',
+        webUiTlsKeyPath: '  ',
+      }),
+    )
+    await webUiService.syncFromSettings()
+    const opts = mocks.startWebUiGateway.mock.calls[0]?.[0] as { protectedUploads?: string[] }
+    expect(opts.protectedUploads).toEqual(['C:\\data\\webui-uploads\\1700000000000-ab12cd34-cert.pem'])
+
+    mocks.getSettings.mockReturnValue(settings({ webUiMode: 'always' }))
+    vi.clearAllMocks()
+    await webUiService.syncFromSettings()
+    const bare = mocks.startWebUiGateway.mock.calls[0]?.[0] as { protectedUploads?: string[] }
+    expect(bare.protectedUploads).toEqual([])
+  })
+
   it('设置变化(port)触发重启: 旧网关 close,新网关建立', async () => {
     mocks.getSettings.mockReturnValue(settings({ webUiMode: 'always', webUiPort: 18800 }))
     await webUiService.syncFromSettings()
