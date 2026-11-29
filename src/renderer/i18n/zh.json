@@ -288,7 +288,7 @@
   "page.privacy.init.title": "首次使用 — 初始化隐私引擎",
   "settings.title": "系统设置",
   "settings.reset": "恢复默认",
-  "settings.reset.confirm": "恢复默认设置?此操作不会清除飞书凭证,但其他配置会重置。",
+  "settings.reset.confirm": "恢复默认设置？所有设置回到默认值——数据目录也一样：改过的话会回到默认目录（原来的数据还在原处，不会被删除）。本应用保存的渠道登录凭据（飞书 / 钉钉 / 企微 / 微信 / QQ 等）与网页服务的访问令牌会被清除，需要重新填写或扫码。",
   "settings.reset.done": "已恢复默认",
   "settings.reset.failed": "恢复默认失败",
   "settings.factoryReset": "出厂重置",

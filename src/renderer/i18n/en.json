@@ -289,7 +289,7 @@
   "page.privacy.init.title": "First Use — Initialize Privacy Engine",
   "settings.title": "System Settings",
   "settings.reset": "Restore Defaults",
-  "settings.reset.confirm": "Restore defaults? Feishu credentials will be preserved, but other configurations will be reset.",
+  "settings.reset.confirm": "Restore defaults? Every setting goes back to its default — including the data directory: if you changed it, the app goes back to the default folder (your existing data stays where it is and is not deleted). Channel sign-in credentials saved by this app (Feishu / DingTalk / WeCom / WeChat / QQ, etc.) and the web service access token are cleared and must be entered or scanned again.",
   "settings.reset.done": "Defaults restored",
   "settings.reset.failed": "Failed to restore defaults",
   "settings.factoryReset": "Factory Reset",

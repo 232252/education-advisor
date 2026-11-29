@@ -483,6 +483,11 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     keystoreService.deleteSecret('feishu-app-secret')
     keystoreService.deleteSecret('dingtalk-client-secret')
     keystoreService.deleteSecret('wecom-secret')
+    // batch265: 微信与 QQ 的凭据是扫码确认时写进 keystore 的(channels/login/session-manager),
+    // 此前没有任何地方删过它们 —— 恢复默认之后 channels.weixin.enabled 回到默认的 true,
+    // 旧凭据还在,下次一碰微信的配置就拿旧凭据重连;settings:get 也照样回「已加密保存」的占位符
+    keystoreService.deleteSecret('weixin-bot-token')
+    keystoreService.deleteSecret('qq-client-secret')
     for (const info of channelManager.list()) {
       if (isDshImChannel(info.manifest.id) || info.manifest.comingSoon) continue
       for (const field of info.manifest.configSchema) {
@@ -495,10 +500,12 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     keystoreService.deleteSecret(LEGACY_CF_TUNNEL_SECRET_KEY)
     // batch247:keystore 里的 WebUI 令牌删了,服务内存里那份也要丢——否则本次会话里旧令牌仍有效
     webUiService.forgetAccessToken()
-    // 重置后停止飞书/钉钉/企微长连接
+    // 重置后停止飞书/钉钉/企微长连接(微信、QQ 同理,batch265)
     await feishuBotService.stop().catch(() => {})
     await channelManager.stop('dingtalk').catch(() => {})
     await channelManager.stop('wecom').catch(() => {})
+    await channelManager.stop('weixin').catch(() => {})
+    await channelManager.stop('qq').catch(() => {})
     // 重置后也要同步 autoStart(默认 false)
     app.setLoginItemSettings({ openAtLogin: false })
     // 重置后也要重建托盘
