@@ -75,7 +75,7 @@ jobs:
       # batch237:Release 工作流每次推 main 都会跑;版本已发过时它只解析版本就「成功结束」。
       # 这一轮没有新发布、且 Gitee 镜像完好时,下面带 SKIP_SYNC 条件的四步(下载 / 删重建 / 上传 / 汇总)
       # 都不跑 —— 以前每次推 main 都把镜像删掉重建、把约 70 MB 的 office-kit 重传一遍(上传这一步实测
-      # 54–91 分钟,期间镜像缺附件;真发布的那次同步还得排队)。推 tag 与校验 tag 不受影响(便宜、不破坏)。
+      # 54–103 分钟,期间镜像缺附件;真发布的那次同步还得排队)。推 tag 与校验 tag 不受影响(便宜、不破坏)。
       # 判定与取数在 scripts/gitee-mirror-sync.mjs(有用例):手动指定 tag、手动补发的 Release、
       # 真发布了、或镜像缺附件,都照常同步。
       - name: Decide whether the mirror needs rebuilding
