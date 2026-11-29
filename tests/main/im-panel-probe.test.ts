@@ -6,6 +6,8 @@
 // 免得门禁在没人注意时变成永远绿。
 // batch234 另钉一条:探针认的文案是中文的,探针自己的浏览器语言就必须钉成中文 ——
 // 否则门禁的结论跟着 runner 的系统语言变。
+// batch236 再钉一条:每一步都按可访问名称 / 可见文字点,不按像素坐标;探针的视口尺寸自己钉死 ——
+// 否则门禁的结论跟着 runner 的窗口尺寸变。
 // =============================================================
 
 import { describe, expect, it } from 'vitest'
@@ -13,6 +15,7 @@ import {
   CHANNEL_LABELS,
   PANEL_LANGUAGE,
   PANEL_STEPS,
+  PROBE_VIEWPORT,
   REQUIRED_TEXT,
   electronArgs,
   judgePanel,
@@ -29,7 +32,11 @@ function goodResult() {
     failed: [],
     steps: PANEL_STEPS.map((step) => ({
       name: step.name,
-      action: step.clickText ? `clicked <button> "${step.clickText}"` : step.clickAt ? 'clicked <button> "通用设置"' : '',
+      action: step.clickText
+        ? `clicked <button> "${step.clickText}"`
+        : step.clickLabel
+          ? `clicked <button> "${step.clickLabel}"`
+          : '',
       errorsAfter: 0,
       newErrors: [],
       screenshot: true,
@@ -124,5 +131,18 @@ describe('探针的浏览器语言', () => {
       '--remote-debugging-port=9333',
       `--user-data-dir=${userDataDir}`,
     ])
+  })
+})
+
+describe('探针怎么点、在多大的视口里点', () => {
+  it('每一步都按可访问名称 / 可见文字点,不按像素坐标;设置页按「通用设置」', () => {
+    // batch236:设置页原先是按固定坐标 (1248, 16) 点的 —— 面板的布局跟着窗口尺寸变,发版 runner 上
+    // 隐藏窗口比本机窄,坐标落到视口外,「找不到可点的元素」;本机窗口够宽,这个依赖平时照不出来。
+    for (const step of PANEL_STEPS) expect(step, step.name).not.toHaveProperty('clickAt')
+    expect(PANEL_STEPS.at(-1)).toMatchObject({ name: 'settings', clickLabel: '通用设置', minInputs: 1 })
+  })
+
+  it('视口尺寸由探针自己钉死:CDP 的设备度量覆盖,不继承 runner 的窗口 / 缩放', () => {
+    expect(PROBE_VIEWPORT).toEqual({ width: 1280, height: 800 })
   })
 })

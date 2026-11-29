@@ -14,7 +14,9 @@
 //   - probeImPanel({ url, outDir, … }) → result(见下);Electron 起不来 / 连不上 CDP 直接抛;
 //   - judgePanel(result) → { ok, problems }:面板出现、入口文字在、每一步都点得到、全程零报错;
 //   - PANEL_STEPS / CHANNEL_LABELS:走的路径。面板改了入口文字,这里先红 —— 那是该重新看一眼的信号;
-//   - PANEL_LANGUAGE:探针自己的浏览器语言,钉成中文(文案是中文的;见下)。
+//   - PANEL_LANGUAGE:探针自己的浏览器语言,钉成中文(文案是中文的;见下);
+//   - PROBE_VIEWPORT:探针自己的视口尺寸,经 CDP 钉死(见下);每一步都按可访问名称 / 可见文字点,
+//     不按像素坐标 —— 面板的布局跟着窗口尺寸变。
 // =============================================================
 
 import { spawn } from 'node:child_process'
@@ -34,6 +36,14 @@ const MAIN_CJS = join(ROOT, 'scripts', 'lib', 'im-panel-probe-electron.cjs')
  * 不是「这台机器说什么语言」。
  */
 export const PANEL_LANGUAGE = 'zh-CN'
+
+/**
+ * 探针页面的视口尺寸(CSS 像素),经 CDP 的设备度量覆盖钉死,不继承窗口与系统缩放。
+ * 隐藏窗口能开多大跟着机器走:本机 1264×735,发版 runner 上比这窄 —— 设置页原先按固定坐标点,
+ * 在 runner 上落到视口外(batch236)。现在步骤都不按坐标点了,视口仍然钉死:布局只取决于这一个值,
+ * 截图在任意两台机器上可逐项对比。
+ */
+export const PROBE_VIEWPORT = Object.freeze({ width: 1280, height: 800 })
 
 /** 起探针 Electron 的命令行:入口脚本、语言开关、调试端口、本次专属的用户目录。 */
 export function electronArgs({ port, userDataDir }) {
@@ -58,13 +68,16 @@ export const CHANNEL_LABELS = [
   'AI Office',
 ]
 
-/** 探针走的路径。name 兼作截图文件名;clickText 按可见文字点最内层的元素,clickAt 点坐标处的控件。 */
+/**
+ * 探针走的路径。name 兼作截图文件名;clickText 按可见文字点最内层的元素,
+ * clickLabel 按可访问名称(aria-label / title / 可见文字,整字相等)点按钮。
+ */
 export const PANEL_STEPS = [
   { name: 'initial' },
   { name: 'manual', clickText: '手动接入', minInputs: 2 },
   { name: 'scan', clickText: '扫码接入机器人' },
   ...CHANNEL_LABELS.map((label, i) => ({ name: `channel-${String(i).padStart(2, '0')}`, clickText: label })),
-  { name: 'settings', clickAt: [1248, 16], minInputs: 1 },
+  { name: 'settings', clickLabel: '通用设置', minInputs: 1 },
 ]
 
 /** 面板初屏必须出现的文字:入口两个 + 全部频道(说明频道栏完整渲染了)。 */
@@ -103,12 +116,18 @@ function clickText(text) {
   return `clicked <${el.tagName.toLowerCase()}> "${el.innerText.trim().replace(/\s+/g, ' ').slice(0, 30)}"`
 }
 
-function clickAt(x, y) {
-  const el = document.elementFromPoint(x, y)
+/** 按可访问名称点按钮:aria-label、title、可见文字三者之一与 label 整字相等;只点渲染出来的。 */
+function clickLabel(label) {
+  const els = [...document.querySelectorAll('button, a, [role="button"], [role="tab"], [role="menuitem"]')]
+  const nameOf = (e) =>
+    [e.getAttribute('aria-label'), e.getAttribute('title'), e.innerText]
+      .map((value) => (value || '').trim())
+      .find((value) => value === label)
+  const hit = els.filter((e) => nameOf(e) && e.getBoundingClientRect().width > 0)
+  const el = hit[0]
   if (!el) return 'NOT FOUND'
-  const target = el.closest('button, [role="button"], a') ?? el
-  target.click()
-  return `clicked <${target.tagName.toLowerCase()}> "${(target.getAttribute('aria-label') || target.innerText || '').trim().slice(0, 30)}"`
+  el.click()
+  return `clicked <${el.tagName.toLowerCase()}> "${label}"`
 }
 
 /**
@@ -223,6 +242,8 @@ async function drive(wsUrl, outDir, waitMs) {
     }
   }
   for (const domain of ['Runtime', 'Log', 'Network', 'Page']) await send(`${domain}.enable`)
+  // 视口由探针钉死:布局不跟着 runner 的窗口尺寸与系统缩放变
+  await send('Emulation.setDeviceMetricsOverride', { ...PROBE_VIEWPORT, deviceScaleFactor: 1, mobile: false })
 
   const evaluate = async (fn, ...args) => {
     const r = await send('Runtime.evaluate', {
@@ -266,11 +287,11 @@ async function drive(wsUrl, outDir, waitMs) {
     let action = ''
     try {
       if (step.clickText) action = await evaluate(clickText, step.clickText)
-      if (step.clickAt) action = await evaluate(clickAt, step.clickAt[0], step.clickAt[1])
+      if (step.clickLabel) action = await evaluate(clickLabel, step.clickLabel)
     } catch (e) {
       action = `ACTION FAILED: ${e.message}`
     }
-    await sleep(step.clickText || step.clickAt ? 2500 : 300)
+    await sleep(step.clickText || step.clickLabel ? 2500 : 300)
     let state = null
     try {
       state = JSON.parse(await evaluate(pageState))

@@ -615,7 +615,11 @@ discovery. It is not a size fix.
   browser language to Chinese (`PANEL_LANGUAGE`, passed as Electron's
   `--lang`): the DSH frontend picks its UI language from
   `navigator.languages`, the labels it looks for are Chinese, and the
-  release runner's OS is English (batch234). The pinned lists in
+  release runner's OS is English (batch234). It also pins its own
+  viewport (`PROBE_VIEWPORT`, 1280×800 through CDP's device metrics
+  override) and clicks by accessible name or visible text, never by
+  pixel coordinates: the hidden window is narrower on the release
+  runner than on a dev machine (batch236). The pinned lists in
   `tests/main/dsh-official-ui.test.ts` must be re-measured, not just
   updated, when a dsh upgrade changes them.
 - The official UI packages that are not shipped must also stay in the
