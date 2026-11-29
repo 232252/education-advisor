@@ -6,6 +6,7 @@ import * as IPC from '@shared/ipc-channels'
 import type { IpcMainInvokeEvent } from 'electron'
 import { invalidatePrivacyGuardCache } from '../../services/agent/privacy-guard'
 import { eaaBridge } from '../../services/eaa-bridge'
+import { normalizeCliResult } from '../../utils/cli-result'
 import { handleIpc } from '../handle'
 import { validatePassword } from './params'
 
@@ -14,7 +15,9 @@ export function registerPrivacySessionHandlers(): void {
   // 渲染进程发送一次密码后,主进程在内存中保留,渲染进程应立即清空自身状态
   // v3.2.9 修复: 仅在 CLI 真正成功时才缓存密码,避免初始化失败后 status 误报 unlocked=true
   // 注意: EAA CLI 对 privacy load/init 失败时仍返回 exitCode=0 + success=true,
-  //       错误信息在 data 字段中以 "❌" 开头,所以需要额外检查 data 内容
+  //       错误信息在 data 字段中以 "❌" 开头 —— batch254 起结果先经 normalizeCliResult 归一,
+  //       报了失败就是 success:false:主进程与渲染层看的是同一回事
+  //       (以前只有主进程认得这个标记,渲染层拿到 success:true 就显示「已解锁」)
   // R81 修复: 包裹 try-catch, 把 validatePassword 抛错转结构化错误 (与 unlock/add 等处理器一致)
   // 失败信封为 data 形状(前端 getErrorMessage 优先读 data),onError 定制保持契约
   handleIpc(
@@ -23,11 +26,10 @@ export function registerPrivacySessionHandlers(): void {
       const pwd = validatePassword(password)
       const args: string[] = [pwd]
       if (autoScan) args.push('--auto-scan')
-      const result = await eaaBridge.execute({ command: 'privacy', args: ['init', ...args] })
-      // 仅当 CLI 成功且 data 不包含错误标记时才缓存密码
-      const isRealSuccess =
-        result.success && !(typeof result.data === 'string' && result.data.startsWith('❌'))
-      if (isRealSuccess) {
+      const result = normalizeCliResult(
+        await eaaBridge.execute({ command: 'privacy', args: ['init', ...args] }),
+      )
+      if (result.success) {
         eaaBridge.setPrivacyPassword(pwd)
         invalidatePrivacyGuardCache() // 映射可能已变,守卫缓存作废
       }
@@ -43,11 +45,10 @@ export function registerPrivacySessionHandlers(): void {
     IPC.IPC_PRIVACY_LOAD,
     async (_e: IpcMainInvokeEvent, password: string) => {
       const pwd = validatePassword(password)
-      const result = await eaaBridge.execute({ command: 'privacy', args: ['load', pwd] })
-      // 仅当 CLI 成功且 data 不包含错误标记时才缓存密码
-      const isRealSuccess =
-        result.success && !(typeof result.data === 'string' && result.data.startsWith('❌'))
-      if (isRealSuccess) {
+      const result = normalizeCliResult(
+        await eaaBridge.execute({ command: 'privacy', args: ['load', pwd] }),
+      )
+      if (result.success) {
         eaaBridge.setPrivacyPassword(pwd)
         invalidatePrivacyGuardCache() // 映射可能已变,守卫缓存作废
       }

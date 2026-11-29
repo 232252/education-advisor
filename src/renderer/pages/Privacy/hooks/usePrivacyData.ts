@@ -93,6 +93,9 @@ export function usePrivacyData() {
         if (listResult.success) {
           setMappings(parsePrivacyMappings(listResult.data))
           setIsLoaded(true)
+        } else {
+          // batch254:解锁成了、映射表却拉不下来,要说 —— 以前这一步静默,页面显示已解锁却没有表
+          toast.error(tr('privacy.mapListFailed', { err: getErrorMessage(listResult) }))
         }
       },
       catchMsg: t('toast.privacy.loadMapFailed'),
@@ -191,6 +194,9 @@ export function usePrivacyData() {
         const listResult = await getAPI().privacy.list()
         if (listResult.success) {
           setMappings(parsePrivacyMappings(listResult.data))
+        } else {
+          // batch254:实体加进去了,但刷新后的表拉不下来 —— 成功照报,这件事也要说
+          toast.error(tr('privacy.mapListFailed', { err: getErrorMessage(listResult) }))
         }
       },
       catchMsg: t('toast.privacy.addEntityFailed'),

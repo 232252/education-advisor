@@ -7,6 +7,7 @@ import * as IPC from '@shared/ipc-channels'
 import type { IpcMainInvokeEvent } from 'electron'
 import { invalidatePrivacyGuardCache } from '../../services/agent/privacy-guard'
 import { eaaBridge } from '../../services/eaa-bridge'
+import { normalizeCliResult } from '../../utils/cli-result'
 import { validatePathSafety } from '../../utils/sanitize'
 import { handleIpc } from '../handle'
 import { ENTITY_TYPES, sanitize, sanitizeEnum, validatePassword } from './params'
@@ -34,16 +35,17 @@ export function registerPrivacyMaskingHandlers(): void {
         eaaBridge.setPrivacyPassword(pwd)
       }
       if (!eaaBridge.hasPrivacyPassword()) return lockedResult('列出实体')
-      const result = await eaaBridge.execute({
-        command: 'privacy',
-        args: ['list'],
-        jsonOutput: true,
-      })
+      // batch254:CLI 报了失败(❌ 开头)的结果先归一成失败信封,下面与渲染层都只看 success
+      const result = normalizeCliResult(
+        await eaaBridge.execute({
+          command: 'privacy',
+          args: ['list'],
+          jsonOutput: true,
+        }),
+      )
       // v3.2.9: 如果传了新密码但 CLI 失败,且之前没有缓存密码,则清空避免误报 unlocked
       if (password !== undefined && password !== null) {
-        const isRealSuccess =
-          result.success && !(typeof result.data === 'string' && result.data.startsWith('❌'))
-        if (!isRealSuccess && !hadPassword) {
+        if (!result.success && !hadPassword) {
           eaaBridge.clearPrivacyPassword()
         }
       }
@@ -62,14 +64,14 @@ export function registerPrivacyMaskingHandlers(): void {
       if (!eaaBridge.hasPrivacyPassword()) return lockedResult('添加实体')
       const safeType = sanitizeEnum(entityType, ENTITY_TYPES, 'entityType')
       const safeText = sanitize(text, 'text')
-      const result = await eaaBridge.execute({
-        command: 'privacy',
-        args: ['add', '--entity', safeType, '--text', safeText],
-      })
+      const result = normalizeCliResult(
+        await eaaBridge.execute({
+          command: 'privacy',
+          args: ['add', '--entity', safeType, '--text', safeText],
+        }),
+      )
       // 别名表已变 — 脱敏守卫的映射缓存作废
-      if (result.success && !(typeof result.data === 'string' && result.data.startsWith('❌'))) {
-        invalidatePrivacyGuardCache()
-      }
+      if (result.success) invalidatePrivacyGuardCache()
       return result
     },
     { onError: privacyOnError },
@@ -83,7 +85,9 @@ export function registerPrivacyMaskingHandlers(): void {
     async (_e: IpcMainInvokeEvent, text: string) => {
       if (!eaaBridge.hasPrivacyPassword()) return lockedResult('预览')
       const safeText = sanitize(text, 'text')
-      return await eaaBridge.execute({ command: 'privacy', args: ['dry-run', safeText] })
+      return normalizeCliResult(
+        await eaaBridge.execute({ command: 'privacy', args: ['dry-run', safeText] }),
+      )
     },
     { onError: privacyOnError },
   )
@@ -100,7 +104,9 @@ export function registerPrivacyMaskingHandlers(): void {
       // NUL/遍历统一守卫: 防止备份文件写入系统目录
       const pathErr = validatePathSafety(safePath, { field: 'destPath' })
       if (pathErr) return { success: false, data: pathErr }
-      return await eaaBridge.execute({ command: 'privacy', args: ['backup', safePath] })
+      return normalizeCliResult(
+        await eaaBridge.execute({ command: 'privacy', args: ['backup', safePath] }),
+      )
     },
     { onError: privacyOnError },
   )

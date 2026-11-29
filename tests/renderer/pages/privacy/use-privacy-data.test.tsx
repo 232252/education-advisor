@@ -129,6 +129,20 @@ describe('handleLoad(C-1: 失败不触发 init 覆盖隐私库)', () => {
       { entityType: 'person', realName: '张三', fakeName: '晓明' },
     ])
   })
+
+  // batch254:解锁成功之后映射表拉不下来,以前什么都不说 —— 页面显示已解锁却没有表。
+  it('解锁成功但映射表拉不下来 → 报错,不给「已加载」', async () => {
+    mocks.load.mockResolvedValue({ success: true })
+    mocks.list.mockResolvedValue({ success: false, data: '隐私引擎已锁定' })
+    const { result } = renderHook(() => usePrivacyData())
+    act(() => result.current.setPassword('right'))
+    await act(async () => {
+      await result.current.handleLoad()
+    })
+    expect(result.current.unlocked).toBe(true)
+    expect(result.current.isLoaded).toBe(false)
+    await waitFor(() => expect(toastMocks.error).toHaveBeenCalled())
+  })
 })
 
 describe('handleLock / handlePreview', () => {
@@ -243,5 +257,18 @@ describe('handleAddEntity', () => {
     })
     expect(toastMocks.error).toHaveBeenCalled()
     expect(result.current.adding).toBe(false)
+  })
+
+  // batch254:添加成功、随后刷新映射表失败 —— 成功要照报(操作确实成了),拉不下来这件事也要说
+  it('添加成功但刷新映射表失败 → 成功照报,另外报映射表拉不下来', async () => {
+    const result = await setupWithMappings()
+    mocks.add.mockResolvedValue({ success: true })
+    mocks.list.mockResolvedValue({ success: false, data: '隐私引擎已锁定' })
+    act(() => result.current.setNewEntityName('新实体'))
+    await act(async () => {
+      await result.current.handleAddEntity()
+    })
+    expect(toastMocks.success).toHaveBeenCalled()
+    expect(toastMocks.error).toHaveBeenCalled()
   })
 })

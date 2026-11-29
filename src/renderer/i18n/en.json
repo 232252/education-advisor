@@ -2056,6 +2056,7 @@
   "privacy.loadFailedPwd": "Wrong password or load failed: {err}",
   "privacy.previewFailed": "Preview failed (unknown reason)",
   "privacy.previewError": "Error: {err}",
+  "privacy.mapListFailed": "Failed to load the mapping table: {err}",
   "privacy.addFailed": "Add failed: {err}",
   "reports.loadFailed": "Load failed",
   "reports.generateFailed": "Generation failed",
