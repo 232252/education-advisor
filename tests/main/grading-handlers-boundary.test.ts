@@ -278,3 +278,195 @@ describe('grading-handlers IPC 边界', () => {
     expect(mocks.writeFile).not.toHaveBeenCalled()
   })
 })
+
+// batch 271 — 剩下的入口:任务 CRUD、指派 / 移除 / 合并、复核、读扫描件、套打回写。
+// 这些 handler 经本机 HTTPS WebUI 也能调到(网关复用同一份注册表),边界上每个参数都要有拒绝路径。
+describe('grading-handlers IPC 边界 — CRUD 与套打回写', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    registerGradingHandlers(mocks.win as never)
+  })
+
+  it('list: 直接给 service 的列表', async () => {
+    mocks.gradingService.listTasks.mockResolvedValueOnce([{ id: 't1' }] as never)
+    const r = await callOk<{ success: boolean; data: unknown[] }>(IPC.IPC_GRADING_LIST)
+    expect(r).toEqual({ success: true, data: [{ id: 't1' }] })
+  })
+
+  it('create: 非对象拒绝;对象原样交给 service(深校验在 service)', async () => {
+    await expectRejected(IPC.IPC_GRADING_CREATE, null)
+    await expectRejected(IPC.IPC_GRADING_CREATE, 'x')
+    await expectRejected(IPC.IPC_GRADING_CREATE, [1])
+    const input = { title: '期中' }
+    const r = await callOk<{ success: boolean; data: unknown }>(IPC.IPC_GRADING_CREATE, input)
+    expect(r).toEqual({ success: true, data: {} })
+    expect(mocks.gradingService.createTask).toHaveBeenCalledWith(input)
+  })
+
+  it('update: taskId 空/非字符串、patch 非对象拒绝;合法则委托', async () => {
+    await expectRejected(IPC.IPC_GRADING_UPDATE, '', { title: 'x' })
+    await expectRejected(IPC.IPC_GRADING_UPDATE, 7, { title: 'x' })
+    await expectRejected(IPC.IPC_GRADING_UPDATE, 't1', null)
+    await expectRejected(IPC.IPC_GRADING_UPDATE, 't1', 'patch')
+    // 数组也是 typeof 'object':「patch 必须是对象」要拦得住
+    await expectRejected(IPC.IPC_GRADING_UPDATE, 't1', [])
+    const patch = { title: '期末' }
+    await callOk(IPC.IPC_GRADING_UPDATE, 't1', patch)
+    expect(mocks.gradingService.updateTask).toHaveBeenCalledWith('t1', patch)
+  })
+
+  it('delete: taskId 校验;委托后只回 { success: true }', async () => {
+    await expectRejected(IPC.IPC_GRADING_DELETE, undefined)
+    const r = await callOk<Record<string, unknown>>(IPC.IPC_GRADING_DELETE, 't1')
+    expect(r).toEqual({ success: true })
+    expect(mocks.gradingService.deleteTask).toHaveBeenCalledWith('t1')
+  })
+
+  it('importPapers: taskId 空、batches 非数组拒绝;合法则原样委托', async () => {
+    await expectRejected(IPC.IPC_GRADING_IMPORT_PAPERS, '', [])
+    await expectRejected(IPC.IPC_GRADING_IMPORT_PAPERS, 't1', { files: [] })
+    const batches = [{ files: ['a.jpg'] }]
+    await callOk(IPC.IPC_GRADING_IMPORT_PAPERS, 't1', batches)
+    expect(mocks.gradingService.importPapers).toHaveBeenCalledWith('t1', batches)
+  })
+
+  it('assignPaper: taskId/paperId 非字符串、studentName 既非字符串也非 null 拒绝;null(取消指派)与字符串都放行', async () => {
+    await expectRejected(IPC.IPC_GRADING_ASSIGN_PAPER, 't1', 9, '张三')
+    await expectRejected(IPC.IPC_GRADING_ASSIGN_PAPER, null, 'p1', '张三')
+    await expectRejected(IPC.IPC_GRADING_ASSIGN_PAPER, 't1', 'p1', 42)
+    await expectRejected(IPC.IPC_GRADING_ASSIGN_PAPER, 't1', 'p1', undefined)
+    await callOk(IPC.IPC_GRADING_ASSIGN_PAPER, 't1', 'p1', '张三')
+    await callOk(IPC.IPC_GRADING_ASSIGN_PAPER, 't1', 'p1', null)
+    expect(mocks.gradingService.assignPaper.mock.calls).toEqual([
+      ['t1', 'p1', '张三'],
+      ['t1', 'p1', null],
+    ])
+  })
+
+  it('removePaper / mergePapers: id 非字符串拒绝;合法则委托', async () => {
+    await expectRejected(IPC.IPC_GRADING_REMOVE_PAPER, 't1', 1)
+    await callOk(IPC.IPC_GRADING_REMOVE_PAPER, 't1', 'p1')
+    expect(mocks.gradingService.removePaper).toHaveBeenCalledWith('t1', 'p1')
+
+    await expectRejected(IPC.IPC_GRADING_MERGE_PAPERS, 't1', 'a1', null)
+    await callOk(IPC.IPC_GRADING_MERGE_PAPERS, 't1', 'a1', 's1')
+    expect(mocks.gradingService.appendPaperPages).toHaveBeenCalledWith('t1', 'a1', 's1')
+  })
+
+  it('saveReview: review 或 review.questions 不是对象拒绝;合法则委托', async () => {
+    await expectRejected(IPC.IPC_GRADING_SAVE_REVIEW, 't1', 'p1', 'nope')
+    await expectRejected(IPC.IPC_GRADING_SAVE_REVIEW, 't1', 'p1', { questions: [] })
+    await expectRejected(IPC.IPC_GRADING_SAVE_REVIEW, 't1', 'p1', {})
+    const review = { questions: { 'q-1': { score: 5 } } }
+    await callOk(IPC.IPC_GRADING_SAVE_REVIEW, 't1', 'p1', review)
+    expect(mocks.gradingService.saveReview).toHaveBeenCalledWith('t1', 'p1', review)
+  })
+
+  it('abort: 返回 abortGrading 的结果', async () => {
+    mocks.abortGrading.mockReturnValueOnce(false)
+    const r = await callOk<{ success: boolean; data: boolean }>(IPC.IPC_GRADING_ABORT, 't1')
+    expect(r).toEqual({ success: true, data: false })
+    expect(mocks.abortGrading).toHaveBeenCalledWith('t1')
+  })
+
+  it('readFile: taskId/storedName 非字符串拒绝;合法则委托(落盘名的安全判定在 service)', async () => {
+    await expectRejected(IPC.IPC_GRADING_READ_FILE, 't1', 3)
+    await expectRejected(IPC.IPC_GRADING_READ_FILE, null, 'a.jpg')
+    await callOk(IPC.IPC_GRADING_READ_FILE, 't1', 'a.jpg')
+    expect(mocks.gradingService.readPaperFile).toHaveBeenCalledWith('t1', 'a.jpg')
+  })
+
+  it('detectQuads: 默认带 AI 兜底;显式关掉才只跑本地 CV;结果带上最新任务', async () => {
+    mocks.gradingService.getTask.mockResolvedValue({ id: 't1', papers: [] } as never)
+    const task = { id: 't1', papers: [] }
+    const first = await callOk<{ data: { task: unknown; results: unknown[] } }>(
+      IPC.IPC_GRADING_DETECT_QUADS,
+      't1',
+    )
+    expect(mocks.detectQuadsForTask).toHaveBeenLastCalledWith('t1', { useAiFallback: true })
+    expect(first.data).toEqual({ task, results: [] })
+
+    await callOk(IPC.IPC_GRADING_DETECT_QUADS, 't1', { useAiFallback: false })
+    expect(mocks.detectQuadsForTask).toHaveBeenLastCalledWith('t1', { useAiFallback: false })
+
+    await callOk(IPC.IPC_GRADING_DETECT_QUADS, 't1', 'junk')
+    expect(mocks.detectQuadsForTask).toHaveBeenLastCalledWith('t1', { useAiFallback: true })
+  })
+
+  it('saveQuads: taskId/paperId 非字符串、quads 空/非数组拒绝;合法则委托', async () => {
+    await expectRejected(IPC.IPC_GRADING_SAVE_QUADS, 't1', 5, [null])
+    await expectRejected(IPC.IPC_GRADING_SAVE_QUADS, 't1', 'p1', [])
+    await expectRejected(IPC.IPC_GRADING_SAVE_QUADS, 't1', 'p1', 'quads')
+    const quads = [null, null]
+    await callOk(IPC.IPC_GRADING_SAVE_QUADS, 't1', 'p1', quads)
+    expect(mocks.gradingService.saveOverlayQuads).toHaveBeenCalledWith('t1', 'p1', quads)
+  })
+
+  it('saveOverlayPrint: taskId 空、patch 非对象拒绝;合法则委托', async () => {
+    await expectRejected(IPC.IPC_GRADING_SAVE_OVERLAY_PRINT, '', { paperSpecId: 'a4' })
+    await expectRejected(IPC.IPC_GRADING_SAVE_OVERLAY_PRINT, 't1', 'a4')
+    await expectRejected(IPC.IPC_GRADING_SAVE_OVERLAY_PRINT, 't1', [])
+    const patch = { paperSpecId: 'a4' }
+    await callOk(IPC.IPC_GRADING_SAVE_OVERLAY_PRINT, 't1', patch)
+    expect(mocks.gradingService.saveOverlayPrintSettings).toHaveBeenCalledWith('t1', patch)
+  })
+
+  it('calibrateTemplate: taskId 空、paths 空/超 8/含非字符串拒绝;合法则标定并带上最新任务', async () => {
+    await expectRejected(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, '', ['a.jpg'])
+    await expectRejected(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, 't1', [])
+    await expectRejected(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, 't1', ['a.jpg', ''])
+    await expectRejected(
+      IPC.IPC_GRADING_CALIBRATE_TEMPLATE,
+      't1',
+      Array.from({ length: 9 }, () => 'x.jpg'),
+    )
+    mocks.gradingService.getTask.mockResolvedValue({ id: 't1', papers: [] } as never)
+    const r = await callOk<{ data: { task: unknown; result: unknown } }>(
+      IPC.IPC_GRADING_CALIBRATE_TEMPLATE,
+      't1',
+      ['a.jpg'],
+    )
+    expect(mocks.calibrateOverlayTemplate).toHaveBeenCalledWith('t1', ['a.jpg'])
+    expect(r.data).toEqual({ task: { id: 't1', papers: [] }, result: {} })
+  })
+
+  it('exportAnnotatedPdf: opts 缺省 / filePath 非字符串 / duplexMode 非法 拒绝;合法时先确认任务存在再打印', async () => {
+    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', undefined)
+    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', { filePath: 3 })
+    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
+      filePath: 'C:/out/a.pdf',
+      duplexMode: 'both',
+    })
+    // 任务不存在时不得打印(getTask 抛错 → 失败信封)
+    mocks.gradingService.getTask.mockRejectedValueOnce(new Error('任务不存在'))
+    const failed = await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
+      filePath: 'C:/out/a.pdf',
+    })
+    expect(failed.error).toContain('任务不存在')
+    expect(mocks.win.webContents.printToPDF).not.toHaveBeenCalled()
+
+    const r = await callOk<{ data: { bytes: number } }>(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
+      filePath: 'C:/out/a.pdf',
+      paperSpecId: 'a4',
+      duplexMode: 'simplex',
+    })
+    expect(r.data.bytes).toBe(3)
+    const printOpts = mocks.win.webContents.printToPDF.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(printOpts.margins).toEqual({ top: 0, bottom: 0, left: 0, right: 0 })
+    expect(printOpts.duplexMode).toBe('simplex')
+    expect(mocks.atomicWrite).toHaveBeenCalledWith('C:/out/a.pdf', expect.anything())
+  })
+
+  it('silentPrint: 打印回调报失败时如实带回 data.ok(外层仍是 success: true,由界面按 data.ok 提示)', async () => {
+    mocks.win.webContents.print.mockImplementationOnce((_opts, cb) => cb(false, 'printer unavailable'))
+    const r = await callOk<{ success: boolean; data: { ok: boolean; reason?: string } }>(
+      IPC.IPC_GRADING_OVERLAY_SILENT_PRINT,
+      't1',
+      { deviceName: 'HP', order: 'name-asc' },
+    )
+    expect(r).toEqual({ success: true, data: { ok: false, reason: 'printer unavailable' } })
+    const printOpts = mocks.win.webContents.print.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(printOpts.deviceName).toBe('HP')
+    expect(printOpts).not.toHaveProperty('duplexMode')
+  })
+})

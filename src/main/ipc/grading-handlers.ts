@@ -32,8 +32,9 @@ import { validatePathSafety } from '../utils/sanitize'
 import { invalidateOnExamsWrite, invalidateOnGradesWrite } from './academic/cache'
 import { handleIpc } from './handle'
 
+/** 普通对象才算「是对象」——数组也是 typeof 'object',不排掉的话「patch 必须是对象」拦不住数组 */
 function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 function parseRoster(v: unknown): StudentCandidate[] {
