@@ -48,7 +48,17 @@ vi.mock('../../src/main/services/feishu-service', () => ({
   syncBitableNow: vi.fn(),
 }))
 
-import { cronService } from '../../src/main/services/cron-service'
+// cron-service 的三个文件路径在 constructor 里按 getPath('userData') 算定:import 之前把值给上。
+// 此前是静态 import(先于模块体执行)+ beforeAll 里才赋值 —— 路径一直是空串拼出来的裸文件名,
+// 没写出事只是因为这个文件只测日志;batch228 加了收尾的 shutdown,就把 cron.user.json 写到了
+// 仓库根。现在构造期就拿到本文件专属的 userData(服务本身也拒绝空串了,见 cron-empty-userdata)。
+mocks.userDataDirHolder.value = userDataDir
+const { cronService } = await import('../../src/main/services/cron-service')
+
+// batch228: 文件级收尾先落定写盘(shutdown 会等在途的节流写盘);见 test-teardown-hygiene
+afterAll(async () => {
+  await cronService.shutdown()
+})
 
 interface ServiceInternals {
   logBuffer: Array<Record<string, unknown>>
@@ -57,7 +67,6 @@ interface ServiceInternals {
 
 describe('cronService flushLogs 失败时日志恢复', () => {
   beforeAll(async () => {
-    mocks.userDataDirHolder.value = userDataDir
     await fsp.mkdir(userDataDir, { recursive: true })
   })
 

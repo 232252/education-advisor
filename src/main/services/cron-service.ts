@@ -77,12 +77,18 @@ class CronService {
   private agentRunner: AgentRunnerFn | null = null
 
   constructor() {
-    this.logFilePath = path.join(app.getPath('userData'), 'cron-logs.jsonl')
-    this.userTasksFilePath = path.join(app.getPath('userData'), 'cron.user.json')
-    this.scheduleOverridesFilePath = path.join(
-      app.getPath('userData'),
-      'cron.schedule-overrides.json',
-    )
+    const userData = app.getPath('userData')
+    // batch228: 为空直接点名。三个文件路径都在这里算定 —— 空串拼出来的是裸文件名,写盘会落到
+    // 进程的当前目录(开发机上就是仓库根:任务文件带着教师写的提示词)。生产环境 userData 永不为空。
+    if (!userData) {
+      throw new Error(
+        "[cron] app.getPath('userData') 为空:任务文件会落成相对当前目录的裸文件名。生产环境不应出现;" +
+          '测试里用 tests/main/helpers 的 electronMock() 给出本文件专属的 userData',
+      )
+    }
+    this.logFilePath = path.join(userData, 'cron-logs.jsonl')
+    this.userTasksFilePath = path.join(userData, 'cron.user.json')
+    this.scheduleOverridesFilePath = path.join(userData, 'cron.schedule-overrides.json')
     // 同步预读覆盖: agentService.init 会立刻 syncSchedules,不能等 loadUserTasks 的 async
     const bootOverrides = readScheduleOverridesFileSync(this.scheduleOverridesFilePath)
     this.scheduleOverrides = bootOverrides.enabled
@@ -118,6 +124,9 @@ class CronService {
       clearTimeout(this.userTasksWriteTimer)
       this.userTasksWriteTimer = null
     }
+    // batch228: 已经开写的那一笔先等它落盘 —— 备份恢复在替换文件之前等过一次(settleWrites),
+    // 这里兜住不经恢复流程、直接调用本方法的调用方
+    await this.settleWrites()
     for (const [id] of this.tasks) {
       if (!isUserTask(id)) continue
       this.unschedule(id)
@@ -177,12 +186,40 @@ class CronService {
       // 否则会把恢复进来的任务覆盖回旧内存(batch96 同型窗口)。重建完成后
       // reloadUserTasksFromDisk 会以磁盘为准重建内存,丢这次写盘无副作用。
       if (cronWritesSuspended()) return
+      // persistUserTasksNow 自己排在写盘链上(batch228),这里不用再包一层
       void this.persistUserTasksNow()
     }, 500)
   }
 
-  /** 立即落盘（graceful shutdown 调用） */
+  /**
+   * batch228: 在途写盘的串行链。用户任务 / 调度覆盖的每一次落盘都排在上一笔之后;
+   * 要「动文件」的人(shutdown 的最后一次 flush、备份恢复替换文件、从盘重载)先等它走完。
+   * 此前节流到点的写是 void 出去的、谁也不跟:shutdown 只等自己那次 flush,比它早开写、
+   * 晚落盘的那笔没人等 —— 返回之后照样落地;备份恢复的闸门只拦得到还没到点的定时器,
+   * 拦不住已经开写的这一笔。链子本身永不 reject(写盘失败由各 persist* 自己记日志),
+   * 前一笔失败不会把后面的写盘拖死。
+   */
+  private writeChain: Promise<void> = Promise.resolve()
+
+  /** 把一笔写盘排到在途写入之后;返回的 promise 落定即这笔写已落盘 */
+  private enqueueWrite(write: () => Promise<void>): Promise<void> {
+    const run = this.writeChain.then(write)
+    this.writeChain = run.catch(() => {})
+    return run
+  }
+
+  /** 等在途写盘全部落定(备份恢复在替换文件之前调用;shutdown 返回时必然已落定) */
+  settleWrites(): Promise<void> {
+    return this.writeChain
+  }
+
+  /** 立即落盘（graceful shutdown 调用；同样排在在途写入之后） */
   async persistUserTasksNow(): Promise<void> {
+    await this.enqueueWrite(() => this.writeUserTasksSnapshot())
+  }
+
+  /** 此刻内存里的用户任务 + 调度覆盖 → 两个文件(不排队:调用方负责把它排到写盘链上) */
+  private async writeUserTasksSnapshot(): Promise<void> {
     const userTasks: CronTask[] = []
     for (const [id, task] of this.tasks) {
       if (isUserTask(id)) userTasks.push(task)
@@ -204,10 +241,12 @@ class CronService {
       // batch160: 恢复替换期间同样丢弃挂起写盘(恢复后由 reloadUserTasksFromDisk
       // 从盘重建 overrides;batch142 已覆盖"只有 overrides 的包"也要重载)。
       if (cronWritesSuspended()) return
-      void persistScheduleOverridesFile(
-        this.scheduleOverridesFilePath,
-        this.scheduleOverrides,
-        this.scheduleDeleted,
+      void this.enqueueWrite(() =>
+        persistScheduleOverridesFile(
+          this.scheduleOverridesFilePath,
+          this.scheduleOverrides,
+          this.scheduleDeleted,
+        ),
       )
     }, 500)
   }
@@ -471,7 +510,11 @@ class CronService {
       clearTimeout(this.scheduleOverridesWriteTimer)
       this.scheduleOverridesWriteTimer = null
     }
-    await Promise.all([this.flushLogs(), this.persistUserTasksNow()])
+    // batch228: 最后一笔排在在途写入之后 —— 本方法返回即「全部落盘」,之后不会再有
+    // 晚到的写(此前只等自己这次 flush,比它早开写的那笔可能在返回之后才落地)
+    await this.enqueueWrite(async () => {
+      await Promise.all([this.flushLogs(), this.writeUserTasksSnapshot()])
+    })
     for (const [, job] of this.scheduledJobs) {
       void job.destroy()
     }

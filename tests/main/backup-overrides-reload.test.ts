@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
     eaaDataDir: `${root}${sep}eaa-data`,
     dbPath: `${root}${sep}workstation.db`,
     cronReload: vi.fn(async () => {}),
+    cronSettleWrites: vi.fn(async () => {}),
   }
 })
 
@@ -74,7 +75,7 @@ vi.mock('../../src/main/services/paths', () => ({
   }),
 }))
 vi.mock('../../src/main/services/cron-service', () => ({
-  cronService: { reloadUserTasksFromDisk: mocks.cronReload },
+  cronService: { reloadUserTasksFromDisk: mocks.cronReload, settleWrites: mocks.cronSettleWrites },
   isTooAggressiveCron: vi.fn(() => false),
 }))
 
@@ -119,27 +120,41 @@ function zipWith(names: string[]): Buffer {
 }
 
 describe('restoreFromZip — 调度覆盖文件恢复后重载', () => {
+  /** 含 cron 文件的恢复:替换之前先等在途写盘落定(batch228),然后才重载 */
+  function expectSettleThenReload(): void {
+    expect(mocks.cronSettleWrites).toHaveBeenCalledTimes(1)
+    expect(mocks.cronReload).toHaveBeenCalledTimes(1)
+    expect(mocks.cronSettleWrites.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.cronReload.mock.invocationCallOrder[0] as number,
+    )
+  }
+
   it('仅含 cron.schedule-overrides.json 也调用 reloadUserTasksFromDisk', async () => {
     const zipPath = path.join(mocks.tmpDir, 'restore-overrides-only.zip')
     await fsp.writeFile(zipPath, zipWith(['cron.schedule-overrides.json']))
     mocks.cronReload.mockClear()
+    mocks.cronSettleWrites.mockClear()
     await restoreFromZip(zipPath)
-    expect(mocks.cronReload).toHaveBeenCalledTimes(1)
+    expectSettleThenReload()
   })
 
   it('含 cron.user.json 时仍重载(回归锚)', async () => {
     const zipPath = path.join(mocks.tmpDir, 'restore-user-tasks.zip')
     await fsp.writeFile(zipPath, zipWith(['cron.user.json']))
     mocks.cronReload.mockClear()
+    mocks.cronSettleWrites.mockClear()
     await restoreFromZip(zipPath)
-    expect(mocks.cronReload).toHaveBeenCalledTimes(1)
+    expectSettleThenReload()
   })
 
   it('两者都不含时不重载(回归锚)', async () => {
     const zipPath = path.join(mocks.tmpDir, 'restore-settings-only.zip')
     await fsp.writeFile(zipPath, zipWith(['settings.json']))
     mocks.cronReload.mockClear()
+    mocks.cronSettleWrites.mockClear()
     await restoreFromZip(zipPath)
     expect(mocks.cronReload).not.toHaveBeenCalled()
+    // 不动 cron 的文件,就不必去等它的写盘(那会把整条定时任务链 import 进来)
+    expect(mocks.cronSettleWrites).not.toHaveBeenCalled()
   })
 })

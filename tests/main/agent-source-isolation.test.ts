@@ -8,7 +8,6 @@
 //   3. 状态事件负载自动携带 source(status-tracking 登记表)
 // =============================================================
 
-import { fileTmpDir } from './helpers/temp-dir'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeFakeWindow } from './helpers/electron-ipc'
 import fsp from 'node:fs/promises'
@@ -17,9 +16,18 @@ import path from 'node:path'
 // 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
 await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())
 
-const mocks = vi.hoisted(() => {
+// batch228: electron 的 userData 在 hoisted 阶段就给成本文件专属的真实目录。agent-service 是静态 import,
+// 它带进来的 cron-service 在 constructor 里就按 getPath('userData') 算文件路径 —— 此前这里是空串、
+// 到 beforeAll 才赋值(晚于全部 import),cron 的三个路径一直是相对当前目录的裸文件名;现在空 userData 直接报错。
+const mocks = await vi.hoisted(async () => {
+  const { fileTmpDir } = await import('./helpers/temp-dir')
+  const { join } = await import('node:path')
   return {
-    userDataDir: '',
+    userDataDir: join(
+      fileTmpDir(),
+      `agent-source-isolation-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      'userData',
+    ),
     getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir : '')),
     abortCallCount: 0,
     unsubscribeFn: vi.fn(),
@@ -129,14 +137,10 @@ import { agentService } from '../../src/main/services/agent-service'
 import { agentEvents } from '../../src/main/services/agent/agent-events'
 import type { AgentStatusPayload } from '@shared/types'
 
-const tmpRoot = path.join(
-  fileTmpDir(),
-  `agent-source-isolation-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-)
-const userDataDir = path.join(tmpRoot, 'userData')
+const tmpRoot = path.dirname(mocks.userDataDir)
+const userDataDir = mocks.userDataDir
 
 beforeAll(async () => {
-  mocks.userDataDir = userDataDir
   Object.defineProperty(process, 'resourcesPath', {
     value: path.join(tmpRoot, 'resources'),
     configurable: true,

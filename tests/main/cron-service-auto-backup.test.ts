@@ -77,6 +77,12 @@ vi.mock('../../src/main/services/feishu-service', () => ({
 }))
 
 const { cronService } = await import('../../src/main/services/cron-service')
+
+// batch228: 文件级收尾先落定写盘(shutdown 会等在途的节流写盘);见 test-teardown-hygiene
+afterAll(async () => {
+  await cronService.shutdown()
+})
+
 const {
   AUTO_BACKUP_AGENT_ID,
   AUTO_BACKUP_TASK_ID,

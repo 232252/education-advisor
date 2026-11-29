@@ -358,8 +358,18 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
   // 就把恢复进来的任务覆盖回旧内存(batch96 同型窗口;高负载/慢机器下偶发,
   // 全量并行跑测时表现为 cron-reload-after-restore 偶发红灯)。重建完成后
   // reloadUserTasksFromDisk 以磁盘为准重建内存,被丢弃的写盘无副作用。
+  // 恢复含 cron 的文件时才有这整段的事(settings.json 那边由上面的安全备份先 flush 过)。
+  const restoresCron = targets.some(
+    (t) => t.name === 'cron.user.json' || t.name === 'cron.schedule-overrides.json',
+  )
   suspendCronWrites()
   try {
+    // batch228: 闸门只拦得到"还没到点"的定时器;过了节流、已经开写的那一笔仍会落地。
+    // 它若晚于替换落盘,就把恢复进来的文件盖回旧内存 —— 先等在途写盘落定,再动文件。
+    if (restoresCron) {
+      const { cronService } = await import('./cron-service')
+      await cronService.settleWrites()
+    }
     try {
       for (const t of targets) {
         await fsp.mkdir(path.dirname(t.target), { recursive: true })
@@ -396,9 +406,7 @@ async function restoreFromZipInner(zipPath: string): Promise<RestoreResult> {
     // batch142: 仅含 cron.schedule-overrides.json 的包也要重载 — 源机器
     // 无用户任务时 cron.user.json 不存在,恢复后内存 overrides 仍是旧值,
     // 退出 flush / 任何 toggle 把旧值写回覆盖恢复文件(batch98 事故复发)。
-    if (
-      targets.some((t) => t.name === 'cron.user.json' || t.name === 'cron.schedule-overrides.json')
-    ) {
+    if (restoresCron) {
       try {
         const { cronService } = await import('./cron-service')
         await cronService.reloadUserTasksFromDisk()

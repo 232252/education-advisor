@@ -32,6 +32,11 @@ vi.mock('electron', () => ({
 
 const { cronService } = await import('../../src/main/services/cron-service')
 
+// batch228: 文件级收尾先落定写盘(shutdown 会等在途的节流写盘);见 test-teardown-hygiene
+afterAll(async () => {
+  await cronService.shutdown()
+})
+
 // mock settingsService 因为 cron-service 依赖
 vi.mock('../../src/main/services/settings-service', () => ({
   settingsService: {

@@ -3,18 +3,13 @@
 // 覆盖主版本号 / pre-release / v前缀 / 边界场景
 // =============================================================
 
-import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
-import path from 'node:path'
 
-// mock electron: update-service → settings-service 构造时调用 app.getPath('userData')
-vi.mock('electron', () => ({
-  app: {
-    getPath: () => path.join(fileTmpDir(), 'update-svc-test'),
-    isPackaged: false,
-    getVersion: () => '0.0.0',
-  },
-}))
+// mock electron: update-service → settings-service 构造时调用 app.getPath('userData')。
+// batch228: 走 electronMock() —— userData 是助手建的私有目录,文件收尾时先等真实 settingsService 的写盘落定。
+// 此前是手写的 getPath,没有这一步:全量加压时 constructor 里那次默认值落盘越过收尾,把刚删的目录建回来
+// (全量跑结尾偶发「补删 ← 本文件」)。app.getVersion 只在更新检查的方法里用到,本文件只测 compareSemver。
+vi.mock('electron', async () => (await import('./helpers/electron-mock')).electronMock())
 
 import { compareSemver } from '../../src/main/services/update-service'
 

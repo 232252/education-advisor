@@ -48,6 +48,11 @@ vi.mock('../../src/main/services/feishu-service', () => ({
 
 const { cronService } = await import('../../src/main/services/cron-service')
 
+// batch228: 文件级收尾先落定写盘(shutdown 会等在途的节流写盘);见 test-teardown-hygiene
+afterAll(async () => {
+  await cronService.shutdown()
+})
+
 // 伪造 BrowserWindow: webContents.send 可观测
 function makeFakeWin() {
   return makeFakeWindow(mocks.webContentsSend)

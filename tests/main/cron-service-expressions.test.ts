@@ -32,6 +32,14 @@ vi.mock('../../src/main/services/feishu-service', () => ({
 
 const { cronService } = await import('../../src/main/services/cron-service')
 
+// batch228: 文件级收尾先落定写盘。后两个 describe 没有自己的 afterAll,最后一轮 beforeEach 留下的
+// 节流写盘可能还没到点、或已开写没落盘 —— worker 被硬杀,没人等它;助手的清理删了目录之后,
+// 在途写盘撞 ENOENT 重建父目录重试,把目录写回来(全量跑结尾偶发「补删 ← 本文件」)。
+// shutdown(batch228 起会等在途写盘落定)放在顶格:各 describe 自己的收尾先跑、助手的清理最后跑。
+afterAll(async () => {
+  await cronService.shutdown()
+})
+
 describe('cronService — 合法 cron 表达式', () => {
   beforeAll(async () => {
     await fsp.mkdir(tmpDir, { recursive: true })

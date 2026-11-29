@@ -507,7 +507,20 @@ without spawning a real Electron process.
   before the import — never a hand-written shared path. A test that
   uses the real `settingsService` calls `await settingsService.flush()`
   in `afterAll` before removing dirs (saves are throttled; a pending
-  timer recreates the dir after teardown). In renderer tests, wait
+  timer recreates the dir after teardown). A test that uses the real
+  `cronService` calls `await cronService.shutdown()` in a **file-level**
+  `afterAll` (top-level hook, first statement) —
+  `tests/main/test-teardown-hygiene.test.ts` fails otherwise; `shutdown()`
+  also waits for a write that is already in flight, not only pending
+  timers. The electron mock's `userData` must be a real dir already
+  when source modules are imported: services compute their file paths in
+  their constructors and reject an empty string (it would make the paths
+  bare file names relative to the cwd). With a static import, a value
+  assigned in `beforeAll` is too late — set it in
+  `await vi.hoisted(async () => { const { fileTmpDir } = await import('./helpers/temp-dir'); … })`.
+  To reproduce "a write is in flight" deterministically, hold
+  `atomicWrite` with a `deferred()` from `tests/main/helpers/deferred.ts`
+  (see `tests/main/cron-service-write-chain.test.ts`) instead of sleeping. In renderer tests, wait
   for the state you assert on: a synchronous read right after
   `await waitFor(A)` races with whatever writes B later.
   `npm run test:slow` runs the renderer suite with every scheduler

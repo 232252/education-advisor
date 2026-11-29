@@ -355,6 +355,27 @@
   其中只有「兜底值 = 已安装版本」一处有测试 → 补齐其余断言 + dependabot ignore。这组包的现状
   本来就是对的，没有「先红后绿」可看：用假清单的用例证明门禁查得到范围写法、漏声明、版本不一致）。
 
+### 1.25 fire-and-forget 的写盘没人等（shutdown / 外部替换 / 测试收尾之后晚到的写）
+
+- **症状**：`shutdown()` 返回了、备份恢复替换完文件了、测试收尾删完目录了，之后还有一笔写落地——
+  轻则把刚删的目录建回来（全量跑结尾偶发一行「补删 ← 某文件」），重则把恢复进来的文件盖回旧内存
+  （batch96 / batch160 那一类数据事故）。
+- **成因**：节流写盘到点后 `void` 出去，谁也不持有它的 promise。`shutdown` 只清还没到点的定时器、
+  只等自己那一次 flush；「暂停写盘」的闸门只拦得到还没到点的定时器——**已经开写的那一笔**拦不住。
+  看源码判不准：要不要等、等谁，取决于 fs 的快慢（慢机器、杀毒软件扫描时窗口才开）。
+- **检测**：`grep -rn "void this\.\(persist\|save\|flush\)" src/main/services`，逐个问
+  「这笔写进行中时，谁会动同一个文件？」
+- **模板**：① 写盘串成一条链（`enqueueWrite`）：每一笔排在上一笔之后，链子本身永不 reject，
+  前一笔失败不拖死后面的写；② 给「要动文件的人」一个等待入口（`settleWrites()`）：shutdown 的
+  最后一笔排在在途之后（返回即全部落盘），备份恢复在替换文件**之前**先等，从盘重载先等；
+  ③ 在途状态要能稳定复现——测试里用一道可控闸门把 `atomicWrite` 卡在「已开写、没落盘」
+  （`tests/main/helpers/deferred.ts`），不靠 sleep 猜；④ 测试收尾也要落定：用真实服务的测试文件
+  在文件级 `afterAll` 里先 `shutdown()`，静态门禁守住（`tests/main/test-teardown-hygiene.test.ts`）。
+- **实例**：batch60 / batch96 / batch142 / batch160（settings 与 cron 的恢复窗口，闸门拦「还没到点」
+  的写）；batch228（拦不住的「在途」那一笔：cron 写盘链 + 恢复前 settle + 测试收尾门禁。顺带照出
+  一个测试文件把 userData 给成空串，服务把任务文件写到了仓库根——cron 现在和 settings 一样，
+  空 userData 直接报错）。
+
 ---
 
 ## 2. 巡检命令清单
@@ -399,8 +420,11 @@ npm run verify:dsh -- --dist release-v11/win-unpacked      # 再查一遍,含用
 npm run verify:dsh:boot -- release-v11/win-unpacked        # 产物的 dsh 启动门禁:解压后用随包 Node 真实握手 + 拉起 IM web 宿主 + 面板探针(约 1.5 分钟;见 1.22)
 EA_PANEL_PROBE_OUT=tmp/panel npm run verify:dsh:boot -- release-v11/win-unpacked   # 留着面板每一步的截图与明细
 
-# 官方界面包只留连接中心用到的:宿主例外(9 个)与停用行(48 条)钉在当前 dsh 版本上(见 1.24)
+# 官方界面包只留连接中心用到的:宿主例外(9 个)与停用行(50 条,dsh rc.5)钉在当前 dsh 版本上(见 1.24)
 npx vitest run tests/main/dsh-official-ui.test.ts tests/main/im-panel-probe.test.ts
+
+# fire-and-forget 写盘:用真实 cronService 的测试文件,文件级收尾必须先 shutdown()(见 1.25)
+npx vitest run tests/main/test-teardown-hygiene.test.ts tests/main/cron-service-write-chain.test.ts tests/main/cron-reload-after-restore.test.ts
 
 # 测试临时目录:还在直接建目录的测试文件只许在名单里(见 1.23)
 npx vitest run tests/main/test-temp-dir-hygiene.test.ts tests/main/test-temp-hygiene.test.ts tests/main/test-private-tmp.test.ts tests/main/temp-dir-helper.test.ts tests/main/temp-dir-fs-mock.test.ts tests/main/fake-resources-helper.test.ts tests/e2e/harness-lazy-env.test.ts

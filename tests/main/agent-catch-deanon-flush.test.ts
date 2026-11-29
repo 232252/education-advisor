@@ -5,7 +5,6 @@
 // (如 "S_")从 output/DB 永久丢失。契约: catch 路径同样 flush carry。
 // =============================================================
 
-import { fileTmpDir } from './helpers/temp-dir'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -14,9 +13,18 @@ import { makeFakeWindow } from './helpers/electron-ipc'
 // 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
 await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())
 
-const mocks = vi.hoisted(() => {
+// batch228: electron 的 userData 在 hoisted 阶段就给成本文件专属的真实目录。agent-service 是静态 import,
+// 它带进来的 cron-service 在 constructor 里就按 getPath('userData') 算文件路径 —— 此前这里是空串、
+// 到 beforeAll 才赋值(晚于全部 import),cron 的三个路径一直是相对当前目录的裸文件名;现在空 userData 直接报错。
+const mocks = await vi.hoisted(async () => {
+  const { fileTmpDir } = await import('./helpers/temp-dir')
+  const { join } = await import('node:path')
   return {
-    userDataDir: '',
+    userDataDir: join(
+      fileTmpDir(),
+      `agent-catch-deanon-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      'userData',
+    ),
     getPath: vi.fn((n: string) => (n === 'userData' ? mocks.userDataDir : '')),
     unsubscribeFn: vi.fn(),
     // 流式还原器替身: push 扣留尾部 'S_',flush 释放
@@ -141,14 +149,10 @@ vi.mock('../../src/main/services/skill-service', () => ({
 
 import { agentService } from '../../src/main/services/agent-service'
 
-const tmpRoot = path.join(
-  fileTmpDir(),
-  `agent-catch-deanon-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-)
-const userDataDir = path.join(tmpRoot, 'userData')
+const tmpRoot = path.dirname(mocks.userDataDir)
+const userDataDir = mocks.userDataDir
 
 beforeAll(async () => {
-  mocks.userDataDir = userDataDir
   Object.defineProperty(process, 'resourcesPath', {
     value: path.join(tmpRoot, 'resources'),
     configurable: true,

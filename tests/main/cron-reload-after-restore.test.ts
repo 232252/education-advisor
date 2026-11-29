@@ -10,6 +10,7 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from './helpers/deferred'
 
 const mocks = vi.hoisted(() => {
   const sep = process.platform === 'win32' ? '\\' : '/'
@@ -21,6 +22,31 @@ const mocks = vi.hoisted(() => {
     eaaDataDir: `${root}${sep}eaa-data`,
     dbPath: `${root}${sep}workstation.db`,
     cronReload: vi.fn(async () => {}),
+    cronSettleWrites: vi.fn(async () => {}),
+  }
+})
+
+/** batch228: 把下一笔 atomicWrite 卡在「已开写、没落盘」,复现在途写盘(一次性) */
+const writeGate = vi.hoisted(() => ({
+  hold: null as null | { entered: () => void; release: Promise<void> },
+}))
+vi.mock('../../src/main/utils/atomic-write', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/main/utils/atomic-write')>()
+  return {
+    ...actual,
+    async atomicWrite(
+      filePath: string,
+      data: string | Buffer,
+      encoding?: BufferEncoding,
+    ): Promise<void> {
+      const hold = writeGate.hold
+      if (hold) {
+        writeGate.hold = null
+        hold.entered()
+        await hold.release
+      }
+      await actual.atomicWrite(filePath, data, encoding)
+    },
   }
 })
 
@@ -88,6 +114,41 @@ async function readDiskTasks(): Promise<Array<{ name: string }>> {
   return parsed.tasks
 }
 
+const zipTask = (id: string, name: string) => ({
+  id,
+  name,
+  agentId: 'main',
+  expression: '30 7 * * *',
+  prompt: '恢复',
+  enabled: true,
+  modelTier: 'low_cost',
+})
+
+/** 只含 cron.user.json(+ manifest)的恢复包,写到 tmpDir 下的 fileName,返回路径 */
+async function writeCronOnlyZip(fileName: string, tasks: ReturnType<typeof zipTask>[]): Promise<string> {
+  const { createZip } = await import('../../src/main/utils/zip')
+  const cronData = Buffer.from(JSON.stringify({ tasks }), 'utf-8')
+  const zipBuf = createZip([
+    { name: 'cron.user.json', data: cronData },
+    {
+      name: 'manifest.json',
+      data: Buffer.from(
+        JSON.stringify({
+          app: 'education-advisor',
+          appVersion: '0.1.0-test',
+          formatVersion: 1,
+          createdAt: new Date().toISOString(),
+          files: [{ name: 'cron.user.json', size: cronData.length }],
+        }),
+        'utf-8',
+      ),
+    },
+  ])
+  const zipPath = path.join(mocks.tmpDir, fileName)
+  await fsp.writeFile(zipPath, zipBuf)
+  return zipPath
+}
+
 beforeAll(async () => {
   await fsp.mkdir(mocks.userDataDir, { recursive: true })
   await fsp.mkdir(path.join(mocks.eaaDataDir, 'entities'), { recursive: true })
@@ -105,6 +166,13 @@ afterAll(async () => {
 beforeEach(async () => {
   for (const t of cronService.listTasks()) cronService.removeTask(t.id)
   await cronService.persistUserTasksNow()
+})
+/** 用例卡住的在途写盘的放行函数:用例半路断了也要放行,否则写盘链(含 afterAll 的 shutdown)一起卡死 */
+let releaseHeld: (() => void) | null = null
+afterEach(() => {
+  releaseHeld?.()
+  releaseHeld = null
+  writeGate.hold = null
 })
 
 describe('cronService.reloadUserTasksFromDisk — 恢复备份后一致性', () => {
@@ -203,41 +271,9 @@ describe('restoreFromZip — batch160 恢复窗口内暂停 cron 节流写盘', 
 
     // 恢复包:只有任务 C-restored
     const { restoreFromZip } = await import('../../src/main/services/backup-service')
-    const { createZip } = await import('../../src/main/utils/zip')
-    const cronData = Buffer.from(
-      JSON.stringify({
-        tasks: [
-          {
-            id: 'task-restored-3',
-            name: '恢复任务C',
-            agentId: 'main',
-            expression: '30 7 * * *',
-            prompt: '恢复',
-            enabled: true,
-            modelTier: 'low_cost',
-          },
-        ],
-      }),
-      'utf-8',
-    )
-    const zipBuf = createZip([
-      { name: 'cron.user.json', data: cronData },
-      {
-        name: 'manifest.json',
-        data: Buffer.from(
-          JSON.stringify({
-            app: 'education-advisor',
-            appVersion: '0.1.0-test',
-            formatVersion: 1,
-            createdAt: new Date().toISOString(),
-            files: [{ name: 'cron.user.json', size: cronData.length }],
-          }),
-          'utf-8',
-        ),
-      },
+    const zipPath = await writeCronOnlyZip('restore-cron-race.zip', [
+      zipTask('task-restored-3', '恢复任务C'),
     ])
-    const zipPath = path.join(mocks.tmpDir, 'restore-cron-race.zip')
-    await fsp.writeFile(zipPath, zipBuf)
 
     await restoreFromZip(zipPath)
     // 恢复完成时磁盘必须是恢复值
@@ -248,6 +284,53 @@ describe('restoreFromZip — batch160 恢复窗口内暂停 cron 节流写盘', 
     expect((await readDiskTasks()).map((t) => t.name)).toEqual(['恢复任务C'])
     resetCronWriteGateForTests()
   })
+
+  it('恢复前已经在途的写盘(过了节流、还没落盘)先落定,再替换文件(batch228)', async () => {
+    resetCronWriteGateForTests()
+    const { restoreFromZip } = await import('../../src/main/services/backup-service')
+    const oldId = cronService.addTask({
+      name: '旧任务D',
+      agentId: 'main',
+      expression: '0 9 * * *',
+      prompt: '旧',
+      enabled: true,
+      modelTier: 'low_cost',
+    })
+    await cronService.persistUserTasksNow()
+
+    // 让下一笔 cron 写盘停在「已开写、没落盘」:闸门只拦得住还没到点的定时器,
+    // 这一笔已经过了闸门 —— 没人等它的话,它会晚于替换落盘,把恢复值盖回旧内存
+    const entered = deferred()
+    const release = deferred()
+    writeGate.hold = { entered: () => entered.resolve(), release: release.promise }
+    cronService.toggleTask(oldId, false)
+    await entered.promise
+    releaseHeld = () => release.resolve()
+
+    const zipPath = await writeCronOnlyZip('restore-cron-inflight.zip', [
+      zipTask('task-restored-4', '恢复任务D'),
+    ])
+    let settled = false
+    const restoring = restoreFromZip(zipPath).then((result) => {
+      settled = true
+      return result
+    })
+    // 等到恢复自己走完为止(上限 1 秒):在途写盘卡着,恢复不该走到替换那一步
+    const deadline = performance.now() + 1000
+    while (!settled && performance.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    expect(settled, '在途写盘还没落盘,恢复就往下替换文件了').toBe(false)
+    expect((await readDiskTasks()).map((t) => t.name)).toEqual(['旧任务D'])
+
+    release.resolve()
+    releaseHeld = null
+    await restoring
+    // 在途那笔(旧内存)先落地,随后才被恢复值替换;内存按盘重建
+    expect((await readDiskTasks()).map((t) => t.name)).toEqual(['恢复任务D'])
+    expect(cronService.listTasks().map((t) => t.name)).toEqual(['恢复任务D'])
+    resetCronWriteGateForTests()
+  }, 10_000)
 })
 
 describe('cron write-gate — 暂停期间节流写盘被丢弃(机制级)', () => {
@@ -294,7 +377,7 @@ describe('restoreFromZip — 恢复含 cron.user.json 时重载定时服务', ()
     // 在 restore 链路里 mock cron-service(仅本 describe 用 doMock + 动态 import)
     vi.resetModules()
     vi.doMock('../../src/main/services/cron-service', () => ({
-      cronService: { reloadUserTasksFromDisk: mocks.cronReload },
+      cronService: { reloadUserTasksFromDisk: mocks.cronReload, settleWrites: mocks.cronSettleWrites },
       isTooAggressiveCron: vi.fn(() => false),
     }))
     const { restoreFromZip } = await import('../../src/main/services/backup-service')
@@ -334,8 +417,14 @@ describe('restoreFromZip — 恢复含 cron.user.json 时重载定时服务', ()
     const zipPath = path.join(mocks.tmpDir, 'restore-cron.zip')
     await fsp.writeFile(zipPath, zipBuf)
     mocks.cronReload.mockClear()
+    mocks.cronSettleWrites.mockClear()
     await restoreFromZip(zipPath)
     expect(mocks.cronReload).toHaveBeenCalledTimes(1)
+    // batch228: 替换文件之前先等在途写盘落定 —— 排在重载之前
+    expect(mocks.cronSettleWrites).toHaveBeenCalledTimes(1)
+    expect(mocks.cronSettleWrites.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.cronReload.mock.invocationCallOrder[0] as number,
+    )
     vi.doUnmock('../../src/main/services/cron-service')
     vi.resetModules()
   })
