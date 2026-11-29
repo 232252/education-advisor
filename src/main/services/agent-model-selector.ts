@@ -168,8 +168,15 @@ export function selectModel(
       )
       return selected
     }
-    console.log(
-      `[AgentService] selectModel: local provider ${providerId} has no installed models (serve running?), falling through`,
+    // 默认服务商是教师明确选的本地模型:列不出模型(Ollama 没启动 / 没下载模型)时就地报清楚。
+    // 不能再往下扫云端服务商 —— 教师选本地是为了学生数据不出机器,悄悄改走云端
+    // 既违背这个选择又按云端计费;没有云端 key 时原来报的「去配 API key」也答非所问。
+    console.warn(
+      `[AgentService] selectModel: local provider ${providerId} has no installed models; stopping instead of falling through to cloud providers`,
+    )
+    throw new Error(
+      `本地模型服务没有可用的模型（${providerId}）：Ollama 可能没有启动，或还没有下载模型。` +
+        '请先启动 Ollama 并下载至少一个模型，或在「模型」页更换默认服务商。',
     )
   }
 
@@ -210,7 +217,11 @@ export function selectModel(
 
   // 4. 遍历所有已配置 API key 的 provider（静态 + 自定义）
   console.log('[AgentService] selectModel: falling back to scanning all providers with API keys')
-  const allProviderIds = getProviders()
+  // 教师配了自定义模型的服务商(自建网关)不一定在官方目录里,也要进扫描范围;
+  // 原来只扫 getProviders(),这样的服务商有 key 有模型却报「没有可用模型」。
+  const allProviderIds = [
+    ...new Set([...getProviders(), ...Object.keys(settings.models.customModels ?? {})]),
+  ]
   for (const pid of allProviderIds) {
     if (!hasApiKey(pid)) continue
     // 4a. 先尝试静态模型
