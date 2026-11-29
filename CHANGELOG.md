@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **依赖小批：`lucide-react` 1.83.0 → 1.84.0（batch241）**：渲染层约一百个文件在用的图标库（dev 依赖，打包时进渲染层）。没有安全公告，只是把 dev 依赖跟到最新；根里照旧精确钉版本，锁文件只动这一个包。同一次 `npm outdated` 里其余过期的（四个模型 SDK、`cross-spawn` 8、`sharp` 0.35.6）各有不能单独升的理由，记在轮次日志里。
+
 ### Fixed
 
 - **分支 CI 每个平台都真跑一遍运行时归档（batch240）**：`prepackage`（随包 Node、office 组件、两份运行时归档）此前只在发版流水线里跑，而 Windows 上照不出 POSIX 才走得到的分支——`3.3.7-beta.12` 第一次发版就死在 Linux / macOS 的这一步，四个平台任务白跑一轮（约 10 分钟）。现在三平台的门禁任务末尾都跑 `npm run prepackage`，并紧跟着再验一遍装配（干净检出上原本被跳过的「office-kit 清单在位」这时是真的）；每个平台多 11–20 秒。

@@ -137,7 +137,7 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "jsdom": "^31.0.1",
-    "lucide-react": "1.83.0",
+    "lucide-react": "1.84.0",
     "node-abi": "^4.43.0",
     "postcss": "^8.5.34",
     "rcedit": "^5.0.2",
