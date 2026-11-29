@@ -93,7 +93,7 @@
 
 | 文件（`src/main/services/grading/`） | 职责 |
 | --- | --- |
-| `grading-service.ts` | 任务与试卷的持久化（CRUD、文件路径、快照、复核、发布落库） |
+| `grading-service.ts` | 编排层（650 行）：任务状态机（CRUD、状态迁移、按任务串行写）+ 对下面四个存储模块的一行门面 + 文件路径与预览读取（`paperFilePath` / `readPaperFile` / `templateDirPath`）。持久化、套打、发布、导入的逻辑都在下面的模块里 |
 | `task-guards.ts` | **公共件**：入参/落盘名守卫（id 白名单、量规结构校验、examDate 门禁、文件名净化、MIME 推导）；纯函数，可单独测试 |
 | `storage-layout.ts` | **公共件**：存储目录布局与落盘名安全（`<appData>/grading/{tasks,files}` 派生、`isSafeStoredName` 字面闸、预览 MIME 统一映射）；纯函数，不触碰文件系统 |
 | `overlay-store.ts` | **公共件**：套打字段落库（四点归一 `sanitizeQuad`、打印设置/校准钳制、母版模板逐题框校验）；依赖注入 `getTask/saveTask/withTaskLock`，可纯内存测试 |

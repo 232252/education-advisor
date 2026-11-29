@@ -738,3 +738,55 @@ describe('gradingService — 主结果量规覆盖与发布重试', () => {
     await gradingService.deleteTask(task.id)
   })
 })
+
+describe('gradingService — 试卷文件读取与母版目录(readPaperFile / templateDirPath)', () => {
+  // batch245 补测:这两个门面方法此前没有直接用例,「非法存储文件名」的拒绝也没人断言
+  let taskId: string
+  let jpg: { storedName: string; bytes: Buffer }
+
+  beforeAll(async () => {
+    const task = await gradingService.createTask({ name: '预览', semester: 's' })
+    taskId = task.id
+    const img = path.join(mocks.userDataDir, 'preview.jpg')
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 250])
+    await fsp.writeFile(img, bytes)
+    const imported = await gradingService.importPapers(taskId, [{ files: [{ path: img }] }])
+    jpg = { storedName: imported.papers[0]?.files[0]?.storedName ?? '', bytes }
+  })
+  afterAll(async () => {
+    // 与本文件其余各组一致:整组的数据目录在本组结束时删掉(私有临时目录的残留门禁按文件数)
+    try {
+      await fsp.rm(mocks.userDataDir, { recursive: true, force: true })
+    } catch {
+      /* ignore */
+    }
+  })
+
+  it('readPaperFile: 读回导入的扫描件 → base64 与磁盘内容一致,MIME 按扩展名', async () => {
+    const { mime, base64 } = await gradingService.readPaperFile(taskId, jpg.storedName)
+    expect(mime).toBe('image/jpeg')
+    expect(Buffer.from(base64, 'base64').equals(jpg.bytes)).toBe(true)
+  })
+
+  it('paperFilePath / readPaperFile: 非法存储文件名(路径分隔符、..、控制字符、空白)一律拒绝,不去碰文件系统', async () => {
+    for (const bad of ['../tasks/x.json', '..\\tasks\\x.json', 'a/b.jpg', 'a\u0000b.jpg', '', '   ']) {
+      expect(() => gradingService.paperFilePath(taskId, bad)).toThrow('非法存储文件名')
+      await expect(gradingService.readPaperFile(taskId, bad)).rejects.toThrow('非法存储文件名')
+    }
+    expect(() => gradingService.paperFilePath(taskId, 42 as unknown as string)).toThrow('非法存储文件名')
+  })
+
+  it('非法任务 id 拒绝:paperFilePath / readPaperFile / templateDirPath', async () => {
+    expect(() => gradingService.paperFilePath('../../etc/passwd', jpg.storedName)).toThrow('非法任务 id')
+    await expect(gradingService.readPaperFile('../../etc/passwd', jpg.storedName)).rejects.toThrow('非法任务 id')
+    expect(() => gradingService.templateDirPath('../../etc/passwd')).toThrow('非法任务 id')
+  })
+
+  it('readPaperFile: 文件不在了 → 原样抛出读文件的错误(ENOENT),不返回空的 base64', async () => {
+    await expect(gradingService.readPaperFile(taskId, 'no-such-file.jpg')).rejects.toThrow(/ENOENT/)
+  })
+
+  it('templateDirPath: files/<taskId>/template,与扫描件目录并列', () => {
+    expect(gradingService.templateDirPath(taskId)).toBe(path.join(baseDir, 'files', taskId, 'template'))
+  })
+})
