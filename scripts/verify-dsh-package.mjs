@@ -26,6 +26,8 @@
 //     随包 Node 的版本等于钉点、满足 dsh 的 engines.node，并能离线跑 dsh --version
 //     （这一条此前只是注释，没有代码；batch206 补上）；还能加载解压后的运行时
 //     闭包里本平台的全部 .node 预编译件（升随包 Node 时最先断的是原生插件）。
+//     这一道证明不了 sdk profile 与 IM web 宿主起得来 —— 那是 npm run verify:dsh:boot
+//     （tests/main/dsh-dist-boot.test.ts，batch221），收尾时会提示去跑。
 //
 // 用法: npm run verify:dsh [-- --dist release/win-unpacked]
 // 退出码: 0 全部通过 / 1 有失败项
@@ -599,4 +601,12 @@ if (failures.length) {
   console.error(`\ndsh 装配门禁失败 ${failures.length} 项：`)
   for (const f of failures) console.error(`  - ${f}`)
   process.exit(1)
+}
+const distAt = process.argv.indexOf('--dist')
+if (distAt >= 0) {
+  // 这里的 --dist 项证明的是「装得对、版本对、原生插件能加载」;sdk profile 与 IM web 宿主
+  // 起不起得来是另一道门禁(batch221),别把这里的全绿当成「面板一定能打开」
+  console.log(
+    `\n启动门禁(解压后真实拉起 sdk profile 与 IM web 宿主、取回连接中心根页面)要另跑：\n  npm run verify:dsh:boot -- ${resolve(process.argv[distAt + 1] || '')}`,
+  )
 }

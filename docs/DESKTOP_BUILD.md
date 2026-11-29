@@ -145,6 +145,9 @@ It is a CI gate (`.github/workflows/ci.yml`, the
 npm run verify:dsh
 # after packaging, also check the unpacked output:
 npm run verify:dsh -- --dist release-v11/win-unpacked
+# ...and boot what was packaged (sdk handshake + IM web host, ~1 min;
+# its test is skipped inside `npm test`, so this command is the only pass):
+npm run verify:dsh:boot -- release-v11/win-unpacked
 ```
 
 ---

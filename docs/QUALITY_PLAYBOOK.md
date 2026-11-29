@@ -282,7 +282,10 @@
   32 KiB，几十字节的夹具在哪个 Node 上都是绿的；修缺陷时先把夹具改成能复现的、确认红，
   再动实现（batch207）。
 - **实例**：batch206（`extractNodeBinary` 真实解压用例、`downloadToFile` 回环下载用例、
-  `tests/main/helpers/zip-fixture.ts` 能拼 DEFLATE / zip64 夹具）。
+  `tests/main/helpers/zip-fixture.ts` 能拼 DEFLATE / zip64 夹具）；batch221（产物的 dsh
+  启动门禁 `verify:dsh:boot`：`verify:dsh --dist` 只跑 `dsh --version` 与原生插件加载，
+  web 宿主与 sdk profile 真正要执行的包一个没跑过——改为在打好的产物上解压、用随包 Node
+  真实握手并取回根页面）。
 
 ### 1.23 测试在系统临时目录留垃圾（各写各的清理 / 压根不删）
 
@@ -376,6 +379,7 @@ node -e "import('./scripts/lib/pack-budget.mjs').then(m=>console.log(m.strayAppR
 # 随包 Node:钉点 = CI node-version = engines,且暂存的就是钉点版本并能拉起 dsh(见 1.21)
 npx vitest run tests/main/node-runtime.test.ts && node scripts/stage-dsh-node.mjs
 npm run verify:dsh -- --dist release-v11/win-unpacked      # 再查一遍,含用包里的 Node 加载全部原生插件
+npm run verify:dsh:boot -- release-v11/win-unpacked        # 产物的 dsh 启动门禁:解压后用随包 Node 真实握手 + 拉起 IM web 宿主(约 1 分钟;见 1.22)
 
 # 测试临时目录:还在直接建目录的测试文件只许在名单里(见 1.23)
 npx vitest run tests/main/test-temp-dir-hygiene.test.ts tests/main/test-temp-hygiene.test.ts tests/main/test-private-tmp.test.ts tests/main/temp-dir-helper.test.ts tests/main/temp-dir-fs-mock.test.ts tests/main/fake-resources-helper.test.ts tests/e2e/harness-lazy-env.test.ts
@@ -477,6 +481,12 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | 测试助手用 `import` 进来的 fs，测试文件却 mock 了 fs | `vi.mock('node:fs/promises', () => ({ default: { rm: mocks.rm, … } }))` 把助手 `import` 的 `fsp.rm` 也换成了替身——清理静默失效，目录每轮都留；只有整轮的登记簿兜底时它不进残留数，只在结尾多一行「补删 1 个目录」。第一版用例没红：mock 的是具名导出 `rm`，助手用的却是默认导出（batch220） | 测试基础设施的文件操作走原生 `require`（`createRequire(import.meta.url)('node:fs')`），不经过 vitest 的 mock；给助手配一条「在被 mock 的文件里也工作」的用例，mock 的写法照抄真实出事的那个文件。排查「谁留下的」靠登记簿里的创建方（调用栈里的测试文件），不然只剩一个认不出的目录名 |
 | 助手里的「尽力而为」把助手自己的 bug 也吞了 | `electronMock()` 收尾时等真实 `settingsService` 写盘落定，外面套了 `try/catch`（文件把依赖 mock 成加载不了的形状时不该炸）。第一版相对路径写错一层，模块找不到——被同一个 `catch` 吞掉，助手静默失效；直到用例红在那里才发现（batch220） | `catch` 只吞「预期内的那一种」：模块找不到这类是自己的 bug，原样抛出。写完带 `catch` 的代码，先确认它不工作的样子（用例先红）再确认它工作的样子 |
 | 真实服务在 constructor 里就起了一次写盘 | `settingsService` 初始化时把默认数据目录落盘（`atomicWrite`：先 `mkdir -p` 再写）。机器忙时这次写盘越过测试文件的收尾，把刚删掉的 userData 建回来——全量跑每几轮在结尾多一行「补删」，单跑永远复现不出来（batch220） | 用真实服务的测试在收尾先 `flush()`；统一 mock 的助手（`electronMock()`）把这一步做成默认动作，排在删目录之前（后登记的 `afterAll` 先执行）。被测代码里「先 mkdir 再写」的写法是目录「死而复生」的直接原因，排查时从这里入手 |
+| 产物级校验只查「版本号对、插件能加载」，就当运行时闭包完整 | `verify:dsh --dist` 跑的是 `dsh --version` 与原生插件加载；连接中心的 web 宿主、sdk profile 真正要执行的包一个没跑过。「显示层必去」的瘦身动的恰恰是这些包——校验全绿，面板起不起得来没人知道（batch221） | 在打好的产物上照首启的装配路径**真拉起一次**：生产代码解压归档，随包 Node 完成 `initialize` 握手，web 宿主拿到带 token 的地址后把根页面取回来（`npm run verify:dsh:boot`，接在 `release.yml` 的 `verify:dsh --dist` 之后）。新门禁先在真实产物上跑一次，再做变异验证：拿掉一个包看它红不红 |
+| 门禁用例默认跳过，`npm test` 里一路绿 | 启动门禁要 import 生产的 TS 模块，只能在 vitest 里跑；不给产物目录就只能跳过——于是日常全量里它永远是「skipped」，看着像验过 | 产物级门禁由入口脚本给目录（`EA_DSH_DIST`），产物不完整**直接失败**而不是让用例跳过；文档写明「在 `npm test` 里绿 ≠ 验过」。跳过的原因放进用例标题，报告里一眼看得出是没给目录还是产物缺东西 |
+| 启动门禁绿了，就以为闭包里的包可以随便裁 | 逐个拿掉解压后闭包里的 72 个界面 / web / sdk 包再跑门禁：只有 7 个变红（5 个 sdk 侧的 → 握手失败，`dsh-web-app` / `dsh-web-frontend` → 宿主起不来）；60 个 `dsh-client-ui-*` 全部照样通——它们只在界面的具体功能里才加载，「宿主启动 + 取回根页面」这一步根本不碰（batch221 的变异验证） | 门禁绿只是裁包的**必要条件**，量不出界面功能的依赖：那要在浏览器里量（无头 Electron 打开面板，记下实际加载了哪些包），再对每个没加载的包在界面 / 配置里找一遍入口。给门禁写文档时把「盖不住什么」用数字写清 |
+| `spawn node.exe ENOENT` 就以为可执行文件丢了 | 启动门禁第一版把子进程的 `cwd` 指到一个还没建的目录，Node 报的是 `spawn node.exe ENOENT`，查了半天随包 Node 在不在——其实是 cwd 不存在（batch221） | 先把 `cwd`、`env` 里要用到的目录都建好再拉起；这个报错同时覆盖「可执行文件不存在」和「cwd 不存在」两种情况，别只查前者 |
+| 用 Node 的 `fetch` 直接跟带 token 的地址 | web 宿主的 `/?token=…` 先 303 并 `set-cookie`，再由 cookie 放行；`fetch` 没有 cookie 罐，自动跟随重定向时不带 cookie，落到 401——看着像 token 不对（batch221） | `redirect: 'manual'` 拿 303 与 `Set-Cookie`，下一次请求手动带上 `cookie` 头。照真实客户端（连接中心的 iframe）的行为逐步断言，每一步的状态码都写进断言信息 |
+| 在可能整组被跳过的 `describe` 顶层建临时目录 | `describe.skipIf(...)` 的回调在收集阶段照常执行，顶层的 `tempDir()` 把目录建了；整组被跳过 ⇒ 一个用例都没跑 ⇒ 任何钩子都不执行，目录整个一轮没人删，只在结尾多一行「补删 2 个目录」（batch221；batch219b 是同一类，那次在模块顶层） | 建目录挪进 `beforeAll`：组不跑就不建。看到「补删」先分辨是哪一种——单跑这个文件也出现 ⇒ 收尾之后被写回来；只有全量跑出现且这个文件被跳过 ⇒ 收集阶段建的 |
 
 ---
 
@@ -496,6 +506,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | pi-ai 与应用共用同一份依赖 | `npm run verify:vendor`（四个 SDK 两边字面一致 + 锁文件无嵌套副本）与 `tests/main/vendor-pins.test.ts`（含 dependabot ignore 同步） | ✅（均在 `verify:vendor` / `npm run test` 内） |
 | dsh 装配 | `npm run verify:dsh` | ✅ |
 | 随包 Node 版本与原生插件 | `node scripts/stage-dsh-node.mjs`（prepackage 自动跑）+ `verify:dsh --dist`（含用包里的 Node 加载运行时闭包的全部 `.node`） | ✅（release.yml 走同一 prepackage 与同一校验） |
+| 打包产物的 dsh 启动 | `npm run verify:dsh:boot -- <win-unpacked 目录>`（生产代码解压 `dsh-runtime.zip` / `dsh-im.zip`，随包 Node 完成 sdk `initialize` 握手，`DshImWebHost` 取回根页面；用例 `tests/main/dsh-dist-boot.test.ts` 在 `npm test` 里默认跳过——**绿 ≠ 验过**；入口由 `tests/main/dsh-boot-gate.test.ts` 盯住） | ✅（release.yml Windows 打包任务 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；步骤顺序由 `tests/main/release-assets.test.ts` 钉住） |
 | 钉点 = CI = engines | `tests/main/node-runtime.test.ts`（在 `npm run test` 内） | ✅ |
 | 运行时整包解压 | `tests/main/zip-extract.test.ts` + 首启解压 / office 组件的服务层用例（真实量级夹具） | ✅ |
 | 测试临时目录 | `tests/main/test-temp-dir-hygiene.test.ts` 两条：直接 mkdtemp 的测试文件只许在 `NOT_YET_MIGRATED` 里、直接引用 `os.tmpdir()` 的只许在 `NOT_YET_MIGRATED` ∪ `READ_ONLY_TMPDIR` 里，两份名单只减不增（在 `npm run test` 内）；`npm test` 跑在私有临时目录里（Windows 改 `TEMP` / `TMP`，其余平台只改 `TMPDIR`），残留超过 `LEAK_BUDGET`（0）即失败并点名——助手建过、收尾之后又被写回来的目录由登记簿在整轮结束时补删（报出创建它的测试文件），不算残留；`tests/main/test-private-tmp.test.ts` / `temp-dir-helper.test.ts` / `temp-dir-fs-mock.test.ts` / `fake-resources-helper.test.ts` / `tests/e2e/harness-lazy-env.test.ts` 盯住助手与包装脚本的契约 | ✅（CI 的 `npm run test` / `test:coverage` 走同一包装脚本；`childEnv` 把 win32 / darwin / linux 三种取值都覆盖到；预算为 0，哪个平台多一个目录都会红） |

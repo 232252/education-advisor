@@ -214,7 +214,11 @@ change that. The workflow:
 4. Runs `scripts/check-pack-budget.mjs`. Windows passes
    `--require-setup`.
 5. Runs `npm run verify:dsh -- --dist release-v11/win-unpacked` on
-   Windows.
+   Windows, then `npm run verify:dsh:boot -- release-v11/win-unpacked`
+   (batch221). The boot gate extracts both dsh archives with the production
+   code, completes the sdk `initialize` handshake with the bundled Node and
+   starts the IM web host. `dsh --version` and native-addon loading cannot
+   prove that the panel boots.
 6. Uploads the artifacts only if those steps passed. The publish job
    then stages the release with `scripts/stage-release-assets.mjs`
    (one flat `artifacts/stage/` — the file name is the asset name;
@@ -426,6 +430,7 @@ npm ci
 npm run build:eaa
 npm run package:installer
 npm run verify:dsh -- --dist release-v11/win-unpacked
+npm run verify:dsh:boot -- release-v11/win-unpacked
 ```
 
 `package:installer` runs `prepackage`, the Vite build, deletes
@@ -546,6 +551,16 @@ discovery. It is not a size fix.
 - `npm run verify:dsh -- --dist <unpacked>` stays in the Windows job.
   It does not replace the byte budget. A large zip without pnpm paths
   can still pass the pnpm check.
+- `npm run verify:dsh:boot -- <unpacked>` stays in the Windows job too
+  (batch221). It is the gate that makes slimming the runtime closure
+  safe (`docs/DSH_CORE_RUNTIME.md` §3.2). Its test is skipped inside
+  `npm test` — it needs `EA_DSH_DIST` — so a green `npm test` is not a
+  pass. The command fails on an incomplete build instead of skipping.
+  Its limit, measured by removing packages one at a time: seven make it
+  fail (`dsh-app-boot`, the four `dsh-sdk-*` it boots with, `dsh-web-app`,
+  `dsh-web-frontend`); all 60 `dsh-client-ui-*` packages can be removed
+  and it stays green, because they only load inside UI features. Find the
+  entry that uses a package before it goes into `NOT_SHIPPED`.
 
 ## Future work
 

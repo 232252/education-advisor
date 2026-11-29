@@ -305,4 +305,14 @@ describe('release workflow', () => {
     expect(publish.slice(verify)).toContain('gh release view')
     expect(publish.slice(verify)).toContain('exit 1')
   })
+
+  it('boots what it packaged: the dsh boot gate runs on the Windows unpacked build, after verify:dsh --dist and before the upload (batch221)', () => {
+    const verify = workflow.indexOf('      - name: Verify packaged app (win)')
+    const boot = workflow.indexOf('      - name: dsh boot gate (win)')
+    const upload = workflow.indexOf('      - name: Upload artifacts')
+    expect(verify).toBeGreaterThan(-1)
+    expect(boot).toBeGreaterThan(verify)
+    expect(boot).toBeLessThan(upload)
+    expect(workflow.slice(boot, upload)).toContain('npm run verify:dsh:boot -- release-v11/win-unpacked')
+  })
 })

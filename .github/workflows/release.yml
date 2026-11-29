@@ -259,6 +259,14 @@ jobs:
         shell: bash
         run: npm run verify:dsh -- --dist release-v11/win-unpacked
 
+      # 启动门禁（batch221）：解压后的运行时闭包 + 随包 Node，真实拉起 sdk profile（initialize
+      # 握手）与 IM web 宿主，并取回连接中心的根页面。verify:dsh --dist 只跑 dsh --version
+      # 与原生插件加载，证明不了「显示层必去」的瘦身之后面板还起得来。
+      - name: dsh boot gate (win)
+        if: matrix.target == 'win'
+        shell: bash
+        run: npm run verify:dsh:boot -- release-v11/win-unpacked
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:

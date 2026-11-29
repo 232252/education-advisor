@@ -207,8 +207,8 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 
 所以合入 rc.5 之前要先二选一，**都不是「改 pin 跑 CI」能覆盖的**：
 
-- (a) 给连接中心宿主瘦身：判断面板真正依赖哪些官方界面包，并把「解压后的运行时能
-  拉起 sdk + IM web 宿主」做成门禁（目前归档只跑 `dsh --version`）；
+- (a) 给连接中心宿主瘦身：判断面板真正依赖哪些官方界面包。「解压后的运行时能拉起 sdk +
+  IM web 宿主」的门禁已补（batch221，`npm run verify:dsh:boot`），剩下的就是逐包判断；
 - (b) 重新核定运行时预算，并在 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) 写明理由。
 
 #### 随包的 Node 与 CI 的 Node
@@ -231,6 +231,19 @@ PR/提交说明里写清原因，后者更新守卫常量，两者都不要"顺�
 
 升级随包的 Node 只改两处——`DSH_NODE_VERSION` 与 workflows 里的 `node-version`——然后
 `node scripts/stage-dsh-node.mjs`、全量测试、完整打包各跑一遍。
+
+`npm run verify:dsh:boot -- <win-unpacked>` 是打包产物的 **dsh 启动门禁**（batch221）：
+`verify:dsh --dist` 只跑 `dsh --version` 与原生插件加载，证明不了面板起得来。它照首启的
+装配路径真拉起一次——用生产的 `ensureExtractedArchive` 解压两个归档，随包 Node 从解压后的
+`dsh-sdk-client` 完成 `initialize` 握手（只握手、不发 prompt），再由生产的 `DshImWebHost`
+拿到带 token 的本机地址并把根页面取回来。约 1 分钟，已接进 `release.yml`（Windows 打包任务，
+排在 `verify:dsh --dist` 之后）。动 dsh 的 pin、`NOT_SHIPPED` 名单或运行时闭包的任何装配脚本
+之后都要跑它。**它的用例在 `npm test` 里默认跳过**（要给产物目录），在那里是绿的不代表验过；
+产物不完整时命令直接失败，不会以「跳过」收场。边界（变异验证，逐个拿掉解压后闭包里的包）：
+只有 7 个包拿掉会红——`dsh-app-boot`、`dsh-sdk-app`、`dsh-sdk-client`、`dsh-sdk-jsonrpc-server`、
+`dsh-sdk-protocol`（握手失败）与 `dsh-web-app`、`dsh-web-frontend`（宿主起不来）；60 个
+`dsh-client-ui-*` 逐个拿掉全部照样绿。它证明的是「两个 profile 起得来」，不是「面板的每个功能
+都在」——裁 `client-ui-*` 之前还要在界面上确认用它的入口。
 
 ### 线格式类依赖升级用金样本把关
 

@@ -29,8 +29,9 @@
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # biome check src/
-npm run test             # 全量 vitest（当前 1020 文件 / 7841 用例；跑在私有临时目录里，残留超预算（0）即红；
-                         # 退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
+npm run test             # 全量 vitest（当前 1022 文件 / 7847 用例，其中 2 例默认跳过——打包产物的 dsh 启动门禁，
+                         # 要经 npm run verify:dsh:boot -- <win-unpacked> 给了产物目录才跑；跑在私有临时目录里，
+                         # 残留超预算（0）即红；退出码必须为 0——"用例全绿但有 uncaught error"同样算红，见 batch197）
 npm run test:slow        # 渲染层在慢调度器下再跑一遍（时序竞态从偶发变必现；约 15 秒，见 1.9）
 npm run build            # 三进程产物
 npm run check:bundle     # 懒加载分割 + entry 体积 + dist/main 残留产物
@@ -142,6 +143,7 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
 | batch 219 | 逐文件口径还剩 46 个测试文件每跑一轮都往临时目录留东西；另外 22 个文件把 `process.resourcesPath` 钉到同一个公共目录、钉上不还原 | 取证：`npm run test:leaks` 逐个实测的名单（batch216 之后 46 个文件 / 59 个条目）——写法是 `path.join(os.tmpdir(), '固定名')`、「时间戳 + 随机数」拼的路径、electron mock 指到自建目录却不删。`git grep fake-resources` 22 个文件，19 个写法一字不差：`if (!process.resourcesPath) Object.defineProperty(…, join(tmpdir(), 'fake-resources'))`——路径是公共位置，`agent-service-update` 往同一个目录里写 `agents.yaml` 且从不清理；钉上不还原（同一个 worker 里 `process` 共用）；「没设才设」让前面文件漏下来的值被默默沿用。修法三层：① `tempDir` 助手加 `fileTmpDir()`（本文件专用的临时目录根，文件跑完连带删），46 个文件用脚本换（写法一字不差的机械替换，6 个在 `vi.hoisted` 里调用的手改成懒取）；② `tests/main/helpers/fake-resources.ts`（`pinFakeResourcesPath()`：本文件专属的假目录，`afterAll` 还原；登记钩子做成可注入的参数，便于在用例里手动触发），22 个文件收过去；③ 收尾之后目录又被写回来：全量连跑发现每三四轮多一个 `ea-userdata-…/settings.json`，内容是默认设置——真实 `settingsService` 的节流写盘（500 ms）在文件跑完之后触发。先用探针确认 vitest 的 worker 是被硬杀的（`exit` / `beforeExit` 都不触发，挂着的定时器也不跑），进程内兜不住；改为助手建目录时登记到私有目录里的登记簿（`recordTrackedDir`），整轮跑完由 `finishRoot` 按登记簿补删再数残留（只动私有目录之内的路径），逐文件的泄漏报告走同一个函数；补删的不算残留但打印出来。用真实 `settingsService` 的 5 个测试另在收尾先 `flush()`。`im-web-tools` 拉起的 `dsh web` 子进程把临时目录指到本次启动专属的目录（vendor 在真实的系统临时目录里建 `dsh-spill-*` / `dsh-acl-skill-*`，本机攒了 424 个）。踩到四处：`vi.hoisted` 早于 import，同步写法里调助手撞「导入的绑定还没初始化」，要写成 `await vi.hoisted(async () => …)` 动态 import（配一个 import 时就读 `resourcesPath` 的夹具模块，钉住「确实早于 import」）；`vi.hoisted` 只能写在模块顶层，放进用例里 vitest 直接拒绝加载；给 `vitest` 整体打 mock 来截 `afterAll`，会把助手自己的清理钩子也截掉（助手的测试自己量出 1 个残留）——改成把登记钩子做成参数；`EA_TEST_TMP_ROOT` 传 `C:/…` 时 `os.tmpdir()` 原样返回、`path.join` 的结果是反斜杠，三个比对路径的用例红——`privateTmpRoot` 归一成原生绝对路径。另有一处自己埋的：JSDoc 注释里写了 `ea-userdata-*/settings.json`，`*/` 把注释提前收尾，整个脚本语法错（`node --check` 拦下）。**验证**：71 个改动的测试文件逐个单独跑在私有临时目录里残留全部为 0；登记簿上线后全量连跑 5 轮残留都是 0，其中 1 轮打印「补删 1 个目录」；`LEAK_BUDGET` 70 → 0（macOS / Linux 以 CI 为准）；全量 1018 文件 / 7833 例全过（6 例按环境跳过）。补 11 例（假 resourcesPath 助手 3、登记簿 3、`fileTmpDir` 与 hoisted 里的用法 3、路径归一 1、助手的登记 1）。**顺带记下（未动）**：`settings-service` 的 constructor 有一个只在测试可达的兜底——`userData` 为空时落到 `<tmpdir>/ea-settings-fallback-userdata`（又一个公共位置的固定名目录），等 mock 都迁完再收紧（候选 14）；另有约 150 个测试文件仍直接在 `os.tmpdir()` 下建目录（自己会清、实测零残留），静态门禁查不到这一类（候选 11） | 本轮提交 |
 | batch 219b | `LEAK_BUDGET` 压到 0 之后，分支 CI 在 macOS / Linux 上各照出平台特有的残留（Windows 连跑 9 轮都是 0） | 取证：三平台 CI 的任务日志——Linux 1 个（`node-addon-native-custom-loader-1001`）、macOS 4 个（`eaa-e2e-…` / `eaa-pages-…` / `eaa-render-…` / `eaa-userflow-…`），用例全绿。macOS 的四个：`tests/e2e/harness.ts` 的 `createEaaEnv` 被调用时就 `mkdtemp`，测试文件在模块顶层调用它；没有 eaa 二进制的平台整组 `describe.skip`，而 vitest 在「一个用例都没跑」的文件里不执行任何钩子——文件顶层的 `afterAll` 也不跑，清理永远走不到。改为懒建（第一次用到 `testRoot` / `testData` 才建），`user-flow-simulation` 自己建根的那份改走共享助手、名单里删掉。Linux 的一个：dsh 家族加载原生插件用的 `node-addon-require-builtin` 把缓存在 POSIX 上建到 `os.tmpdir()` 下、按 uid 命名、从不清理；测试拉起的 dsh 子进程继承了私有临时目录。用它支持的 `NARB_NATIVE_CACHE_DIR` 指进私有目录里的固定位置（`childEnv` 里「别的变量不动」的唯一例外），数残留时不计。**验证**：懒建的用例先红后绿（1 例）；`childEnv` 补 2 例、`leftovers` 补 1 处断言；四个 e2e 文件在本机（有二进制）经包装脚本跑 44 例全过、残留 0；`NOT_YET_MIGRATED` 43 → 42；全量 1019 文件 / 7835 例全过（6 例按环境跳过），残留 0。这正是「预算只许往下调、红了就修」该有的样子：残留归零之后，任何一个平台多出一个目录都会被点名 | 本轮提交 |
 | batch 220 | 还有 117 个测试文件直接在系统临时目录下建目录（自己会清、实测零残留），静态门禁只查 mkdtemp，查不到这一类 | 取证：按「是否 mkdtemp」与「在不在 NOT_YET_MIGRATED 名单里」给直接引用 `tmpdir()` 的 158 个文件分类——39 个只有 mkdtemp、2 个混合（都在名单里）、117 个不走 mkdtemp（全不在名单里），写法 36 种，主流是 `path.join(os.tmpdir(), '固定名')` / 时间戳拼的 userData mock 与临时根。隐患：固定名字的在并行跑的文件之间共用、两轮测试之间隔着上一轮留下的文件，且没有任何东西拦新写法。修法：① 先把门禁扩出去——`scripts/lib/test-temp-hygiene.mjs` 加 `directTmpdirRefs`（注释之外 `os.tmpdir()` / 裸 `tmpdir()` 的个数），门禁新增一条「直接引用系统临时目录的测试文件只许在名单里」，名单 = `NOT_YET_MIGRATED` ∪ `READ_ONLY_TMPDIR`（只在断言 / 夹具文本里提到的 6 个），两个方向都查（新的引用被点名；名单里不再引用的被要求删掉）。新门禁先红：114 个文件。② 脚本换 119 个文件（非 mkdtemp 的行 `os.tmpdir()` → `fileTmpDir()`，助手的 import 放第一条，清掉没用的 `node:os` import）；6 个在 `vi.hoisted` 同步块里调用的改成 `await vi.hoisted(async () => …)`（第二份脚本）。踩到四处：脚本连注释和字符串里的也换了——4 个文件只是注释被改、1 个子进程自测脚本的文本被改（跑起来是 `ReferenceError`），写了个「对比改前改后的全部字符串字面量」的核对脚本才把只改了注释的那几个揪出来；混合文件里 mkdtemp 那行还要用 `tmpdir`，`import { tmpdir }` 却被当成没用了删掉；biome 要求 `src/` 下那个文件的 import 排序；`template-calibrate` 单跑必留目录——它 `vi.mock('node:fs/promises')` 换掉了默认导出上的 `rm`，助手 `import` 进来的 `fsp.rm` 成了替身，清理静默失效（此前不用助手所以没暴露，迁过来之后靠登记簿兜底才没进残留数）。助手改用原生 `require` 拿 fs（不经过 vitest 的 mock），配一条用例（同样 mock 掉默认导出上的 `rm`：目录照样被删、被 mock 的 `rm` 没被调用）。顺带：登记簿多记一列「创建它的测试文件」（调用栈里取），补删时报出 `ea-file-… ← tests/main/template-calibrate.test.ts:104`——正是靠它才定位到上面那一处；随后又在全量跑里靠它抓到那个每几轮出现一次的「补删 1 个目录:ea-userdata-…(settings.json)」：真实 `settingsService` 在 constructor 里就起了一次写盘（默认数据目录落盘），机器忙时越过测试文件的收尾、把刚删掉的 userData 建回来。`electronMock()` 登记一个排在删目录之前的 `afterAll`，先 `flush()` 等写盘落定（配一条用例：`update()` 之后磁盘上还没有、settle 之后才有）。第一版把相对路径写错了一层，`catch` 把「模块找不到」吞掉、静默失效——用例红在那里才发现；现在这种错直接抛出。**验证**：119 个改动的测试文件逐个单独跑在私有临时目录里残留全部为 0；全量 1020 文件 / 7841 例全过（6 例按环境跳过），残留 0；`NOT_YET_MIGRATED` 42、`READ_ONLY_TMPDIR` 6。补 6 例（扫描器 2、门禁 1、fs mock 2、settle 1） | 本轮提交 |
+| batch 221 | 打包产物的 dsh 启动门禁 `npm run verify:dsh:boot`（候选 9 第一步） | 缺陷形态：发布流程里的产物级校验 `verify:dsh --dist` 只跑 `dsh --version` 与「原生插件能不能加载」；而「显示层必去」的瘦身（`DSH_CORE_RUNTIME.md` §3.2，改 `NOT_SHIPPED`）动的是 web 宿主与 sdk profile 真正要执行的包——版本号对、插件能加载，都证明不了面板起得来。取证：照教师机首启的装配路径（`app-lifecycle` / `dsh-im-handlers`）在本机打好的 `win-unpacked` 上真实拉起一遍能通，「能不能拉起」可以做成门禁。修法三层：① 门禁本体 `tests/main/dsh-dist-boot.test.ts`——用生产的 `ensureExtractedArchive` 把 `dsh-runtime.zip` / `dsh-im.zip` 解到临时目录；sdk profile 用随包 Node 从解压后的 `dsh-sdk-client` 完成 `initialize` 握手（只握手、不发 prompt，不产生 token 消耗），并核对归档里的 dsh 版本 = 仓库钉的版本；IM web 宿主用生产的 `DshImWebHost` 拿到带 token 的本机地址，再照连接中心 iframe 的做法走一遍：带 token 的根地址 → 303 + 签名 cookie → 带 cookie 取回根页面。② 入口 `scripts/verify-dsh-boot.mjs` + `scripts/lib/dsh-boot-gate.mjs`（`bootGateDist`：产物目录归一成绝对路径、缺哪个文件点名；产物不完整退出码 2，不让用例以「跳过」收场），经私有临时目录的包装脚本起 vitest（dsh 子进程会往临时目录建东西）。③ 接线：`release.yml` Windows 打包任务新增 `dsh boot gate (win)`，排在 `verify:dsh --dist` 之后、上传之前；`verify:dsh --dist` 通过后提示接着跑它。用例本身默认跳过（要 import 生产的 TS 模块，只能在 vitest 里跑；没给产物目录就跳）——所以它在 `npm test` 里是绿的不代表验过。踩到四处：子进程的 `cwd` 不存在时 Node 报「spawn node.exe ENOENT」，看着像随包 Node 丢了；Node 的 `fetch` 不带 cookie 罐，直接跟 303 落到 401，要 `redirect: 'manual'` 手动接 cookie；`serverInfo.version` 是 SDK 协议服务端的版本（`0.0.1`），不是 dsh 包的版本，版本要另从归档里的 `package.json` 核对；全量跑结尾多一行「补删 2 个目录」——整组被跳过时 `describe` 顶层的 `tempDir()` 在收集阶段照常建目录，而一个用例都没跑的文件不执行任何钩子（与 batch219b 同一类，这次在 `describe.skipIf` 的顶层），建目录挪进 `beforeAll`，包装脚本的「补删」提示改写为两种成因（收尾之后被写回来 / 整组没跑、钩子没执行）。**边界（变异验证：逐个拿掉解压后闭包里的 72 个界面 / web / sdk 包，再跑这两步）**：红的只有 7 个——`dsh-app-boot`、`dsh-sdk-app`、`dsh-sdk-client`、`dsh-sdk-jsonrpc-server`、`dsh-sdk-protocol`（握手失败），`dsh-web-app`、`dsh-web-frontend`（宿主起不来）；其余 65 个照样绿，包括全部 60 个 `dsh-client-ui-*`（`dsh-sdk-minimal`、`dsh-web` 及三个 web 插件也一样）。这道门禁证明的是「两个 profile 起得来」，不是「面板的每个功能都在」——候选 9 的第二步（逐包判断）不能省，而且要在浏览器里量（看面板真正加载了哪些 `client-ui-*`），这道门禁量不出来。**验证**：本机打好的 `win-unpacked` 上 2 例全过、私有临时目录残留 0；不设 `EA_DSH_DIST` 的全量跑里整组跳过、不再出现「补删」；补 4 例（入口 3：用法 / 相对路径归一 / 产物不完整点名；`release.yml` 的步骤顺序 1）；全量 1022 文件 / 7847 例（2 例按环境跳过），残留 0 | 本轮提交 |
 | 稳定性 | 连续 3 次全量跑测 | 948 文件 / 7329 用例 × 3 次全部绿（batch160 修掉偶发项后无 flake）；作为"时序测试不得靠运气"的基线记录 | 已记录 |
 
 ---
@@ -179,13 +181,19 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
    守卫抽出）。下一步把「试卷文件与套打存储」（`paperFilePath` / `templateDirPath` /
    `readPaperFile` / overlay 模板与九宫格落盘）拆成独立模块，service 只留任务状态机与
    发布落库；要求纯搬运 + 全量测试绿。
-9. **连接中心宿主瘦身 + 运行时归档启动门禁**（dsh rc.5 合入的前置条件）：官方 web 宿主
+9. **连接中心宿主瘦身（dsh rc.5 合入的前置条件；启动门禁已补，batch221）**：官方 web 宿主
    把整套界面闭包带进运行时归档（rc.1 已占 `dsh-web-frontend` 5.3 MiB、文档预览侧栏
    14 MiB，rc.5 分别涨到 20 / 22 MiB），而 `docs/DSH_CORE_RUNTIME.md` §3.2 要求显示层
-   必去。先补门禁——解压 `dsh-runtime.zip` 后用随包 node 真实拉起 `sdk` profile 与 IM
-   web 宿主（目前 `verify:dsh --dist` 只跑 `dsh --version`）——再逐包判断面板真正依赖
-   哪些 `client-ui-*`，把确定不需要的进 `NOT_SHIPPED`。有这道门禁后才能安全地裁，
-   也才能让后续 dsh 小升级回到「改 pin 跑 CI」。
+   必去。第一步已做：`npm run verify:dsh:boot -- <win-unpacked>` 解压 `dsh-runtime.zip` /
+   `dsh-im.zip` 后，用随包 node 真实拉起 `sdk` profile（initialize 握手）与
+   IM web 宿主（取回根页面），已接进 `release.yml`。**第二步待做**：逐包判断面板真正依赖
+   哪些 `client-ui-*` / `dsh-web-frontend`，把确定不需要的进 `NOT_SHIPPED`。门禁的边界
+   要先记住：60 个 `dsh-client-ui-*` 逐个拿掉它都照样绿（它们只在界面的具体功能里才加载，
+   宿主启动与取回根页面不碰），所以「门禁绿」只是裁包的必要条件——真正的依赖要在浏览器里量：
+   用无头的 Electron 打开连接中心的页面，记下面板实际加载了哪些 `client-ui-*`，再对每个没被
+   加载的包在界面 / 配置里找一遍入口，两头都确认了再裁。裁完归档回到
+   230 MB 预算内，dsh 小升级才能回到「改 pin 跑 CI」（rc.5 的实验留在本地分支
+   `wip/dsh-rc.5-blocked-by-budget`）。
 10. **主进程启动闭包瘦身**（2026-11-28 排查 batch203 时查明，未动）：`index.ts` 静态引用
     `agent-service → agent/execution → agent-model-selector → pi-ai-service → providers/all`，
     整条 agent / 批改 / 渠道栈在启动时全部加载，`index.cjs` 2.95 MB。构建日志有 9 条
@@ -204,7 +212,9 @@ npm run doc:check        # 同 doc-stats --check（CI 同名门禁）
     收尾之后又被写回来的目录由登记簿在整轮结束时补删（不算残留，但打印「补删 N 个目录：… ← 创建它的测试文件」）。
     剩下的：① `NOT_YET_MIGRATED` 里 42 个直接 mkdtemp 的文件迁到 `tempDir()` / `tempDirAsync()`，去掉各自一份
        「建目录 + 清理」的样板（失败路径上仍可能漏）——每个文件都有自己的清理代码，要手改，不能脚本换；
-    ② 看到打印「补删」就去修根因：那个测试的收尾先把挂着的异步工作落定（真实 `settingsService` 的 `flush()`）；
+    ② 看到打印「补删」就去修根因，两种成因：那个测试的收尾先把挂着的异步工作落定（真实 `settingsService` 的 `flush()`）；
+       或者它在收集阶段（模块顶层 / `describe` 顶层）建了目录而整组没跑、钩子没执行——建目录挪进 `beforeAll`
+       （batch221 在启动门禁的用例上又踩了一次；提示里现在把两种成因都写明了）；
     ③ `settings-service` constructor 里那个只在测试可达的兜底（候选 14）。
 12. **不走 mkdtemp 的另一类测试临时目录（batch208 盘点时查明，batch212 已从根上断）**：
     盘点时以为只有「时间戳 + 随机数」拼路径的十来个文件，细查是 202 个——electron 的 mock 把

@@ -439,7 +439,12 @@ conversation lives in `src/main/services/dsh/`:
   `scripts/stage-dsh-node.mjs` — pinned to `DSH_NODE_VERSION` in
   `scripts/lib/node-runtime.mjs` (26.13.1), the version every workflow
   runs on; `verify:dsh --dist` re-checks the copy in the packaged tree and
-  loads every `.node` of the runtime closure with it.
+  loads every `.node` of the runtime closure with it, and
+  `verify:dsh:boot` (batch221) goes one step further on the packaged
+  build: it extracts the archives with the production code and really
+  boots both profiles — the sdk `initialize` handshake and the IM web
+  host — because a version string and loadable addons cannot prove that
+  the panel starts.
 - **SDK profile vs web profile.** Teacher chat uses the `sdk` profile
   (`dsh --profile sdk`); the connection center uses the `web` profile
   (see the next section). Both get the same hardening patch and the

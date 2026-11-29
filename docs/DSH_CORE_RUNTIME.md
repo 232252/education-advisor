@@ -144,6 +144,7 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 | SDK 客户端表面 | `HarnessClient` 仍暴露约定方法，否则失败 | 小更新改了方法名，会在 CI 暴露，而不是装到教师机才坏 |
 | dsh-im 合约 | `dshImClient.version` 与面板方法仍在，否则失败 | 连接中心跟官方插件小升 |
 | 随包形态 | 运行时中不得出现第 3.2 节排除的显示层；必须包含 sdk 闭包、插件宿主、dsh-im、教育插件 | 防止以后打包脚本又把官方壳打回来，或把功能打丢 |
+| 打包产物的启动门禁（batch221） | `release.yml` 的 Windows 打包任务跑 `npm run verify:dsh:boot -- release-v11/win-unpacked`：用生产代码解压两个归档，随包 Node 真实完成 sdk `initialize` 握手，再拉起 IM web 宿主并取回根页面。红了先分清是握手还是宿主起不来，回到上一个绿的状态（pin / `NOT_SHIPPED` / 装配脚本）。本地同样可以跑 | 版本号对、原生插件能加载，都证明不了面板起得来；动第 3.2 节的排除规则之前必须有它。它只证明「两个 profile 起得来」：逐个拿掉闭包里的包做变异验证，只有 7 个会红，60 个 `dsh-client-ui-*` 全部照样绿——裁界面包还要在浏览器里确认面板用没用它 |
 | 已有单测与打包 | 现有 hardening、preset、im-host、Quality gates 继续跑 | 回归 |
 
 一条建议的小升级操作顺序（写给以后的 Release / 手工 bump）：

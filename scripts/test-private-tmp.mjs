@@ -51,8 +51,12 @@ const finish = (code, signal) => {
   finished = true
   const { swept, left } = finishRoot(root)
   if (swept.length > 0) {
-    // 不算残留(目录是助手建的、本来就该删),但要让人看见:哪个测试的收尾没把挂着的异步工作落定
-    console.log(`\n[test-private-tmp] 收尾之后又被写回来、整轮结束时补删 ${swept.length} 个目录:${swept.slice(0, 10).join(', ')}`)
+    // 不算残留(目录是助手建的、本来就该删),但要让人看见。两种成因,按「← 创建它的测试文件」去查:
+    //   ① 收尾之后又被写回来 —— 那个测试的收尾没把挂着的异步工作落定(单跑这个文件也会出现这一行);
+    //   ② 整个一轮都没人删 —— 文件里一个用例都没跑起来(整组被跳过、-t 过滤),钩子不执行,却在收集阶段
+    //      (模块顶层 / describe 顶层)建了目录:把建目录挪进 beforeAll。
+    // -t 过滤时后一种会成批出现(模块顶层建目录的文件都没跑),属预期。
+    console.log(`\n[test-private-tmp] 整轮结束时补删 ${swept.length} 个目录(收尾之后又被写回来,或整组没跑、钩子没执行):${swept.slice(0, 10).join(', ')}`)
   }
   const result = judge(left.length, budget)
   console.log(`\n[test-private-tmp] ${result.text}`)

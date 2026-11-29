@@ -51,6 +51,7 @@
     "rollback:vendor": "node scripts/rollback-vendor.mjs",
     "verify:vendor": "node scripts/verify-vendor.mjs",
     "verify:dsh": "node scripts/verify-dsh-package.mjs",
+    "verify:dsh:boot": "node scripts/verify-dsh-boot.mjs",
     "bench:install": "node scripts/bench-install.mjs",
     "verify:eaa": "node scripts/verify-eaa-engine.mjs",
     "update:vendor:submitty": "node scripts/update-vendor-submitty.mjs",

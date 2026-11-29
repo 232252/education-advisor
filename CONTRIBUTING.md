@@ -524,6 +524,15 @@ without spawning a real Electron process.
   the run ends, and fails past `LEAK_BUDGET` (0; it may only go down),
   printing the names. A bare `npx vitest run` bypasses that and writes
   into the real system temp dir.
+- A `describe` that may be skipped as a whole (`describe.skipIf`) must not
+  create temp dirs at the top of its body: the body still runs during
+  collection, and a file in which no test ran executes no hooks at all,
+  so nothing removes the dir until the end-of-run sweep (the line that
+  reports dirs removed at the end). Create it in `beforeAll` instead.
+- Gates on the packaged build are not part of `npm test`:
+  `tests/main/dsh-dist-boot.test.ts` is skipped there and only runs
+  through `npm run verify:dsh:boot -- <win-unpacked dir>` (release.yml
+  runs it on the Windows build). Green in `npm test` is not a pass.
 - Use `vi.fn()` for LLM / network mocks, but only at the IPC boundary,
   not deep in the service layer.
 
