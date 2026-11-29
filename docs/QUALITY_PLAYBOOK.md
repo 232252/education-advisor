@@ -487,6 +487,7 @@ npm run typecheck && npm run lint && npm run test && npm run build \
 | `spawn node.exe ENOENT` 就以为可执行文件丢了 | 启动门禁第一版把子进程的 `cwd` 指到一个还没建的目录，Node 报的是 `spawn node.exe ENOENT`，查了半天随包 Node 在不在——其实是 cwd 不存在（batch221） | 先把 `cwd`、`env` 里要用到的目录都建好再拉起；这个报错同时覆盖「可执行文件不存在」和「cwd 不存在」两种情况，别只查前者 |
 | 用 Node 的 `fetch` 直接跟带 token 的地址 | web 宿主的 `/?token=…` 先 303 并 `set-cookie`，再由 cookie 放行；`fetch` 没有 cookie 罐，自动跟随重定向时不带 cookie，落到 401——看着像 token 不对（batch221） | `redirect: 'manual'` 拿 303 与 `Set-Cookie`，下一次请求手动带上 `cookie` 头。照真实客户端（连接中心的 iframe）的行为逐步断言，每一步的状态码都写进断言信息 |
 | 在可能整组被跳过的 `describe` 顶层建临时目录 | `describe.skipIf(...)` 的回调在收集阶段照常执行，顶层的 `tempDir()` 把目录建了；整组被跳过 ⇒ 一个用例都没跑 ⇒ 任何钩子都不执行，目录整个一轮没人删，只在结尾多一行「补删 2 个目录」（batch221；batch219b 是同一类，那次在模块顶层） | 建目录挪进 `beforeAll`：组不跑就不建。看到「补删」先分辨是哪一种——单跑这个文件也出现 ⇒ 收尾之后被写回来；只有全量跑出现且这个文件被跳过 ⇒ 收集阶段建的 |
+| 用例里拿 `relative(cwd, 临时目录)` 造一个「相对路径」 | Windows 上跨盘时 `path.relative()` 给回的是带盘符的绝对路径。本机仓库与临时目录同在 C:、macOS / Linux 没有盘符，处处都绿；GitHub 的 Windows runner 工作区在 D:、临时目录在 C:，分支 CI 的 Windows 任务一跑前置断言就红（batch221） | 「按哪个目录解析」做成函数的显式参数（`bootGateDist(argv, { cwd })`），用例把「产物所在目录」当工作目录传进去；要核对默认值就拿报错里的绝对路径比对，不要对机器的盘符布局做任何假设 |
 
 ---
 

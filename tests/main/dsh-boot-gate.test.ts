@@ -9,7 +9,7 @@
 // =============================================================
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BOOT_GATE_REQUIRED, bootGateDist } from '../../scripts/lib/dsh-boot-gate.mjs'
 import { tempDir } from './helpers/temp-dir'
@@ -31,11 +31,19 @@ describe('bootGateDist', () => {
     expect(bootGateDist(['--', '']).ok).toBe(false)
   })
 
-  it('相对路径变成绝对路径;`--` 之后的第一个参数就是产物目录', () => {
+  it('相对路径按给定的工作目录变成绝对路径;`--` 之后的第一个参数就是产物目录', () => {
     const dist = fakeDist()
-    const fromRepoRoot = relative(process.cwd(), dist)
-    expect(fromRepoRoot.includes(':')).toBe(false) // 确实是相对路径(临时目录在仓库之外,开头是 ..)
-    expect(bootGateDist(['--', fromRepoRoot])).toEqual({ ok: true, dist: resolve(dist) })
+    // 不拿 relative(cwd, dist) 造相对路径:临时目录和仓库可能不在同一个盘上(GitHub 的 Windows runner 是
+    // D: 与 C:),跨盘时 relative() 给回的是绝对路径。相对路径按「产物所在目录」写,再把那个目录当工作目录传进去
+    expect(basename(dist)).not.toContain(':')
+    expect(bootGateDist(['--', basename(dist)], { cwd: dirname(dist) })).toEqual({ ok: true, dist: resolve(dist) })
+  })
+
+  it('不给工作目录就按当前工作目录解析(命令行的默认行为)', () => {
+    // 不依赖机器的盘符布局:拿报错里的绝对路径核对,不要求临时目录与仓库同盘
+    const result = bootGateDist(['ea-no-such-dist'])
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain(`产物不完整(${join(process.cwd(), 'ea-no-such-dist')})`)
   })
 
   it('产物不完整 → 点名缺的文件(相对产物目录),而不是让用例跳过', () => {
