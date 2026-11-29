@@ -126,6 +126,27 @@ export function localIpv6Prefix64s(): string[] {
   return [...out]
 }
 
+/**
+ * batch252:IPv6 允许段按时间窗重算。教师带着笔记本换教室 / 换 Wi-Fi 之后,网卡上的前缀变了,
+ * 而网关启动时算好的那份不认新地址(界面列出新地址、网关却 source denied,要等网关重启)。
+ * 每条请求都重算太浪费(os.networkInterfaces 是系统调用),窗口内用上一次的结果。
+ */
+export function createPrefixCache(
+  ttlMs: number,
+  compute: () => string[] = localIpv6Prefix64s,
+): () => string[] {
+  let cached: string[] = []
+  let computedAt = Number.NEGATIVE_INFINITY
+  return () => {
+    const now = Date.now()
+    if (now - computedAt > ttlMs) {
+      cached = compute()
+      computedAt = now
+    }
+    return cached
+  }
+}
+
 export function remoteAllowed(
   addr: string | null | undefined,
   bind: WebUiBind,

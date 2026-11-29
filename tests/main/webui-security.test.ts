@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  createPrefixCache,
   expandIpv6,
   generateAccessToken,
   isLoopbackAddress,
@@ -57,5 +58,38 @@ describe('webui security', () => {
     expect(listenHost('loopback', true)).toBe('127.0.0.1 / ::1')
     expect(listenHost('lan', true)).toBe('::')
     expect(listenHost('lan', false)).toBe('0.0.0.0')
+  })
+})
+
+// batch252:IPv6 允许段以前在网关启动时算一次就不变了——教师带着笔记本换教室 / 换 Wi-Fi 之后,
+// 界面上列出的新 IPv6 地址网关自己不认(source denied),要等网关重启。按时间窗重算。
+describe('createPrefixCache — IPv6 允许段按时间窗刷新', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('窗口内只算一次、结果不变;过了窗口用新算的', () => {
+    let calls = 0
+    let current = ['2001:0db8:0001:0002']
+    const cache = createPrefixCache(10_000, () => {
+      calls += 1
+      return current
+    })
+    expect(cache()).toEqual(['2001:0db8:0001:0002'])
+    expect(cache()).toEqual(['2001:0db8:0001:0002'])
+    expect(calls).toBe(1)
+
+    current = ['2001:0db8:000a:000b']
+    expect(cache()).toEqual(['2001:0db8:0001:0002'])
+    vi.setSystemTime(Date.now() + 10_001)
+    expect(cache()).toEqual(['2001:0db8:000a:000b'])
+    expect(calls).toBe(2)
+  })
+
+  it('默认按本机网卡算', () => {
+    expect(() => createPrefixCache(1000)()).not.toThrow()
   })
 })

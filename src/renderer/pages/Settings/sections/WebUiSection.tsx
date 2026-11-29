@@ -35,8 +35,10 @@ const DAYS: Array<{ id: number; key: string; fallback: string }> = [
   { id: 0, key: 'page.settings.webui.sun', fallback: '日' },
 ]
 
-const TLS_FILTERS = [
-  { name: 'TLS', extensions: ['pem', 'crt', 'cer', 'key', 'der', 'p8', 'pk8', 'p12', 'pfx'] },
+// batch252:选择器只列主进程解析器读得懂的类型(PEM / DER 的证书与私钥,PKCS#8)。
+// 以前还列 p12 / pfx——解析器不认 PKCS#12,选了只会「高级证书无法读取,已回退为自签证书」。
+export const TLS_FILTERS = [
+  { name: 'TLS', extensions: ['pem', 'crt', 'cer', 'key', 'der', 'p8', 'pk8'] },
   { name: 'All', extensions: ['*'] },
 ]
 

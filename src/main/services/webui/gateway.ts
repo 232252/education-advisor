@@ -20,7 +20,7 @@ import {
 import { log } from '../../utils/logger'
 import {
   createAuthGuard,
-  localIpv6Prefix64s,
+  createPrefixCache,
   originAllowed,
   parseRequestUrl,
   remoteAllowed,
@@ -63,6 +63,9 @@ type WsClient = {
 // batch248:静态文件的 Content-Type 与 app:// 协议共用一张表(mimeForPath)——
 // 此前这里另抄了一份,少了 .ttf / .mp4 / .webp / .gif / .mjs:KaTeX 的字体与欢迎页的
 // 介绍视频在网页版里被当成 application/octet-stream 且带 nosniff。
+
+/** IPv6 允许段的重算间隔 */
+const PREFIX_CACHE_TTL_MS = 10_000
 
 export interface GatewayOptions {
   port: number
@@ -272,6 +275,41 @@ function closeServer(server: http.Server | https.Server): Promise<void> {
   })
 }
 
+/**
+ * batch252:lan / all 模式按候选表逐个试绑。开了 IPv6(默认开)先试双栈 `::`——机器禁用了 IPv6
+ * (学校统一管理的电脑常见)时 listen 报 EADDRNOTAVAIL / EAFNOSUPPORT,以前直接判「网关启动失败」,
+ * 其实 0.0.0.0 能用。绑失败的服务器弃用(drop)、换一个新的接着试。
+ * 端口被占(EADDRINUSE)与最后一个候选的失败原样抛出:编排层靠 EADDRINUSE 换端口重试。
+ */
+async function bindWithFallback(
+  opts: GatewayOptions,
+  onRequest: http.RequestListener,
+  hosts: string[],
+  attach: (server: http.Server | https.Server) => void,
+  drop: () => void,
+): Promise<{ port: number; host: string }> {
+  let server = createAppServer(opts, onRequest)
+  attach(server)
+  for (const [i, host] of hosts.entries()) {
+    const last = i === hosts.length - 1
+    try {
+      return { port: await bindOnce(server, { port: opts.port, host, ipv6Only: false }), host }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (last || code === 'EADDRINUSE') throw err
+      log(
+        'warn',
+        'webui',
+        `IPv6 bind on ${host} failed (${code ?? String(err)}), falling back to ${hosts[i + 1]}`,
+      )
+      drop()
+      server = createAppServer(opts, onRequest)
+      attach(server)
+    }
+  }
+  throw new Error('bind: no host candidates')
+}
+
 function createAppServer(
   opts: GatewayOptions,
   onRequest: http.RequestListener,
@@ -294,7 +332,8 @@ function createAppServer(
 export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> {
   const clients = new Set<WsClient>()
   const guard = createAuthGuard()
-  const prefixes = localIpv6Prefix64s()
+  // batch252:IPv6 允许段随网络变化刷新(最多每 10 秒重算一次)
+  const currentPrefixes = createPrefixCache(PREFIX_CACHE_TTL_MS)
   // batch249:同时在收的上传有上限;暂存目录启动时清一次,之后收完文件顺手清
   const uploadSlots = createUploadSlots()
   const uploadPruner = createUploadPruner(opts.uploadsDir)
@@ -309,7 +348,7 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
 
   const admit = (req: IncomingMessage, res?: http.ServerResponse): boolean => {
     const ip = clientIp(req)
-    if (!remoteAllowed(ip, opts.bind, prefixes)) {
+    if (!remoteAllowed(ip, opts.bind, currentPrefixes())) {
       if (res) write(res, 403, 'source denied', 'text/plain; charset=utf-8')
       return false
     }
@@ -441,6 +480,10 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
     server.on('upgrade', onUpgrade)
     servers.push(server)
   }
+  /** 丢掉最后一个 attach 的服务器(绑失败、从未监听的那个) */
+  const drop = () => {
+    servers.pop()
+  }
 
   wss.on('connection', (...args: unknown[]) => {
     const ws = args[0] as WsClient
@@ -504,10 +547,10 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
       // batch249:启动时清一次暂存目录(过期的旧文件、崩溃留下的半截文件);
       // 设置里引用的证书/私钥保留。清理失败静默,不影响监听。
       void uploadPruner.sweep(opts.protectedUploads ?? [], true)
-      const primary = createAppServer(opts, onRequest)
-      attach(primary)
       let port: number
       if (opts.bind === 'loopback') {
+        const primary = createAppServer(opts, onRequest)
+        attach(primary)
         port = await bindOnce(primary, { port: opts.port, host: '127.0.0.1' })
         log(
           'info',
@@ -529,16 +572,18 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
           }
         }
       } else {
-        const host = opts.ipv6 ? '::' : '0.0.0.0'
-        port = await bindOnce(primary, {
-          port: opts.port,
-          host,
-          ipv6Only: false,
-        })
+        const bound = await bindWithFallback(
+          opts,
+          onRequest,
+          opts.ipv6 ? ['::', '0.0.0.0'] : ['0.0.0.0'],
+          attach,
+          drop,
+        )
+        port = bound.port
         log(
           'info',
           'webui',
-          `${opts.protocol.toUpperCase()} gateway listening on ${host}:${port} bind=${opts.bind}`,
+          `${opts.protocol.toUpperCase()} gateway listening on ${bound.host}:${port} bind=${opts.bind}`,
         )
       }
       return { port, close }

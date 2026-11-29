@@ -38,8 +38,20 @@ vi.mock('../../../../src/renderer/stores/toastStore', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
 
-import { WebUiSection } from '../../../../src/renderer/pages/Settings/sections/WebUiSection'
+import { TLS_FILTERS, WebUiSection } from '../../../../src/renderer/pages/Settings/sections/WebUiSection'
 import { webUiPhoneUrl } from '../../../../src/renderer/pages/Settings/sections/webui-phone-url'
+
+// batch252:选择器列了 p12 / pfx,可主进程的解析器只认 PEM / DER——选了只会「高级证书无法读取,
+// 已回退为自签证书」。选择器只列读得懂的类型。
+describe('证书 / 私钥选择器列出的文件类型', () => {
+  it('只列解析器认的类型,不再列 p12 / pfx;「所有文件」留着', () => {
+    const offered = TLS_FILTERS.flatMap((f) => f.extensions)
+    expect(offered).toEqual(expect.arrayContaining(['pem', 'crt', 'cer', 'key', 'der']))
+    expect(offered).not.toContain('p12')
+    expect(offered).not.toContain('pfx')
+    expect(offered).toContain('*')
+  })
+})
 
 const settings = {
   general: {
