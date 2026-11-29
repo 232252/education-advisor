@@ -91,7 +91,17 @@ vi.mock('../../src/main/utils/logger', () => ({ log: mocks.log, setLogLevel: moc
 
 import enJson from '../../src/renderer/i18n/en.json'
 import zhJson from '../../src/renderer/i18n/zh.json'
-import { invalidateSettingsGetCache, registerSettingsHandlers } from '../../src/main/ipc/settings-handlers'
+import {
+  invalidateSettingsGetCache,
+  registerSettingsHandlers,
+} from '../../src/main/ipc/settings-handlers'
+import {
+  MANAGED_CHANNELS,
+  TRIMMED_SETTING_PATHS,
+  reconnectFor,
+  secretFieldFor,
+} from '../../src/main/ipc/settings-channels'
+import { DEFAULT_SETTINGS } from '../../src/main/services/settings/defaults'
 import { settingsService } from '../../src/main/services/settings-service'
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>
@@ -353,6 +363,13 @@ describe('settings:set — 渠道密钥进 keystore,不写 settings.json', () =>
     expect(mocks.channelStop).toHaveBeenLastCalledWith('wecom')
   })
 
+  it('keystore 里没有凭据时,开关与身份字段齐全也不连,反而停', async () => {
+    settingsService.update('channels.wecom.botId', 'bot-1') // enabled 默认就是 true
+    await set('channels.wecom.agentId', 'main')
+    expect(mocks.channelStart).not.toHaveBeenCalled()
+    expect(mocks.channelStop).toHaveBeenLastCalledWith('wecom')
+  })
+
   it('本进程自己接管的渠道:secret 进 keystore,设置文件留空,并按开关连接', async () => {
     localChannel('yuanbao', 'appSecret')
     mocks.isEnabled.mockReturnValue(true)
@@ -485,6 +502,65 @@ describe('settings:reset', () => {
     expect(mocks.registerAutoBackup).toHaveBeenCalledTimes(1)
     expect(mocks.webUiSync).toHaveBeenCalledTimes(1)
     expect(mocks.forgetAccessToken).toHaveBeenCalledTimes(1)
+    expect(mocks.feishuStop).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('settings-channels 的表(batch266:新增渠道只改这一处,这里防表写错)', () => {
+  const resolve = (path: string): unknown =>
+    path.split('.').reduce<unknown>(
+      (node, key) => (node as Record<string, unknown> | undefined)?.[key],
+      DEFAULT_SETTINGS,
+    )
+
+  it('五个受管渠道都在表里;凭据键、密文字段互不重复', () => {
+    const ids = MANAGED_CHANNELS.map((channel) => channel.id)
+    expect(ids).toEqual(expect.arrayContaining(['feishu', 'dingtalk', 'wecom', 'weixin', 'qq']))
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(new Set(MANAGED_CHANNELS.map((channel) => channel.secretKey)).size).toBe(ids.length)
+    expect(new Set(MANAGED_CHANNELS.map((channel) => channel.secretPath)).size).toBe(ids.length)
+  })
+
+  it('表里的每个路径都真实存在于默认设置', () => {
+    for (const channel of MANAGED_CHANNELS) {
+      expect(typeof resolve(channel.secretPath), channel.secretPath).toBe('string')
+      for (const path of channel.identityPaths) expect(resolve(path), path).toBeDefined()
+      for (const path of channel.reconnectPaths) expect(resolve(path), path).toBeDefined()
+    }
+  })
+
+  it('旧路径 feishu.appSecret 与新路径指向同一把钥匙;凭据与身份字段都会被去空白', () => {
+    expect(secretFieldFor('feishu.appSecret')?.channel).toBe(
+      secretFieldFor('channels.feishu.appSecret')?.channel,
+    )
+    expect(secretFieldFor('feishu.appSecret')?.settingsPath).toBe('feishu.appSecret')
+    expect(secretFieldFor('general.theme')).toBeNull()
+    expect(TRIMMED_SETTING_PATHS.has('feishu.appSecret')).toBe(true)
+    for (const channel of MANAGED_CHANNELS) {
+      expect(TRIMMED_SETTING_PATHS.has(channel.secretPath), channel.secretPath).toBe(true)
+      for (const path of channel.identityPaths) {
+        expect(TRIMMED_SETTING_PATHS.has(path), path).toBe(true)
+      }
+    }
+  })
+
+  it('重连表:飞书 appId 的两条路径不在这里(由镜像逻辑那一处重连,免得连两次)', () => {
+    expect(reconnectFor('feishu.appId')).toBeNull()
+    expect(reconnectFor('channels.feishu.appId')).toBeNull()
+    expect(reconnectFor('general.theme')).toBeNull()
+    expect(reconnectFor('channels.feishu.enabled')).toBeInstanceOf(Promise)
+  })
+
+  it('恢复默认清的是整张表:每个渠道的凭据键都删、都停', async () => {
+    for (const channel of MANAGED_CHANNELS) mocks.secrets.set(channel.secretKey, 'x')
+    await reset()
+    for (const channel of MANAGED_CHANNELS) {
+      expect(mocks.secrets.has(channel.secretKey), channel.secretKey).toBe(false)
+      // 飞书那条长连接由 feishuBotService 停
+      if (channel.id !== 'feishu') {
+        expect(mocks.channelStop).toHaveBeenCalledWith(channel.id)
+      }
+    }
     expect(mocks.feishuStop).toHaveBeenCalledTimes(1)
   })
 })

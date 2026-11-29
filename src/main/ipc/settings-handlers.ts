@@ -4,6 +4,9 @@
 //   - minimizeToTray 变化时立即调用 updateTray 实时生效
 //   - feishu.appSecret 变化时记录安全警告
 //   - telemetry/autoUpdate 等"待实现"字段不报错(让 UI 安静保存)
+// batch266:渠道那部分(凭据进 keystore / get 的占位符 / 重连 / 恢复默认时的清理)收进
+//   settings-channels.ts 的一张表;写处理器的顺序是「去空白 → 渠道凭据 → 校验 → 落盘 → 联动」,
+//   每一步一个小函数。
 // =============================================================
 
 import { isDshImChannel } from '@shared/dsh-im-channels'
@@ -11,7 +14,6 @@ import * as IPC from '@shared/ipc-channels'
 import { THINKING_LEVELS } from '@shared/thinking-levels'
 import type { UnifiedSettings } from '@shared/types'
 import { app, type BrowserWindow } from 'electron'
-import { feishuBotService } from '../services/channels/adapters/feishu/connection'
 import { channelKeystoreKey, channelManager } from '../services/channels/manager'
 import { cronService } from '../services/cron-service'
 import { TtlLruCache } from '../services/eaa-cache'
@@ -24,6 +26,18 @@ import { LEGACY_CF_TUNNEL_SECRET_KEY, WEBUI_ACCESS_TOKEN_KEY } from '../services
 import { webUiService } from '../services/webui-service'
 import { log, setLogLevel } from '../utils/logger'
 import { handleIpc } from './handle'
+import {
+  applyManagedSecretPlaceholders,
+  clearManagedCredentials,
+  managedChannel,
+  reconnectChannel,
+  reconnectFor,
+  SECRET_PLACEHOLDER,
+  saveChannelSecret,
+  secretFieldFor,
+  stopManagedChannels,
+  TRIMMED_SETTING_PATHS,
+} from './settings-channels'
 
 /**
  * PERF: settings:get 响应缓存
@@ -32,9 +46,6 @@ import { handleIpc } from './handle'
  * 缓存最终响应(含 __keystore__ 占位符),TTL 2s 短缓存,set/reset 后立即失效。
  */
 const settingsGetCache = new TtlLruCache<UnifiedSettings>({ ttlMs: 2_000, maxEntries: 4 })
-
-/** keystore 回显占位符: secret 永不离开本机,界面只显示"已加密保存" */
-const SECRET_PLACEHOLDER = '__keystore__'
 
 /** 出厂重置后让 settings:get 不再返回旧快照 */
 export function invalidateSettingsGetCache(): void {
@@ -60,84 +71,71 @@ const ENUM_VALIDATORS: Record<string, readonly string[]> = {
   'channels.feishu.domain': ['feishu', 'lark'],
 }
 
+/** 改了之后要让网页服务重新同步的设置路径 */
+const WEBUI_SYNC_PATHS: ReadonlySet<string> = new Set([
+  'general.webUiMode',
+  'general.webUiPort',
+  'general.webUiScheduleStart',
+  'general.webUiScheduleEnd',
+  'general.webUiScheduleDays',
+  'general.timezone',
+  'general.webUiProtocol',
+  'general.webUiBind',
+  'general.webUiIpv6',
+  'general.webUiTlsCertPath',
+  'general.webUiTlsKeyPath',
+])
+
+type Rejection = { success: false; error: string }
+
+/**
+ * 取值校验:枚举字段只收合法值(Bug R28-1),网页服务的几个字段各有格式。通过返回 null。
+ * 放在服务自己的类型校验之前:服务只认类型,认不得「端口范围」这种约束。
+ */
+export function validateSettingValue(path: string, value: unknown): Rejection | null {
+  const allowedValues = ENUM_VALIDATORS[path]
+  if (allowedValues && typeof value === 'string' && !allowedValues.includes(value)) {
+    log(
+      'warn',
+      'settings',
+      `Rejected invalid enum value for ${path}: ${value} (allowed: ${allowedValues.join(', ')})`,
+    )
+    return {
+      success: false,
+      error: `Invalid value "${value}" for ${path}. Allowed: ${allowedValues.join(', ')}`,
+    }
+  }
+
+  if (path === 'general.webUiPort') {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1024 || value > 65535) {
+      return { success: false, error: 'webUiPort must be an integer between 1024 and 65535' }
+    }
+  }
+  if (path === 'general.webUiScheduleStart' || path === 'general.webUiScheduleEnd') {
+    if (typeof value !== 'string' || !parseHhMm(value)) {
+      return { success: false, error: `${path} must be HH:mm` }
+    }
+  }
+  if (path === 'general.webUiScheduleDays') {
+    if (
+      !Array.isArray(value) ||
+      value.some((d) => typeof d !== 'number' || !Number.isInteger(d) || d < 0 || d > 6)
+    ) {
+      return { success: false, error: 'webUiScheduleDays must be integers 0-6' }
+    }
+  }
+  if (path === 'general.webUiIpv6' && typeof value !== 'boolean') {
+    return { success: false, error: 'webUiIpv6 must be boolean' }
+  }
+  return null
+}
+
+const feishuChannel = managedChannel('feishu')
+
 export function registerSettingsHandlers(_win: BrowserWindow) {
   // 启动时同步 autoStart 设置到系统
   const currentSettings = settingsService.getSettings()
   app.setLoginItemSettings({ openAtLogin: currentSettings.general.autoStart })
-
-  /**
-   * 飞书频道凭证/开关变化后按需重连(保存即生效,无需重启 app)。
-   * M4: 经 ChannelManager 走统一频道链路(凭证读 channels.feishu + keystore);
-   * 旧路径(feishu.appId)保存时已镜像到 channels.feishu,同样收敛到这里。
-   */
-  const reconnectFeishuBot = async () => {
-    // M3 修复: 本函数仅在用户保存 appId/appSecret/开关时触发,本身就是明确的连接意图,
-    // 不再因 userStopped(曾手动点"停止")而跳过 — 此前保存新凭证后机器人不会自动连,
-    // 必须再手动点一次"连接"才生效
-    const s = settingsService.getSettings()
-    const secret = keystoreService.getSecret('feishu-app-secret')
-    if (s.channels.feishu.enabled && s.channels.feishu.appId && secret) {
-      await channelManager.start('feishu').catch((err) => {
-        log('warn', 'settings', `feishu channel reconnect failed: ${err}`)
-      })
-    } else {
-      await channelManager.stop('feishu').catch(() => {})
-    }
-  }
-
-  /**
-   * 钉钉频道凭证/开关变化后按需重连(与飞书同款语义,阶段 2)。
-   */
-  const reconnectDingtalkBot = async () => {
-    const s = settingsService.getSettings()
-    const secret = keystoreService.getSecret('dingtalk-client-secret')
-    if (s.channels.dingtalk.enabled && s.channels.dingtalk.clientId && secret) {
-      await channelManager.start('dingtalk').catch((err) => {
-        log('warn', 'settings', `dingtalk channel reconnect failed: ${err}`)
-      })
-    } else {
-      await channelManager.stop('dingtalk').catch(() => {})
-    }
-  }
-
-  /**
-   * 企微频道凭证/开关变化后按需重连(与钉钉同款语义,阶段 3)。
-   */
-  const reconnectWecomBot = async () => {
-    const s = settingsService.getSettings()
-    const secret = keystoreService.getSecret('wecom-secret')
-    if (s.channels.wecom.enabled && s.channels.wecom.botId && secret) {
-      await channelManager.start('wecom').catch((err) => {
-        log('warn', 'settings', `wecom channel reconnect failed: ${err}`)
-      })
-    } else {
-      await channelManager.stop('wecom').catch(() => {})
-    }
-  }
-
-  const reconnectWeixinBot = async () => {
-    const s = settingsService.getSettings()
-    const secret = keystoreService.getSecret('weixin-bot-token')
-    if (s.channels.weixin?.enabled && secret) {
-      await channelManager.start('weixin').catch((err) => {
-        log('warn', 'settings', `weixin channel reconnect failed: ${err}`)
-      })
-    } else {
-      await channelManager.stop('weixin').catch(() => {})
-    }
-  }
-
-  const reconnectQqBot = async () => {
-    const s = settingsService.getSettings()
-    const secret = keystoreService.getSecret('qq-client-secret')
-    if (s.channels.qq?.enabled && s.channels.qq?.appId && secret) {
-      await channelManager.start('qq').catch((err) => {
-        log('warn', 'settings', `qq channel reconnect failed: ${err}`)
-      })
-    } else {
-      await channelManager.stop('qq').catch(() => {})
-    }
-  }
 
   // H-9 修复: 加 try-catch
   handleIpc(IPC.IPC_SETTINGS_GET, async () => {
@@ -145,179 +143,105 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     const cached = settingsGetCache.get('response')
     if (cached) return cached
     const settings = settingsService.getSettings()
-    // 如果 keystore 中有飞书 appSecret，用占位符标记（不返回真实密钥）
-    if (keystoreService.getSecret('feishu-app-secret')) {
-      settings.feishu.appSecret = SECRET_PLACEHOLDER
-      settings.channels.feishu.appSecret = SECRET_PLACEHOLDER
-    }
-    if (keystoreService.getSecret('dingtalk-client-secret')) {
-      settings.channels.dingtalk.clientSecret = SECRET_PLACEHOLDER
-    }
-    if (keystoreService.getSecret('wecom-secret')) {
-      settings.channels.wecom.secret = SECRET_PLACEHOLDER
-    }
-    if (keystoreService.getSecret('weixin-bot-token') && settings.channels.weixin) {
-      settings.channels.weixin.botToken = SECRET_PLACEHOLDER
-    }
-    if (keystoreService.getSecret('qq-client-secret') && settings.channels.qq) {
-      settings.channels.qq.clientSecret = SECRET_PLACEHOLDER
-    }
+    // keystore 里有凭据的密文字段用占位符回显(真实密钥不返回)
+    applyManagedSecretPlaceholders(settings)
     applyLocalChannelSecretPlaceholders(settings)
     settingsGetCache.set('response', settings)
     return settings
   })
 
+  /** 落盘之后「改了就要联动」的动作,每种路径一处 */
+  const applySideEffects = async (path: string, value: unknown): Promise<void> => {
+    // 开机启动:同步到系统登录项
+    if (path === 'general.autoStart' && typeof value === 'boolean') {
+      app.setLoginItemSettings({ openAtLogin: value })
+    }
+
+    // 托盘:实时创建/销毁(原版只启动时读一次,改了不生效)
+    if (path === 'general.minimizeToTray' && typeof value === 'boolean') {
+      updateTray(value)
+    }
+
+    // 飞书 appId 新旧两条路径互为镜像:出站集成读 feishu.*,统一频道链路读 channels.feishu.*(M4)。
+    // 保存即重连长连接(appSecret 从 keystore 读取)
+    if (path === 'feishu.appId') {
+      if (typeof value === 'string') {
+        settingsService.update('channels.feishu.appId', value)
+        settingsGetCache.clear()
+      }
+      if (feishuChannel) await reconnectChannel(feishuChannel)
+      return
+    }
+    if (path === 'channels.feishu.appId' || path === 'channels.feishu.domain') {
+      const s = settingsService.getSettings()
+      settingsService.update('feishu.appId', s.channels.feishu.appId)
+      settingsService.update('feishu.domain', s.channels.feishu.domain)
+      settingsGetCache.clear()
+      // appId 变了要重连;domain 只影响镜像(连接建立时读的是 channels.feishu.*)
+      if (path === 'channels.feishu.appId' && feishuChannel) await reconnectChannel(feishuChannel)
+      return
+    }
+
+    // 其余渠道:开关 / 身份字段 / 群聊策略变了就重连(哪条路径对应哪个渠道见 settings-channels)
+    await reconnectFor(path)
+
+    // T5: 日志级别:实时切换
+    if (path === 'general.logLevel' && typeof value === 'string') {
+      setLogLevel(value as 'debug' | 'info' | 'warn' | 'error' | 'off')
+      log('info', 'settings', `logLevel changed to ${value}`)
+    }
+
+    // 适配 Electron 33/36: 主题变化时同步到 nativeTheme,
+    // 让原生 UI (托盘菜单/系统对话框) 实时跟随
+    if (path === 'general.theme') {
+      syncNativeTheme()
+    }
+
+    // T5: 对话日志开关变化
+    if (path === 'chat.conversationLogging' && typeof value === 'boolean') {
+      log('info', 'settings', `chat.conversationLogging changed to ${value}`)
+    }
+
+    // F2 修复: bitableSync 开关/间隔变化后联动 cron 任务(保存即生效,无需重启)。
+    // registerBitableSync 已改为幂等 upsert: enabled → 按当前 syncInterval 重建;
+    // disabled → 移除既有 __feishu__ 任务。cron-service 不 import 本文件,无循环依赖。
+    if (path === 'feishu.bitableSync.enabled' || path === 'feishu.bitableSync.syncInterval') {
+      cronService.registerBitableSync()
+    }
+
+    // M33: 定时自动备份开关/cron 表达式变化后联动 cron 任务(照抄 bitableSync 联动模式)。
+    // registerAutoBackup 幂等 upsert: enabled → 按当前 autoBackupCron 重建(改表达式重绑);
+    // disabled → 移除既有 auto-backup 任务(关闭开关任务消失)。
+    if (path === 'backup.autoBackupEnabled' || path === 'backup.autoBackupCron') {
+      cronService.registerAutoBackup()
+    }
+
+    if (WEBUI_SYNC_PATHS.has(path)) {
+      void webUiService.syncFromSettings()
+    }
+  }
+
   // H-9 修复: 加顶层 try-catch,确保任何异常都返回结构化错误
   handleIpc(
     IPC.IPC_SETTINGS_SET,
     async (_e, path: string, value: unknown) => {
-      // 飞书/钉钉/企微凭据统一去首尾空白: 粘贴带入的空格/换行会让
-      // 飞书返回 10003/10014,钉钉与企微 WS 建连对凭证空白同样敏感
-      if (
-        typeof value === 'string' &&
-        (path === 'feishu.appId' ||
-          path === 'feishu.appSecret' ||
-          path === 'channels.feishu.appId' ||
-          path === 'channels.feishu.appSecret' ||
-          path === 'channels.dingtalk.clientId' ||
-          path === 'channels.dingtalk.clientSecret' ||
-          path === 'channels.wecom.botId' ||
-          path === 'channels.wecom.secret' ||
-          path === 'channels.weixin.botToken' ||
-          path === 'channels.weixin.baseUrl' ||
-          path === 'channels.qq.appId' ||
-          path === 'channels.qq.clientSecret')
-      ) {
+      // 凭据 / 身份字段统一去首尾空白(粘贴带入的空格 / 换行会让对端拒登)
+      if (typeof value === 'string' && TRIMMED_SETTING_PATHS.has(path)) {
         value = value.trim()
       }
 
-      // 企微渠道 secret(阶段 3): 与钉钉同一协议 —
-      // keystore 加密存储('wecom-secret'),不写 settings.json;清空 = 删除密钥
-      if (path === 'channels.wecom.secret' && typeof value === 'string') {
-        if (value === SECRET_PLACEHOLDER) {
-          return { success: true }
-        }
-        if (value.length === 0) {
-          keystoreService.deleteSecret('wecom-secret')
-          settingsService.update('channels.wecom.secret', '')
-          settingsGetCache.clear()
-          log('info', 'settings', 'channels.wecom.secret cleared (empty input)')
-          await reconnectWecomBot()
-          return { success: true }
-        }
-        keystoreService.setSecret('wecom-secret', value)
-        log('info', 'settings', 'channels.wecom.secret saved to keystore (encrypted)')
-        settingsGetCache.clear()
-        await reconnectWecomBot()
+      // 受管渠道的凭据:只进 keystore,不写 settings.json(占位符 / 清空 / 新值三种情况都在里面)
+      const secretField = secretFieldFor(path)
+      if (secretField && typeof value === 'string') {
+        await saveChannelSecret(secretField, value, () => settingsGetCache.clear())
         return { success: true }
       }
 
-      // 钉钉渠道 secret(阶段 2): 与飞书同一协议 —
-      // keystore 加密存储('dingtalk-client-secret'),不写 settings.json;清空 = 删除密钥
-      if (path === 'channels.dingtalk.clientSecret' && typeof value === 'string') {
-        if (value === SECRET_PLACEHOLDER) {
-          return { success: true }
-        }
-        if (value.length === 0) {
-          keystoreService.deleteSecret('dingtalk-client-secret')
-          settingsService.update('channels.dingtalk.clientSecret', '')
-          settingsGetCache.clear()
-          log('info', 'settings', 'channels.dingtalk.clientSecret cleared (empty input)')
-          await reconnectDingtalkBot()
-          return { success: true }
-        }
-        keystoreService.setSecret('dingtalk-client-secret', value)
-        log('info', 'settings', 'channels.dingtalk.clientSecret saved to keystore (encrypted)')
-        settingsGetCache.clear()
-        await reconnectDingtalkBot()
-        return { success: true }
-      }
+      // Bug R28-1 修复: 枚举字段与网页服务字段的取值校验,拒绝非法值
+      const rejection = validateSettingValue(path, value)
+      if (rejection) return rejection
 
-      // M4: 渠道 secret(channels.feishu.appSecret)与旧路径(feishu.appSecret)
-      // 同一协议:keystore 加密存储,不写 settings.json;清空 = 删除密钥
-      if (path === 'channels.feishu.appSecret' && typeof value === 'string') {
-        if (value === '__keystore__') {
-          return { success: true }
-        }
-        if (value.length === 0) {
-          keystoreService.deleteSecret('feishu-app-secret')
-          settingsService.update('channels.feishu.appSecret', '')
-          settingsGetCache.clear()
-          log('info', 'settings', 'channels.feishu.appSecret cleared (empty input)')
-          await reconnectFeishuBot()
-          return { success: true }
-        }
-        keystoreService.setSecret('feishu-app-secret', value)
-        log('info', 'settings', 'channels.feishu.appSecret saved to keystore (encrypted)')
-        settingsGetCache.clear()
-        await reconnectFeishuBot()
-        return { success: true }
-      }
-      if (path === 'feishu.appSecret' && typeof value === 'string') {
-        // 如果是 keystore 占位符，说明用户没修改，跳过
-        if (value === '__keystore__') {
-          return { success: true }
-        }
-        // 清空输入 = 清除 keystore 已存 secret(避免"输入框已空但仍在用旧密钥"的假状态)
-        if (value.length === 0) {
-          keystoreService.deleteSecret('feishu-app-secret')
-          settingsService.update('feishu.appSecret', '')
-          settingsGetCache.clear()
-          log('info', 'settings', 'feishu.appSecret cleared (empty input)')
-          await reconnectFeishuBot()
-          return { success: true }
-        }
-        keystoreService.setSecret('feishu-app-secret', value)
-        log('info', 'settings', 'feishu.appSecret saved to keystore (encrypted)')
-        // Bug R111-1 修复: appSecret 变化后,settings.get 的缓存必须失效,
-        // 否则下次 get 仍返回旧值 (无 __keystore__ 占位符),前端会以为 appSecret 被清空
-        settingsGetCache.clear()
-        // 保存即重连：appSecret 变了，用新密钥重启长连接
-        await reconnectFeishuBot()
-        return { success: true }
-      }
-
-      // Bug R28-1 修复: 枚举字段校验,拒绝非法值
-      const allowedValues = ENUM_VALIDATORS[path]
-      if (allowedValues && typeof value === 'string' && !allowedValues.includes(value)) {
-        log(
-          'warn',
-          'settings',
-          `Rejected invalid enum value for ${path}: ${value} (allowed: ${allowedValues.join(', ')})`,
-        )
-        return {
-          success: false,
-          error: `Invalid value "${value}" for ${path}. Allowed: ${allowedValues.join(', ')}`,
-        }
-      }
-
-      if (path === 'general.webUiPort') {
-        if (
-          typeof value !== 'number' ||
-          !Number.isInteger(value) ||
-          value < 1024 ||
-          value > 65535
-        ) {
-          return { success: false, error: 'webUiPort must be an integer between 1024 and 65535' }
-        }
-      }
-      if (path === 'general.webUiScheduleStart' || path === 'general.webUiScheduleEnd') {
-        if (typeof value !== 'string' || !parseHhMm(value)) {
-          return { success: false, error: `${path} must be HH:mm` }
-        }
-      }
-      if (path === 'general.webUiScheduleDays') {
-        if (
-          !Array.isArray(value) ||
-          value.some((d) => typeof d !== 'number' || !Number.isInteger(d) || d < 0 || d > 6)
-        ) {
-          return { success: false, error: 'webUiScheduleDays must be integers 0-6' }
-        }
-      }
-      if (path === 'general.webUiIpv6' && typeof value !== 'boolean') {
-        return { success: false, error: 'webUiIpv6 must be boolean' }
-      }
-
+      // 插件没接管的渠道:secret 同样进 keystore,设置文件里只留空串
       const localSecret = localChannelSecretPath(path)
       if (localSecret && typeof value === 'string') {
         if (value === SECRET_PLACEHOLDER) return { success: true }
@@ -338,134 +262,7 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
         await applyLocalChannel(localChannel[1])
       }
 
-      // 开机启动：同步到系统登录项
-      if (path === 'general.autoStart' && typeof value === 'boolean') {
-        app.setLoginItemSettings({ openAtLogin: value })
-      }
-
-      // 托盘:实时创建/销毁(原版只启动时读一次,改了不生效)
-      if (path === 'general.minimizeToTray' && typeof value === 'boolean') {
-        updateTray(value)
-      }
-
-      // 飞书 appId 变化：保存即重连长连接(appSecret 从 keystore 读取)
-      if (path === 'feishu.appId') {
-        // M4 镜像: 旧 UI 路径写入时同步到 channels.feishu(权威位置)
-        if (typeof value === 'string') {
-          settingsService.update('channels.feishu.appId', value)
-          settingsGetCache.clear()
-        }
-        await reconnectFeishuBot()
-      }
-
-      // M4: 新路径(channels.feishu.*)保存即生效 —
-      // appId/domain 镜像回 feishu.*(出站集成共用凭证);
-      // appId/enabled/allowGroups 变化触发重连(allowGroups 在连接建立时读取)
-      if (path === 'channels.feishu.appId' || path === 'channels.feishu.domain') {
-        const s = settingsService.getSettings()
-        settingsService.update('feishu.appId', s.channels.feishu.appId)
-        settingsService.update('feishu.domain', s.channels.feishu.domain)
-        settingsGetCache.clear()
-        if (path === 'channels.feishu.appId') {
-          await reconnectFeishuBot()
-        }
-      }
-      if (
-        path === 'channels.feishu.enabled' ||
-        path === 'channels.feishu.allowGroups' ||
-        path === 'channels.feishu.agentId'
-      ) {
-        await reconnectFeishuBot()
-      }
-
-      // 钉钉渠道(阶段 2): 任一配置变化保存即重连
-      // (clientId/secret 直接影响建连;allowGroups/agentId 在 start 时读取;
-      //  cardTemplateId 在 start 时定格进引擎凭证)
-      if (
-        path === 'channels.dingtalk.clientId' ||
-        path === 'channels.dingtalk.enabled' ||
-        path === 'channels.dingtalk.allowGroups' ||
-        path === 'channels.dingtalk.agentId' ||
-        path === 'channels.dingtalk.cardTemplateId'
-      ) {
-        await reconnectDingtalkBot()
-      }
-
-      // 企微渠道(阶段 3): 任一配置变化保存即重连(botId/secret 影响建连,
-      // allowGroups/agentId 在 start 时读取)
-      if (
-        path === 'channels.wecom.botId' ||
-        path === 'channels.wecom.enabled' ||
-        path === 'channels.wecom.allowGroups' ||
-        path === 'channels.wecom.agentId'
-      ) {
-        await reconnectWecomBot()
-      }
-
-      if (
-        path === 'channels.weixin.enabled' ||
-        path === 'channels.weixin.baseUrl' ||
-        path === 'channels.weixin.agentId'
-      ) {
-        await reconnectWeixinBot()
-      }
-
-      if (
-        path === 'channels.qq.appId' ||
-        path === 'channels.qq.enabled' ||
-        path === 'channels.qq.allowGroups' ||
-        path === 'channels.qq.agentId'
-      ) {
-        await reconnectQqBot()
-      }
-
-      // T5: 日志级别:实时切换
-      if (path === 'general.logLevel' && typeof value === 'string') {
-        setLogLevel(value as 'debug' | 'info' | 'warn' | 'error' | 'off')
-        log('info', 'settings', `logLevel changed to ${value}`)
-      }
-
-      // 适配 Electron 33/36: 主题变化时同步到 nativeTheme,
-      // 让原生 UI (托盘菜单/系统对话框) 实时跟随
-      if (path === 'general.theme') {
-        syncNativeTheme()
-      }
-
-      // T5: 对话日志开关变化
-      if (path === 'chat.conversationLogging' && typeof value === 'boolean') {
-        log('info', 'settings', `chat.conversationLogging changed to ${value}`)
-      }
-
-      // F2 修复: bitableSync 开关/间隔变化后联动 cron 任务(保存即生效,无需重启)。
-      // registerBitableSync 已改为幂等 upsert: enabled → 按当前 syncInterval 重建;
-      // disabled → 移除既有 __feishu__ 任务。cron-service 不 import 本文件,无循环依赖。
-      if (path === 'feishu.bitableSync.enabled' || path === 'feishu.bitableSync.syncInterval') {
-        cronService.registerBitableSync()
-      }
-
-      // M33: 定时自动备份开关/cron 表达式变化后联动 cron 任务(照抄 bitableSync 联动模式)。
-      // registerAutoBackup 幂等 upsert: enabled → 按当前 autoBackupCron 重建(改表达式重绑);
-      // disabled → 移除既有 auto-backup 任务(关闭开关任务消失)。
-      if (path === 'backup.autoBackupEnabled' || path === 'backup.autoBackupCron') {
-        cronService.registerAutoBackup()
-      }
-
-      if (
-        path === 'general.webUiMode' ||
-        path === 'general.webUiPort' ||
-        path === 'general.webUiScheduleStart' ||
-        path === 'general.webUiScheduleEnd' ||
-        path === 'general.webUiScheduleDays' ||
-        path === 'general.timezone' ||
-        path === 'general.webUiProtocol' ||
-        path === 'general.webUiBind' ||
-        path === 'general.webUiIpv6' ||
-        path === 'general.webUiTlsCertPath' ||
-        path === 'general.webUiTlsKeyPath'
-      ) {
-        void webUiService.syncFromSettings()
-      }
-
+      await applySideEffects(path, value)
       return { success: true }
     },
     {
@@ -479,15 +276,8 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     settingsService.reset()
     // PERF: reset 后让 get 缓存失效
     settingsGetCache.clear()
-    // 重置时也清除 keystore 中的飞书/钉钉/企微密钥
-    keystoreService.deleteSecret('feishu-app-secret')
-    keystoreService.deleteSecret('dingtalk-client-secret')
-    keystoreService.deleteSecret('wecom-secret')
-    // batch265: 微信与 QQ 的凭据是扫码确认时写进 keystore 的(channels/login/session-manager),
-    // 此前没有任何地方删过它们 —— 恢复默认之后 channels.weixin.enabled 回到默认的 true,
-    // 旧凭据还在,下次一碰微信的配置就拿旧凭据重连;settings:get 也照样回「已加密保存」的占位符
-    keystoreService.deleteSecret('weixin-bot-token')
-    keystoreService.deleteSecret('qq-client-secret')
+    // 重置时清除 keystore 里的渠道凭据(按 settings-channels 的那张表:飞书 / 钉钉 / 企微 / 微信 / QQ)
+    clearManagedCredentials()
     for (const info of channelManager.list()) {
       if (isDshImChannel(info.manifest.id) || info.manifest.comingSoon) continue
       for (const field of info.manifest.configSchema) {
@@ -500,12 +290,8 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     keystoreService.deleteSecret(LEGACY_CF_TUNNEL_SECRET_KEY)
     // batch247:keystore 里的 WebUI 令牌删了,服务内存里那份也要丢——否则本次会话里旧令牌仍有效
     webUiService.forgetAccessToken()
-    // 重置后停止飞书/钉钉/企微长连接(微信、QQ 同理,batch265)
-    await feishuBotService.stop().catch(() => {})
-    await channelManager.stop('dingtalk').catch(() => {})
-    await channelManager.stop('wecom').catch(() => {})
-    await channelManager.stop('weixin').catch(() => {})
-    await channelManager.stop('qq').catch(() => {})
+    // 重置后停止受管渠道的长连接
+    await stopManagedChannels()
     // 重置后也要同步 autoStart(默认 false)
     app.setLoginItemSettings({ openAtLogin: false })
     // 重置后也要重建托盘
