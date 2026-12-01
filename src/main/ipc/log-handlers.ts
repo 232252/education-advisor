@@ -6,8 +6,10 @@
 // 获取目标路径后再调用 exportLog。
 // =============================================================
 
+import path from 'node:path'
 import * as IPC from '@shared/ipc-channels'
 import { dialog } from 'electron'
+import { getDownloadService } from '../services/webui/downloads'
 import { errText } from '../utils/err-text'
 import type { LogLevel } from '../utils/logger'
 import {
@@ -20,6 +22,11 @@ import {
   searchLog,
 } from '../utils/logger'
 import { handleIpc, isWebUiInvokeEvent, registerSendHandler } from './handle'
+
+function webOwner(event: unknown): string {
+  const clientId = (event as { clientId?: unknown } | null)?.clientId
+  return typeof clientId === 'string' ? clientId : ''
+}
 
 export function registerLogHandlers(): void {
   registerSendHandler(IPC.IPC_LOG_WRITE_RENDERER, (_event, level: unknown, msg: unknown) => {
@@ -50,10 +57,25 @@ export function registerLogHandlers(): void {
   registerPassThrough(IPC.IPC_LOG_SEARCH, 'searchLog', searchLog)
 
   handleIpc(IPC.IPC_LOG_EXPORT_DIALOG, async (event, sourceName: string) => {
-    // batch125: WebUI 不能弹主机对话框(sys-handlers 同契约) —
-    // 局域网手机用户原可触发教师主机模态框阻塞 UI。
     if (isWebUiInvokeEvent(event)) {
-      return { canceled: true, bytes: 0, path: undefined }
+      const ownerClientId = webOwner(event)
+      if (!ownerClientId) throw new Error('WebUI clientId required')
+      if (typeof sourceName !== 'string' || path.basename(sourceName) !== sourceName) {
+        throw new Error('invalid log file name')
+      }
+      const downloads = getDownloadService()
+      const created = await downloads.create({ filename: sourceName, ownerClientId })
+      try {
+        const bytes = await exportLog(
+          sourceName,
+          downloads.resolveDestination(created.reference, ownerClientId),
+        )
+        const download = await downloads.finalize(created.reference, ownerClientId)
+        return { canceled: false, bytes, download }
+      } catch (err) {
+        downloads.cancel(created.reference, ownerClientId)
+        throw err
+      }
     }
     try {
       const result = await dialog.showSaveDialog({

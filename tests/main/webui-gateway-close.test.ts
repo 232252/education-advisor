@@ -125,14 +125,14 @@ describe('WebUI 网关关停', () => {
 
   it('关停开始后到达的消息不再处理(界面已显示「未监听」时不能再调得动)', async () => {
     const invoked = vi.fn(async () => ({ ok: true }))
-    handleIpc('webui:after-close', invoked)
+    handleIpc('agent:list', invoked)
     gateway = await startHttp()
     const client = new StubbornClient(gateway.port)
     await client.handshake()
     const closing = gateway.close()
     await sleep(50)
     client.sendText(
-      JSON.stringify({ id: '1', type: 'invoke', channel: 'webui:after-close', args: [] }),
+      JSON.stringify({ id: '1', type: 'invoke', channel: 'agent:list', args: [] }),
     )
     await sleep(200)
     expect(invoked).not.toHaveBeenCalled()
@@ -163,7 +163,12 @@ describe('WebUI 网关的 WS 消息处理', () => {
     gateway = await startHttp()
     try {
       const ws = new WebSocket(`ws://127.0.0.1:${gateway.port}/ws?k=secret-token`)
-      const first = new Promise<string>((resolve) => ws.once('message', (data) => resolve(String(data))))
+      const first = new Promise<string>((resolve) => {
+        ws.on('message', (data) => {
+          const frame = JSON.parse(String(data)) as { type?: string }
+          if (frame.type === 'error') resolve(String(data))
+        })
+      })
       await new Promise<void>((resolve, reject) => {
         ws.once('open', () => resolve())
         ws.once('error', reject)

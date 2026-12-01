@@ -142,6 +142,19 @@ jobs:
         shell: bash
         run: npm run verify:dsh
 
+      # 真实 Electron 验证 W3：无 preload、loopback 同源页面/API/WS、dsh-im /im/、
+      # 上传下载与 native IPC=0。Linux 无桌面环境，使用 xvfb。
+      - name: WebUI same-origin boot gate
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo chown root:root node_modules/electron/dist/chrome-sandbox
+            sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+            xvfb-run -a npm run verify:webui:boot
+          else
+            npm run verify:webui:boot
+          fi
+
       - name: Upload build artifacts
         if: matrix.os == 'ubuntu-latest' && github.event_name == 'push'
         uses: actions/upload-artifact@v7

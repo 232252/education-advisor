@@ -24,11 +24,9 @@ import { OverlayPrintDocument } from '../../../components/print/OverlayPrintDocu
 import { PrintOverlay } from '../../../components/print/PrintOverlay'
 import { useIpcSubscription } from '../../../hooks/useIpcSubscription'
 import { tr, useT } from '../../../i18n'
-import { saveAs } from '../../../lib/dialog'
 import { getAPI } from '../../../lib/ipc-client'
 import { btnStyle, cn } from '../../../lib/ui-utils'
 import { useClassStore } from '../../../stores/class/store'
-import { toast } from '../../../stores/toastStore'
 import { useGradingMarksPrint } from '../hooks/useGradingMarksPrint'
 import { progressPercent } from '../lib/progress'
 import { ExtremeAiConfirmDialog, useExtremeStrategyGate } from './ExtremeAiConfirm'
@@ -127,7 +125,6 @@ export function TaskDetail({
   const [marksMode, setMarksMode] = useState<GradingMarksMode>('paper')
   // 连打/导出排序(与 @shared sortPapersForPrint 同值域;name-asc 默认)
   const [printOrder, setPrintOrder] = useState<PrintOrder>('name-asc')
-  const [exportingCsv, setExportingCsv] = useState(false)
   const classList = useClassStore((s) => s.items)
   const classOptions = useMemo(() => classList.filter((c) => !c.archived), [classList])
 
@@ -208,32 +205,8 @@ export function TaskDetail({
     return ok
   }
 
-  /** 成绩汇总 CSV 导出: 渲染层拿保存路径,主进程纯函数 builder 写盘 */
-  const exportSummaryCsv = async () => {
-    const filePath = await saveAs({
-      title: t('page.grading.exportCsv.title', '导出成绩汇总 CSV'),
-      defaultPath: tr(
-        'page.grading.exportCsv.defaultName',
-        { name: task.name },
-        '{name}-成绩汇总.csv',
-      ),
-      filters: [{ name: 'CSV', extensions: ['csv'] }],
-    })
-    if (!filePath) return
-    setExportingCsv(true)
-    try {
-      const r = await getAPI().grading.exportSummaryCsv(task.id, filePath)
-      if (r.success) {
-        toast.success(t('page.grading.exportCsv.done', '成绩汇总已导出'))
-      } else {
-        toast.error(r.error ?? t('page.grading.exportCsv.fail', '导出失败'))
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setExportingCsv(false)
-    }
-  }
+  /** CSV/PDF 均由 Host 生成一次性受控下载任务，不再弹主机保存框。 */
+  const exportSummaryCsv = () => marksPrint.exportSummaryCsv()
 
   const metaChip = (label: string, value?: string) =>
     value ? (
@@ -268,7 +241,11 @@ export function TaskDetail({
             ? t('page.grading.overlay.toolbarHint', '红笔套回原卷 · 不重印卷面')
             : undefined
         }
-        onExportPdf={marksMode === 'overlay' ? undefined : marksPrint.exportPdf}
+        onExportPdf={
+          marksMode === 'overlay'
+            ? undefined
+            : () => marksPrint.exportPdf({ mode: marksMode, order: printOrder })
+        }
         exportPdfLoading={marksPrint.exporting}
         toolbarExtra={
           <span className="flex items-center gap-1 rounded-md bg-white/10 p-0.5">
@@ -462,14 +439,14 @@ export function TaskDetail({
             <button
               type="button"
               onClick={() => void exportSummaryCsv()}
-              disabled={busy || exportingCsv}
+              disabled={busy || marksPrint.exportingCsv}
               className={btnStyle('secondary')}
               title={t(
                 'page.grading.exportCsv.title',
                 '逐题得分/总分/批语与班级统计导出为 CSV(Excel 直开)',
               )}
             >
-              {exportingCsv
+              {marksPrint.exportingCsv
                 ? t('page.grading.exportCsv.doing', '导出中…')
                 : t('page.grading.exportCsv.label', '导出成绩汇总')}
             </button>

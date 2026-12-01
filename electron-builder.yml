@@ -711,6 +711,9 @@ extraResources:
   - from: vendor/eaa-grading/
     to: eaa-grading/
     filter: ["**/*"]
+  - from: vendor/eaa-lab/
+    to: eaa-lab/
+    filter: ["**/*"]
   - from: vendor/eaa-llm-providers/
     to: eaa-llm-providers/
     filter: ["**/*"]

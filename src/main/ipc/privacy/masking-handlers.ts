@@ -7,9 +7,10 @@ import * as IPC from '@shared/ipc-channels'
 import type { IpcMainInvokeEvent } from 'electron'
 import { invalidatePrivacyGuardCache } from '../../services/agent/privacy-guard'
 import { eaaBridge } from '../../services/eaa-bridge'
+import { getDownloadService, isDownloadReference } from '../../services/webui/downloads'
 import { normalizeCliResult } from '../../utils/cli-result'
 import { validatePathSafety } from '../../utils/sanitize'
-import { handleIpc } from '../handle'
+import { handleIpc, isWebUiInvokeEvent } from '../handle'
 import { ENTITY_TYPES, sanitize, sanitizeEnum, validatePassword } from './params'
 
 /** R37-1 解锁守卫的单一文案来源(此前逐字 4 份,仅动作名不同) */
@@ -98,8 +99,41 @@ export function registerPrivacyMaskingHandlers(): void {
   // (与 add/anonymize/filter 等处理器的错误处理风格一致)
   handleIpc(
     IPC.IPC_PRIVACY_BACKUP,
-    async (_e: IpcMainInvokeEvent, destPath: string) => {
+    async (e: IpcMainInvokeEvent, destPath?: string) => {
       if (!eaaBridge.hasPrivacyPassword()) return lockedResult('备份')
+      if (isWebUiInvokeEvent(e)) {
+        const ownerClientId = (e as { clientId?: unknown }).clientId
+        if (typeof ownerClientId !== 'string' || !ownerClientId) {
+          return { success: false, error: 'WebUI clientId required' }
+        }
+        if (destPath !== undefined && !isDownloadReference(destPath)) {
+          return { success: false, error: 'WebUI privacy backup requires a download reference' }
+        }
+        const downloads = getDownloadService()
+        let reference = destPath ?? ''
+        try {
+          if (!reference) {
+            const created = await downloads.create({
+              filename: 'privacy-backup.json',
+              ownerClientId,
+            })
+            reference = created.reference
+          }
+          const destination = downloads.resolveDestination(reference, ownerClientId)
+          const result = normalizeCliResult(
+            await eaaBridge.execute({ command: 'privacy', args: ['backup', destination] }),
+          )
+          if (!result.success) {
+            downloads.cancel(reference, ownerClientId)
+            return { success: false, error: '隐私备份失败' }
+          }
+          const download = await downloads.finalize(reference, ownerClientId)
+          return { success: true, download }
+        } catch {
+          downloads.cancel(reference, ownerClientId)
+          return { success: false, error: '隐私备份失败' }
+        }
+      }
       const safePath = sanitize(destPath, 'destPath', 1024)
       // NUL/遍历统一守卫: 防止备份文件写入系统目录
       const pathErr = validatePathSafety(safePath, { field: 'destPath' })

@@ -24,6 +24,7 @@ import { type GatewayHandle, startWebUiGateway } from '../../src/main/services/w
 
 const tmpDir = path.join(fileTmpDir(), `webui-gw-cred-${Date.now()}`)
 const TOKEN = 'secret-token'
+const OWNER = 'owner-token'
 const STALE = 'stale-token'
 let gateway: GatewayHandle | null = null
 
@@ -42,6 +43,7 @@ async function startHttp(): Promise<GatewayHandle> {
   gateway = await startWebUiGateway({
     port: 0,
     token: TOKEN,
+    ownerToken: OWNER,
     protocol: 'http',
     bind: 'loopback',
     ipv6: false,
@@ -62,7 +64,7 @@ function get(
       (res) => {
         res.resume()
         res.on('end', () =>
-          resolve({ status: res.statusCode ?? 0, setCookie: res.headers['set-cookie']?.[0] }),
+          resolve({ status: res.statusCode ?? 0, setCookie: res.headers['set-cookie']?.join('; ') }),
         )
       },
     )
@@ -76,8 +78,8 @@ describe('网关鉴权 — 几份凭据里有一份对就放行', () => {
     const gw = await startHttp()
     const res = await get(gw.port, `/?k=${STALE}`, { Cookie: `ea_k=${TOKEN}` })
     expect(res.status).toBe(200)
-    // 过期的 ?k= 不该拿去刷新 Cookie
-    expect(res.setCookie).toBeUndefined()
+    // 过期的 ?k= 不该拿去刷新 ea_k，但首次访问仍会签发 ea_cid。
+    expect(res.setCookie ?? '').not.toContain('ea_k=')
   })
 
   it('过期的 ?k= + 对的 X-EA-Token 头 → 200;过期的 ?k= + 对的 Bearer → 200', async () => {
@@ -93,6 +95,13 @@ describe('网关鉴权 — 几份凭据里有一份对就放行', () => {
     const res = await get(gw.port, `/?k=${TOKEN}`, { Cookie: `ea_k=${STALE}` })
     expect(res.status).toBe(200)
     expect(res.setCookie).toContain(`ea_k=${TOKEN}`)
+  })
+
+  it('owner token 可进入并刷新管理 Cookie', async () => {
+    const gw = await startHttp()
+    const res = await get(gw.port, `/?k=${OWNER}`, { Cookie: `ea_k=${STALE}` })
+    expect(res.status).toBe(200)
+    expect(res.setCookie).toContain(`ea_k=${OWNER}`)
   })
 
   it('过期的 ?k= 反复 30 次 + 有效 Cookie:始终 200,不会被锁', async () => {

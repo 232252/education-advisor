@@ -27,6 +27,7 @@ import {
   retargetPackagedDsh,
 } from '../services/dsh/runtime'
 import { ensureActiveEaaToolBridge, stopActiveEaaToolBridge } from '../services/dsh/tool-bridge'
+import { internalHostService } from '../services/internal-host-service'
 import { keystoreService } from '../services/keystore-service'
 import { resolveAppDataDir, resolveEaaDataDir } from '../services/paths'
 import { resolveModel } from '../services/pi-ai/model-utils'
@@ -40,7 +41,6 @@ import { sweepAtomicTmpResidue } from '../utils/atomic-write'
 import { errText } from '../utils/err-text'
 import { initLogger, log } from '../utils/logger'
 import { openExternalUrl } from '../utils/open-external'
-import { registerAppProtocol } from './app-protocol'
 import { handleWindowClose } from './close-behavior'
 import { bootT0, mainState } from './state'
 import { createMainWindow, resolveAppIcon } from './window'
@@ -48,11 +48,21 @@ import { createMainWindow, resolveAppIcon } from './window'
 /** 启动分段耗时(诊断用): bootT0 起算的毫秒数 */
 const sinceBoot = () => Math.round(performance.now() - bootT0)
 
+async function showRecoveryPage(win: BrowserWindow, title: string, message: string): Promise<void> {
+  const html =
+    '<!doctype html><html><head><meta charset="utf-8"><title>' +
+    title +
+    '</title></head><body style="font-family:system-ui;background:#111418;color:#e6e6e6;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="max-width:520px;padding:24px;line-height:1.7"><h2 style="margin:0 0 12px">' +
+    title +
+    '</h2><p style="color:#9aa0a6">' +
+    message +
+    '</p></div></body></html>'
+  win.once('ready-to-show', () => win.show())
+  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+}
+
 export async function startApp(): Promise<void> {
   log('info', 'main', `[Startup] whenReady -> startApp at ${sinceBoot()}ms`)
-  // P0 修复: 注册 app:// 协议处理器，生产模式下通过自定义协议加载渲染进程
-  // 解决 file:// 协议下 ES Module CORS 限制;handler 内含域内路径约束(防 .. 逃逸)
-  registerAppProtocol()
 
   // T5: 初始化日志系统(从 settings 读 logLevel,劫持 console)
   // DEBUG_LOG_LEVEL 环境变量优先级最高(调试时强制覆盖 settings),否则用 settings.general.logLevel
@@ -222,13 +232,18 @@ export async function startApp(): Promise<void> {
   // 启用远程调试(在 app.whenReady 顶部已 appendSwitch,这里只是占位日志)
   mainState.mainWindow = win
 
-  // 注册所有 IPC 处理器（同步注册 + 异步初始化）
-  // P1-6(09-13 深查 A7): 兜底 — 此前此处抛错会让 startApp 中断,窗口已创建
-  // 但永不 loadURL(白窗无恢复);现在记日志后继续加载渲染层(核心对话仍可用)
+  // 注册所有 IPC 处理器（同步注册 + 异步初始化）。Web 模式是唯一正常路径，
+  // 关键 handler 注册失败必须 fail-closed，不能带着残缺 registry 启动页面。
   try {
     await registerAllHandlers(win)
   } catch (err) {
-    log('error', 'main', `[Startup] registerAllHandlers failed (degraded): ${errText(err)}`)
+    log('error', 'main', `[Startup] registerAllHandlers failed: ${errText(err)}`)
+    await showRecoveryPage(
+      win,
+      '桌面服务初始化失败',
+      '业务处理器未能完整注册，界面暂不可用。请关闭应用后重新启动；若反复出现，请查看日志目录下的 main-*.log。',
+    )
+    return
   }
 
   // R2+(2026-08-28 流畅度审计): loadURL 提前 — handler 注册完成即加载渲染层,
@@ -239,15 +254,27 @@ export async function startApp(): Promise<void> {
     return { action: 'deny' }
   })
 
-  // 加载渲染进程
-  if (process.env.NODE_ENV === 'development' || process.env.VITE_DEV_SERVER_URL) {
-    const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173'
-    win.loadURL(devUrl)
-    win.webContents.openDevTools({ mode: 'detach' })
-  } else {
-    // P0 修复: 使用自定义 app:// 协议加载渲染进程,解决 file:// 下 ES Module CORS 问题
-    win.loadURL('app://index/index.html')
+  // 启动顺序硬约束: handlers → 内部 Host(取得实际端口) → 加载页面。
+  // 开发态也走同一 Host，只把静态资源与 HMR 代理到 Vite，不再走 preload IPC。
+  const isDev = process.env.NODE_ENV === 'development' || Boolean(process.env.VITE_DEV_SERVER_URL)
+  const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173'
+  try {
+    await internalHostService.start(isDev ? devUrl : undefined)
+  } catch (err) {
+    log('error', 'main', `[Startup] internal host failed: ${errText(err)}`)
+    await showRecoveryPage(
+      win,
+      '桌面服务启动失败',
+      '内部服务未能启动，界面暂不可用。请关闭应用后重新启动；若反复出现，请查看日志目录下的 main-*.log。',
+    )
+    return
   }
+
+  // W3：直接加载 loopback 同源入口；token 仅用于首次 Cookie 引导。
+  let appUrl = internalHostService.entryUrl()
+  await win.loadURL(appUrl)
+  appUrl = internalHostService.pageUrl()
+  if (isDev) win.webContents.openDevTools({ mode: 'detach' })
 
   // 监听渲染进程控制台消息，输出到主进程
   win.webContents.on('console-message', (_event, level, message, _line, sourceId) => {
@@ -313,11 +340,7 @@ export async function startApp(): Promise<void> {
     loadRetryDone = true
     setTimeout(() => {
       log('warn', 'main', '[Renderer] Retrying loadURL after did-fail-load')
-      const target =
-        process.env.NODE_ENV === 'development' || process.env.VITE_DEV_SERVER_URL
-          ? process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173'
-          : 'app://index/index.html'
-      win.loadURL(target).catch(() => {})
+      win.loadURL(appUrl).catch(() => {})
     }, 1000)
   })
 

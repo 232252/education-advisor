@@ -56,35 +56,44 @@ export function listReports(): ReportListResult {
   return { success: true, entries: reports }
 }
 
-/** 读取单个产物(文件名必须落在产物目录内,防路径穿越) */
-export function readReport(fileName: string): ReportReadResult {
+/** 解析报告产物真实路径；读取与下载共用文件名、扩展名、目录和符号链接边界。 */
+export function resolveReportPath(fileName: string): string {
   // batch102: 去掉 '..' 子串误拒 — 'a..b.md' 是合法文件名且 listReports
   // 会列出,原判定致列表可见点击必报非法。穿越由分隔符拒绝+下方解析后
   // 目录边界双重守卫兜底('..' 单段解析到父目录被边界拦截)。
   if (!fileName || fileName.includes('/') || fileName.includes('\\') || fileName.includes('\0')) {
-    return { success: false, error: '非法文件名' }
+    throw new Error('非法文件名')
   }
   // batch117: 与 listReports 同口径 — 原不查扩展名,目录内 agent 误写的
   // .bin/无扩展名文件可经 IPC 读出,绕过列表白名单。
   if (!REPORT_EXTS.includes(path.extname(fileName).toLowerCase())) {
-    return { success: false, error: '不支持的报告类型' }
+    throw new Error('不支持的报告类型')
   }
   const dir = getAgentOutputsDir()
-  const filePath = path.join(dir, fileName)
-  // 目录边界防御:解析后仍在产物目录下
-  const resolved = path.resolve(filePath)
+  const resolved = path.resolve(dir, fileName)
   if (!resolved.startsWith(path.resolve(dir) + path.sep)) {
-    return { success: false, error: '路径越界' }
+    throw new Error('路径越界')
   }
+  const realDir = fs.realpathSync(dir)
+  const realPath = fs.realpathSync(resolved)
+  if (!realPath.startsWith(realDir + path.sep)) {
+    throw new Error('路径越界')
+  }
+  const st = fs.statSync(realPath)
+  if (!st.isFile()) throw new Error('不是文件')
+  return realPath
+}
+
+/** 读取单个产物(文件名必须落在产物目录内,防路径穿越) */
+export function readReport(fileName: string): ReportReadResult {
   try {
+    const resolved = resolveReportPath(fileName)
     const st = fs.statSync(resolved)
-    if (!st.isFile()) return { success: false, error: '不是文件' }
     if (st.size > MAX_READ_BYTES) {
       return { success: false, error: `文件超过 ${MAX_READ_BYTES / 1024 / 1024}MB,请在应用外查看` }
     }
     return { success: true, content: fs.readFileSync(resolved, 'utf-8') }
   } catch (err) {
-    const msg = errText(err)
-    return { success: false, error: msg }
+    return { success: false, error: errText(err) }
   }
 }

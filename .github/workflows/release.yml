@@ -256,6 +256,19 @@ jobs:
         shell: bash
         run: npm run verify:dsh:boot -- release-v11/win-unpacked
 
+      # W3 同源 Host 门禁在每个平台运行：直接 loopback 加载、无 preload、同源 WS、
+      # dsh-im /im/、上传下载与 native IPC=0。Linux 使用 xvfb 提供无头桌面。
+      - name: WebUI same-origin boot gate
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo chown root:root node_modules/electron/dist/chrome-sandbox
+            sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+            xvfb-run -a npm run verify:webui:boot
+          else
+            npm run verify:webui:boot
+          fi
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:

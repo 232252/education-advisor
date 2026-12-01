@@ -15,6 +15,7 @@ const INSTALL_KEY: Record<string, keyof Omit<EducationPluginInstall, 'im'>> = {
   'eaa-grades': 'grades',
   'eaa-grading': 'grading',
   'eaa-tools': 'conduct',
+  'eaa-lab': 'lab',
 }
 
 export function readEducationPluginInstall(opts: {
@@ -30,6 +31,7 @@ export function readEducationPluginInstall(opts: {
     grades: false,
     grading: false,
     conduct: false,
+    lab: false,
   }
   for (const plugin of EAA_PLUGINS) {
     const key = INSTALL_KEY[plugin.dirName]

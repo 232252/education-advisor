@@ -17,6 +17,7 @@ type Fn = (...args: unknown[]) => void
 
 class FakeWS {
   url: string
+  readyState = 1
   sent: string[] = []
   listeners = new Map<string, Fn[]>()
   constructor(url: string) {
@@ -37,6 +38,9 @@ class FakeWS {
 vi.mock('@shared/ipc-runtime', () => ({ setIpcRuntime: mocks.setIpcRuntime }))
 vi.mock('../../../src/renderer/lib/runtime-env', () => ({
   setWebUiRuntime: mocks.setWebUiRuntime,
+  setWebUiCapabilities: vi.fn(),
+  setHostGeneration: vi.fn(),
+  getWebUiClientId: () => 'test-client-id',
 }))
 
 import { installWebBridge } from '../../../src/renderer/lib/web-bridge'
@@ -111,7 +115,7 @@ describe('installWebBridge', () => {
 
     const r1 = rt.invoke('db:query', 1, 2)
     const r2 = rt.invoke('db:other')
-    expect(JSON.parse(ws.sent[0])).toEqual({ id: '1', type: 'invoke', channel: 'db:query', args: [1, 2] })
+    expect(JSON.parse(ws.sent[0])).toMatchObject({ id: '1', type: 'invoke', channel: 'db:query', args: [1, 2] })
     expect(JSON.parse(ws.sent[1])).toMatchObject({ id: '2', channel: 'db:other' })
 
     ws.trigger('message', { data: 'garbage{{{' })
@@ -141,11 +145,40 @@ describe('installWebBridge', () => {
     expect(got).toEqual([42])
 
     rt.send('ui:toast', 'hi')
-    expect(JSON.parse(ws.sent.at(-1) as string)).toEqual({
+    expect(JSON.parse(ws.sent.at(-1) as string)).toMatchObject({
       type: 'send',
       channel: 'ui:toast',
       args: ['hi'],
     })
+  })
+
+  it('仅自动点击同源受控下载端点，拒绝脚本与跨源 URL', async () => {
+    sessionStorage.setItem('ea-webui-k', 'T')
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      const p = installWebBridge()
+      const ws = mocks.instances[0]
+      ws.trigger('open', undefined)
+      await p
+      const result = lastRuntime().invoke('reports:download', 'weekly.md')
+      ws.trigger('message', {
+        data: JSON.stringify({ id: '1', type: 'result', data: { download: { url: '/download?ticket=t' } } }),
+      })
+      expect(click).toHaveBeenCalledTimes(1)
+      await result
+      const scriptResult = lastRuntime().invoke('reports:download', 'script.md')
+      const crossResult = lastRuntime().invoke('reports:download', 'cross.md')
+      ws.trigger('message', {
+        data: JSON.stringify({ id: '2', type: 'result', data: { download: { url: 'javascript:alert(1)' } } }),
+      })
+      ws.trigger('message', {
+        data: JSON.stringify({ id: '3', type: 'result', data: { download: { url: 'https://evil.example/file' } } }),
+      })
+      await Promise.all([scriptResult, crossResult])
+      expect(click).toHaveBeenCalledTimes(1)
+    } finally {
+      click.mockRestore()
+    }
   })
 
   it('close: 挂起 invoke 全部拒绝', async () => {

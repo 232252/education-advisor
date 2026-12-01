@@ -34,6 +34,7 @@ const AcademicsPage = lazy(() =>
 const GradingPage = lazy(() =>
   import('./pages/Grading/GradingPage').then((m) => ({ default: m.GradingPage })),
 )
+const LabPage = lazy(() => import('./pages/Lab/LabPage').then((m) => ({ default: m.LabPage })))
 const AgentsPage = lazy(() =>
   import('./pages/Agents/AgentsPage').then((m) => ({ default: m.AgentsPage })),
 )
@@ -97,6 +98,20 @@ export function App() {
     initStatusListener()
   }, [fetchAgents, initStatusListener])
   useEffect(() => {
+    const refreshAfterReconnect = () => {
+      fetchAgents()
+      void getAPI()
+        .settings.get()
+        .catch(() => undefined)
+    }
+    window.addEventListener('ea:host-reconnected', refreshAfterReconnect)
+    window.addEventListener('ea:host-snapshot', refreshAfterReconnect)
+    return () => {
+      window.removeEventListener('ea:host-reconnected', refreshAfterReconnect)
+      window.removeEventListener('ea:host-snapshot', refreshAfterReconnect)
+    }
+  }, [fetchAgents])
+  useEffect(() => {
     void (async () => {
       try {
         const settings = await getAPI().settings.get()
@@ -131,6 +146,7 @@ export function App() {
               <Route path="/classes" element={<ClassesPage />} />
               <Route path="/academics" element={<AcademicsPage />} />
               <Route path="/grading" element={<GradingPage />} />
+              <Route path="/lab" element={<LabPage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/models" element={<ModelsPage />} />
               <Route path="/skills" element={<SkillsPage />} />

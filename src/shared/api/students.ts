@@ -12,6 +12,7 @@ import type {
 } from '@shared/types'
 
 export interface StudentsAPI {
+  /** WebUI 传入 pickFile 返回的 opaque fileId */
   parseExcel: (filePath: string) => Promise<StudentImportPreview>
   importExcel: (params: StudentImportParams) => Promise<StudentImportResult>
   importTemplate: (filePath: string) => Promise<StudentImportTemplateResult>

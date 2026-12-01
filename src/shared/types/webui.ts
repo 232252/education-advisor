@@ -25,5 +25,9 @@ export interface WebUiStatus {
   tokenBits: number
   /** 持久访问令牌（仅本机设置页展示） */
   accessToken: string
+  /** 本地 Web 管理端令牌；映射 web-admin，不能调用 native-device。 */
+  ownerAccessToken?: string
+  /** 含 owner 令牌的本机管理地址。 */
+  ownerUrls?: string[]
   error: string | null
 }

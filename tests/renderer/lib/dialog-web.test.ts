@@ -5,12 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const openDialog = vi.fn()
+const saveDialog = vi.fn()
 
 vi.mock('../../../src/renderer/lib/ipc-client', () => ({
-  getAPI: () => ({ sys: { openDialog, saveDialog: vi.fn() } }),
+  getAPI: () => ({ sys: { openDialog, saveDialog } }),
 }))
 
-import { acceptFromFilters, pickFile, pickFiles } from '../../../src/renderer/lib/dialog'
+import { acceptFromFilters, pickFile, pickFiles, saveAs } from '../../../src/renderer/lib/dialog'
 import { setWebUiRuntime } from '../../../src/renderer/lib/runtime-env'
 
 function mockFileInput(files: File[]) {
@@ -33,6 +34,7 @@ function mockFileInput(files: File[]) {
 beforeEach(() => {
   setWebUiRuntime(false)
   openDialog.mockReset()
+  saveDialog.mockReset()
   sessionStorage.clear()
 })
 
@@ -67,14 +69,14 @@ describe('pickFiles / pickFile WebUI', () => {
     mockFileInput([file])
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ success: true, path: 'C:\\data\\webui-uploads\\notes.txt' }),
+      json: async () => ({ success: true, fileId: 'f_opaque_1234567890' }),
     })
     vi.stubGlobal('fetch', fetchMock)
 
     const paths = await pickFiles({
       filters: [{ name: 'text', extensions: ['txt', 'md'] }],
     })
-    expect(paths).toEqual(['C:\\data\\webui-uploads\\notes.txt'])
+    expect(paths).toEqual(['f_opaque_1234567890'])
     expect(openDialog).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
@@ -83,6 +85,40 @@ describe('pickFiles / pickFile WebUI', () => {
     expect(init.body).toBe(file)
     expect((init.headers as Record<string, string>)['X-EA-Token']).toBe('tok-1')
     expect((init.headers as Record<string, string>)['X-Filename']).toBe(encodeURIComponent('notes.txt'))
+  })
+
+  it('旧网关回传主机绝对路径时拒绝，不把路径交给 renderer 业务', async () => {
+    setWebUiRuntime(true)
+    mockFileInput([new File(['hi'], 'notes.txt')])
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ success: true, path: 'C:\\data\\webui-uploads\\notes.txt' }),
+      }),
+    )
+    await expect(pickFile({})).rejects.toThrow('opaque fileId')
+  })
+
+  it('saveAs WebUI 创建 pending ticket，后台 HEAD 就绪后触发下载且不弹主机对话框', async () => {
+    setWebUiRuntime(true)
+    const download = {
+      ticket: 'ticket-1',
+      url: '/download?ticket=ticket-1',
+      filename: 'ranking.csv',
+      mimeType: 'text/csv',
+      expiresAt: Date.now() + 60_000,
+    }
+    saveDialog.mockResolvedValue({ canceled: false, filePath: 'download:ticket-1', download })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const fetchMock = vi.fn().mockResolvedValue({ status: 200 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(saveAs({ defaultPath: 'ranking.csv' })).resolves.toBe('download:ticket-1')
+    await vi.waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+    expect(saveDialog).toHaveBeenCalledWith({ defaultPath: 'ranking.csv' })
+    expect(openDialog).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledWith('/download?ticket=ticket-1', expect.objectContaining({ method: 'HEAD' }))
   })
 
   it('取消选择 → 空数组 / null,不上传', async () => {
@@ -110,14 +146,14 @@ describe('pickFiles / pickFile WebUI', () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => ({ success: true, path: 'C:\\data\\webui-uploads\\notes.txt' }),
+        json: async () => ({ success: true, fileId: 'f_opaque_1234567890' }),
       })
     vi.stubGlobal('fetch', fetchMock)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 
     const pending = pickFiles({})
     await vi.runAllTimersAsync()
-    await expect(pending).resolves.toEqual(['C:\\data\\webui-uploads\\notes.txt'])
+    await expect(pending).resolves.toEqual(['f_opaque_1234567890'])
     expect(fetchMock).toHaveBeenCalledTimes(3)
     for (const call of fetchMock.mock.calls) {
       expect((call as [string, RequestInit])[1].body).toBe(file)

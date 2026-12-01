@@ -22,9 +22,37 @@ export interface GradingResult<T> {
   data?: T
 }
 
+/** Desktop dialog path or Web opaque uploaded-file reference. */
+export type GradingFileRef =
+  | string
+  | { path: string; name?: string }
+  | { fileId: string; name?: string }
+
 export interface ImportPaperBatch {
-  /** 本地文件绝对路径(renderer 经 sys:open-dialog 取得) */
-  files: Array<{ path: string; name?: string }>
+  /** Web 只传 fileId；桌面传对话框路径。handler 按调用 surface 分流。 */
+  files: GradingFileRef[]
+}
+
+export interface GradingPrintOptions {
+  deviceName?: string
+  paperSpecId?: string
+  order?: PrintOrder
+  duplexMode?: PrintDuplexMode
+  mode?: 'paper' | 'report' | 'overlay'
+  /** 仅文件名，不是主机路径；主进程负责清理与落盘。 */
+  fileName?: string
+  paperIds?: string[]
+}
+
+/** Opaque one-time Host download task; filePath is deliberately absent. */
+export interface GradingDownloadTask {
+  downloadId: string
+  fileName: string
+  mimeType: string
+  bytes: number
+  expiresAt: string
+  /** Gateway controlled endpoint; ticket is consumed and file removed after streaming. */
+  url: string
 }
 
 /** 卷面识别用的学生名单(姓名 + 学号/编号别名) */
@@ -132,7 +160,7 @@ export interface GradingAPI {
     }>
   >
   // [w] 从样卷照片识别量规草稿(走视觉模型,复用批改模型配置;无状态不落盘)
-  extractRubric: (paths: string[]) => Promise<GradingResult<ExtractedRubricQuestion[]>>
+  extractRubric: (refs: GradingFileRef[]) => Promise<GradingResult<ExtractedRubricQuestion[]>>
   // [w] 评分标准自动细化: 参考答案→逐题扣分点(纯文本模型;无状态,教师校对后保存)
   refineRubric: (questions: RubricQuestion[]) => Promise<GradingResult<RefinedRubricMarks[]>>
   // [w] 从卷面手写姓名/编号识别归属(视觉模型;唯一命中才自动指派)
@@ -156,34 +184,34 @@ export interface GradingAPI {
     taskId: string,
     patch: OverlayPrintSettings,
   ) => Promise<GradingResult<GradingTask>>
-  // [w] 套打回写: 静默连打(打印当前窗口;参数写死 100% 无边距;order 为
-  // 渲染层连打排序的留档,duplexMode 透传 electron print 同名字段)
+  // [w] 套打回写: 静默连打(独立隐藏任务窗口;实际尺寸+无边距;order/duplexMode 值域校验)
   overlaySilentPrint: (
     taskId: string,
-    opts: {
-      deviceName?: string
-      paperSpecId?: string
-      order?: PrintOrder
-      duplexMode?: PrintDuplexMode
-    },
-  ) => Promise<GradingResult<{ ok: boolean; reason?: string }>>
+    opts: GradingPrintOptions,
+  ) => Promise<GradingResult<PrintResult>>
   // [w] 套打回写: 母版标定(样卷留档+AI 模板逐题定位)
   calibrateOverlayTemplate: (
     taskId: string,
-    paths: string[],
+    refs: GradingFileRef[],
   ) => Promise<
     GradingResult<{
       task: GradingTask
       result: { located: number; missing: string[]; pages: number; quadsOk: number }
     }>
   >
-  // [w] 成绩汇总 CSV 导出(路径来自渲染层 sys:save-dialog;主进程纯函数
-  // builder 生成 utf-8-sig 内容写盘,返回字节数)
-  exportSummaryCsv: (taskId: string, filePath: string) => Promise<GradingResult<{ bytes: number }>>
-  // [w] 逐页批注 PDF 直出(当前窗口 webContents.printToPDF;pageSize 走
-  // paperSpecToPdfPageSize 英寸口径,B5/8K/16K 自定义纸)
+  // [w] 成绩汇总 CSV Host 导出任务(返回一次性受控下载 ticket,无主机路径)
+  exportSummaryCsv: (
+    taskId: string,
+    opts?: { fileName?: string },
+  ) => Promise<GradingResult<GradingDownloadTask>>
+  // [w] 逐页批注 PDF Host 任务(隐藏窗口 + 精确纸型;返回受控下载 ticket)
   exportAnnotatedPdf: (
     taskId: string,
-    opts: { filePath: string; paperSpecId?: string; duplexMode?: PrintDuplexMode },
-  ) => Promise<GradingResult<{ bytes: number }>>
+    opts: GradingPrintOptions,
+  ) => Promise<GradingResult<GradingDownloadTask>>
+}
+
+export interface PrintResult {
+  ok: boolean
+  reason?: string
 }

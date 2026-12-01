@@ -78,13 +78,13 @@ describe('webui tls / gateway', () => {
     expect(loadTlsFromFiles(bundle, bundle)?.fingerprintSha256).toBe(tls.fingerprintSha256)
   })
 
-  it('sendToRenderer 扇出到 WebUI 监听器且仍调用 webContents.send', () => {
+  it('sendToRenderer 只扇出到 Host WebUI，不再调用 webContents.send', () => {
     const send = vi.fn()
     const win = { isDestroyed: () => false, webContents: { send } } as never
     const seen: Array<[string, unknown]> = []
     const unsub = addWebUiFanoutListener((ch, payload) => seen.push([ch, payload]))
     sendToRenderer(win, 'agent:status-update', { ok: 1 })
-    expect(send).toHaveBeenCalledWith('agent:status-update', { ok: 1 })
+    expect(send).not.toHaveBeenCalled()
     expect(seen).toEqual([['agent:status-update', { ok: 1 }]])
     unsub()
     fanoutWebUi('x', 1)
@@ -93,7 +93,7 @@ describe('webui tls / gateway', () => {
 
   it('HTTPS 网关：无令牌 GET 401，有令牌 WSS 可调用', async () => {
     const tls = await ensureWebUiTls(tmpDir)
-    handleIpc('webui:ping', async () => ({ pong: true }))
+    handleIpc('agent:list', async () => ({ pong: true }))
     const gw = await startGw(tls)
     expect(gw.port).toBeGreaterThan(0)
 
@@ -136,7 +136,7 @@ describe('webui tls / gateway', () => {
     })
 
     const event = createWebInvokeEvent(() => {})
-    const result = await invokeRegisteredHandler('webui:ping', event, [])
+    const result = await invokeRegisteredHandler('agent:list', event, [])
     expect(result).toEqual({ pong: true })
 
     await new Promise<void>((resolve, reject) => {
@@ -144,10 +144,11 @@ describe('webui tls / gateway', () => {
         rejectUnauthorized: false,
       })
       ws.on('open', () => {
-        ws.send(JSON.stringify({ id: '1', type: 'invoke', channel: 'webui:ping', args: [] }))
+        ws.send(JSON.stringify({ id: '1', type: 'invoke', channel: 'agent:list', args: [] }))
       })
       ws.on('message', (raw) => {
         const msg = JSON.parse(String(raw)) as { type: string; data?: { pong?: boolean } }
+        if (msg.type === 'hello' || msg.type === 'snapshot') return
         try {
           expect(msg.type).toBe('result')
           expect(msg.data).toEqual({ pong: true })
@@ -239,7 +240,7 @@ describe('webui tls / gateway', () => {
 
   it('HTTP 协议网关可用令牌访问', async () => {
     const tls = await ensureWebUiTls(tmpDir)
-    handleIpc('webui:http-ping', async () => ({ pong: true }))
+    handleIpc('agent:list', async () => ({ pong: true }))
     const gw = await startGw(tls, { protocol: 'http', token: 'http-token', ipv6: false, bind: 'loopback' })
     await new Promise<void>((resolve, reject) => {
       const req = http.request(
@@ -262,10 +263,11 @@ describe('webui tls / gateway', () => {
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${gw.port}/ws?k=http-token`)
       ws.on('open', () => {
-        ws.send(JSON.stringify({ id: '1', type: 'invoke', channel: 'webui:http-ping', args: [] }))
+        ws.send(JSON.stringify({ id: '1', type: 'invoke', channel: 'agent:list', args: [] }))
       })
       ws.on('message', (raw) => {
         const msg = JSON.parse(String(raw)) as { type: string; data?: { pong?: boolean } }
+        if (msg.type === 'hello' || msg.type === 'snapshot') return
         try {
           expect(msg.type).toBe('result')
           expect(msg.data).toEqual({ pong: true })
@@ -358,7 +360,7 @@ describe('webui tls / gateway', () => {
               try {
                 const json = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
                   success: boolean
-                  path: string
+                  fileId: string
                   name: string
                 }
                 resolve({ status: res.statusCode || 0, json })
@@ -375,8 +377,10 @@ describe('webui tls / gateway', () => {
     expect(saved.status).toBe(200)
     expect(saved.json.success).toBe(true)
     expect(saved.json.name).toBe('花名册.xlsx')
-    expect(path.dirname(saved.json.path)).toBe(uploadsDir)
-    expect(await fsp.readFile(saved.json.path)).toEqual(body)
+    expect(saved.json.fileId).toMatch(/^f_/)
+    const files = await fsp.readdir(uploadsDir)
+    expect(files).toHaveLength(1)
+    expect(await fsp.readFile(path.join(uploadsDir, files[0]))).toEqual(body)
 
     await gw.close()
   })

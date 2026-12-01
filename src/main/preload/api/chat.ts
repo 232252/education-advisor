@@ -8,7 +8,8 @@ import { ipcInvoke } from '@shared/ipc-runtime'
 
 export const chatApi: ChatAPI = {
   // [w] 保存对话消息到 SQLite
-  saveMessage: (msg: ChatMessageInput) => ipcInvoke(IPC.IPC_CHAT_SAVE_MESSAGE, msg),
+  saveMessage: (msg: ChatMessageInput) =>
+    ipcInvoke(IPC.IPC_CHAT_SAVE_MESSAGE, { idempotencyKey: crypto.randomUUID() }, msg),
   // [r] 加载对话历史
   loadMessages: (sessionId?: string) => ipcInvoke(IPC.IPC_CHAT_LOAD_MESSAGES, sessionId),
   // [c] 删除会话 — UI 层应二次确认

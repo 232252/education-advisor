@@ -64,6 +64,16 @@ export const IPC_EAA_DASHBOARD = 'eaa:dashboard'
 export const IPC_EAA_EXPORT_FORMATS = 'eaa:export-formats'
 // 清空 EAA 读缓存（「刷新」按钮调用，确保下次读取重新 spawn 拉取最新数据）
 export const IPC_EAA_INVALIDATE_CACHE = 'eaa:invalidate-cache'
+
+// ===== 实验室台账 (eaa-lab) =====
+export const IPC_LAB_GET = 'lab:get'
+export const IPC_LAB_INIT = 'lab:init'
+export const IPC_LAB_UPSERT_ITEM = 'lab:upsert-item'
+export const IPC_LAB_ITEM_DELETE = 'lab:item-delete'
+export const IPC_LAB_CHECK_EXPERIMENT = 'lab:check-experiment'
+export const IPC_LAB_IMPORT_PREVIEW = 'lab:import-preview'
+export const IPC_LAB_IMPORT_APPLY = 'lab:import-apply'
+
 // ===== 隐私引擎 =====
 export const IPC_PRIVACY_INIT = 'privacy:init'
 export const IPC_PRIVACY_LOAD = 'privacy:load'
@@ -113,6 +123,7 @@ export const IPC_MEMORY_CLEAR = 'memory:clear'
 
 export const IPC_REPORTS_LIST = 'reports:list'
 export const IPC_REPORTS_READ = 'reports:read'
+export const IPC_REPORTS_DOWNLOAD = 'reports:download'
 export const IPC_SYS_OPEN_DIALOG = 'sys:open-dialog'
 export const IPC_SYS_SAVE_DIALOG = 'sys:save-dialog'
 export const IPC_SYS_GET_PATH = 'sys:get-path'
@@ -255,11 +266,15 @@ export const IPC_CHANNELS_BEGIN_LOGIN = 'channels:begin-login'
 export const IPC_CHANNELS_POLL_LOGIN = 'channels:poll-login'
 export const IPC_CHANNELS_CANCEL_LOGIN = 'channels:cancel-login'
 // 连接中心嵌入 dsh-im：拉起 web profile 并返回带 token 的根 URL
+export const IPC_DSH_IM_OPEN = 'dsh-im:open'
+export const IPC_DSH_IM_STATUS = 'dsh-im:status'
+export const IPC_DSH_IM_STOP = 'dsh-im:stop'
 export const IPC_DSH_IM_SHOW = 'dsh-im:show'
 export const IPC_DSH_IM_HIDE = 'dsh-im:hide'
 // 主进程里按了 Esc，让渲染层把连接中心面板收起来
 export const IPC_DSH_IM_CLOSED = 'dsh-im:closed'
 export const IPC_DSH_IM_PLUGIN_INSTALL = 'dsh-im:plugin-install'
+export const IPC_DSH_IM_INSTALL = 'dsh-im:install'
 // 连接中心启动阶段进度（依赖在线下载/插件安装/web 起动），面板显示状态用
 export const IPC_DSH_IM_PROGRESS = 'dsh-im:progress'
 // office 转 PDF 组件（libreoffice-kit 平台二进制 178MB，不随安装包分发）：

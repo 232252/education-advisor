@@ -26,3 +26,19 @@ export interface ReportReadResult {
   content?: string
   error?: string
 }
+
+export interface ReportDownloadResult {
+  success: boolean
+  /** 桌面另存为路径；WebUI 不返回主机路径 */
+  path?: string
+  canceled?: boolean
+  /** WebUI 一次性受控下载 */
+  download?: {
+    ticket: string
+    url: string
+    filename: string
+    mimeType: string
+    expiresAt: number
+  }
+  error?: string
+}

@@ -4,6 +4,7 @@ use privacy::PrivacyEngine;
 use types::AppError;
 
 mod commands;
+mod lab;
 mod privacy;
 mod storage;
 mod types;
@@ -22,6 +23,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 实验室台账（独立数据文件，JSON 输出）
+    Lab {
+        #[command(subcommand)]
+        command: lab::LabSubcommand,
+    },
     /// 系统信息
     Info,
     /// 校验所有事件
@@ -184,6 +190,7 @@ fn main() {
     let output = parse_output(&cli.output);
 
     let result = match &cli.command {
+        Commands::Lab { command } => lab::run(command.clone(), output),
         Commands::Privacy { sub } => handle_privacy(sub),
         Commands::Info => cmd_info(output),
         Commands::Score { name } => cmd_score(name, output),

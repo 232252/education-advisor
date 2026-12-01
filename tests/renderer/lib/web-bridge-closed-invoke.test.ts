@@ -17,6 +17,7 @@ type Fn = (...args: unknown[]) => void
 
 class FakeWS {
   url: string
+  readyState = 1
   sent: string[] = []
   listeners = new Map<string, Fn[]>()
   constructor(url: string) {
@@ -37,6 +38,9 @@ class FakeWS {
 vi.mock('@shared/ipc-runtime', () => ({ setIpcRuntime: mocks.setIpcRuntime }))
 vi.mock('../../../src/renderer/lib/runtime-env', () => ({
   setWebUiRuntime: mocks.setWebUiRuntime,
+  setWebUiCapabilities: vi.fn(),
+  setHostGeneration: vi.fn(),
+  getWebUiClientId: () => 'test-client-id',
 }))
 
 import { installWebBridge } from '../../../src/renderer/lib/web-bridge'

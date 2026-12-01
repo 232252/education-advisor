@@ -1,12 +1,12 @@
 // dist/main 的残留产物回收与守卫。
 //
-// 为什么需要:vite.config.main.ts 与 preload 共用 dist/main,只能 emptyOutDir:false。
+// 为什么需要:主进程构建复用 dist/main,只能 emptyOutDir:false。
 // 带内容哈希的 chunk(identify-papers-<hash>.cjs 等)每构建一次就新增一份,上一份既没有
 // 入口引用也没有人删。复用工作区的机器上这些死文件会被原样打进安装包(2026-11-28 本地
 // dist/main 积到 205 个文件 / 41.65 MiB,Setup.exe 373.4MB,超出 310,000,000 字节预算)。
 //
 // 判定只看产物自身,不依赖 bundler 的内部状态:
-//   live 集 = 从入口(index.cjs / preload.cjs)出发,沿产物里的同目录相对引用
+//   live 集 = 从入口(index.cjs)出发,沿产物里的同目录相对引用
 //             ["']./NAME["'] 与 sourceMappingURL=NAME 可达的闭包;
 //   孤儿    = 目录下直接的常规文件里,后缀属于构建产物(.cjs/.mjs/.js/.map)却不在 live 集的;
 //   其余    = 不在回收范围的条目(别的后缀、子目录、链接),一律不碰。
@@ -14,7 +14,7 @@
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const MAIN_OUTDIR_ENTRIES = ['index.cjs', 'preload.cjs']
+export const MAIN_OUTDIR_ENTRIES = ['index.cjs']
 export const COLLECTABLE_EXTENSIONS = ['.cjs', '.mjs', '.js', '.map']
 // 孤儿必须不晚于最新的 live 产物;比它还新的文件是别的构建正在写,不动。
 const MTIME_SLACK_MS = 1000

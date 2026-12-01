@@ -1,7 +1,6 @@
 // =============================================================
-// 主→客户端事件扇出 — Electron 窗口 + WebUI WebSocket
-// sendToRenderer 保留对传入 BrowserWindow 的 webContents.send
-// (单测仍可观测 fakeWin.webContents.send),同时推给已认证 WS 客户端
+// 主→客户端事件扇出 — 只走已认证 Host WebSocket
+// sendToRenderer 保留旧函数名/参数以兼容调用点，不再直接发送 Electron IPC。
 // =============================================================
 
 import type { BrowserWindow } from 'electron'
@@ -27,18 +26,11 @@ export function fanoutWebUi(channel: string, payload: unknown): void {
   }
 }
 
-/** 发往指定 Electron 窗口(若仍存活)并扇出到 WebUI */
+/** 业务事件只走 Host WebSocket 扇出；win 参数仅保留兼容旧调用签名。 */
 export function sendToRenderer(
-  win: BrowserWindow | undefined | null,
+  _win: BrowserWindow | undefined | null,
   channel: string,
   payload: unknown,
 ): void {
-  if (win && !win.isDestroyed()) {
-    try {
-      win.webContents.send(channel, payload)
-    } catch {
-      /* 渲染进程可能已卸载 */
-    }
-  }
   fanoutWebUi(channel, payload)
 }

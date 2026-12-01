@@ -13,6 +13,7 @@ import {
   ClipboardCheck,
   Clock,
   FileText,
+  FlaskConical,
   GraduationCap,
   MessageCircle,
   Plug,
@@ -223,6 +224,17 @@ export function PluginsTab() {
                 '查分、加减分和排名。这次运行没有这些工具时，这一组不会连上。',
               )}
               countText={linkText(install !== 'error' && install !== null && install.conduct)}
+            />
+            <PluginCard
+              icon={<FlaskConical className="h-5 w-5" />}
+              title={t('page.skills.plugins.card.lab', '实验室管理')}
+              description={t(
+                'page.skills.plugins.card.lab.desc',
+                'eaa-lab 插件。房间、柜体、器材台账与实验缺口核对，写入需教师确认。',
+              )}
+              countText={linkText(install !== 'error' && install !== null && install.lab)}
+              manageLabel={t('page.skills.plugins.card.lab.manage', '打开实验室')}
+              to="/lab"
             />
             <PluginCard
               icon={<FileText className="h-5 w-5" />}

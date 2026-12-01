@@ -19,6 +19,7 @@ import { tr } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
 import { useAgentStore } from '../../stores/agent/store'
 import { useNotificationStore } from '../../stores/notificationStore'
+import { showWebSystemNotification } from './web-notifications'
 
 /** cron 任务名解析缓存(60s TTL,任务名变化频率低) */
 const CRON_NAME_TTL_MS = 60_000
@@ -60,6 +61,11 @@ function summarize(text: string | undefined, max = 120): string | undefined {
 export function useNotificationListener() {
   useEffect(() => {
     const push = useNotificationStore.getState().push
+    const notify = (item: Parameters<typeof push>[0]) => {
+      // 应用内通知是 Electron 与 Web 的共同基线;Web 系统通知只是前台增强。
+      push(item)
+      showWebSystemNotification(item.title, item.message)
+    }
 
     // ── Agent 状态事件 ──
     const unsubAgent = useAgentStore.getState().subscribeStatus((data) => {
@@ -69,7 +75,7 @@ export function useNotificationListener() {
       const agentName = agent?.name ?? payload.agentId
 
       if (payload.status === 'error') {
-        push({
+        notify({
           source: 'agent',
           level: 'error',
           title: tr('notif.agent.failed', { name: agentName }),
@@ -80,7 +86,7 @@ export function useNotificationListener() {
       }
       // status === 'idle' (执行结束)
       if (payload.aborted) {
-        push({
+        notify({
           source: 'agent',
           level: 'info',
           title: tr('notif.agent.aborted', { name: agentName }),
@@ -89,7 +95,7 @@ export function useNotificationListener() {
         return
       }
       if (payload.result) {
-        push({
+        notify({
           source: 'agent',
           level: payload.result.status === 'success' ? 'success' : 'error',
           title: tr('notif.agent.completed', { name: agentName }),
@@ -110,14 +116,14 @@ export function useNotificationListener() {
           const task = await resolveCronTask(data.taskId)
           const taskName = task?.name ?? data.taskId
           if (status === 'error' || status === 'timeout') {
-            push({
+            notify({
               source: 'cron',
               level: 'error',
               title: tr('notif.cron.failed', { name: taskName }),
               target: '/scheduler',
             })
           } else if (status === 'skipped_circuit_breaker') {
-            push({
+            notify({
               source: 'cron',
               level: 'warning',
               title: tr('notif.cron.skipped', { name: taskName }),
@@ -125,7 +131,7 @@ export function useNotificationListener() {
               target: '/scheduler',
             })
           } else if (status === 'success' && task?.agentId === '__feishu__') {
-            push({
+            notify({
               source: 'cron',
               level: 'success',
               title: tr('notif.cron.feishuSynced', { name: taskName }),

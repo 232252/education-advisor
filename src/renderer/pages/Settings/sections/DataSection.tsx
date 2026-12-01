@@ -11,7 +11,10 @@ import { ConfirmDialog } from '../../../components/ConfirmDialog'
 import { ONBOARDING_DONE_KEY } from '../../../components/onboarding/onboarding-done'
 import { useT } from '../../../i18n'
 import { validateCron } from '../../../lib/cron-utils'
+import { pickFile } from '../../../lib/dialog'
+import { hostErrorText } from '../../../lib/host-error'
 import { getAPI } from '../../../lib/ipc-client'
+import { isWebUiRuntime } from '../../../lib/runtime-env'
 import {
   btnStyle,
   cn,
@@ -99,7 +102,15 @@ export function DataSection({ settings, onSave }: DataSectionProps) {
   const executeRestore = async () => {
     setRestoring(true)
     try {
-      const result = await getAPI().backup.restoreDialog()
+      const web = isWebUiRuntime()
+      const fileId = web
+        ? ((await pickFile({
+            title: t('settings.backup.restore', '选择要恢复的备份文件'),
+            filters: [{ name: t('settings.backup.fileType', '备份文件'), extensions: ['zip'] }],
+          })) ?? undefined)
+        : undefined
+      if (web && !fileId) return
+      const result = await getAPI().backup.restoreDialog(fileId)
       if (result.canceled) return
       if (result.success) {
         toast.success(t('toast.backup.restoreSuccess', '恢复完成,重启应用后生效'))
@@ -113,6 +124,24 @@ export function DataSection({ settings, onSave }: DataSectionProps) {
       toast.error(t('toast.backup.restoreFailed', '恢复失败'))
     } finally {
       setRestoring(false)
+    }
+  }
+
+  const restartHost = async (): Promise<boolean> => {
+    try {
+      const result = await getAPI().sys.restartApp()
+      if (!result.success) {
+        toast.error(
+          hostErrorText(new Error(result.error || ''), t('settings.backup.restartFailed')),
+        )
+        return false
+      }
+      // 成功时由 Host 执行重启,渲染端不再 fire-and-forget。
+      return true
+    } catch (err) {
+      console.error('[Settings] restartApp failed:', err)
+      toast.error(hostErrorText(err, t('settings.backup.restartFailed')))
+      return false
     }
   }
 
@@ -130,7 +159,7 @@ export function DataSection({ settings, onSave }: DataSectionProps) {
         /* ignore */
       }
       toast.success(t('settings.factoryReset.done'))
-      void getAPI().sys.restartApp()
+      await restartHost()
     } catch (err) {
       console.error('[Settings] factoryReset failed:', err)
       toast.error(t('settings.factoryReset.failed'))
@@ -382,9 +411,8 @@ export function DataSection({ settings, onSave }: DataSectionProps) {
         )}
         confirmText={t('settings.backup.restartNow', '立即重启')}
         dismissible={false}
-        onConfirm={() => {
-          setConfirmRestart(false)
-          void getAPI().sys.restartApp()
+        onConfirm={async () => {
+          if (await restartHost()) setConfirmRestart(false)
         }}
         onCancel={() => {
           /* 不可取消: 恢复后必须重启,防内存旧态覆盖恢复数据 */

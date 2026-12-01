@@ -9,6 +9,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   showSaveDialog: vi.fn(),
   exportLog: vi.fn(async () => 10),
+  createDownload: vi.fn(async () => ({ reference: 'download:t1' })),
+  resolveDestination: vi.fn(() => '/tmp/downloads/pending'),
+  finalizeDownload: vi.fn(async () => ({ ticket: 't1', url: '/download?ticket=t1' })),
+  createForFile: vi.fn(async () => ({ ticket: 't2', url: '/download?ticket=t2' })),
   handlers: new Map<string, (e: unknown, ...args: unknown[]) => Promise<unknown>>(),
 }))
 
@@ -32,13 +36,34 @@ vi.mock('../../src/main/ipc/handle', () => ({
     mocks.handlers.set(channel, fn)
   },
   registerSendHandler: vi.fn(),
-  isWebUiInvokeEvent: (e: unknown) =>
-    Boolean(e && typeof e === 'object' && (e as { webUi?: boolean }).webUi),
-  createWebInvokeEvent: (send: () => void) => ({ webUi: true, sender: { send } }),
+  isWebUiInvokeEvent: (e: unknown) => Boolean(e && typeof e === 'object' && (e as { webUi?: boolean }).webUi),
+  isWebUiNativeDeniedEvent: (e: unknown) =>
+    Boolean(
+      e &&
+        typeof e === 'object' &&
+        (e as { webUi?: boolean }).webUi &&
+        (e as { principal?: string }).principal !== 'admin',
+    ),
+  createWebInvokeEvent: (send: () => void) => ({ webUi: true, principal: 'teacher', clientId: 'client-a', sender: { send } }),
 }))
-vi.mock('../../src/main/services/workspace-files', () => ({
+vi.mock('../../src/main/services/dsh/session-workspace', () => ({
   listSessionFiles: vi.fn(async () => []),
   resolveSessionFile: vi.fn(async () => '/tmp/session/file.md'),
+  sessionWorkspaceDir: vi.fn(() => '/tmp/session'),
+}))
+vi.mock('../../src/main/services/webui/downloads', () => ({
+  getDownloadService: () => ({
+    create: mocks.createDownload,
+    resolveDestination: mocks.resolveDestination,
+    finalize: mocks.finalizeDownload,
+    createForFile: mocks.createForFile,
+  }),
+}))
+vi.mock('../../src/main/services/webui/file-plane', () => ({
+  isOpaqueFileId: (value: unknown) => typeof value === 'string' && value.startsWith('f_'),
+  newFileId: () => 'f_new',
+  registerSessionFile: vi.fn(),
+  resolveFileReference: vi.fn(),
 }))
 vi.mock('../../src/main/services/paths', () => ({
   resolveAppDataDir: () => fileTmpDir(),
@@ -60,26 +85,37 @@ describe('对话框 — WebUI 调用不得弹主机对话框', () => {
     mocks.showSaveDialog.mockResolvedValue({ canceled: true, filePath: '' })
   })
 
-  it('log:export-dialog Web 调用返回 canceled 不弹框(缺陷形态: 弹主机框)', async () => {
+  it('log:export-dialog Web 调用走受控下载不弹框', async () => {
     const h = mocks.handlers.get(IPC.IPC_LOG_EXPORT_DIALOG)!
-    const r = (await h(createWebInvokeEvent(() => {}), 'x.log')) as { canceled: boolean }
-    expect(r.canceled).toBe(true)
+    const r = (await h(createWebInvokeEvent(() => {}), 'x.log')) as {
+      canceled: boolean
+      download?: { url: string }
+    }
+    expect(r.canceled).toBe(false)
+    expect(r.download?.url).toBe('/download?ticket=t1')
     expect(mocks.showSaveDialog).not.toHaveBeenCalled()
   })
 
-  it('workspace:save-as Web 调用返回 canceled 不弹框', async () => {
+  it('workspace:save-as Web 调用走受控下载不弹框', async () => {
     const h = mocks.handlers.get(IPC.IPC_WORKSPACE_SAVE_AS)!
     const r = (await h(createWebInvokeEvent(() => {}), 's1', 'file.md')) as {
       success: boolean
-      canceled?: boolean
+      download?: { url: string }
     }
-    expect(r.canceled).toBe(true)
+    expect(r.success).toBe(true)
+    expect(r.download?.url).toBe('/download?ticket=t2')
     expect(mocks.showSaveDialog).not.toHaveBeenCalled()
   })
 
   it('桌面调用照常弹框(回归锚)', async () => {
     const h = mocks.handlers.get(IPC.IPC_LOG_EXPORT_DIALOG)!
     await h({} as never, 'x.log')
+    expect(mocks.showSaveDialog).toHaveBeenCalledTimes(1)
+  })
+
+  it('workspace:save-as 桌面调用照常弹框', async () => {
+    const h = mocks.handlers.get(IPC.IPC_WORKSPACE_SAVE_AS)!
+    await h({} as never, 's1', 'file.md')
     expect(mocks.showSaveDialog).toHaveBeenCalledTimes(1)
   })
 })

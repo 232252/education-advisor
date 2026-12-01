@@ -30,6 +30,9 @@ export interface AgentQuestionRequest {
   requestId: string
   sessionId: string
   questions: AgentQuestionItem[]
+  /** Host 调用上下文，用于定向发起连接/运行。 */
+  clientId?: string
+  runId?: string
 }
 
 /** 单个问题的作答 */

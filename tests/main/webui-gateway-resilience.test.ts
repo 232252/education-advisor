@@ -36,6 +36,7 @@ beforeAll(async () => {
     ipv6: false,
     rendererRoot: tmpDir,
     uploadsDir: path.join(tmpDir, 'uploads'),
+    principalForRequest: () => 'admin',
   })
 })
 
@@ -119,7 +120,7 @@ describe('gateway — WS send 处理器抛错', () => {
     const onUnhandled = (err: unknown) => unhandled.push(err)
     process.on('unhandledRejection', onUnhandled)
     try {
-      registerSendHandler('test:boom', () => {
+      registerSendHandler('log:write-renderer', () => {
         throw new Error('handler exploded')
       })
       const ws = new WebSocket(`ws://127.0.0.1:${gw.port}/ws?k=tk`)
@@ -127,7 +128,7 @@ describe('gateway — WS send 处理器抛错', () => {
         ws.on('open', () => resolve())
         ws.on('error', reject)
       })
-      ws.send(JSON.stringify({ type: 'send', channel: 'test:boom', args: [] }))
+      ws.send(JSON.stringify({ type: 'send', channel: 'log:write-renderer', args: [] }))
       // 等事件循环充分运转,让潜在的 unhandledRejection 暴露
       await new Promise((r) => setTimeout(r, 200))
       expect(unhandled).toHaveLength(0)

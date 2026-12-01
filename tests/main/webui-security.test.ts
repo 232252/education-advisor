@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  clientIdCookie,
   createPrefixCache,
   expandIpv6,
   generateAccessToken,
@@ -9,6 +10,7 @@ import {
   ipv6Prefix64,
   listenHost,
   remoteAllowed,
+  sessionCookie,
   tokenBits,
   tokensMatch,
 } from '../../src/main/services/webui/security'
@@ -21,6 +23,13 @@ describe('webui security', () => {
     expect(tokensMatch(token, token)).toBe(true)
     expect(tokensMatch(token, `${token}x`)).toBe(false)
     expect(tokensMatch('', token)).toBe(false)
+  })
+
+  it('内部 Host 与远程 WebUI 使用不同 Cookie 名称', () => {
+    expect(sessionCookie('internal', false, 'ea_internal_k')).toContain('ea_internal_k=internal')
+    expect(sessionCookie('remote', false)).toContain('ea_k=remote')
+    expect(clientIdCookie('client-a', 'secret', 'ea_internal_cid')).toContain('ea_internal_cid=')
+    expect(clientIdCookie('client-a', 'secret')).toContain('ea_cid=')
   })
 
   it('私网 / 回环判定', () => {

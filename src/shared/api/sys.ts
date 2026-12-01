@@ -46,8 +46,18 @@ export interface RuntimeVersions {
   electron: string
 }
 
+/** WebUI 受控下载描述；url 只含一次性 ticket，不含主机路径。 */
+export interface WebDownloadInfo {
+  ticket: string
+  url: string
+  filename: string
+  mimeType: string
+  expiresAt: number
+}
+
 export interface SysAPI {
   openDialog: (options: unknown) => Promise<unknown>
+  /** WebUI 分支返回 { canceled:false, filePath:'download:<ticket>', download } */
   saveDialog: (options: unknown) => Promise<unknown>
   /** 应用版本号(R2-16: 运行时读取 package.json version) */
   getVersion: () => Promise<string>
@@ -65,12 +75,13 @@ export interface SysAPI {
   /** 订阅更新下载进度 (返回取消订阅函数) */
   onUpdateProgress: (callback: (info: UpdateProgressInfo) => void) => () => void
   readFile: (
+    /** 桌面为绝对路径；WebUI 为 opaque fileId（旧网关可传严格上传根内路径） */
     filePath: string,
     /** P0-3: metaOnly=true 只取元信息(名称/大小/MIME),不读内容 — 二进制附件用 */
     opts?: { metaOnly?: boolean },
   ) => Promise<{
     success: boolean
-    /** 成功时回传的源路径(失败信封不含;渲染端用本地 filePath 变量) */
+    /** 桌面源路径；WebUI 仅回传 opaque fileId，绝不回传主机绝对路径 */
     path?: string
     name?: string
     size?: number

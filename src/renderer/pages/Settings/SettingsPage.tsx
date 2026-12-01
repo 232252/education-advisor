@@ -20,7 +20,9 @@ import { PageHeader } from '../../components/PageHeader'
 import { useConfirmDialog } from '../../hooks/useConfirmDialog'
 import { useT } from '../../i18n'
 import { setShowChatImages } from '../../lib/chat-image-pref'
+import { hostErrorText } from '../../lib/host-error'
 import { errText, getAPI } from '../../lib/ipc-client'
+import { hasWebUiCapability, isWebUiRuntime } from '../../lib/runtime-env'
 import { btnStyle, cn, INPUT_BASE } from '../../lib/ui-utils'
 import { toast } from '../../stores/toastStore'
 import {
@@ -60,6 +62,7 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(true)
   // M4 修复: 记录加载失败原因,配合下方错误态渲染 + 重试按钮
   const [loadError, setLoadError] = useState<string | null>(null)
+  const canManageSettings = !isWebUiRuntime() || hasWebUiCapability('host-admin')
   // Feishu/Log 的全部 UI 状态与清空日志确认框已下沉到各自 Section(2026-09-05)
   // 接入 useConfirmDialog: 独立 dialog 替代原先手写的
   // useState<'reset' | 'clearLogs' | null> 共用一个 ConfirmDialog 的判别联合模式
@@ -104,7 +107,7 @@ export function SettingsPage() {
         if (path === 'chat.showImages') setShowChatImages(value !== false)
       } catch (err) {
         console.error('[Settings] Failed to save:', err)
-        toast.error(`${t('settings.save.failed')}: ${path}`)
+        toast.error(hostErrorText(err, t('settings.save.failed')))
       } finally {
         setSaving(false)
       }
@@ -179,6 +182,7 @@ export function SettingsPage() {
                 const settingsLang = newLang === 'zh' ? 'zh-CN' : 'en-US'
                 handleSave('general.language', settingsLang)
               }}
+              disabled={!canManageSettings}
               className={cn(INPUT_BASE, 'px-1.5 py-0.5 text-[10px]')}
               title="UI Language"
               aria-label={t('page.settings.langSwitchAria', '切换界面语言')}
@@ -189,7 +193,7 @@ export function SettingsPage() {
             <button
               type="button"
               onClick={handleReset}
-              disabled={saving}
+              disabled={saving || !canManageSettings}
               aria-label={t('settings.reset')}
               className={cn(
                 btnStyle('ghost'),
@@ -203,30 +207,35 @@ export function SettingsPage() {
       />
 
       <div className="p-6 space-y-5">
-        {/* ===== 通用 ===== */}
-        <GeneralSection settings={settings} onSave={handleSave} />
+        {!canManageSettings && (
+          <div
+            role="note"
+            className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-200"
+          >
+            {t(
+              'settings.remoteReadOnly',
+              '当前教师账号为只读访问。设置、模型 Key、Cron、日志与备份管理需在本机浏览器打开「本地 Web 管理端」，或使用桌面应用。',
+            )}
+          </div>
+        )}
 
-        {/* ===== 连接中心(消息频道;侧栏连接中心面板的「完整版」,#connection 深链) ===== */}
-        <ChannelsSection settings={settings} onSave={handleSave} />
+        {/* 教师无 host-admin:禁用业务设置输入,避免逐个控件重写;host-only 区不挂载。 */}
+        <fieldset disabled={!canManageSettings} className="min-w-0 space-y-5 border-0 p-0">
+          <GeneralSection settings={settings} onSave={handleSave} />
+          <ChannelsSection settings={settings} onSave={handleSave} />
+          <ChatSection settings={settings} onSave={handleSave} />
+          <McpSection settings={settings} onSave={handleSave} />
+        </fieldset>
 
-        {/* ===== 本机 WebUI(#webui 深链;与连接中心面板的「手机/浏览器接入」对应) ===== */}
-        <WebUiSection settings={settings} onSave={handleSave} />
-
-        {/* ===== 对话 ===== */}
-        <ChatSection settings={settings} onSave={handleSave} />
-
-        {/* ===== MCP (education-advisor 特有 feature flag) ===== */}
-        <McpSection settings={settings} onSave={handleSave} />
-
-        {/* ===== 诊断 & 维护(状态自持) ===== */}
-        <DiagnosticSection />
-
-        {/* ===== 日志查看 ===== */}
-        <LogSection />
-
-        {/* ===== 数据与备份 ===== */}
-        <MemorySection />
-        <DataSection settings={settings} onSave={handleSave} />
+        {canManageSettings && (
+          <>
+            <WebUiSection settings={settings} onSave={handleSave} />
+            <DiagnosticSection />
+            <LogSection />
+            <MemorySection />
+            <DataSection settings={settings} onSave={handleSave} />
+          </>
+        )}
 
         {/* ===== 关于 ===== */}
         <AboutSection />

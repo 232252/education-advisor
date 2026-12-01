@@ -1,0 +1,13 @@
+{
+  "name": "@education-advisor/eaa-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "实验室台账 MCP 工具组。地址和令牌由宿主经环境变量给入，插件包不持有台账或学生数据。",
+  "main": "./host.js",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

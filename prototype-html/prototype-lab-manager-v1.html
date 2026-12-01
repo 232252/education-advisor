@@ -1,0 +1,1845 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LabPilot · 实验室管理插件 — 极简表面 · 标准底库</title>
+<style>
+:root{
+  --bg:#070d1a; --bg2:#0b1424;
+  --surface:rgba(16,27,49,.78); --surface2:#0f1b32; --solid:#101c33;
+  --line:rgba(122,152,214,.17); --line2:rgba(122,152,214,.32);
+  --txt:#e7edf8; --txt2:#9fb0cc; --txt3:#6b7c9c;
+  --cyan:#22d3ee; --blue:#60a5fa; --teal:#2dd4bf; --amber:#fbbf24;
+  --rose:#fb7185; --violet:#a78bfa; --green:#34d399; --orange:#fb923c;
+  --slate:#8296bb; --gray:#5b6b85;
+  --r-sm:8px; --r-md:12px; --r-lg:16px;
+  --shadow:0 12px 34px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',Roboto,sans-serif;
+  background:var(--bg); color:var(--txt); line-height:1.55; font-size:14px;
+  -webkit-font-smoothing:antialiased; min-height:100vh; overflow-x:hidden;
+}
+body::before{
+  content:''; position:fixed; inset:0; z-index:-2; pointer-events:none;
+  background:
+    radial-gradient(900px 520px at 12% -8%, rgba(34,211,238,.14), transparent 60%),
+    radial-gradient(820px 560px at 96% 108%, rgba(167,139,250,.13), transparent 62%),
+    linear-gradient(180deg,var(--bg) 0%,var(--bg2) 100%);
+}
+body::after{
+  content:''; position:fixed; inset:0; z-index:-1; pointer-events:none; opacity:.5;
+  background-image:linear-gradient(rgba(122,152,214,.045) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(122,152,214,.045) 1px,transparent 1px);
+  background-size:44px 44px;
+  mask-image:radial-gradient(ellipse at 50% 30%,#000 30%,transparent 78%);
+}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:rgba(10,18,36,.6)}
+::-webkit-scrollbar-thumb{background:rgba(96,165,250,.28);border-radius:6px;border:2px solid rgba(10,18,36,.6)}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.lg{width:20px;height:20px}
+button{font-family:inherit;cursor:pointer}
+input,select{font-family:inherit}
+header{
+  position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:16px;
+  padding:12px 22px;background:rgba(8,14,28,.82);backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.brand-logo{
+  width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+  background:linear-gradient(135deg,#0e7490,#1d4ed8);color:#e0f2fe;
+  box-shadow:0 4px 18px rgba(34,211,238,.35);flex:none;
+}
+.brand-logo .ic{width:21px;height:21px}
+.brand h1{font-size:16.5px;font-weight:700;letter-spacing:.3px;white-space:nowrap}
+.brand h1 em{font-style:normal;background:linear-gradient(90deg,var(--cyan),var(--blue));-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand p{font-size:11.5px;color:var(--txt3);white-space:nowrap}
+.room-tabs{display:flex;gap:6px;margin-left:6px;flex-wrap:wrap}
+.room-tab{
+  padding:6px 13px;border-radius:999px;border:1px solid var(--line);
+  background:transparent;color:var(--txt2);font-size:12.5px;transition:.18s;
+  display:flex;align-items:center;gap:7px;
+}
+.room-tab:hover{border-color:var(--line2);color:var(--txt)}
+.room-tab.active{background:linear-gradient(135deg,rgba(34,211,238,.16),rgba(96,165,250,.16));border-color:rgba(34,211,238,.55);color:#cffafe}
+.room-tab .dot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.room-tab .dot.partial{background:var(--amber)}
+.room-tab .dot.empty{background:var(--gray)}
+.head-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.demo-badge{
+  font-size:11.5px;color:#fde68a;border:1px solid rgba(251,191,36,.4);
+  background:rgba(251,191,36,.09);padding:5px 11px;border-radius:999px;white-space:nowrap;
+}
+.icon-btn{
+  width:34px;height:34px;border-radius:9px;border:1px solid var(--line);
+  background:transparent;color:var(--txt2);display:flex;align-items:center;justify-content:center;transition:.18s;
+}
+.icon-btn:hover{color:var(--cyan);border-color:rgba(34,211,238,.5)}
+.wrap{max-width:1480px;margin:0 auto;padding:16px 22px 30px}
+.statsline{font-size:12px;color:var(--txt3);margin:0 2px 12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.statsline b{color:var(--txt2);font-weight:600}
+.statsline .warnnum{color:#fcd34d}
+/* 万能输入框 */
+.omni{padding:14px 16px;margin-bottom:14px;animation:rise .45s ease both}
+.omni-row{display:flex;align-items:center;gap:10px}
+.omni-row .ic{color:var(--cyan);width:20px;height:20px}
+.omni-row input{
+  flex:1;background:transparent;border:none;outline:none;color:var(--txt);
+  font-size:16px;padding:6px 2px;min-width:0;
+}
+.omni-row input::placeholder{color:var(--txt3);font-size:13.5px}
+.omni-chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.omni-chip{
+  border:1px dashed var(--line2);background:rgba(15,27,50,.5);color:var(--txt2);
+  font-size:12px;padding:4px 12px;border-radius:999px;transition:.15s;
+}
+.omni-chip:hover{color:#cffafe;border-color:rgba(34,211,238,.55)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow);animation:rise .5s ease both}
+.stage-card,.side-col{min-width:0}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.stage-card{overflow:hidden}
+.stage-toolbar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.seg{display:flex;background:rgba(8,15,30,.8);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{
+  display:flex;align-items:center;gap:6px;padding:6px 14px;border:none;border-radius:8px;
+  background:transparent;color:var(--txt2);font-size:13px;transition:.18s;
+}
+.seg button.active{background:linear-gradient(135deg,rgba(34,211,238,.22),rgba(96,165,250,.22));color:#cffafe}
+.stage-note{margin-left:auto;font-size:11.5px;color:var(--txt3)}
+.stage-wrap{position:relative;height:560px;background:radial-gradient(700px 420px at 50% 42%,rgba(34,211,238,.05),transparent 70%)}
+.stage-hint{
+  position:absolute;left:14px;bottom:12px;z-index:5;font-size:11.5px;color:var(--txt3);
+  background:rgba(8,14,28,.72);border:1px solid var(--line);padding:5px 11px;border-radius:999px;
+  display:flex;align-items:center;gap:6px;pointer-events:none;max-width:calc(100% - 28px);
+}
+#planView{width:100%;height:100%;display:flex;align-items:center;justify-content:center;min-width:0}
+#planView svg{width:100%;height:100%}
+.plan-unit{cursor:pointer}
+.plan-unit rect.body{transition:.15s}
+.plan-unit:hover rect.body{stroke-width:2.5}
+.plan-unit.selected rect.body{stroke:#22d3ee;stroke-width:3;filter:drop-shadow(0 0 7px rgba(34,211,238,.7))}
+.plan-unit.exp-hit rect.body{stroke:#fbbf24;stroke-width:2.5;animation:expPulse 1.4s ease-in-out infinite}
+.plan-unit.search-hit rect.body{stroke:#60a5fa;stroke-width:2.5;stroke-dasharray:5 3}
+@keyframes expPulse{0%,100%{stroke-opacity:1}50%{stroke-opacity:.35}}
+.plan-unit text{pointer-events:none}
+#isoView{position:absolute;inset:0;display:none;overflow:hidden;cursor:grab;touch-action:none}
+#isoView:active{cursor:grabbing}
+.iso-zoom{position:absolute;left:50%;top:52%;transform-style:preserve-3d}
+.iso-scene{position:relative;transform-style:preserve-3d}
+.iso-ground{position:absolute;inset:-110px;border-radius:26px;background:radial-gradient(closest-side,rgba(30,48,86,.55),rgba(12,20,40,.15) 78%,transparent);transform:translateZ(-3px)}
+.iso-floor{
+  position:absolute;left:0;top:0;border:2px solid rgba(148,180,255,.4);border-radius:6px;
+  background:linear-gradient(rgba(122,152,214,.13) 1px,transparent 1px),linear-gradient(90deg,rgba(122,152,214,.13) 1px,transparent 1px),linear-gradient(135deg,rgba(23,37,66,.92),rgba(15,26,49,.92));
+  background-size:52px 52px,52px 52px,cover;
+}
+.iso-unit{position:absolute;transform-style:preserve-3d;cursor:pointer}
+.iso-unit .face{position:absolute}
+.iso-unit .face.top{inset:0;transform:translateZ(var(--h));background:var(--cl);border:1.5px solid var(--c);border-radius:2px}
+.iso-unit .face.south{left:0;top:100%;width:100%;height:var(--h);transform-origin:top center;transform:rotateX(90deg);background:var(--c)}
+.iso-unit .face.east{top:0;left:100%;width:var(--h);height:100%;transform-origin:center left;transform:rotateY(-90deg);background:var(--cd)}
+.iso-unit .shadow{position:absolute;inset:2px;transform:translateZ(.4px);box-shadow:0 0 20px 7px rgba(3,7,17,.5);border-radius:3px}
+.iso-unit:hover .face.top{border-color:#e0f2fe}
+.iso-unit.selected .face.top{border:2.5px solid #22d3ee;box-shadow:0 0 16px rgba(34,211,238,.75)}
+.iso-unit.exp-hit .face.top{border:2.5px solid #fbbf24;animation:expPulse 1.4s infinite}
+.iso-unit.search-hit .face.top{border:2.5px dashed #60a5fa}
+.iso-unit.ph .face.top{background:repeating-linear-gradient(45deg,rgba(91,107,133,.35) 0 8px,rgba(91,107,133,.12) 8px 16px);border:1.5px dashed #7c8aa5}
+.iso-unit.ph .face.south,.iso-unit.ph .face.east{opacity:.45}
+.iso-tag{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) translateZ(calc(var(--h) + 2px));
+  background:rgba(9,16,32,.92);border:1px solid var(--c);color:#dbeafe;font-size:11px;font-weight:600;
+  padding:2px 7px;border-radius:6px;white-space:nowrap;pointer-events:none;letter-spacing:.4px;
+}
+.iso-dim{position:absolute;color:var(--txt3);font-size:12px;transform:translateZ(1px);pointer-events:none}
+#isoView.no-grid .iso-floor{background:linear-gradient(135deg,rgba(23,37,66,.92),rgba(15,26,49,.92))}
+#isoView.no-shadow .iso-unit .shadow{display:none}
+.empty-overlay{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;z-index:4}
+.empty-rect{width:min(430px,72%);height:190px;border:2.5px dashed rgba(122,152,214,.5);border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--txt2);background:rgba(15,26,49,.4)}
+.empty-rect .ic{width:34px;height:34px;color:var(--txt3)}
+.empty-overlay h3{font-size:16px}
+.empty-overlay p{font-size:12.5px;color:var(--txt3);max-width:420px}
+/* 右侧卡片区 */
+.side-col{overflow:hidden}
+.side-col-h{padding:12px 16px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--txt3);display:flex;align-items:center;gap:8px}
+.side-col-h .ic{color:var(--cyan)}
+#cardArea{padding:14px 16px;max-height:640px;overflow-y:auto}
+.kcard{border:1px solid var(--line);border-radius:12px;padding:13px;margin-bottom:11px;background:rgba(10,18,36,.5)}
+.kcard h5{font-size:14px;display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.kcard h5 .ic{color:var(--cyan)}
+.kcard .one{font-size:12.5px;color:var(--txt2);margin-bottom:9px}
+.kcard .meta{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px}
+.kcard .acts{display:flex;gap:8px;flex-wrap:wrap}
+.hz{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 9px;border-radius:6px;border:1px solid}
+.hz.corrosive{color:#fda4af;border-color:rgba(251,113,133,.5);background:rgba(251,113,133,.1)}
+.hz.flammable{color:#fcd34d;border-color:rgba(251,191,36,.5);background:rgba(251,191,36,.1)}
+.hz.oxidizing{color:#fdba74;border-color:rgba(251,146,60,.5);background:rgba(251,146,60,.1)}
+.hz.irritant{color:#93c5fd;border-color:rgba(96,165,250,.5);background:rgba(96,165,250,.1)}
+.hz.none{color:#6ee7b7;border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.08)}
+.lib-more{display:none;margin-top:10px;border-top:1px dashed var(--line2);padding-top:10px}
+.lib-more.open{display:block}
+.lib-sec{margin-bottom:9px}
+.lib-sec b{display:block;font-size:11.5px;color:var(--txt3);margin-bottom:3px}
+.lib-sec p,.lib-sec li{font-size:12px;color:var(--txt2)}
+.lib-sec ol{padding-left:18px}
+.src-line{font-size:10.5px;color:var(--txt3);border-top:1px dashed var(--line2);padding-top:8px;margin-top:4px}
+.todo-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed rgba(122,152,214,.13);font-size:12.5px}
+.todo-row:last-child{border-bottom:none}
+.todo-row .nm{flex:1;color:var(--txt2)}
+/* 通用小组件 */
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.chip.ok{background:rgba(52,211,153,.13);color:#6ee7b7;border:1px solid rgba(52,211,153,.35)}
+.chip.warn{background:rgba(251,191,36,.12);color:#fcd34d;border:1px solid rgba(251,191,36,.38)}
+.chip.info{background:rgba(96,165,250,.12);color:#93c5fd;border:1px solid rgba(96,165,250,.35)}
+.chip.mute{background:rgba(107,124,156,.14);color:#94a3b8;border:1px solid rgba(107,124,156,.35)}
+.chip.danger{background:rgba(251,113,133,.12);color:#fda4af;border:1px solid rgba(251,113,133,.38)}
+.btn{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:9px;border:1px solid var(--line);background:rgba(15,27,50,.7);color:var(--txt2);font-size:12.5px;transition:.18s}
+.btn:hover{border-color:var(--line2);color:var(--txt)}
+.btn-primary{border:none;background:linear-gradient(135deg,#06b6d4,#3b82f6);color:#04121f;font-weight:700;box-shadow:0 4px 16px rgba(34,211,238,.3)}
+.btn-primary:hover{filter:brightness(1.12);color:#04121f}
+.btn-primary:disabled{opacity:.55;cursor:wait;filter:none}
+.btn-sm{padding:5px 10px;font-size:12px;border-radius:7px}
+.btn-amber{border-color:rgba(251,191,36,.45);color:#fcd34d;background:rgba(251,191,36,.08)}
+.toggle{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--txt2);cursor:pointer;user-select:none}
+.toggle input{display:none}
+.toggle .tk{width:32px;height:18px;border-radius:999px;background:rgba(90,110,150,.35);position:relative;transition:.2s;flex:none}
+.toggle .tk::after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#cbd5e1;transition:.2s}
+.toggle input:checked + .tk{background:rgba(34,211,238,.6)}
+.toggle input:checked + .tk::after{left:16px;background:#ecfeff}
+.zoom-ctl{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--txt3);flex-wrap:wrap}
+.zoom-ctl input[type=range]{width:90px;accent-color:var(--cyan)}
+/* 高级抽屉 */
+.adv-mask{position:fixed;inset:0;background:rgba(3,7,17,.55);backdrop-filter:blur(2px);z-index:70;opacity:0;pointer-events:none;transition:.25s}
+.adv{position:fixed;top:0;right:0;bottom:0;width:470px;max-width:96vw;z-index:75;background:linear-gradient(180deg,#0e1a31,#0a1426);border-left:1px solid var(--line2);transform:translateX(105%);transition:transform .3s cubic-bezier(.22,.9,.3,1);display:flex;flex-direction:column;box-shadow:-18px 0 50px rgba(2,6,16,.6)}
+.adv.open{transform:translateX(0)}
+.adv-mask.open{opacity:1;pointer-events:auto}
+.adv-head{padding:15px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.adv-head b{font-size:14px}
+.adv-head .sub{font-size:11px;color:var(--txt3)}
+.adv-body{flex:1;overflow-y:auto;padding:14px 16px}
+.adv-sec{margin-bottom:16px}
+.adv-sec h6{font-size:12px;color:var(--txt3);margin-bottom:9px;display:flex;align-items:center;gap:7px}
+.adv-sec h6 .ic{color:var(--cyan)}
+.adv-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:9px}
+.side-tabs{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:11px}
+.side-tabs button{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 6px;background:transparent;border:none;color:var(--txt2);font-size:12.5px;transition:.18s}
+.side-tabs button.active{color:#cffafe;background:rgba(34,211,238,.1)}
+.panel{display:none}
+.panel.active{display:block}
+.panel h4{font-size:13px;font-weight:700;color:var(--txt);margin:4px 0 10px;display:flex;align-items:center;gap:7px}
+.panel h4 .ic{color:var(--cyan)}
+.panel .sub{font-size:11.5px;color:var(--txt3);margin:-6px 0 10px}
+.src-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:rgba(10,18,36,.5);font-size:12px}
+.src-row .ic{color:var(--blue)}
+.src-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--txt)}
+.src-row .mt{color:var(--txt3);font-size:11px;white-space:nowrap}
+.ai-demo-box{border:1px solid rgba(34,211,238,.35);border-radius:12px;padding:13px;margin:12px 0;background:linear-gradient(135deg,rgba(34,211,238,.07),rgba(167,139,250,.07))}
+.ai-demo-box p{font-size:12px;color:var(--txt2);margin-bottom:10px}
+.progress{height:7px;border-radius:99px;background:rgba(90,110,150,.25);overflow:hidden;margin:8px 0 4px}
+.progress i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--cyan),var(--blue));transition:width .4s}
+.parse-stage{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--txt2);padding:4px 0}
+.parse-stage .ic{color:var(--cyan)}
+.parse-stage.done .ic{color:var(--green)}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.parse-card{border:1px solid var(--line2);border-radius:11px;padding:11px;margin-top:10px;background:rgba(10,18,36,.65)}
+.parse-card .pc-head{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.parse-card .pc-head b{font-size:13.5px}
+.parse-card ul{list-style:none;font-size:12px;color:var(--txt2)}
+.parse-card li{padding:3px 0;display:flex;gap:7px;align-items:baseline}
+.parse-card li::before{content:'·';color:var(--cyan);font-weight:900}
+.warn-line{display:flex;gap:7px;align-items:flex-start;font-size:11.5px;color:#fcd34d;padding:4px 0}
+.warn-line .ic{width:14px;height:14px;margin-top:2px}
+.gap-row{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px dashed rgba(251,191,36,.4);border-radius:9px;margin-bottom:7px;font-size:12px;background:rgba(251,191,36,.05)}
+.gap-row .nm{flex:1;color:var(--txt2)}
+.gap-row b{color:#fcd34d;font-weight:600}
+.exp-card{border:1px solid var(--line);border-radius:12px;margin-bottom:10px;background:rgba(10,18,36,.5);overflow:hidden}
+.exp-head{display:flex;align-items:center;gap:9px;padding:11px 12px;cursor:pointer;transition:.15s}
+.exp-head:hover{background:rgba(34,211,238,.05)}
+.exp-head .nm{flex:1;font-size:13px;font-weight:600}
+.exp-head .cnt{font-size:11px;color:var(--txt3)}
+.exp-body{display:none;border-top:1px solid var(--line);padding:9px 12px}
+.exp-card.open .exp-body{display:block}
+.exp-card.open .exp-head .chev{transform:rotate(90deg)}
+.chev{transition:.2s;color:var(--txt3)}
+.need-row{display:flex;align-items:center;gap:8px;padding:5.5px 0;font-size:12px;border-bottom:1px dashed rgba(122,152,214,.12)}
+.need-row:last-child{border-bottom:none}
+.need-row .nm{flex:1;color:var(--txt2)}
+.need-row .loc{font-size:10.5px;color:var(--txt3);background:rgba(96,165,250,.1);padding:1px 6px;border-radius:5px}
+.need-row.miss .nm{color:#fda4af}
+.exp-foot{font-size:11px;color:var(--txt3);margin-top:9px;display:flex;gap:6px;align-items:flex-start}
+.exp-foot .ic{width:13px;height:13px;margin-top:2px;color:var(--violet)}
+.equip-tools{display:flex;gap:8px;margin-bottom:11px;flex-wrap:wrap}
+.search-box{flex:1;display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;padding:7px 11px;background:rgba(8,15,30,.7);min-width:140px}
+.search-box input{flex:1;background:transparent;border:none;outline:none;color:var(--txt);font-size:12.5px;min-width:0}
+.search-box .ic{color:var(--txt3)}
+.equip-tools select{background:rgba(8,15,30,.7);border:1px solid var(--line);color:var(--txt2);border-radius:9px;padding:7px 9px;font-size:12px;outline:none}
+.eq-group{margin-bottom:12px}
+.eq-group-h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--txt2);padding:4px 2px}
+.eq-group-h .sw{width:9px;height:9px;border-radius:3px}
+.eq-row{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;font-size:12.5px;cursor:pointer;transition:.14s}
+.eq-row:hover{background:rgba(34,211,238,.07)}
+.eq-row .nm{flex:1;color:var(--txt)}
+.eq-row .spec{color:var(--txt3);font-size:11px}
+.eq-row .qty{color:var(--txt2);font-size:12px;white-space:nowrap}
+.eq-row .code{font-size:10.5px;color:#93c5fd;background:rgba(96,165,250,.12);padding:1px 6px;border-radius:5px}
+.eq-empty{text-align:center;color:var(--txt3);font-size:12.5px;padding:30px 0}
+.bulk-bar{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;margin-bottom:9px;background:rgba(10,18,36,.5);font-size:12px;color:var(--txt2)}
+.bulk-bar .cb-wrap{display:flex;align-items:center;gap:6px;cursor:pointer}
+.bulk-bar input[type=checkbox],.eq-cb{accent-color:var(--cyan);width:14px;height:14px;cursor:pointer;flex:none}
+#selCount{flex:1}
+.sv-row{display:flex;gap:7px;margin-bottom:12px;flex-wrap:wrap}
+.sv-row select{flex:1;min-width:110px;background:rgba(8,15,30,.7);border:1px solid var(--line);color:var(--txt2);border-radius:9px;padding:6px 8px;font-size:12px;outline:none}
+.sv-row .ed-input{width:110px}
+.stage-legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--txt2)}
+.lg-item{display:flex;align-items:center;gap:6px}
+.lg-sw{width:11px;height:11px;border-radius:3.5px;flex:none}
+.lg-sep{width:1px;height:14px;background:var(--line2)}
+/* 柜抽屉 */
+.drawer-mask{position:fixed;inset:0;background:rgba(3,7,17,.55);backdrop-filter:blur(2px);z-index:80;opacity:0;pointer-events:none;transition:.25s}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:420px;max-width:94vw;z-index:90;background:linear-gradient(180deg,#0e1a31,#0a1426);border-left:1px solid var(--line2);transform:translateX(105%);transition:transform .3s cubic-bezier(.22,.9,.3,1);display:flex;flex-direction:column;box-shadow:-18px 0 50px rgba(2,6,16,.6)}
+.drawer.open{transform:translateX(0)}
+.drawer-mask.open{opacity:1;pointer-events:auto}
+.dw-head{padding:18px 20px 14px;border-bottom:1px solid var(--line)}
+.dw-head .top{display:flex;align-items:flex-start;gap:12px}
+.dw-code{font-size:22px;font-weight:800;letter-spacing:.5px;background:linear-gradient(90deg,var(--cyan),var(--blue));-webkit-background-clip:text;background-clip:text;color:transparent}
+.dw-head .nm{font-size:14px;color:var(--txt);margin-top:2px}
+.dw-close{margin-left:auto}
+.dw-meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:11px}
+.dw-body{flex:1;overflow-y:auto;padding:16px 20px}
+.dw-note{display:flex;gap:8px;font-size:12px;color:var(--txt2);background:rgba(96,165,250,.08);border:1px solid rgba(96,165,250,.25);border-radius:10px;padding:9px 12px;margin-bottom:13px}
+.dw-note .ic{color:var(--blue);margin-top:2px}
+.layer{border:1px solid var(--line);border-radius:11px;margin-bottom:10px;overflow:hidden}
+.layer-h{display:flex;align-items:center;gap:9px;padding:10px 13px;cursor:pointer;font-size:13px;font-weight:600;background:rgba(15,27,50,.6)}
+.layer-h .cnt{margin-left:auto;font-size:11px;color:var(--txt3);font-weight:400}
+.layer-b{display:none;padding:4px 13px 9px}
+.layer.open .layer-b{display:block}
+.layer.open .chev{transform:rotate(90deg)}
+.drag-h{cursor:grab;color:var(--txt3);display:flex;align-items:center}
+.layer.drag-over{border-color:var(--cyan);box-shadow:0 0 0 2px rgba(34,211,238,.35)}
+.layer-tools{display:flex;gap:5px;margin-left:6px}
+.layer-tools button{width:22px;height:22px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--txt3);display:flex;align-items:center;justify-content:center}
+.layer-tools button:hover{color:var(--cyan);border-color:rgba(34,211,238,.5)}
+.layer-tools .ic{width:12px;height:12px}
+.item-row{display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px dashed rgba(122,152,214,.13);font-size:12.5px}
+.item-row:last-child{border-bottom:none}
+.item-row .nm{flex:1}
+.item-row .spec{display:block;font-size:10.5px;color:var(--txt3)}
+.item-row .qty{color:var(--txt2);white-space:nowrap}
+.del-btn{width:24px;height:24px;border-radius:6px;border:1px solid rgba(251,113,133,.35);background:rgba(251,113,133,.08);color:#fda4af;display:flex;align-items:center;justify-content:center;flex:none;transition:.15s}
+.del-btn:hover{background:rgba(251,113,133,.2)}
+.del-btn .ic{width:12px;height:12px}
+.lib-btn{width:24px;height:24px;border-radius:6px;border:1px solid rgba(34,211,238,.35);background:rgba(34,211,238,.08);color:#a5f3fc;display:flex;align-items:center;justify-content:center;flex:none}
+.lib-btn .ic{width:12px;height:12px}
+.ed-input{background:rgba(8,15,30,.8);border:1px solid var(--line2);border-radius:7px;color:var(--txt);padding:5px 8px;font-size:12.5px;outline:none;min-width:0}
+.ed-input:focus{border-color:var(--cyan)}
+.ed-name{flex:1}
+.ed-qty{width:64px}
+.form-line{display:flex;align-items:center;gap:9px;margin-bottom:12px;font-size:12px;color:var(--txt2)}
+.form-line .ed-input{flex:1}
+.add-item-btn{margin:6px 0 2px;width:100%;justify-content:center;border-style:dashed}
+.add-form{border:1px solid rgba(34,211,238,.4);border-radius:9px;padding:9px;margin-top:7px;background:rgba(34,211,238,.05);display:flex;flex-wrap:wrap;gap:7px}
+.add-form .ed-input{flex:1;min-width:70px}
+.add-form .ed-qty{width:60px;flex:none}
+.miss-box{border:1px dashed rgba(251,191,36,.5);background:rgba(251,191,36,.06);border-radius:11px;padding:12px 14px;margin-top:6px}
+.miss-box h5{font-size:12.5px;color:#fcd34d;display:flex;gap:7px;align-items:center;margin-bottom:7px}
+.miss-box .tags{display:flex;gap:6px;flex-wrap:wrap}
+.dw-foot{padding:13px 20px;border-top:1px solid var(--line);display:flex;gap:9px;flex-wrap:wrap}
+.dw-empty{border:2px dashed rgba(122,152,214,.4);border-radius:12px;padding:26px 16px;text-align:center;color:var(--txt2)}
+.dw-empty .ic{width:30px;height:30px;color:var(--txt3);margin-bottom:8px}
+.dw-empty p{font-size:12px;color:var(--txt3);margin:6px 0 13px}
+.toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);z-index:120;background:rgba(10,19,38,.96);border:1px solid rgba(34,211,238,.45);border-radius:12px;padding:11px 17px;font-size:13px;color:var(--txt);display:flex;align-items:center;gap:11px;opacity:0;pointer-events:none;transition:.28s;box-shadow:0 10px 34px rgba(2,6,16,.6);max-width:88vw}
+.toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.toast .ic{color:var(--cyan)}
+.toast button{border:1px solid rgba(34,211,238,.5);background:rgba(34,211,238,.12);color:#a5f3fc;padding:3px 11px;border-radius:7px;font-size:12px}
+.modal-mask{position:fixed;inset:0;z-index:110;background:rgba(3,7,17,.66);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:20px}
+.modal-mask.open{display:flex}
+.modal{width:min(560px,100%);background:linear-gradient(180deg,#101d37,#0b1526);border:1px solid var(--line2);border-radius:16px;padding:24px;box-shadow:var(--shadow)}
+.modal h3{font-size:16px;margin-bottom:12px;display:flex;align-items:center;gap:9px}
+.modal h3 .ic{color:var(--cyan)}
+.modal p,.modal li{font-size:12.8px;color:var(--txt2)}
+.modal ul{list-style:none;margin:9px 0}
+.modal li{padding:4.5px 0;display:flex;gap:8px}
+.modal li::before{content:'▸';color:var(--cyan)}
+.modal .btn{margin-top:14px}
+.modal .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.modal .form-grid .full{grid-column:1/-1}
+.modal label{display:block;font-size:11.5px;color:var(--txt3);margin-bottom:4px}
+.modal .ed-input{width:100%}
+footer{max-width:1480px;margin:0 auto;padding:0 22px 26px;font-size:11.5px;color:var(--txt3);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+footer .ic{width:13px;height:13px}
+.hidden{display:none!important}
+@media (max-width:1120px){
+  .layout{grid-template-columns:minmax(0,1fr)}
+  #cardArea{max-height:420px}
+  .stage-wrap{height:480px}
+  header{flex-wrap:wrap;gap:10px}
+  .head-right{margin-left:0}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5.5 9.2A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.8L14 9V3"/><path d="M7.5 15h9"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 3v18"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5z"/><path d="M3 7l9 5 9-5M12 12v10"/></symbol>
+  <symbol id="i-ai" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4v4h4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 9.5v4.5M12 17.2v.01"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.01"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5.5v5.6c0 5 3.4 8.6 8 10.9 4.6-2.3 8-5.9 8-10.9V5.5L12 2z"/><path d="m8.8 11.8 2.2 2.2 4.2-4.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4.5v15l13-7.5-13-7.5z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 14 7-7 7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 10 7 7 7-7"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
+
+<header>
+  <div class="brand">
+    <div class="brand-logo"><svg class="ic"><use href="#i-flask"/></svg></div>
+    <div>
+      <h1>LabPilot <em>实验室管理</em></h1>
+      <p>一句话办事 · 标准底库 · 概念原型</p>
+    </div>
+  </div>
+  <select id="floorSel" class="ed-input" style="width:auto" title="楼层 → 房间 层级"></select>
+  <nav class="room-tabs" id="roomTabs"></nav>
+  <div class="seg" id="roleSeg" title="双模式：实验员管理 / 教师教学">
+    <button data-role="manager" class="active">实验员</button>
+    <button data-role="teacher">教师</button>
+  </div>
+  <div class="head-right">
+    <span class="demo-badge">演示数据 · 底库为精选子集</span>
+    <button class="btn btn-sm" id="advBtn"><svg class="ic"><use href="#i-sliders"/></svg>高级</button>
+    <button class="icon-btn" id="aboutBtn" title="关于本演示"><svg class="ic"><use href="#i-info"/></svg></button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="statsline" id="statsBar"></div>
+
+  <div class="card omni">
+    <div class="omni-row">
+      <svg class="ic"><use href="#i-search"/></svg>
+      <input id="omniInput" type="text" placeholder="说一句话就行：酒精灯 24 盏 ／ 烧杯在哪 ／ 明天粗盐提纯 ／ 氢氧化钠说明" autocomplete="off">
+      <button class="btn btn-primary" id="omniGo">办</button>
+    </div>
+    <div class="omni-chips" id="omniChips"></div>
+  </div>
+
+  <div class="layout">
+    <section class="card stage-card">
+      <div class="stage-toolbar">
+        <div class="seg" id="viewSeg">
+          <button data-view="plan" class="active"><svg class="ic"><use href="#i-grid"/></svg>平面图</button>
+          <button data-view="iso"><svg class="ic"><use href="#i-cube"/></svg>立体图</button>
+        </div>
+        <span class="stage-note">点柜号看里面 · 其余操作都在「高级」里</span>
+      </div>
+      <div class="stage-wrap" id="stageWrap">
+        <div id="planView"></div>
+        <div id="isoView"></div>
+        <div class="empty-overlay" id="emptyOverlay">
+          <div class="empty-rect"><svg class="ic"><use href="#i-box"/></svg><div>这个实验室还没有任何资料</div></div>
+          <h3>空白也没关系 —— 有什么，显示什么</h3>
+          <p>不用先录齐数据。让 AI 按房间类型生成一份样例，之后用真实台账逐步替换。</p>
+          <button class="btn btn-primary" id="genRoomBtn"><svg class="ic"><use href="#i-ai"/></svg>AI 生成样例实验室（演示）</button>
+        </div>
+        <div class="stage-hint" id="stageHint"></div>
+      </div>
+    </section>
+
+    <aside class="card side-col">
+      <div class="side-col-h"><svg class="ic"><use href="#i-book"/></svg>当前卡片 · 系统只给你当下需要的那一张</div>
+      <div id="cardArea"></div>
+    </aside>
+  </div>
+</div>
+
+<footer>
+  <svg class="ic"><use href="#i-shield"/></svg>
+  <span>概念演示：台账为虚构样例；标准底库为精选子集（试剂安全信息按 GB/T 16483 SDS 框架与 GHS 分类编写，装备目录框架参考 JY/T 0386-2006 及 2019 版配置标准），全量目录与 SDS 需官方导入；AI 不编造安全信息。</span>
+</footer>
+
+<!-- 高级抽屉：所有低频/高级功能收在这里 -->
+<div class="adv-mask" id="advMask"></div>
+<div class="adv" id="advDrawer" role="dialog" aria-label="高级功能">
+  <div class="adv-head">
+    <svg class="ic lg" style="color:var(--cyan)"><use href="#i-sliders"/></svg>
+    <div><b>高级功能</b><div class="sub">低频操作都在这里，主界面保持干净</div></div>
+    <button class="icon-btn" id="advClose" style="margin-left:auto" title="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="adv-body">
+    <div class="adv-sec">
+      <h6><svg class="ic"><use href="#i-eye"/></svg>视图与显示</h6>
+      <div class="adv-row">
+        <label class="toggle"><input type="checkbox" id="tglLabels" checked><span class="tk"></span>柜号标签</label>
+        <label class="toggle"><input type="checkbox" id="tglPh" checked><span class="tk"></span>缺失占位</label>
+      </div>
+      <div class="adv-row zoom-ctl hidden" id="zoomCtl"><span>缩放</span><input type="range" id="zoomRange" min="55" max="180" value="100"></div>
+      <div class="adv-row zoom-ctl hidden" id="isoCtl">
+        <span>柜高</span><input type="range" id="heightRange" min="60" max="140" value="100">
+        <label class="toggle"><input type="checkbox" id="tglSpin"><span class="tk"></span>自动旋转</label>
+      </div>
+      <div class="adv-row zoom-ctl hidden" id="isoCtl2">
+        <span>俯仰</span><input type="range" id="pitchRange" min="30" max="82" value="58">
+        <span>旋转</span><input type="range" id="yawRange" min="-180" max="180" value="-32">
+      </div>
+      <div class="adv-row zoom-ctl hidden" id="isoCtl3">
+        <label class="toggle"><input type="checkbox" id="tglGrid" checked><span class="tk"></span>地面网格</label>
+        <label class="toggle"><input type="checkbox" id="tglShadow" checked><span class="tk"></span>投影</label>
+      </div>
+      <div class="adv-row"><div class="stage-legend" id="legendBar"></div></div>
+    </div>
+    <div class="adv-sec">
+      <h6><svg class="ic"><use href="#i-box"/></svg>数据操作</h6>
+      <div class="adv-row">
+        <button class="btn btn-primary btn-sm" id="newUnitBtn"><svg class="ic"><use href="#i-plus"/></svg>新增柜体</button>
+        <button class="btn btn-sm" id="exportBtn"><svg class="ic"><use href="#i-download"/></svg>导出数据</button>
+        <button class="btn btn-sm" id="resetBtn"><svg class="ic"><use href="#i-reset"/></svg>重置演示</button>
+      </div>
+    </div>
+    <div class="adv-sec">
+      <h6><svg class="ic"><use href="#i-list"/></svg>台账与核对</h6>
+      <div class="side-tabs" id="sideTabs">
+        <button data-panel="ai" class="active"><svg class="ic"><use href="#i-ai"/></svg>AI 导入</button>
+        <button data-panel="exp"><svg class="ic"><use href="#i-flask"/></svg>实验</button>
+        <button data-panel="equip"><svg class="ic"><use href="#i-list"/></svg>器材</button>
+      </div>
+      <div class="panel active" id="panel-ai">
+        <h4><svg class="ic"><use href="#i-doc"/></svg>已导入的资料</h4>
+        <div id="srcList"></div>
+        <div class="ai-demo-box">
+          <p><b style="color:#a5f3fc">试一试：</b>把一份"手写台账扫描件"交给 AI，看它自动变成柜子与器材；识别不全处生成占位矩形。</p>
+          <button class="btn btn-primary" id="aiDemoBtn" style="width:100%;justify-content:center"><svg class="ic"><use href="#i-play"/></svg>模拟导入：准备室手写台账.pdf</button>
+          <div id="aiProgress" class="hidden"></div>
+          <div id="aiResult"></div>
+        </div>
+        <h4 style="margin-top:16px"><svg class="ic"><use href="#i-alert"/></svg>资料缺口</h4>
+        <p class="sub">缺什么补什么，不影响其它内容展示。</p>
+        <div id="gapList"></div>
+        <h4 style="margin-top:16px"><svg class="ic"><use href="#i-target"/></svg>资料完整度</h4>
+        <div class="progress"><i id="completenessBar" style="width:0%"></i></div>
+        <p class="sub" id="completenessText" style="margin:4px 0 0"></p>
+      </div>
+      <div class="panel" id="panel-exp">
+        <h4><svg class="ic"><use href="#i-flask"/></svg>实验器材核对</h4>
+        <p class="sub">点开实验，平面图高亮器材所在柜子。</p>
+        <div id="expList"></div>
+        <div class="exp-foot"><svg class="ic"><use href="#i-ai"/></svg><span>缺口可一键加入采购清单（演示）。</span></div>
+      </div>
+      <div class="panel" id="panel-equip">
+        <div class="sv-row">
+          <select id="savedViews" title="已保存的视图"><option value="">已存视图…</option></select>
+          <input id="svName" class="ed-input" placeholder="视图名称">
+          <button class="btn btn-sm" id="svSave">保存视图</button>
+        </div>
+        <div class="bulk-bar">
+          <label class="cb-wrap"><input type="checkbox" id="selAll"><span>全选</span></label>
+          <span id="selCount">已选 0 项</span>
+          <button class="btn btn-sm btn-amber" id="bulkDel" disabled>删除所选</button>
+        </div>
+        <div class="equip-tools">
+          <div class="search-box"><svg class="ic"><use href="#i-search"/></svg><input id="equipSearch" type="text" placeholder="搜索器材…"></div>
+          <select id="equipFilter" title="按类别筛选"></select>
+          <select id="equipSort" title="排序方式">
+            <option value="unit">按柜号</option><option value="name">按名称</option><option value="qty">按数量</option>
+          </select>
+        </div>
+        <div id="equipList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 柜抽屉 -->
+<div class="drawer-mask" id="drawerMask"></div>
+<div class="drawer" id="drawer" role="dialog" aria-label="柜内器材详情">
+  <div class="dw-head">
+    <div class="top">
+      <div><div class="dw-code" id="dwCode"></div><div class="nm" id="dwName"></div></div>
+      <button class="icon-btn dw-close" id="dwClose" title="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="dw-meta" id="dwMeta"></div>
+  </div>
+  <div class="dw-body" id="dwBody"></div>
+  <div class="dw-foot" id="dwFoot"></div>
+</div>
+
+<div class="modal-mask" id="simMask">
+  <div class="modal" style="width:min(960px,100%)">
+    <h3><svg class="ic lg"><use href="#i-play"/></svg><span id="simTitle">仿真实验</span></h3>
+    <p id="simNote" style="margin-bottom:10px"></p>
+    <div id="simHost" style="height:480px;border:1px solid var(--line2);border-radius:12px;overflow:hidden;background:#0a1426"></div>
+    <div style="display:flex;gap:9px;margin-top:12px">
+      <button class="btn" id="simClose">关闭</button>
+      <a class="btn btn-primary" id="simOpen" target="_blank" rel="noopener">新窗口打开</a>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><svg class="ic"><use href="#i-check"/></svg><span id="toastMsg"></span><button id="toastAction" class="hidden">撤销</button></div>
+
+<div class="modal-mask" id="newUnitMask">
+  <div class="modal">
+    <h3><svg class="ic lg"><use href="#i-plus"/></svg>新增柜体</h3>
+    <p>登记一个新柜子。内容可以稍后补录 —— 先有柜号，就有占位矩形。</p>
+    <div class="form-grid">
+      <div><label>柜号</label><input id="nuCode" class="ed-input" placeholder="如 C-03"></div>
+      <div><label>名称</label><input id="nuName" class="ed-input" placeholder="如 准备柜"></div>
+      <div><label>类别</label><select id="nuCat" class="ed-input"></select></div>
+      <div><label>宽度（米）</label><input id="nuW" class="ed-input" type="number" step="0.1" min="0.3" value="1.6"></div>
+      <div><label>深度（米）</label><input id="nuD" class="ed-input" type="number" step="0.1" min="0.3" value="0.5"></div>
+      <div><label>高度（米）</label><input id="nuH" class="ed-input" type="number" step="0.1" min="0.3" value="2.0"></div>
+    </div>
+    <div style="display:flex;gap:9px">
+      <button class="btn btn-primary" id="nuCreate">创建柜体</button>
+      <button class="btn" id="nuCancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="aboutMask">
+  <div class="modal">
+    <h3><svg class="ic lg"><use href="#i-flask"/></svg>关于本演示</h3>
+    <p>「实验室管理插件」可交互概念原型 v1.1：表面极简、底层极厚。</p>
+    <ul>
+      <li><b>一个输入框办事</b>：入库、找东西、备实验、查说明，都是一句话；AI 预填、你只点确认。</li>
+      <li><b>标准底库</b>：试剂带 CAS 号、用途、使用方法、储存与禁配、GHS 危险类别；器材带用途与操作要点。演示为精选子集，全量走官方导入。</li>
+      <li><b>渐进披露</b>：主界面只有输入框、图、卡片；编辑/批量/立体调节/导入等全部收进「高级」。</li>
+      <li><b>有什么显示什么</b>：缺资料生成占位矩形与缺口清单，绝不虚构；安全信息匹配不到就标缺。</li>
+    </ul>
+    <button class="btn btn-primary" id="aboutClose">开始体验</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clone = o => JSON.parse(JSON.stringify(o));
+const icon = (n, cls) => '<svg class="' + (cls || 'ic') + '"><use href="#i-' + n + '"/></svg>';
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const CATS = {
+  glass:{name:'玻璃器皿',c:'#22d3ee'}, heat:{name:'加热器具',c:'#fb923c'}, metal:{name:'金属器具',c:'#60a5fa'},
+  reagent:{name:'试剂药品',c:'#fb7185'}, measure:{name:'测量仪器',c:'#a78bfa'}, consum:{name:'耗材',c:'#2dd4bf'},
+  model:{name:'模型标本',c:'#34d399'}, safety:{name:'安全设施',c:'#fbbf24'}, mech:{name:'力学器材',c:'#60a5fa'},
+  elec:{name:'电学器材',c:'#fbbf24'}, optics:{name:'光学器材',c:'#a78bfa'}, general:{name:'通用工具',c:'#2dd4bf'},
+  bench:{name:'实验台',c:'#8296bb'}, unknown:{name:'待登记',c:'#5b6b85'}
+};
+const HZ = { corrosive:'腐蚀', flammable:'易燃', oxidizing:'氧化', irritant:'刺激', none:'常规' };
+function shade(hex,f){const n=parseInt(hex.slice(1),16);return 'rgb('+Math.min(255,Math.round(((n>>16)&255)*f))+','+Math.min(255,Math.round(((n>>8)&255)*f))+','+Math.min(255,Math.round((n&255)*f))+')';}
+function tint(hex,a){const n=parseInt(hex.slice(1),16);return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+a+')';}
+
+/* ============ 标准底库（演示精选子集） ============
+   试剂安全信息按 GB/T 16483-2008 SDS 框架 + GHS(GB 30000 系列) 分类编写；
+   装备目录框架参考 JY/T 0386-2006 与 2019 版义务教育教学装备配置标准。
+   全量目录/SDS 为正式出版物，需官方导入；本子集仅演示结构与匹配流程。 */
+const LIB = [
+ {id:'hcl',name:'稀盐酸',aliases:['盐酸'],cas:'7647-01-0',cat:'reagent',unit:'瓶',hz:['corrosive'],
+  use:'提供酸性环境：制取二氧化碳/氢气、中和反应、除锈演示。',
+  methods:['用量筒或滴管取用，禁止口吸移液','稀释浓酸时务必酸入水并搅拌','取用后立即盖紧瓶塞'],
+  storage:'阴凉通风，与碱类、氰化物、活泼金属、氧化剂分柜存放',
+  incompat:['碱类','氰化物','活泼金属','强氧化剂'],ppe:['护目镜','耐酸手套'],
+  emergency:'皮肤接触立即用大量流动清水冲洗至少 15 分钟；误服不催吐，立即就医',
+  std:'GB/T 16483-2008 SDS 框架 · GHS 腐蚀'},
+ {id:'h2so4',name:'稀硫酸',aliases:['硫酸'],cas:'7664-93-9',cat:'reagent',unit:'瓶',hz:['corrosive'],
+  use:'酸性介质与电解质：制氢气、电解实验、催化演示。',
+  methods:['酸入水稀释并持续搅拌','用滴管或量筒取用','沾到皮肤先拭去再大量水冲'],
+  storage:'阴凉通风，与碱类、有机物、金属粉末分开',
+  incompat:['碱类','有机物','金属粉末'],ppe:['护目镜','耐酸手套'],
+  emergency:'大量流动清水冲洗 15 分钟以上；就医',
+  std:'GB/T 16483-2008 SDS 框架 · GHS 腐蚀'},
+ {id:'naoh',name:'氢氧化钠',aliases:['烧碱','火碱'],cas:'1310-73-2',cat:'reagent',unit:'瓶',hz:['corrosive'],
+  use:'提供碱性环境：中和滴定、吸收二氧化碳、配制碱液。',
+  methods:['用药匙取固体，勿用手接触','溶解放热，边加边搅拌','易潮解，称量要快并立即密封'],
+  storage:'密封干燥，与酸类分开存放',
+  incompat:['酸类','铵盐'],ppe:['护目镜','手套'],
+  emergency:'皮肤/眼睛立即大量清水冲洗 15 分钟；就医',
+  std:'GB/T 16483-2008 SDS 框架 · GHS 腐蚀'},
+ {id:'nacl',name:'氯化钠',aliases:['食盐'],cas:'7647-14-5',cat:'reagent',unit:'瓶',hz:['none'],
+  use:'粗盐提纯的原料；配制生理盐水演示。',
+  methods:['药匙取用','溶解时玻璃棒搅拌加速'],
+  storage:'干燥密封，常规试剂柜',incompat:[],ppe:['常规'],
+  emergency:'常规化学品，避免入眼',std:'GB/T 16483-2008 SDS 框架 · 常规'},
+ {id:'cuso4',name:'硫酸铜',aliases:['胆矾','蓝矾'],cas:'7758-99-8',cat:'reagent',unit:'瓶',hz:['irritant'],
+  use:'晶体生长与电解液演示；无水物用于检验水分。',
+  methods:['药匙取用','溶液勿接触伤口','废液回收不得倒入下水道'],
+  storage:'密封，与食品类隔离',incompat:['强还原剂'],ppe:['手套'],
+  emergency:'接触后清水冲洗；误服就医',std:'GB/T 16483-2008 SDS 框架 · GHS 刺激/环境危害'},
+ {id:'caco3',name:'碳酸钙',aliases:['石灰石','大理石'],cas:'471-34-1',cat:'reagent',unit:'瓶',hz:['none'],
+  use:'与稀盐酸反应制取二氧化碳；建筑材料演示。',
+  methods:['镊子取块状固体','块状沿壁滑入容器防破底'],
+  storage:'干燥常规柜',incompat:['酸类(反应)'],ppe:['常规'],
+  emergency:'常规化学品',std:'GB/T 16483-2008 SDS 框架 · 常规'},
+ {id:'etoh',name:'无水乙醇',aliases:['酒精','乙醇'],cas:'64-17-5',cat:'reagent',unit:'瓶',hz:['flammable'],
+  use:'燃料与溶剂：酒精灯燃料、萃取与消毒演示。',
+  methods:['远离明火取用','用毕立即盖紧','洒落先通风再清理'],
+  storage:'易燃品柜，远离火源与氧化剂',incompat:['强氧化剂'],ppe:['常规','通风'],
+  emergency:'小火用湿布/沙土盖灭；大量泄漏撤离并通风',std:'GB/T 16483-2008 SDS 框架 · GHS 易燃'},
+ {id:'phenol',name:'酚酞指示剂',aliases:['酚酞'],cas:'77-09-8',cat:'reagent',unit:'瓶',hz:['irritant'],
+  use:'酸碱指示：酸中无色、碱中变红，用于滴定终点判断。',
+  methods:['滴加 1–2 滴即可','避光保存防变质'],
+  storage:'密封避光',incompat:['强氧化剂'],ppe:['常规'],
+  emergency:'接触后清水冲洗',std:'GB/T 16483-2008 SDS 框架 · GHS 刺激'},
+ {id:'litmus',name:'石蕊试液',aliases:['石蕊'],cas:'—',cat:'reagent',unit:'瓶',hz:['none'],
+  use:'酸碱指示：酸红碱蓝，快速判断溶液酸碱性。',
+  methods:['滴加 1–2 滴','与酚酞配合交叉验证'],
+  storage:'密封常规柜',incompat:[],ppe:['常规'],emergency:'常规化学品',std:'SDS 框架 · 常规'},
+ {id:'methylorange',name:'甲基橙',aliases:[],cas:'547-58-0',cat:'reagent',unit:'瓶',hz:['irritant'],
+  use:'酸碱指示：酸红碱黄，适用于强酸滴定终点。',
+  methods:['滴加 1–2 滴','变色范围 pH 3.1–4.4'],
+  storage:'密封常规柜',incompat:['强氧化剂'],ppe:['常规'],emergency:'接触后清水冲洗',std:'GB/T 16483-2008 SDS 框架 · GHS 刺激'},
+ {id:'h2o2',name:'过氧化氢',aliases:['双氧水'],cas:'7722-84-1',cat:'reagent',unit:'瓶',hz:['oxidizing','corrosive'],
+  use:'制取氧气（二氧化锰催化）；消毒演示。',
+  methods:['避光取用','与催化剂分开放置','浓度越高越需谨慎'],
+  storage:'棕色瓶阴凉避光，与还原剂/有机物分开',incompat:['还原剂','有机物','金属粉末'],ppe:['护目镜','手套'],
+  emergency:'皮肤立即大量清水冲洗；就医',std:'GB/T 16483-2008 SDS 框架 · GHS 氧化/腐蚀'},
+ {id:'kmno4',name:'高锰酸钾',aliases:['灰锰氧'],cas:'7722-64-7',cat:'reagent',unit:'瓶',hz:['oxidizing'],
+  use:'加热制取氧气；强氧化剂性质演示。',
+  methods:['药匙取用','加热时试管口略向下倾斜','勿与有机物研磨混合'],
+  storage:'与有机物、还原剂分柜',incompat:['有机物','还原剂','甘油'],ppe:['手套'],
+  emergency:'接触后清水冲洗；误服就医',std:'GB/T 16483-2008 SDS 框架 · GHS 氧化'},
+ {id:'beaker',name:'烧杯套装',aliases:['烧杯'],cas:'—',cat:'glass',unit:'只',hz:['none'],
+  use:'溶解、配制与加热液体的通用容器。',
+  methods:['加热垫石棉网/陶土网，不可干烧','搅拌用玻璃棒勿碰壁'],
+  storage:'干燥器皿柜倒置防尘',incompat:[],ppe:['隔热手套(加热时)'],emergency:'破裂小心划伤',std:'JY/T 0386-2006 目录框架 · 玻璃仪器'},
+ {id:'cylinder',name:'量筒',aliases:[],cas:'—',cat:'glass',unit:'只',hz:['none'],
+  use:'粗略量取液体体积。',
+  methods:['视线与凹液面最低处水平读数','不能加热、不能作反应容器'],
+  storage:'干燥器皿柜',incompat:[],ppe:['常规'],emergency:'破裂小心划伤',std:'JY/T 0386-2006 目录框架 · 量器'},
+ {id:'volflask',name:'容量瓶',aliases:[],cas:'—',cat:'glass',unit:'只',hz:['none'],
+  use:'精确配制一定体积的溶液。',
+  methods:['使用前检漏','转移用玻璃棒引流','定容时胶头滴管逐滴加至刻度'],
+  storage:'干燥器皿柜，磨口塞配对',incompat:[],ppe:['常规'],emergency:'不能加热防炸裂',std:'JY/T 0386-2006 目录框架 · 量器'},
+ {id:'erlen',name:'锥形瓶',aliases:[],cas:'—',cat:'glass',unit:'只',hz:['none'],
+  use:'滴定反应容器与气体发生容器。',
+  methods:['滴定时旋摇混匀','加热垫网'],
+  storage:'干燥器皿柜',incompat:[],ppe:['常规'],emergency:'破裂小心划伤',std:'JY/T 0386-2006 目录框架 · 玻璃仪器'},
+ {id:'alclamp',name:'酒精灯',aliases:[],cas:'—',cat:'heat',unit:'盏',hz:['flammable'],
+  use:'实验室常用低温热源。',
+  methods:['火柴点燃，灯帽盖灭（禁止吹灭）','酒精量 1/3–2/3','禁止向燃着的灯内添酒精'],
+  storage:'盖紧灯帽，远离易燃物',incompat:['明火旁添酒精'],ppe:['常规'],emergency:'洒出燃烧用湿布盖灭',std:'JY/T 0386-2006 目录框架 · 加热器具'},
+ {id:'tripod',name:'三脚架',aliases:[],cas:'—',cat:'heat',unit:'个',hz:['none'],
+  use:'支撑加热中的容器，配合泥三角/石棉网。',
+  methods:['放稳后再置容器','加热后勿徒手触碰'],
+  storage:'干燥柜',incompat:[],ppe:['隔热手套'],emergency:'烫伤冷水冲',std:'JY/T 0386-2006 目录框架 · 支架'},
+ {id:'asbestos',name:'石棉网',aliases:['陶土网'],cas:'—',cat:'heat',unit:'片',hz:['none'],
+  use:'使容器受热均匀，防止局部过热炸裂。',
+  methods:['置于三脚架/铁圈上','破损即更换'],
+  storage:'干燥平放',incompat:[],ppe:['常规'],emergency:'破损纤维勿吸入',std:'JY/T 0386-2006 目录框架 · 加热器具'},
+ {id:'evapdish',name:'蒸发皿',aliases:[],cas:'—',cat:'heat',unit:'个',hz:['none'],
+  use:'蒸发浓缩、结晶固体。',
+  methods:['加热时玻璃棒不断搅拌','出现较多固体即停热用余热蒸干','坩埚钳取放'],
+  storage:'干燥柜',incompat:[],ppe:['坩埚钳','隔热'],emergency:'烫伤冷水冲',std:'JY/T 0386-2006 目录框架 · 加热器具'},
+ {id:'ironstand',name:'铁架台',aliases:['铁架台含铁夹'],cas:'—',cat:'metal',unit:'套',hz:['none'],
+  use:'固定和支持各种装置（过滤、加热、滴定）。',
+  methods:['重心落在底座内','夹持松紧适度'],
+  storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'防倾倒砸伤',std:'JY/T 0386-2006 目录框架 · 支架'},
+ {id:'tweezers',name:'镊子',aliases:[],cas:'—',cat:'metal',unit:'把',hz:['none'],
+  use:'取用块状固体与小型器材。',methods:['块状沿壁滑入','用后擦净'],storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'尖端防刺伤',std:'JY/T 0386-2006 目录框架 · 工具'},
+ {id:'spatula',name:'药匙',aliases:[],cas:'—',cat:'metal',unit:'支',hz:['none'],
+  use:'取用粉末状或小颗粒固体。',methods:['一药一匙或擦净再用','瓶塞倒放'],storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 工具'},
+ {id:'tuberack',name:'试管架',aliases:[],cas:'—',cat:'metal',unit:'个',hz:['none'],
+  use:'放置与晾干试管。',methods:['加热后的试管冷却再放'],storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 支架'},
+ {id:'glassrod',name:'玻璃棒',aliases:[],cas:'—',cat:'glass',unit:'根',hz:['none'],
+  use:'搅拌、引流、转移液体。',methods:['搅拌勿碰器壁','引流下端靠三层滤纸侧'],storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'破裂小心划伤',std:'JY/T 0386-2006 目录框架 · 玻璃仪器'},
+ {id:'funnel',name:'漏斗',aliases:[],cas:'—',cat:'glass',unit:'只',hz:['none'],
+  use:'过滤与向小口容器加液。',methods:['滤纸贴紧无气泡','下端管口靠烧杯内壁'],storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'破裂小心划伤',std:'JY/T 0386-2006 目录框架 · 玻璃仪器'},
+ {id:'filterpaper',name:'滤纸',aliases:[],cas:'—',cat:'consum',unit:'盒',hz:['none'],
+  use:'过滤分离固液。',methods:['一贴二低三靠','润湿后贴紧漏斗'],storage:'干燥防尘',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 耗材'},
+ {id:'gasjar',name:'集气瓶',aliases:[],cas:'—',cat:'glass',unit:'只',hz:['none'],
+  use:'收集与贮存气体。',methods:['排水法/排空气法按气体性质选','毛玻璃片盖口'],storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'破裂小心划伤',std:'JY/T 0386-2006 目录框架 · 玻璃仪器'},
+ {id:'burette',name:'滴定管',aliases:['酸式滴定管'],cas:'—',cat:'measure',unit:'支',hz:['none'],
+  use:'精确量取滴定液体积。',methods:['检漏→润洗→排气泡','读数视线水平','酸式装酸/氧化液，碱式装碱液'],storage:'洗净倒置晾干',incompat:['碱液装酸式管'],ppe:['常规'],emergency:'破裂小心划伤',std:'JY/T 0386-2006 目录框架 · 量器'},
+ {id:'balance',name:'电子天平',aliases:['托盘天平'],cas:'—',cat:'measure',unit:'台',hz:['none'],
+  use:'称量固体质量。',methods:['水平放置并调零','药品不直接放盘上','称量纸/烧杯承装'],storage:'干燥防震',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 测量'},
+ {id:'dropper',name:'胶头滴管',aliases:['滴管'],cas:'—',cat:'glass',unit:'支',hz:['none'],
+  use:'吸取与滴加少量液体。',methods:['垂直悬空滴加','不平放不倒置','专管专用'],storage:'洗净晾干',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 玻璃仪器'},
+ {id:'rubberstopper',name:'橡胶塞',aliases:[],cas:'—',cat:'consum',unit:'个',hz:['none'],
+  use:'密封容器并插导管。',methods:['选孔匹配导管','润湿后旋入'],storage:'干燥避光',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 耗材'},
+ {id:'rubbertube',name:'胶皮管',aliases:['导管'],cas:'—',cat:'consum',unit:'根',hz:['none'],
+  use:'连接装置导气导液。',methods:['检查气密性','老化开裂即换'],storage:'干燥避光',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 耗材'},
+ {id:'microscope',name:'显微镜',aliases:[],cas:'—',cat:'measure',unit:'台',hz:['none'],
+  use:'观察细胞等微小结构。',methods:['先低倍后高倍','调焦先粗后细','镜头用擦镜纸'],storage:'防尘罩干燥',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0621-2019 目录框架 · 生物'},
+ {id:'convexlens',name:'凸透镜',aliases:[],cas:'—',cat:'optics',unit:'个',hz:['none'],
+  use:'探究凸透镜成像规律。',methods:['与烛焰/光屏共轴','记录物距像距'],storage:'软垫防刮',incompat:[],ppe:['常规'],emergency:'防摔碎',std:'JY/T 0386-2006 目录框架 · 光学'},
+ {id:'optbench',name:'光具座',aliases:[],cas:'—',cat:'optics',unit:'套',hz:['none'],
+  use:'固定光学元件并读位置。',methods:['元件中心同高共轴'],storage:'干燥平放',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 光学'},
+ {id:'springScale',name:'弹簧测力计',aliases:['测力计'],cas:'—',cat:'mech',unit:'个',hz:['none'],
+  use:'测量力的大小。',methods:['使用前校零','不超量程','视线垂直刻度'],storage:'干燥悬挂',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 力学'},
+ {id:'ammeter',name:'电流表',aliases:[],cas:'—',cat:'elec',unit:'只',hz:['none'],
+  use:'测量电路电流。',methods:['串联接入','禁止直接接电源两极','先大量程试触'],storage:'干燥柜',incompat:['直接接电源'],ppe:['常规'],emergency:'短路立即断电',std:'JY/T 0386-2006 目录框架 · 电学'},
+ {id:'voltmeter',name:'电压表',aliases:[],cas:'—',cat:'elec',unit:'只',hz:['none'],
+  use:'测量电路电压。',methods:['并联接入','先大量程试触'],storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'常规',std:'JY/T 0386-2006 目录框架 · 电学'},
+ {id:'rheostat',name:'滑动变阻器',aliases:['变阻器'],cas:'—',cat:'elec',unit:'个',hz:['none'],
+  use:'改变电阻以调节电流/电压。',methods:['一上一下接线','闭合开关前阻值最大'],storage:'干燥柜',incompat:[],ppe:['常规'],emergency:'过热断电',std:'JY/T 0386-2006 目录框架 · 电学'}
+];
+const libById = id => LIB.find(l => l.id === id);
+function libByName(name){
+  const n = String(name || '').trim();
+  if (!n) return null;
+  return LIB.find(l => l.name === n || (l.aliases || []).includes(n)) ||
+         LIB.find(l => l.name.includes(n) || n.includes(l.name) || (l.aliases || []).some(a => n.includes(a) || a.includes(n))) || null;
+}
+
+/* ============ 演示台账 ============ */
+const it = (name, spec, qty, unit, status, note) => ({ name, spec: spec || '', qty, unit: unit || '件', status: status || 'ok', note: note || '' });
+const layer = (name, items) => ({ name, items });
+const cab = (id, name, cat, x, y, w, d, h, layers, missingFields, note) =>
+  ({ id, code:id, name, cat, kind:'cabinet', x, y, w, d, h, layers, missingFields: missingFields || [], note: note || '', source:'excel' });
+const bench = (id, x, y) => ({ id, code:id, name:'学生实验台', cat:'bench', kind:'bench', x, y, w:1.5, d:0.9, h:0.8,
+  layers:[layer('台面', [it('实验台', '1500×900mm 水电到桌', 1, '张')])], missingFields:[], note:'', source:'manual' });
+const BASE = {
+  chem: { id:'chem', name:'中学化学实验室', short:'化学实验室', status:'demo', room:{w:9.6,d:7.2},
+    units:[
+      cab('A-01','玻璃器皿柜','glass',0.5,0.45,1.6,0.5,2.0,[
+        layer('第一层',[it('烧杯套装','50/100/250/500mL',24,'只'),it('量筒','10mL',6,'只'),it('量筒','100mL',4,'只')]),
+        layer('第二层',[it('容量瓶','100mL',8,'只'),it('容量瓶','250mL',6,'只'),it('锥形瓶','250mL',12,'只')]),
+        layer('第三层',[it('培养皿','90mm',20,'套'),it('玻璃棒','30cm',30,'根'),it('漏斗','60mm',10,'只')])
+      ],['购置日期'],'购置台账尚未导入，AI 可稍后补齐'),
+      cab('A-02','加热器具柜','heat',2.3,0.45,1.6,0.5,2.0,[
+        layer('第一层',[it('酒精灯','150mL',24,'盏'),it('三脚架','中号',12,'个'),it('泥三角','—',12,'个')]),
+        layer('第二层',[it('石棉网','125mm',20,'片'),it('试管夹','木质',24,'个')])
+      ],['责任人']),
+      cab('A-03','金属器具柜','metal',4.1,0.45,1.6,0.5,2.0,[
+        layer('第一层',[it('铁架台','含铁夹',12,'套'),it('坩埚钳','—',12,'把')]),
+        layer('第二层',[it('镊子','不锈钢',24,'把'),it('药匙','—',24,'支'),it('试管架','6孔',12,'个')])
+      ],[]),
+      cab('A-04','试剂柜 · 无机','reagent',5.9,0.45,1.6,0.5,2.0,[
+        layer('第一层',[it('稀盐酸','500mL',6,'瓶'),it('稀硫酸','500mL',4,'瓶'),it('氢氧化钠','500g',4,'瓶')]),
+        layer('第二层',[it('氯化钠','500g',6,'瓶'),it('硫酸铜','500g',3,'瓶'),it('碳酸钙','500g',5,'瓶')])
+      ],['危化品台账'],'危化品需双人双锁管理（演示提示）'),
+      cab('A-05','试剂柜 · 有机','reagent',7.7,0.45,1.4,0.5,2.0,[
+        layer('第一层',[it('无水乙醇','500mL',8,'瓶'),it('酚酞指示剂','25mL',4,'瓶')]),
+        layer('第二层',[it('石蕊试液','25mL',4,'瓶'),it('甲基橙','25mL',2,'瓶')])
+      ],['有效期']),
+      cab('B-01','仪器柜','measure',0.5,3.0,1.6,0.5,2.0,[
+        layer('第一层',[it('电子天平','0.01g',4,'台'),it('托盘天平','200g',6,'台')]),
+        layer('第二层',[it('温度计','0–100°C',20,'支'),it('秒表','电子',8,'块'),it('pH试纸','广范',10,'盒')])
+      ],[]),
+      cab('B-02','耗材柜','consum',2.3,3.0,1.6,0.5,2.0,[
+        layer('第一层',[it('滤纸','盒装',8,'盒'),it('橡胶塞','混装',30,'个'),it('胶皮管','2m',15,'根')]),
+        layer('第二层',[it('胶头滴管','—',40,'支'),it('标签纸','—',5,'包')])
+      ],['低库存阈值']),
+      cab('B-03','模型标本柜','model',5.9,3.0,1.6,0.5,2.0,[
+        layer('第一层',[it('分子结构模型','球棍式',6,'套'),it('晶体结构模型','—',3,'套')]),
+        layer('第二层',[it('元素周期表挂图','—',2,'张')])
+      ],['存放位置'],'部分模型暂存准备室，待盘点'),
+      { id:'B-04',code:'B-04',name:'待登记柜',cat:'unknown',kind:'placeholder',x:7.7,y:3.0,w:1.4,d:0.5,h:2.0,
+        layers:[],missingFields:['器材清单','照片'],note:'台账中只有柜号，内容未知 —— 这就是"占位矩形"',source:null },
+      bench('T-01',1.2,4.35),bench('T-02',3.9,4.35),bench('T-03',6.6,4.35),
+      bench('T-04',1.2,5.75),bench('T-05',3.9,5.75),bench('T-06',6.6,5.75),
+      { id:'F-01',code:'F-01',name:'通风橱',cat:'safety',kind:'fume',x:8.35,y:1.35,w:1.05,d:1.5,h:2.35,
+        layers:[layer('橱内',[it('通风橱','1.05m 台式',1,'台'),it('洗瓶','500mL',4,'个')])],missingFields:['年检记录'],note:'',source:'manual' },
+      cab('S-01','安全柜','safety',8.35,4.6,1.05,0.6,1.6,[
+        layer('第一层',[it('灭火器','干粉 2kg',2,'具'),it('灭火毯','—',2,'条')]),
+        layer('第二层',[it('急救箱','—',1,'个'),it('沙桶','—',1,'个')])
+      ],[],'','manual')
+    ],
+    experiments:[
+      { id:'EXP-01',name:'粗盐的提纯',tag:'初中 · 必做',needs:[{name:'玻璃棒',qty:4},{name:'漏斗',qty:4},{name:'滤纸',qty:1},{name:'酒精灯',qty:4},{name:'三脚架',qty:4},{name:'石棉网',qty:4},{name:'蒸发皿',qty:4},{name:'铁架台',qty:4}]},
+      { id:'EXP-02',name:'二氧化碳的实验室制取',tag:'初中 · 必做',needs:[{name:'锥形瓶',qty:6},{name:'橡胶塞',qty:6},{name:'胶皮管',qty:6},{name:'集气瓶',qty:6},{name:'镊子',qty:6},{name:'稀盐酸',qty:2},{name:'碳酸钙',qty:1}]},
+      { id:'EXP-03',name:'酸碱中和滴定',tag:'高中 · 选做',needs:[{name:'滴定管',qty:4},{name:'锥形瓶',qty:8},{name:'铁架台',qty:4},{name:'酚酞指示剂',qty:1},{name:'稀盐酸',qty:1},{name:'氢氧化钠',qty:1}]},
+      { id:'EXP-04',name:'一定物质的量浓度溶液的配制',tag:'高中 · 必做',needs:[{name:'容量瓶',qty:8},{name:'电子天平',qty:2},{name:'烧杯套装',qty:2},{name:'玻璃棒',qty:8},{name:'胶头滴管',qty:8},{name:'药匙',qty:4}]},
+      { id:'EXP-05',name:'氧气的性质（演示实验）',tag:'初中 · 演示',needs:[{name:'集气瓶',qty:6},{name:'酒精灯',qty:4},{name:'镊子',qty:4},{name:'药匙',qty:4}]}
+    ],
+    sources:[{file:'化学实验室器材台账.xlsx',rows:156,state:'已导入',time:'2026-11-10'},{file:'器材柜布局照片.jpg',rows:9,state:'已识别',time:'2026-11-12'}]
+  },
+  phys: { id:'phys', name:'中学物理实验室', short:'物理实验室', status:'partial', room:{w:9.6,d:7.2},
+    units:[
+      cab('P-01','力学器材柜','mech',0.5,0.45,1.6,0.5,2.0,[
+        layer('第一层',[it('弹簧测力计','5N',12,'个'),it('钩码套装','50g×10',8,'套'),it('斜面','—',6,'个')]),
+        layer('第二层',[it('打点计时器','电磁式',6,'台','missing','3 台损坏待修'),it('滑轮组','—',8,'套')])
+      ],['维修记录']),
+      cab('P-02','电学器材柜','elec',2.3,0.45,1.6,0.5,2.0,[
+        layer('第一层',[it('电流表','0–0.6/3A',12,'只'),it('电压表','0–3/15V',12,'只'),it('滑动变阻器','20Ω',10,'个')]),
+        layer('第二层',[it('干电池','1.5V',40,'节'),it('开关','单刀',20,'个'),it('导线','成套',30,'束')])
+      ],[]),
+      cab('P-03','光学器材柜','optics',5.9,0.45,1.6,0.5,2.0,[
+        layer('第一层',[it('凸透镜','f=10cm',8,'个'),it('凹透镜','f=-10cm',6,'个'),it('平面镜','—',8,'面')]),
+        layer('第二层',[it('光具座','90cm',4,'套'),it('激光笔','红光',2,'支','missing','安全管理待登记')])
+      ],['借用登记']),
+      cab('P-04','通用工具柜','general',7.7,0.45,1.4,0.5,2.0,[
+        layer('第一层',[it('多用电表','—',6,'台'),it('游标卡尺','0.02mm',8,'把')]),
+        layer('第二层',[it('螺旋测微器','—',4,'把'),it('秒表','电子',8,'块')])
+      ],[]),
+      cab('P-05','摆动与波演示柜','mech',0.5,3.0,1.6,0.5,2.0,[
+        layer('第一层',[it('单摆','—',6,'套'),it('音叉','256Hz',8,'个')]),
+        layer('第二层',[it('波动演示器','—',1,'台','missing','台账缺失，待盘点')])
+      ],['器材清单']),
+      { id:'P-06',code:'P-06',name:'待登记柜',cat:'unknown',kind:'placeholder',x:2.3,y:3.0,w:1.6,d:0.5,h:2.0,layers:[],missingFields:['器材清单'],note:'只有柜号，内容未知',source:null },
+      bench('T-01',1.2,4.35),bench('T-02',3.9,4.35),bench('T-03',6.6,4.35),bench('T-04',3.9,5.75),
+      cab('S-01','安全柜','safety',8.35,4.6,1.05,0.6,1.6,[layer('第一层',[it('灭火器','干粉 2kg',2,'具'),it('急救箱','—',1,'个')])],[],'','manual')
+    ],
+    experiments:[
+      { id:'EXP-01',name:'测量物体运动的平均速度',tag:'初中 · 必做',needs:[{name:'斜面',qty:2},{name:'秒表',qty:4},{name:'刻度尺',qty:2},{name:'金属球',qty:2}]},
+      { id:'EXP-02',name:'探究电流与电压的关系',tag:'初中 · 必做',needs:[{name:'电流表',qty:4},{name:'电压表',qty:4},{name:'滑动变阻器',qty:4},{name:'干电池',qty:8},{name:'开关',qty:4},{name:'导线',qty:8},{name:'定值电阻',qty:8}]},
+      { id:'EXP-03',name:'探究凸透镜成像的规律',tag:'初中 · 必做',needs:[{name:'凸透镜',qty:4},{name:'光具座',qty:4},{name:'蜡烛',qty:8},{name:'光屏',qty:4}]}
+    ],
+    sources:[{file:'物理仪器借还登记表.xlsx',rows:88,state:'已导入',time:'2026-11-08'}]
+  },
+  empty: { id:'empty', name:'生物准备室（空白）', short:'生物准备室', status:'empty', room:{w:6.0,d:4.8}, units:[], experiments:[], sources:[] }
+};
+const BIO_TEMPLATE = {
+  units:[
+    cab('C-01','标本柜','model',0.5,0.45,1.6,0.5,2.0,[layer('第一层',[it('标本盒','昆虫/植物',8,'盒'),it('玻片标本套装','—',12,'套')])],['购置日期'],'AI 按"生物准备室"惯例生成，待真实台账替换'),
+    cab('C-02','仪器柜','measure',2.3,0.45,1.6,0.5,2.0,[layer('第一层',[it('显微镜','光学 40–640×',6,'台'),it('解剖器具套装','—',8,'套')])],['责任人'],'AI 生成样例'),
+    { id:'C-03',code:'C-03',name:'待登记柜',cat:'unknown',kind:'placeholder',x:4.1,y:0.45,w:1.4,d:0.5,h:2.0,layers:[],missingFields:['器材清单'],note:'样例中故意保留的占位柜',source:null },
+    bench('T-01',1.2,2.6),bench('T-02',3.6,2.6)
+  ],
+  experiments:[{id:'EXP-01',name:'观察植物细胞',tag:'初中 · 必做',needs:[{name:'显微镜',qty:6},{name:'玻片标本套装',qty:6},{name:'镊子',qty:8},{name:'滴管',qty:8}]}],
+  sources:[{file:'AI 样例生成（生物准备室）',rows:24,state:'样例',time:'刚刚'}]
+};
+const DEMO_PARSE = {
+  file:'准备室手写台账（扫描件）.pdf',
+  units:[
+    { id:'C-01',code:'C-01',name:'准备柜 · 玻璃器皿',cat:'glass',kind:'cabinet',x:4.1,y:3.0,w:1.4,d:0.5,h:2.0,
+      layers:[layer('第一层',[it('集气瓶','250mL',12,'只'),it('蒸发皿','60mm',6,'个')]),layer('第二层',[it('滴定管','50mL 酸式',4,'支')])],
+      missingFields:['购置日期'],note:'AI 依据照片推断摆放位置，待确认',source:'ai',confidence:0.93 },
+    { id:'C-02',code:'C-02',name:'准备柜 · 仪器',cat:'measure',kind:'cabinet',x:4.1,y:6.68,w:1.4,d:0.5,h:2.0,
+      layers:[layer('第一层',[it('电子天平','0.01g',2,'台','ok','数量存疑，需复核')])],
+      missingFields:['数量复核','责任人'],note:'手写字迹模糊：数量识别为 2（也可能为 7）',source:'ai',confidence:0.62 }
+  ],
+  warnings:['C-02 数量字段识别置信度 0.62，已标记"待复核"，不会当作确定数据','原件未提供柜体尺寸，按默认尺寸渲染，可在详情中修改']
+};
+
+/* ============ 状态 ============ */
+let DB = clone(BASE);
+let roomId = 'chem', view = 'plan', selUnit = null, activeExp = null;
+let query = '', sortMode = 'unit', filterCat = '';
+let showPh = true, showLabels = true;
+let isoYaw = -32, isoPitch = 58, isoZoom = 1, hScale = 1, autoRotate = false, isoDrag = null, lastT = 0;
+let editMode = false, undoSnapshot = null, busy = false, toastTimer = null;
+let selected = new Set(), savedViews = [], dragLayer = null, addFormLayer = null;
+let cardState = { type:'todo' }, pendingInbound = null;
+let role = 'manager', floorId = 'f1';
+const FLOORS = [ {id:'f1',name:'1F · 实验楼'}, {id:'f2',name:'2F · 科学楼'} ];
+const ROOM_FLOOR = { chem:'f1', phys:'f1', empty:'f2' };
+/* PhET 编译单文件按 CC BY 4.0 嵌入（署名）；源码 GPLv3 不混入。离线包需本地托管。 */
+const PHET = {
+  'ph-scale':'https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_zh_CN.html',
+  'acid-base-solutions':'https://phet.colorado.edu/sims/html/acid-base-solutions/latest/acid-base-solutions_zh_CN.html',
+  'balancing-chemical-equations':'https://phet.colorado.edu/sims/html/balancing-chemical-equations/latest/balancing-chemical-equations_zh_CN.html',
+  'circuit-construction-kit-dc':'https://phet.colorado.edu/sims/html/circuit-construction-kit-dc/latest/circuit-construction-kit-dc_zh_CN.html',
+  'forces-and-motion-basics':'https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/forces-and-motion-basics_zh_CN.html',
+  'bending-light':'https://phet.colorado.edu/sims/html/bending-light/latest/bending-light_zh_CN.html',
+  'plate-tectonics':'https://phet.colorado.edu/sims/html/plate-tectonics/latest/plate-tectonics_zh_CN.html'
+};
+const SIM_BY_EXP = { '酸碱中和滴定':'ph-scale', '二氧化碳的实验室制取':'balancing-chemical-equations', '一定物质的量浓度溶液的配制':'acid-base-solutions', '探究电流与电压的关系':'circuit-construction-kit-dc', '测量物体运动的平均速度':'forces-and-motion-basics', '探究凸透镜成像的规律':'bending-light' };
+const SIM_BY_ROOM = { chem:'ph-scale', phys:'circuit-construction-kit-dc', empty:'plate-tectonics' };
+try { savedViews = JSON.parse(localStorage.getItem('labpilot-views') || '[]'); } catch (e) { savedViews = []; }
+const room = () => DB[roomId];
+const findUnit = id => room().units.find(u => u.id === id);
+
+/* 台账器材自动挂接底库 */
+function linkLibrary(){
+  Object.values(DB).forEach(r => r.units.forEach(u => u.layers.forEach(l => l.items.forEach(i => {
+    const lib = libByName(i.name);
+    if (lib) i.libId = lib.id;
+  }))));
+}
+
+/* ============ 统计 ============ */
+function unitState(u){
+  if (!u.layers.length || u.kind === 'placeholder') return 'unknown';
+  return (u.missingFields && u.missingFields.length) ? 'partial' : 'complete';
+}
+function roomStats(r){
+  let complete=0, partial=0, unknown=0, gaps=0; const kinds=new Set();
+  r.units.forEach(u => {
+    const st = unitState(u);
+    if (st==='complete') complete++; else if (st==='partial') partial++; else unknown++;
+    gaps += (u.missingFields||[]).length;
+    u.layers.forEach(l => l.items.forEach(i => { if (i.status!=='missing') kinds.add(i.name); }));
+  });
+  const pct = r.units.length ? Math.round((complete + partial*0.6 + unknown*0.1)/r.units.length*100) : 0;
+  return { units:r.units.length, kinds:kinds.size, exps:r.experiments.length, pct, gaps, floor:ROOM_FLOOR[r.id]||'f1' };
+}
+function itemIndex(){
+  const idx = {};
+  room().units.forEach(u => u.layers.forEach(l => l.items.forEach(i => { if (!(i.name in idx)) idx[i.name] = { item:i, unit:u, layer:l }; })));
+  return idx;
+}
+function expCheck(exp){
+  const idx = itemIndex();
+  const rows = exp.needs.map(n => {
+    const f = idx[n.name];
+    let status = 'absent';
+    if (f && f.item.status!=='missing' && f.item.qty>=n.qty) status='ok';
+    else if (f) status='short';
+    return { need:n, found:f||null, status };
+  });
+  const ok = rows.filter(r => r.status==='ok').length;
+  return { rows, ok, total:rows.length, ready:ok===rows.length };
+}
+
+/* ============ 渲染：顶栏/统计 ============ */
+function renderTabs(){
+  $('floorSel').innerHTML=FLOORS.map(f=>'<option value="'+f.id+'"'+(f.id===floorId?' selected':'')+'>'+esc(f.name)+'</option>').join('');
+  $('roomTabs').innerHTML = Object.values(DB).filter(r=>(ROOM_FLOOR[r.id]||'f1')===floorId).map(r => {
+    const dot = r.units.length===0 ? 'empty' : (roomStats(r).pct>=90 ? '' : 'partial');
+    return '<button class="room-tab'+(r.id===roomId?' active':'')+'" data-room="'+r.id+'"><span class="dot '+dot+'"></span>'+esc(r.short)+'</button>';
+  }).join('');
+}
+function renderStats(){
+  const s = roomStats(room());
+  $('statsBar').innerHTML = '<span>'+esc(room().name)+'</span><span>·</span><span>柜体 <b>'+s.units+'</b></span><span>·</span><span>器材 <b>'+s.kinds+'</b> 种</span><span>·</span><span>实验 <b>'+s.exps+'</b></span><span>·</span><span>完整度 <b>'+s.pct+'%</b></span><span>·</span><span class="warnnum">缺口 '+s.gaps+' 项</span>';
+}
+
+/* ============ 渲染：图 ============ */
+function hitSets(){
+  const expHits=new Set(), qHits=new Set();
+  if (activeExp){ const e=room().experiments.find(x=>x.id===activeExp); if (e) expCheck(e).rows.forEach(r=>{ if(r.found) expHits.add(r.found.unit.id); }); }
+  if (query){ const q=query.toLowerCase(); room().units.forEach(u=>u.layers.forEach(l=>l.items.forEach(i=>{ if(i.name.toLowerCase().includes(q)||(i.spec||'').toLowerCase().includes(q)) qHits.add(u.id); }))); }
+  return { expHits, qHits };
+}
+function renderPlan(){
+  const r=room(), S=64, P=48, W=r.room.w*S+P*2, H=r.room.d*S+P*2+26, fx=P, fy=P+14;
+  const { expHits, qHits } = hitSets();
+  let s='<svg viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">';
+  s+='<defs><pattern id="pgrid" width="'+S/2+'" height="'+S/2+'" patternUnits="userSpaceOnUse"><path d="M '+S/2+' 0 L 0 0 0 '+S/2+'" fill="none" stroke="rgba(122,152,214,.14)" stroke-width="1"/></pattern></defs>';
+  s+='<rect x="'+fx+'" y="'+fy+'" width="'+r.room.w*S+'" height="'+r.room.d*S+'" rx="6" fill="rgba(19,32,58,.85)" stroke="rgba(148,180,255,.5)" stroke-width="2.5"/>';
+  s+='<rect x="'+fx+'" y="'+fy+'" width="'+r.room.w*S+'" height="'+r.room.d*S+'" rx="6" fill="url(#pgrid)"/>';
+  const doorM=Math.min(8.3,r.room.w-1.3), dx=fx+doorM*S;
+  s+='<rect x="'+dx+'" y="'+(fy+r.room.d*S-3)+'" width="'+1.1*S+'" height="6" fill="#0b1424"/>';
+  s+='<path d="M '+dx+' '+(fy+r.room.d*S)+' a '+1.1*S+' '+1.1*S+' 0 0 1 '+1.1*S+' '+(-1.1*S)+'" fill="none" stroke="rgba(148,180,255,.4)" stroke-width="1.5" stroke-dasharray="4 3"/>';
+  s+='<text x="'+(dx+0.55*S)+'" y="'+(fy+r.room.d*S+18)+'" fill="#6b7c9c" font-size="11" text-anchor="middle">门</text>';
+  s+='<text x="'+(fx+r.room.w*S/2)+'" y="'+(fy-12)+'" fill="#6b7c9c" font-size="12" text-anchor="middle">'+r.room.w+' m</text>';
+  s+='<text x="'+(fx-16)+'" y="'+(fy+r.room.d*S/2)+'" fill="#6b7c9c" font-size="12" text-anchor="middle" transform="rotate(-90 '+(fx-16)+' '+(fy+r.room.d*S/2)+')">'+r.room.d+' m</text>';
+  r.units.forEach(u => {
+    if (u.kind==='placeholder' && !showPh) return;
+    const cat=CATS[u.cat]||CATS.unknown, x=fx+u.x*S, y=fy+u.y*S, w=u.w*S, h=u.d*S, isPh=u.kind==='placeholder';
+    const cls=['plan-unit']; if(selUnit===u.id)cls.push('selected'); if(expHits.has(u.id))cls.push('exp-hit'); if(qHits.has(u.id))cls.push('search-hit');
+    const fill=isPh?'rgba(91,107,133,.16)':tint(cat.c,u.kind==='bench'?0.14:0.2), stroke=isPh?'#7c8aa5':cat.c, dash=isPh?' stroke-dasharray="6 4"':'';
+    const nItems=u.layers.reduce((a,l)=>a+l.items.length,0);
+    s+='<g class="'+cls.join(' ')+'" data-unit="'+u.id+'"><rect class="body" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="4" fill="'+fill+'" stroke="'+stroke+'" stroke-width="1.6"'+dash+'/>';
+    if (showLabels){
+      const fs=w<70?10:12;
+      s+='<text x="'+(x+w/2)+'" y="'+(y+h/2-(isPh?2:4))+'" fill="'+(isPh?'#94a3b8':'#e7edf8')+'" font-size="'+fs+'" font-weight="700" text-anchor="middle">'+u.code+'</text>';
+      if(!isPh&&h>=30) s+='<text x="'+(x+w/2)+'" y="'+(y+h/2+11)+'" fill="#9fb0cc" font-size="9.5" text-anchor="middle">'+nItems+' 项</text>';
+      else if(isPh) s+='<text x="'+(x+w/2)+'" y="'+(y+h/2+12)+'" fill="#6b7c9c" font-size="9" text-anchor="middle">待登记</text>';
+    }
+    const st=unitState(u);
+    if(st!=='complete') s+='<circle cx="'+(x+w-7)+'" cy="'+(y+7)+'" r="4" fill="'+(st==='partial'?'#fbbf24':'#5b6b85')+'"/>';
+    s+='</g>';
+  });
+  s+='</svg>';
+  $('planView').innerHTML=s;
+}
+function isoTransform(){ return 'translate(-50%,-50%) rotateX('+isoPitch+'deg) rotateZ('+isoYaw+'deg)'; }
+function renderIso(){
+  const r=room(), S=52, W=r.room.w*S, H=r.room.d*S;
+  const { expHits, qHits } = hitSets();
+  let s='<div class="iso-zoom" id="isoZoom" style="transform:scale('+isoZoom+')"><div class="iso-scene" id="isoScene" style="width:'+W+'px;height:'+H+'px;transform:'+isoTransform()+'">';
+  s+='<div class="iso-ground"></div><div class="iso-floor" style="width:'+W+'px;height:'+H+'px"></div>';
+  s+='<div class="iso-dim" style="left:'+(W/2-20)+'px;top:-30px">'+r.room.w+' m</div><div class="iso-dim" style="left:-42px;top:'+(H/2)+'px">'+r.room.d+' m</div>';
+  r.units.forEach(u => {
+    if (u.kind==='placeholder' && !showPh) return;
+    const cat=CATS[u.cat]||CATS.unknown, hh=Math.round(u.h*S*0.62*hScale);
+    const cls=['iso-unit']; if(u.kind==='placeholder')cls.push('ph'); if(selUnit===u.id)cls.push('selected'); if(expHits.has(u.id))cls.push('exp-hit'); if(qHits.has(u.id))cls.push('search-hit');
+    s+='<div class="'+cls.join(' ')+'" data-unit="'+u.id+'" style="left:'+(u.x*S)+'px;top:'+(u.y*S)+'px;width:'+(u.w*S)+'px;height:'+(u.d*S)+'px;--h:'+hh+'px;--c:'+cat.c+';--cl:'+tint(cat.c,0.3)+';--cd:'+shade(cat.c,0.62)+'">';
+    s+='<div class="shadow"></div><div class="face south"></div><div class="face east"></div><div class="face top"></div>';
+    if (showLabels) s+='<div class="iso-tag">'+u.code+'</div>';
+    s+='</div>';
+  });
+  s+='</div></div>';
+  $('isoView').innerHTML=s;
+  $('isoView').classList.toggle('no-grid', !$('tglGrid').checked);
+  $('isoView').classList.toggle('no-shadow', !$('tglShadow').checked);
+}
+function renderLegend(){
+  const used=new Set(); room().units.forEach(u=>used.add(u.cat));
+  let s='';
+  Object.keys(CATS).forEach(k=>{ if(!used.has(k))return; s+='<span class="lg-item"><span class="lg-sw" style="background:'+CATS[k].c+'"></span>'+CATS[k].name+'</span>'; });
+  s+='<span class="lg-sep"></span><span class="lg-item"><span class="lg-sw" style="background:#fbbf24;border-radius:50%"></span>有缺口</span><span class="lg-item"><span class="lg-sw" style="background:#5b6b85;border-radius:50%"></span>待登记</span><span class="lg-item"><span class="lg-sw" style="background:transparent;border:1.5px dashed #7c8aa5"></span>占位矩形</span>';
+  $('legendBar').innerHTML=s;
+}
+function renderEmpty(){
+  const isEmpty=room().units.length===0;
+  $('emptyOverlay').style.display=isEmpty?'flex':'none';
+  $('planView').style.visibility=isEmpty?'hidden':'visible';
+  $('isoView').style.visibility=isEmpty?'hidden':'visible';
+}
+function renderStage(){
+  renderEmpty();
+  if (view==='plan') renderPlan(); else renderIso();
+  $('planView').style.display=view==='plan'?'flex':'none';
+  $('isoView').style.display=view==='iso'?'block':'none';
+  ['zoomCtl','isoCtl','isoCtl2','isoCtl3'].forEach(id=>$(id).classList.toggle('hidden',view!=='iso'));
+  $('stageHint').innerHTML=icon('info')+'<span>'+(room().units.length===0?'空白房间：可直接生成样例':view==='plan'?'点击柜号查看柜内器材 · 一句话入库/找物/备实验':'拖动旋转 · 滚轮缩放 · 点击柜号查看器材')+'</span>';
+}
+
+/* ============ 渲染：侧栏（高级内） ============ */
+function renderSources(){
+  const r=room();
+  $('srcList').innerHTML=r.sources.length?r.sources.map(src=>'<div class="src-row">'+icon('doc')+'<span class="nm">'+esc(src.file)+'</span><span class="chip '+(src.state==='样例'?'info':'ok')+'">'+esc(src.state)+'</span><span class="mt">'+src.rows+' 条 · '+esc(src.time)+'</span></div>').join(''):'<div class="eq-empty">还没有导入任何资料</div>';
+}
+function renderGaps(){
+  const rows=[]; room().units.forEach(u=>(u.missingFields||[]).forEach(f=>rows.push({u,f})));
+  $('gapList').innerHTML=rows.length?rows.map(g=>'<div class="gap-row">'+icon('alert')+'<span class="nm"><b>'+esc(g.u.code)+'</b> 缺少「'+esc(g.f)+'」</span><button class="btn btn-sm" data-goto="'+g.u.id+'">定位</button></div>').join(''):'<div class="eq-empty">当前没有资料缺口</div>';
+  const s=roomStats(room());
+  $('completenessBar').style.width=s.pct+'%';
+  $('completenessText').textContent=s.units?('完整度 '+s.pct+'%：按"完整柜 ×1 + 部分柜 ×0.6 + 占位柜 ×0.1"加权估算，仅供演示。'):'空白房间：完整度 0%，但一切功能仍然可用。';
+}
+function renderExps(){
+  const r=room();
+  if(!r.experiments.length){ $('expList').innerHTML='<div class="eq-empty">这个实验室还没有实验清单。</div>'; return; }
+  $('expList').innerHTML=r.experiments.map(e=>{
+    const c=expCheck(e);
+    const chip=c.ready?'<span class="chip ok">'+icon('check')+'器材齐备</span>':'<span class="chip warn">'+icon('alert')+'缺 '+(c.total-c.ok)+' 项</span>';
+    const open=activeExp===e.id;
+    const body=c.rows.map(row=>{
+      const miss=row.status!=='ok';
+      const loc=row.found?'<span class="loc">'+row.found.unit.code+' · '+esc(row.found.layer.name)+'</span>':'';
+      const st=row.status==='ok'?'<span class="chip ok">就绪</span>':row.status==='short'?'<span class="chip warn">不足/待修</span>':'<span class="chip danger">缺失</span>';
+      const buy=miss?'<button class="btn btn-sm btn-amber" data-buy="'+esc(row.need.name)+'">采购</button>':'';
+      return '<div class="need-row'+(miss?' miss':'')+'">'+(row.status==='ok'?icon('check'):icon('alert'))+'<span class="nm">'+esc(row.need.name)+' ×'+row.need.qty+'</span>'+loc+st+buy+'</div>';
+    }).join('');
+    return '<div class="exp-card'+(open?' open':'')+'" data-exp="'+e.id+'"><div class="exp-head" data-exptoggle="'+e.id+'">'+icon('flask')+'<span class="nm">'+esc(e.name)+'</span><span class="cnt">'+c.ok+'/'+c.total+'</span>'+chip+'<svg class="ic chev"><use href="#i-chev"/></svg></div><div class="exp-body">'+body+'<div class="exp-foot">'+icon('ai')+'<span>'+esc(e.tag)+' · 匹配规则：名称归一 + 规格兼容，正式版由 AI 复核。</span></div></div></div>';
+  }).join('');
+}
+function matchFilter(u){ return !filterCat || u.cat===filterCat; }
+function visibleItems(){
+  const q=query.trim().toLowerCase(), out=[];
+  room().units.forEach(u=>{ if(!matchFilter(u))return; u.layers.forEach((l,li)=>l.items.forEach((i,ii)=>{ if(q&&!(i.name.toLowerCase().includes(q)||(i.spec||'').toLowerCase().includes(q)))return; out.push({u,l,i,li,ii}); })); });
+  if(sortMode==='name') out.sort((a,b)=>a.i.name.localeCompare(b.i.name,'zh'));
+  else if(sortMode==='qty') out.sort((a,b)=>b.i.qty-a.i.qty);
+  return out;
+}
+function renderEquip(){
+  const q=query.trim().toLowerCase();
+  const rowHtml=(u,i,withCode,li,ii)=>'<div class="eq-row" data-open="'+u.id+'"><input type="checkbox" class="eq-cb" data-sel="'+u.id+'|'+li+'|'+ii+'"'+(selected.has(u.id+'|'+li+'|'+ii)?' checked':'')+'>'+(withCode?'<span class="code">'+u.code+'</span>':'')+'<span class="nm">'+esc(i.name)+(i.spec?' <span class="spec">'+esc(i.spec)+'</span>':'')+'</span><span class="qty">'+i.qty+' '+esc(i.unit)+'</span>'+(i.status==='missing'?'<span class="chip warn">待处理</span>':'')+'</div>';
+  let html='';
+  if(q){ const hits=visibleItems(); html=hits.length?hits.map(h=>rowHtml(h.u,h.i,true,h.li,h.ii)).join(''):'<div class="eq-empty">没有找到「'+esc(query)+'」相关的器材</div>'; }
+  else if(sortMode==='name'||sortMode==='qty'){ const all=visibleItems(); html=all.length?all.map(h=>rowHtml(h.u,h.i,true,h.li,h.ii)).join(''):'<div class="eq-empty">暂无器材数据</div>'; }
+  else {
+    html=room().units.filter(u=>u.layers.length&&matchFilter(u)).map(u=>{
+      const cat=CATS[u.cat]||CATS.unknown;
+      const rows=u.layers.map((l,li)=>l.items.map((i,ii)=>rowHtml(u,i,false,li,ii)).join('')).join('');
+      return '<div class="eq-group"><div class="eq-group-h"><span class="sw" style="background:'+cat.c+'"></span>'+esc(u.code)+' · '+esc(u.name)+'</div>'+rows+'</div>';
+    }).join('');
+    if(!html) html='<div class="eq-empty">暂无器材数据 —— 有什么，显示什么</div>';
+  }
+  $('equipList').innerHTML=html;
+  renderBulk();
+}
+function renderBulk(){
+  $('selCount').textContent='已选 '+selected.size+' 项';
+  $('bulkDel').disabled=selected.size===0;
+  const vis=visibleItems();
+  $('selAll').checked=vis.length>0&&vis.every(h=>selected.has(h.u.id+'|'+h.li+'|'+h.ii));
+}
+function renderFilterOptions(){
+  const used=new Set(); room().units.forEach(u=>used.add(u.cat));
+  $('equipFilter').innerHTML='<option value="">全部类别</option>'+Object.keys(CATS).filter(k=>used.has(k)).map(k=>'<option value="'+k+'"'+(filterCat===k?' selected':'')+'>'+CATS[k].name+'</option>').join('');
+}
+function renderSavedViews(){
+  $('savedViews').innerHTML='<option value="">已存视图…</option>'+savedViews.map((v,i)=>'<option value="'+i+'">'+esc(v.name)+'</option>').join('');
+}
+function renderSide(){ renderSources(); renderGaps(); renderExps(); renderFilterOptions(); renderEquip(); renderSavedViews(); }
+
+/* ============ 右侧卡片 ============ */
+function hzChips(lib){ return (lib.hz||[]).map(h=>'<span class="hz '+h+'">'+icon('shield')+HZ[h]+'</span>').join(''); }
+function libCardHtml(lib, opts){
+  opts = opts || {};
+  const loc = opts.loc || null;
+  let s='<div class="kcard"><h5>'+icon('book')+esc(lib.name)+(lib.cas&&lib.cas!=='—'?' <span class="chip mute">CAS '+esc(lib.cas)+'</span>':'')+'</h5>';
+  s+='<div class="one">'+esc(lib.use)+'</div>';
+  s+='<div class="meta">'+hzChips(lib)+(loc?'<span class="chip info">'+icon('pin')+esc(loc)+'</span>':'')+'</div>';
+  s+='<div class="one" style="margin-bottom:6px"><b style="color:var(--txt3);font-size:11px">储存：</b>'+esc(lib.storage)+'</div>';
+  s+='<div class="acts"><button class="btn btn-sm" data-cardlib-more="'+lib.id+'">'+icon('chev')+'使用方法与应急</button>';
+  if (opts.showInbound) s+='<button class="btn btn-sm btn-primary" data-cardlib-in="'+lib.id+'">'+icon('plus')+'入库登记</button>';
+  s+='</div>';
+  s+='<div class="lib-more" id="libMore-'+lib.id+'">';
+  s+='<div class="lib-sec"><b>使用方法 / 操作要点</b><ol>'+(lib.methods||[]).map(m=>'<li>'+esc(m)+'</li>').join('')+'</ol></div>';
+  if (lib.incompat && lib.incompat.length) s+='<div class="lib-sec"><b>禁配（不可同柜/混放）</b><p>'+lib.incompat.map(esc).join('、')+'</p></div>';
+  s+='<div class="lib-sec"><b>个体防护</b><p>'+(lib.ppe||[]).map(esc).join('、')+'</p></div>';
+  s+='<div class="lib-sec"><b>应急要点</b><p>'+esc(lib.emergency)+'</p></div>';
+  s+='<div class="src-line">来源：'+esc(lib.std)+' · 演示精选子集；以实物 SDS 与学校安全制度为准。</div>';
+  s+='</div></div>';
+  return s;
+}
+function renderCard(){
+  const area=$('cardArea');
+  if (cardState.type==='lib'){
+    const lib=libById(cardState.id);
+    area.innerHTML=lib?libCardHtml(lib,{loc:cardState.loc,showInbound:true}):'';
+    if (cardState.more){ const m=$('libMore-'+cardState.id); if(m)m.classList.add('open'); }
+    return;
+  }
+  if (cardState.type==='confirm'){
+    const p=pendingInbound;
+    if(!p){ cardState={type:'todo'}; return renderCard(); }
+    let s='<div class="kcard"><h5>'+icon('ai')+'识别结果 · 点一下确认即可</h5>';
+    s+='<div class="one">「'+esc(p.name)+'」×'+p.qty+' '+esc(p.unit)+' → 放入 <b style="color:#a5f3fc">'+esc(p.targetName)+'</b>'+(p.lib?'':'（底库未收录，说明待补）')+'</div>';
+    if (p.lib) s+='<div class="meta">'+hzChips(p.lib)+'</div><div class="one">'+esc(p.lib.use)+'</div>';
+    s+='<div class="acts"><button class="btn btn-primary btn-sm" id="cardConfirm">'+icon('check')+'确认入库</button><button class="btn btn-sm" id="cardCancel">取消</button></div></div>';
+    if (p.lib) s+=libCardHtml(p.lib,{showInbound:false});
+    area.innerHTML=s;
+    return;
+  }
+  if (cardState.type==='exp'){
+    const e=room().experiments.find(x=>x.id===cardState.id);
+    if(!e){ cardState={type:'todo'}; return renderCard(); }
+    const c=expCheck(e);
+    let s='<div class="kcard"><h5>'+icon('flask')+esc(e.name)+'</h5><div class="meta"><span class="chip '+(c.ready?'ok':'warn')+'">'+(c.ready?'器材齐备':'缺 '+(c.total-c.ok)+' 项')+'</span><span class="chip mute">'+esc(e.tag)+'</span></div>';
+    s+=c.rows.map(row=>'<div class="todo-row">'+(row.status==='ok'?icon('check'):icon('alert'))+'<span class="nm">'+esc(row.need.name)+' ×'+row.need.qty+(row.found?'（'+row.found.unit.code+'）':'')+'</span>'+(row.status!=='ok'?'<span class="chip danger">缺</span>':'')+'</div>').join('');
+    s+='<div class="acts" style="margin-top:9px"><button class="btn btn-sm btn-amber" id="cardBuyAll">'+icon('plus')+'缺口一键采购</button>'+(role==='teacher'?'<button class="btn btn-sm btn-primary" id="cardSim">'+icon('play')+'做模拟实验</button>':'')+'<button class="btn btn-sm" id="cardExpClose">收起</button></div>';
+    s+='<div class="src-line">图中琥珀色高亮 = 该实验器材所在柜子。</div></div>';
+    area.innerHTML=s;
+    return;
+  }
+  if (cardState.type==='locate'){
+    const h=cardState.hit;
+    let s='<div class="kcard"><h5>'+icon('pin')+esc(h.item.name)+'</h5><div class="one">在 <b style="color:#a5f3fc">'+esc(h.unit.code)+' · '+esc(h.unit.name)+'</b> 的 '+esc(h.layer.name)+'，现有 '+h.item.qty+' '+esc(h.item.unit)+'。</div>';
+    s+='<div class="acts"><button class="btn btn-sm" data-cardopen="'+h.unit.id+'">'+icon('box')+'打开柜详情</button>';
+    if (h.item.libId) s+='<button class="btn btn-sm" data-cardlib="'+h.item.libId+'">'+icon('book')+'看说明</button>';
+    s+='</div></div>';
+    const lib=h.item.libId?libById(h.item.libId):null;
+    if (lib) s+=libCardHtml(lib,{loc:h.unit.code+' · '+h.layer.name});
+    area.innerHTML=s;
+    return;
+  }
+  if (cardState.type==='search'){
+    const hits=cardState.hits;
+    let s='<div class="kcard"><h5>'+icon('search')+'找到 '+hits.length+' 处</h5>';
+    s+=hits.slice(0,8).map(h=>'<div class="todo-row">'+icon('box')+'<span class="nm">'+esc(h.item.name)+' · '+esc(h.unit.code)+'</span><button class="btn btn-sm" data-cardopen="'+h.unit.id+'">打开</button></div>').join('');
+    s+='</div>';
+    area.innerHTML=s;
+    return;
+  }
+  // 教师模式：教学备课卡
+  if (role==='teacher'){
+    const r=room();
+    let out='<div class="kcard"><h5>'+icon('flask')+'教学备课 · '+esc(r.short)+'</h5>';
+    out+='<div class="one">点实验直接调出配套仿真（PhET，CC BY）；器材缺口自动核对。</div>';
+    r.experiments.slice(0,4).forEach(e=>{ const c=expCheck(e); out+='<div class="todo-row">'+icon('flask')+'<span class="nm">'+esc(e.name)+'（'+(c.ready?'齐备':'缺'+(c.total-c.ok))+'）</span><button class="btn btn-sm" data-cardexp="'+e.id+'">备课</button></div>'; });
+    out+='<div class="acts" style="margin-top:9px"><button class="btn btn-sm btn-primary" id="cardSimRoom">'+icon('play')+'打开本学科仿真</button></div>';
+    out+='<div class="src-line">仿真来源 PhET（CC BY 4.0）；地理等学科同样可挂接对应仿真。</div></div>';
+    area.innerHTML=out;
+    return;
+  }
+  // 默认：今日待办（任务导向）
+  const r=room(), s=roomStats(r);
+  let out='<div class="kcard"><h5>'+icon('clock')+'今天需要处理的</h5>';
+  const gaps=[]; r.units.forEach(u=>(u.missingFields||[]).forEach(f=>gaps.push({u,f})));
+  if (!r.units.length){
+    out+='<div class="one">这个房间还是空白。在上方输入框说一句话，或让 AI 生成样例。</div>';
+  } else {
+    const expGap=r.experiments.map(e=>({e,c:expCheck(e)})).filter(x=>!x.c.ready).slice(0,2);
+    expGap.forEach(x=>{ out+='<div class="todo-row">'+icon('flask')+'<span class="nm">'+esc(x.e.name)+' 缺 '+(x.c.total-x.c.ok)+' 项</span><button class="btn btn-sm" data-cardexp="'+x.e.id+'">备实验</button></div>'; });
+    gaps.slice(0,3).forEach(g=>{ out+='<div class="todo-row">'+icon('alert')+'<span class="nm">'+esc(g.u.code)+' 缺「'+esc(g.f)+'」</span><button class="btn btn-sm" data-goto="'+g.u.id+'">定位</button></div>'; });
+    if (!expGap.length && !gaps.length) out+='<div class="one">没有待办：台账完整、实验齐备。</div>';
+    out+='<div class="src-line">完整度 '+s.pct+'% · 缺口 '+s.gaps+' 项。更多核对在「高级 → 台账与核对」。</div>';
+  }
+  out+='</div>';
+  out+='<div class="kcard"><h5>'+icon('ai')+'可以这样说</h5><div class="one">酒精灯 24 盏（入库）<br>烧杯在哪（找物）<br>明天粗盐提纯（备实验）<br>氢氧化钠说明（查安全与用法）</div></div>';
+  area.innerHTML=out;
+}
+
+/* ============ 万能输入框 ============ */
+const OMNI_CHIPS=['酒精灯 24 盏','烧杯在哪','明天粗盐提纯','氢氧化钠说明'];
+function renderChips(){
+  $('omniChips').innerHTML=OMNI_CHIPS.map(c=>'<button class="omni-chip" data-chip="'+esc(c)+'">'+esc(c)+'</button>').join('');
+}
+function findInventory(name){
+  const lib=libByName(name);
+  const names=new Set([name]);
+  if(lib){ names.add(lib.name); (lib.aliases||[]).forEach(a=>names.add(a)); }
+  const hits=[];
+  room().units.forEach(u=>u.layers.forEach(l=>l.items.forEach(i=>{
+    if ([...names].some(n=>n&&(i.name===n||i.name.includes(n)||n.includes(i.name)))) hits.push({item:i,unit:u,layer:l});
+  })));
+  return hits;
+}
+function freeSlot(w,d){
+  const r=room();
+  for(let yy=0.45;yy<=r.room.d-d-0.2;yy+=0.75)
+    for(let xx=0.5;xx<=r.room.w-w-0.2;xx+=0.5){
+      const hit=r.units.some(u=>xx<u.x+u.w+0.1&&xx+w+0.1>u.x&&yy<u.y+u.d+0.1&&yy+d+0.1>u.y);
+      if(!hit) return {x:xx,y:yy};
+    }
+  return {x:0.5,y:0.45};
+}
+function omniSubmit(raw){
+  const t=String(raw||'').trim();
+  if(!t) return;
+  // 1 找物
+  let m=t.match(/^(?:在哪|哪里|找|定位)\s*(.+)$/)||t.match(/^(.+?)(?:在哪|在哪里|在哪个柜|在什么柜)$/);
+  if(m){
+    const hits=findInventory(m[1].trim());
+    if(hits.length){ selUnit=hits[0].unit.id; cardState={type:'locate',hit:hits[0]}; renderStage(); renderCard(); toast('已在图中高亮 '+hits[0].unit.code); }
+    else { cardState={type:'search',hits:[]}; renderCard(); toast('台账里没有「'+m[1].trim()+'」；可直接说"'+m[1].trim()+' 数量 单位"入库'); }
+    return;
+  }
+  // 2 备实验
+  m=t.match(/^(?:明天|今天|准备|备|开|做)\s*(.+)$/);
+  const expName=m?m[1].trim():t;
+  const norm=s=>String(s).replace(/[的与和了\s]/g,'');
+  const exp=room().experiments.find(e=>norm(e.name).includes(norm(expName))||norm(expName).includes(norm(e.name)));
+  if(exp){ activeExp=exp.id; cardState={type:'exp',id:exp.id}; renderExps(); renderStage(); renderCard(); return; }
+  // 3 入库：名称 + 数量 (+单位)，或"入库/添加"前缀
+  m=t.match(/^([^\d]+?)\s*[×xX*]?\s*(\d+)\s*(盏|只|瓶|盒|套|台|片|根|把|块|包|束|个|面|支|张|节|份)?$/)||t.match(/^(?:入库|添加|新增|登记)\s*([^\d]+?)\s*(\d+)\s*(盏|只|瓶|盒|套|台|片|根|把|块|包|束|个|面|支|张|节|份)?$/);
+  if(m){
+    const name=m[1].trim(), qty=Math.max(1,parseInt(m[2],10));
+    const lib=libByName(name);
+    const unit=m[3]||(lib?lib.unit:'件');
+    let target=room().units.find(u=>lib&&u.cat===lib.cat&&u.kind==='cabinet'&&u.layers.length);
+    let targetName;
+    if(target){ targetName=target.code+' · '+target.name; }
+    else {
+      const cat=lib?lib.cat:'general';
+      const slot=freeSlot(1.4,0.5);
+      let n=1; while(room().units.some(u=>u.id==='N-'+String(n).padStart(2,'0'))) n++;
+      target={ id:'N-'+String(n).padStart(2,'0'), code:'N-'+String(n).padStart(2,'0'), name:(CATS[cat]||CATS.general).name+'柜', cat, kind:'cabinet',
+        x:slot.x,y:slot.y,w:1.4,d:0.5,h:2.0,layers:[layer('第一层',[])],missingFields:[],note:'一句话入库自动创建',source:'ai' };
+      targetName=target.code+' · '+target.name+'（新建）';
+    }
+    pendingInbound={ name, qty, unit, lib:lib||null, targetId:target.id, targetName, isNew:!room().units.includes(target), target };
+    cardState={type:'confirm'};
+    renderCard();
+    return;
+  }
+  // 4 说明 / 底库查询
+  m=t.match(/^(.+?)(?:说明|怎么用|如何使用|用途|安全|是什么)$/);
+  const lib=libByName(m?m[1].trim():t);
+  if(lib){
+    const hits=findInventory(lib.name);
+    cardState={type:'lib',id:lib.id,loc:hits.length?hits[0].unit.code+' · '+hits[0].layer.name:null,more:!!m};
+    renderCard();
+    return;
+  }
+  // 5 兜底搜索
+  const hits=findInventory(t);
+  if(hits.length){ cardState={type:'locate',hit:hits[0]}; selUnit=hits[0].unit.id; renderStage(); renderCard(); return; }
+  cardState={type:'search',hits:[]};
+  renderCard();
+  toast('没听懂「'+t+'」。试试：名称+数量入库 / 名称+在哪 / 明天+实验名 / 名称+说明');
+}
+function confirmInbound(){
+  const p=pendingInbound;
+  if(!p) return;
+  snapshot();
+  let target=p.isNew?p.target:findUnit(p.targetId);
+  if(!target){ pendingInbound=null; cardState={type:'todo'}; renderCard(); return; }
+  if(p.isNew) room().units.push(target);
+  if(!target.layers.length) target.layers.push(layer('第一层',[]));
+  const l0=target.layers[0];
+  const exist=l0.items.find(i=>i.name===p.name);
+  if(exist) exist.qty+=p.qty;
+  else l0.items.push(Object.assign(it(p.name,'',p.qty,p.unit),p.lib?{libId:p.lib.id}:{note:'底库未收录，说明待补'}));
+  if(target.kind==='placeholder'){ target.kind='cabinet'; }
+  pendingInbound=null;
+  cardState={type:'lib',id:p.lib?p.lib.id:null,loc:target.code,more:false};
+  if(!p.lib) cardState={type:'locate',hit:{item:l0.items[l0.items.length-1],unit:target,layer:l0}};
+  renderAll();
+  toast('已入库：'+p.name+' ×'+p.qty+' → '+target.code,'撤销',undo);
+}
+
+/* ============ 柜抽屉 ============ */
+function buildDrawerBody(u, focusLayer){
+  let body='';
+  if(u.note) body+='<div class="dw-note">'+icon('info')+'<span>'+esc(u.note)+'</span></div>';
+  if(u.confidence!=null) body+='<div class="dw-note" style="border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.07)">'+icon('alert')+'<span>AI 识别置信度 '+Math.round(u.confidence*100)+'%，低置信度字段已单独标注。</span></div>';
+  if(u.aiFilled) body+='<div class="dw-note" style="border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.06)">'+icon('check')+'<span>AI 已补齐：'+Object.keys(u.aiFilled).map(k=>esc(k)+' = '+esc(u.aiFilled[k])).join('；')+'（均为推断值，待人工确认）</span></div>';
+  if(editMode){
+    body+='<div class="dw-note" style="border-color:rgba(34,211,238,.4);background:rgba(34,211,238,.06)">'+icon('doc')+'<span>编辑模式：修改名称与数量后点「保存修改」。</span></div>';
+    body+='<div class="form-line"><label>柜体名称</label><input id="edName" class="ed-input" value="'+esc(u.name)+'"></div>';
+  }
+  if(!u.layers.length){
+    body+='<div class="dw-empty">'+icon('box')+'<div style="font-weight:700">这个柜子只有柜号，还没有内容</div><p>这就是"占位矩形"：系统如实呈现缺失，而不是编造数据。</p><button class="btn btn-primary" id="dwGenBtn">'+icon('ai')+'AI 生成样例内容（演示）</button></div>';
+  } else {
+    body+=u.layers.map((l,li)=>{
+      const open=focusLayer!=null?li===focusLayer:li===0;
+      const rows=l.items.map((i,ii)=>{
+        if(editMode){
+          return '<div class="item-row"><input class="ed-input ed-name" data-li="'+li+'" data-ii="'+ii+'" data-ed="name" value="'+esc(i.name)+'"><input class="ed-input ed-qty" type="number" min="0" data-li="'+li+'" data-ii="'+ii+'" data-ed="qty" value="'+i.qty+'"><span class="qty">'+esc(i.unit)+'</span></div>';
+        }
+        const chip=i.status==='missing'?'<span class="chip warn">缺失/待处理</span>':(i.note&&i.note.includes('存疑')?'<span class="chip warn">待复核</span>':'');
+        return '<div class="item-row"><span class="nm">'+esc(i.name)+(i.spec?'<span class="spec">'+esc(i.spec)+(i.note?' · '+esc(i.note):'')+'</span>':(i.note?'<span class="spec">'+esc(i.note)+'</span>':''))+'</span>'+chip+
+          (i.libId?'<button class="lib-btn" data-lib="'+i.libId+'" title="标准库说明">'+icon('book')+'</button>':'')+
+          '<span class="qty">'+i.qty+' '+esc(i.unit)+'</span><button class="del-btn" data-del="'+li+':'+ii+'" title="删除该器材">'+icon('trash')+'</button></div>';
+      }).join('');
+      const addForm=addFormLayer===li?'<div class="add-form"><input class="ed-input" id="aiName" placeholder="器材名称"><input class="ed-input" id="aiSpec" placeholder="规格（可选）"><input class="ed-input ed-qty" id="aiQty" type="number" min="1" value="1"><input class="ed-input" id="aiUnit" placeholder="单位" value="件" style="width:52px;flex:none"><button class="btn btn-primary btn-sm" id="aiAdd" data-li="'+li+'">添加</button></div>':'';
+      return '<div class="layer'+(open?' open':'')+'" draggable="true" data-layerbox="'+li+'"><div class="layer-h" data-layer="'+li+'"><span class="drag-h" title="拖拽排序">'+icon('grip')+'</span>'+icon('layers')+esc(l.name)+'<span class="cnt">'+l.items.length+' 项</span><span class="layer-tools"><button data-lmove="'+li+':-1" title="上移">'+icon('up')+'</button><button data-lmove="'+li+':1" title="下移">'+icon('down')+'</button><button data-ldel="'+li+'" title="删除该层">'+icon('trash')+'</button></span><svg class="ic chev"><use href="#i-chev"/></svg></div><div class="layer-b">'+rows+'<button class="btn btn-sm add-item-btn" data-additem="'+li+'">'+icon('plus')+'新增器材</button>'+addForm+'</div></div>';
+    }).join('');
+  }
+  if(u.missingFields&&u.missingFields.length){
+    body+='<div class="miss-box"><h5>'+icon('alert')+'缺失的资料（有什么显示什么，缺什么补什么）</h5><div class="tags">'+u.missingFields.map(f=>'<span class="chip warn">'+esc(f)+'</span>').join('')+'</div><div style="margin-top:10px"><button class="btn btn-sm" id="dwFillBtn">'+icon('ai')+'AI 补齐这些字段（演示）</button></div></div>';
+  }
+  return body;
+}
+function renderDrawerFoot(u){
+  if(editMode){ $('dwFoot').innerHTML='<button class="btn btn-primary" id="dwSave">'+icon('check')+'保存修改</button><button class="btn" id="dwCancelEdit">取消</button>'; }
+  else {
+    $('dwFoot').innerHTML='<button class="btn" id="dwLocate">'+icon('target')+'在图中定位</button><button class="btn" id="dwEdit">'+icon('doc')+'编辑</button>'+(u.cat==='reagent'?'<button class="btn" id="dwAutoComp">'+icon('layers')+'自动分隔间</button>':'')+(u.kind!=='bench'?'<button class="btn btn-amber" id="dwDelete">'+icon('trash')+'删除此柜</button>':'');
+  }
+}
+function openDrawer(uid, focusLayer){
+  const u=findUnit(uid); if(!u) return;
+  selUnit=uid; editMode=false;
+  const cat=CATS[u.cat]||CATS.unknown, st=unitState(u);
+  $('dwCode').textContent=u.code; $('dwName').textContent=u.name;
+  const stChip=st==='complete'?'<span class="chip ok">'+icon('check')+'资料完整</span>':st==='partial'?'<span class="chip warn">'+icon('alert')+'部分缺失</span>':'<span class="chip mute">待登记</span>';
+  const srcMap={excel:'台账导入',manual:'手工登记',ai:'AI 识别',photo:'照片识别'};
+  $('dwMeta').innerHTML='<span class="chip info"><span class="lg-sw" style="background:'+cat.c+';width:8px;height:8px;border-radius:3px;display:inline-block"></span>'+cat.name+'</span>'+stChip+'<span class="chip mute">'+icon('pin')+(u.x+u.w/2).toFixed(1)+', '+(u.y+u.d/2).toFixed(1)+' m</span><span class="chip mute">'+u.w+'×'+u.d+'×'+u.h+' m</span>'+(u.source?'<span class="chip info">'+(srcMap[u.source]||u.source)+'</span>':'');
+  $('dwBody').innerHTML=buildDrawerBody(u,focusLayer);
+  renderDrawerFoot(u);
+  $('drawer').classList.add('open'); $('drawerMask').classList.add('open');
+  renderStage();
+}
+function closeDrawer(){
+  $('drawer').classList.remove('open'); $('drawerMask').classList.remove('open');
+  selUnit=null; editMode=false; renderStage();
+}
+
+/* ============ 高级抽屉 ============ */
+function openAdv(){ $('advDrawer').classList.add('open'); $('advMask').classList.add('open'); }
+function closeAdv(){ $('advDrawer').classList.remove('open'); $('advMask').classList.remove('open'); }
+
+function renderAll(){ renderTabs(); renderStats(); renderStage(); renderLegend(); renderSide(); renderCard(); renderChips(); }
+
+/* ============ Toast / 撤销 ============ */
+function toast(msg,actionLabel,actionFn){
+  const t=$('toast'); $('toastMsg').textContent=msg;
+  const btn=$('toastAction');
+  if(actionLabel&&actionFn){ btn.textContent=actionLabel; btn.classList.remove('hidden'); btn.onclick=()=>{actionFn();hideToast();}; }
+  else { btn.classList.add('hidden'); btn.onclick=null; }
+  t.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(hideToast,4200);
+}
+function hideToast(){ $('toast').classList.remove('show'); }
+function snapshot(){ undoSnapshot=clone(DB); }
+function undo(){
+  if(!undoSnapshot) return;
+  DB=undoSnapshot; undoSnapshot=null;
+  activeExp=null; editMode=false; addFormLayer=null; pendingInbound=null;
+  linkLibrary();
+  const keep=selUnit;
+  renderAll();
+  if(keep&&findUnit(keep)) openDrawer(keep); else closeDrawer();
+  toast('已撤销上一步操作');
+}
+
+/* ============ AI 导入演示 ============ */
+function runAiDemo(){
+  if(busy) return;
+  if(roomId!=='chem'){ toast('导入演示以化学实验室为例，请先切换房间'); return; }
+  if(room().units.some(u=>u.id==='C-01')){ toast('该扫描件已经导入过了，可点「重置演示」再来一次'); return; }
+  busy=true;
+  const btn=$('aiDemoBtn'); btn.disabled=true;
+  const stages=['读取扫描件（12 页）','OCR 识别手写字迹','提取柜号 / 器材 / 数量','推断摆放位置与尺寸','生成结构化结果，标注低置信度字段'];
+  const prog=$('aiProgress'); prog.classList.remove('hidden'); $('aiResult').innerHTML='';
+  let i=0;
+  const tick=()=>{
+    if(i<stages.length){
+      prog.innerHTML=stages.map((st,k)=>'<div class="parse-stage'+(k<i?' done':'')+'">'+(k<i?icon('check'):k===i?'<svg class="ic spin"><use href="#i-reset"/></svg>':icon('clock'))+'<span>'+st+'</span></div>').join('');
+      i++; setTimeout(tick,620); return;
+    }
+    prog.innerHTML=stages.map(st=>'<div class="parse-stage done">'+icon('check')+'<span>'+st+'</span></div>').join('');
+    showParseResult(); busy=false; btn.disabled=false;
+  };
+  tick();
+}
+function showParseResult(){
+  const p=DEMO_PARSE;
+  let s='<div class="parse-card"><div class="pc-head">'+icon('doc')+'<b>'+esc(p.file)+'</b><span class="chip info">解析完成</span></div><ul>';
+  p.units.forEach(u=>{ const n=u.layers.reduce((a,l)=>a+l.items.length,0); s+='<li><b>'+u.code+'</b>&nbsp;'+esc(u.name)+'：'+n+' 项器材'+(u.confidence<0.8?' <span class="chip warn">置信度 '+Math.round(u.confidence*100)+'%</span>':'')+'</li>'; });
+  s+='</ul>';
+  p.warnings.forEach(w=>{ s+='<div class="warn-line">'+icon('alert')+'<span>'+esc(w)+'</span></div>'; });
+  s+='<div style="display:flex;gap:8px;margin-top:11px"><button class="btn btn-primary btn-sm" id="confirmImport">'+icon('check')+'确认入库（2 个柜子）</button><button class="btn btn-sm" id="cancelImport">取消</button></div></div>';
+  $('aiResult').innerHTML=s;
+}
+function confirmImport(){
+  snapshot();
+  DEMO_PARSE.units.forEach(u=>room().units.push(clone(u)));
+  room().sources.push({file:DEMO_PARSE.file,rows:7,state:'已导入',time:'刚刚'});
+  linkLibrary();
+  $('aiResult').innerHTML=''; $('aiProgress').classList.add('hidden');
+  renderAll(); openDrawer('C-01');
+  toast('已入库：新增 2 个柜子，相关实验器材缺口已补齐','撤销',undo);
+}
+function genRoom(){
+  snapshot();
+  const t=clone(BIO_TEMPLATE);
+  const r=room(); r.units=t.units; r.experiments=t.experiments; r.sources=t.sources; r.status='partial';
+  linkLibrary(); renderAll();
+  toast('AI 已按「生物准备室」生成样例布局（演示数据）','撤销',undo);
+}
+function genPlaceholderContent(uid){
+  snapshot();
+  const u=findUnit(uid); if(!u) return;
+  u.layers=[layer('第一层',[it('表面皿','90mm',10,'个'),it('滴瓶','30mL',12,'只')]),layer('第二层',[it('试剂瓶','棕色 250mL',8,'只')])];
+  u.kind='cabinet'; u.cat='glass'; u.name='准备柜 · 玻璃器皿';
+  u.missingFields=[]; u.note='AI 生成的样例内容，待真实台账替换'; u.source='ai';
+  linkLibrary(); renderAll(); openDrawer(uid);
+  toast('AI 已为该柜生成样例内容（演示）','撤销',undo);
+}
+function fillMissingFields(uid){
+  snapshot();
+  const u=findUnit(uid); if(!u) return;
+  const demo={'购置日期':'2024-09（AI 推断）','责任人':'王老师（待确认）','有效期':'2027-06（AI 推断）','危化品台账':'已生成草稿（待审核）','低库存阈值':'≤2（建议值）','存放位置':'准备室 C 区（待确认）','年检记录':'2026-10（待上传凭证）','维修记录':'已生成草稿（待审核）','借用登记':'已开启电子登记','数量复核':'待人工复核','器材清单':'AI 样例已生成','照片':'待拍摄上传'};
+  u.missingFields.forEach(f=>{ if(!u.aiFilled)u.aiFilled={}; u.aiFilled[f]=demo[f]||'AI 推断值（待确认）'; });
+  u.missingFields=[];
+  if(!u.note) u.note='缺失字段已由 AI 补齐为推断值，均标注"待确认"';
+  renderAll(); openDrawer(uid);
+  toast('AI 已补齐缺失字段（推断值，待人工确认）','撤销',undo);
+}
+
+/* ============ 编辑/删除/层/批量/视图/新增柜 ============ */
+function saveEdit(){
+  const u=findUnit(selUnit); if(!u) return;
+  snapshot();
+  const nameInput=$('edName');
+  if(nameInput&&nameInput.value.trim()) u.name=nameInput.value.trim();
+  document.querySelectorAll('#dwBody [data-ed]').forEach(inp=>{
+    const li=Number(inp.dataset.li), ii=Number(inp.dataset.ii);
+    const item=u.layers[li]&&u.layers[li].items[ii]; if(!item) return;
+    if(inp.dataset.ed==='name'&&inp.value.trim()) item.name=inp.value.trim();
+    if(inp.dataset.ed==='qty'){ const v=Number(inp.value); if(Number.isFinite(v)&&v>=0) item.qty=Math.round(v); }
+  });
+  editMode=false; linkLibrary(); renderAll(); openDrawer(u.id);
+  toast('已保存修改','撤销',undo);
+}
+function deleteItem(li,ii){
+  const u=findUnit(selUnit); if(!u||!u.layers[li]) return;
+  snapshot();
+  const removed=u.layers[li].items.splice(ii,1)[0];
+  renderAll(); $('dwBody').innerHTML=buildDrawerBody(u);
+  toast('已删除「'+(removed?removed.name:'器材')+'」','撤销',undo);
+}
+function deleteUnit(){
+  const u=findUnit(selUnit); if(!u) return;
+  snapshot();
+  room().units=room().units.filter(x=>x.id!==u.id);
+  closeDrawer(); renderAll();
+  toast('已删除柜体 '+u.code,'撤销',undo);
+}
+function addItem(li){
+  const u=findUnit(selUnit); if(!u||!u.layers[li]) return;
+  const name=($('aiName').value||'').trim();
+  if(!name){ toast('请填写器材名称'); return; }
+  const qty=Math.max(1,Math.round(Number($('aiQty').value)||1));
+  snapshot();
+  const lib=libByName(name);
+  u.layers[li].items.push(Object.assign(it(name,($('aiSpec').value||'').trim(),qty,($('aiUnit').value||'件').trim()),lib?{libId:lib.id}:{}));
+  if(u.kind==='placeholder'){ u.kind='cabinet'; u.cat=u.cat==='unknown'?'general':u.cat; }
+  addFormLayer=null; renderAll(); $('dwBody').innerHTML=buildDrawerBody(u,li);
+  toast('已新增「'+name+'」'+(lib?'（已挂接标准库说明）':''),'撤销',undo);
+}
+function moveLayer(li,dir){
+  const u=findUnit(selUnit); if(!u) return;
+  const to=li+dir; if(to<0||to>=u.layers.length) return;
+  snapshot();
+  const [l]=u.layers.splice(li,1); u.layers.splice(to,0,l);
+  renderAll(); $('dwBody').innerHTML=buildDrawerBody(u,to);
+  toast('层顺序已调整','撤销',undo);
+}
+function reorderLayer(from,to){
+  const u=findUnit(selUnit); if(!u||from===to) return;
+  snapshot();
+  const [l]=u.layers.splice(from,1); u.layers.splice(to,0,l);
+  renderAll(); $('dwBody').innerHTML=buildDrawerBody(u,to);
+  toast('层顺序已调整（拖拽）','撤销',undo);
+}
+function deleteLayer(li){
+  const u=findUnit(selUnit); if(!u||!u.layers[li]) return;
+  snapshot();
+  const removed=u.layers.splice(li,1)[0];
+  renderAll(); $('dwBody').innerHTML=buildDrawerBody(u);
+  toast('已删除「'+removed.name+'」','撤销',undo);
+}
+function bulkDelete(){
+  if(!selected.size) return;
+  snapshot();
+  const byUnit={};
+  selected.forEach(key=>{ const [uid,li,ii]=key.split('|'); (byUnit[uid]=byUnit[uid]||[]).push([Number(li),Number(ii)]); });
+  let n=0;
+  Object.keys(byUnit).forEach(uid=>{
+    const u=findUnit(uid); if(!u) return;
+    byUnit[uid].sort((a,b)=>b[0]-a[0]||b[1]-a[1]).forEach(([li,ii])=>{ if(u.layers[li]&&u.layers[li].items[ii]){u.layers[li].items.splice(ii,1);n++;} });
+  });
+  selected.clear(); renderAll();
+  toast('已批量删除 '+n+' 项器材','撤销',undo);
+}
+function saveView(){
+  const name=($('svName').value||'').trim()||('视图 '+(savedViews.length+1));
+  savedViews.push({name,q:query,cat:filterCat,sort:sortMode});
+  try{ localStorage.setItem('labpilot-views',JSON.stringify(savedViews)); }catch(e){}
+  $('svName').value=''; renderSavedViews();
+  toast('已保存视图「'+name+'」');
+}
+function applyView(i){
+  const v=savedViews[i]; if(!v) return;
+  query=v.q||''; filterCat=v.cat||''; sortMode=v.sort||'unit';
+  $('equipSearch').value=query; $('equipSort').value=sortMode;
+  renderFilterOptions(); renderEquip(); renderStage();
+  toast('已应用视图「'+v.name+'」');
+}
+function openNewUnit(){
+  const r=room(); let n=1;
+  while(r.units.some(u=>u.id==='N-'+String(n).padStart(2,'0'))) n++;
+  $('nuCode').value='N-'+String(n).padStart(2,'0'); $('nuName').value='';
+  $('nuCat').innerHTML=Object.keys(CATS).filter(k=>k!=='bench'&&k!=='unknown').map(k=>'<option value="'+k+'">'+CATS[k].name+'</option>').join('');
+  $('newUnitMask').classList.add('open');
+}
+function createUnit(){
+  const code=($('nuCode').value||'').trim();
+  if(!code){ toast('请填写柜号'); return; }
+  if(room().units.some(u=>u.id===code)){ toast('柜号已存在：'+code); return; }
+  const w=Math.max(0.3,Number($('nuW').value)||1.6), d=Math.max(0.3,Number($('nuD').value)||0.5), h=Math.max(0.3,Number($('nuH').value)||2.0);
+  snapshot();
+  const slot=freeSlot(w,d);
+  const u={id:code,code,name:($('nuName').value||'').trim()||'新柜体',cat:$('nuCat').value,kind:'cabinet',x:slot.x,y:slot.y,w,d,h,layers:[],missingFields:['器材清单'],note:'手工新增，内容待补录',source:'manual'};
+  room().units.push(u);
+  $('newUnitMask').classList.remove('open');
+  renderAll(); openDrawer(code);
+  toast('已创建柜体 '+code+'（占位，待补录）','撤销',undo);
+}
+
+/* ============ 自动隔间（兼容规则驱动） ============ */
+function autoCompartment(uid){
+  const u=findUnit(uid); if(!u) return;
+  const groups={};
+  u.layers.forEach(l=>l.items.forEach(i=>{
+    const lib=i.libId?libById(i.libId):null;
+    const hz=(lib&&lib.hz&&lib.hz.length)?lib.hz:['none'];
+    let key='常规';
+    if(hz.includes('corrosive')) key = (/酸|盐酸|硫酸|硝酸/.test(i.name))?'酸性腐蚀':'碱性腐蚀';
+    else if(hz.includes('oxidizing')) key='氧化剂';
+    else if(hz.includes('flammable')) key='易燃';
+    else if(hz.includes('irritant')) key='刺激/低毒';
+    (groups[key]=groups[key]||[]).push(i);
+  }));
+  snapshot();
+  u.layers=Object.keys(groups).map(k=>layer(k+'格',groups[k]));
+  u.note=(u.note?u.note+'；':'')+'已按兼容规则自动分隔间（酸/碱/氧化剂/易燃分格）';
+  renderAll(); openDrawer(uid);
+  toast('已自动分隔间：'+Object.keys(groups).join(' / '),'撤销',undo);
+}
+function openSim(slug){
+  const url=PHET[slug]; if(!url) return;
+  $('simTitle').textContent='PhET 仿真 · '+slug;
+  $('simNote').innerHTML='来源：PhET Interactive Simulations, University of Colorado Boulder（CC BY 4.0，编译单文件嵌入）。离线使用需将仿真包本地托管；定制源码为 GPLv3，需单独合规。';
+  $('simOpen').href=url;
+  $('simHost').innerHTML='<iframe src="'+url+'" style="width:100%;height:100%;border:0" title="PhET simulation" loading="lazy"></iframe>';
+  $('simMask').classList.add('open');
+}
+
+/* ============ 自动旋转 ============ */
+function tickLoop(t){
+  requestAnimationFrame(tickLoop);
+  const dt=lastT?Math.min(50,t-lastT):16; lastT=t;
+  if(autoRotate&&view==='iso'&&!isoDrag){
+    isoYaw+=dt*0.004;
+    const sc=$('isoScene'); if(sc) sc.style.transform=isoTransform();
+  }
+}
+
+/* ============ 事件 ============ */
+function bind(){
+  $('roomTabs').addEventListener('click',e=>{
+    const b=e.target.closest('[data-room]'); if(!b||b.dataset.room===roomId) return;
+    roomId=b.dataset.room; selUnit=null; activeExp=null; query=''; filterCat='';
+    selected.clear(); addFormLayer=null; pendingInbound=null; cardState={type:'todo'};
+    $('equipSearch').value=''; $('aiResult').innerHTML=''; $('aiProgress').classList.add('hidden');
+    closeDrawer(); renderAll();
+  });
+  $('floorSel').addEventListener('change',e=>{
+    floorId=e.target.value;
+    const first=Object.values(DB).find(r=>(ROOM_FLOOR[r.id]||'f1')===floorId);
+    if(first&&first.id!==roomId){ roomId=first.id; selUnit=null; activeExp=null; cardState={type:'todo'}; closeDrawer(); }
+    renderAll();
+  });
+  $('roleSeg').addEventListener('click',e=>{
+    const b=e.target.closest('[data-role]'); if(!b) return;
+    role=b.dataset.role;
+    document.querySelectorAll('#roleSeg button').forEach(x=>x.classList.toggle('active',x===b));
+    cardState={type:'todo'}; renderCard();
+  });
+  $('simClose').addEventListener('click',()=>{ $('simMask').classList.remove('open'); $('simHost').innerHTML=''; });
+  $('simMask').addEventListener('click',e=>{ if(e.target===$('simMask')){ $('simMask').classList.remove('open'); $('simHost').innerHTML=''; } });
+  $('viewSeg').addEventListener('click',e=>{
+    const b=e.target.closest('[data-view]'); if(!b) return;
+    view=b.dataset.view;
+    document.querySelectorAll('#viewSeg button').forEach(x=>x.classList.toggle('active',x===b));
+    renderStage();
+  });
+  $('omniGo').addEventListener('click',()=>{ omniSubmit($('omniInput').value); $('omniInput').value=''; });
+  $('omniInput').addEventListener('keydown',e=>{ if(e.key==='Enter'){ omniSubmit($('omniInput').value); $('omniInput').value=''; } });
+  $('omniChips').addEventListener('click',e=>{
+    const c=e.target.closest('[data-chip]'); if(!c) return;
+    $('omniInput').value=c.dataset.chip; omniSubmit(c.dataset.chip); $('omniInput').value='';
+  });
+  $('cardArea').addEventListener('click',e=>{
+    const more=e.target.closest('[data-cardlib-more]');
+    if(more){ const m=$('libMore-'+more.dataset.cardlibMore); if(m)m.classList.toggle('open'); return; }
+    const lin=e.target.closest('[data-cardlib-in]');
+    if(lin){ const lib=libById(lin.dataset.cardlibIn); $('omniInput').value=lib.name+' 1 '+lib.unit; omniSubmit($('omniInput').value); $('omniInput').value=''; return; }
+    const lb=e.target.closest('[data-cardlib]');
+    if(lb){ cardState={type:'lib',id:lb.dataset.cardlib,more:false}; renderCard(); return; }
+    const op=e.target.closest('[data-cardopen]');
+    if(op){ openDrawer(op.dataset.cardopen); return; }
+    const ex=e.target.closest('[data-cardexp]');
+    if(ex){ activeExp=ex.dataset.cardexp; cardState={type:'exp',id:ex.dataset.cardexp}; renderExps(); renderStage(); renderCard(); return; }
+    const gt=e.target.closest('[data-goto]');
+    if(gt){ openDrawer(gt.dataset.goto); return; }
+    if(e.target.closest('#cardConfirm')){ confirmInbound(); return; }
+    if(e.target.closest('#cardCancel')){ pendingInbound=null; cardState={type:'todo'}; renderCard(); return; }
+    if(e.target.closest('#cardBuyAll')){ toast('实验缺口已加入采购清单（演示）'); return; }
+    if(e.target.closest('#cardSim')){ const e=room().experiments.find(x=>x.id===cardState.id); openSim(SIM_BY_EXP[e?e.name:'']||SIM_BY_ROOM[roomId]); return; }
+    if(e.target.closest('#cardSimRoom')){ openSim(SIM_BY_ROOM[roomId]); return; }
+    if(e.target.closest('#cardExpClose')){ activeExp=null; cardState={type:'todo'}; renderExps(); renderStage(); renderCard(); return; }
+  });
+  $('advBtn').addEventListener('click',openAdv);
+  $('advClose').addEventListener('click',closeAdv);
+  $('advMask').addEventListener('click',closeAdv);
+  $('tglLabels').addEventListener('change',e=>{ showLabels=e.target.checked; renderStage(); });
+  $('tglPh').addEventListener('change',e=>{ showPh=e.target.checked; renderStage(); });
+  $('zoomRange').addEventListener('input',e=>{ isoZoom=Number(e.target.value)/100; const z=$('isoZoom'); if(z)z.style.transform='scale('+isoZoom+')'; });
+  $('heightRange').addEventListener('input',e=>{ hScale=Number(e.target.value)/100; if(view==='iso')renderIso(); });
+  $('tglSpin').addEventListener('change',e=>{ autoRotate=e.target.checked; });
+  $('pitchRange').addEventListener('input',e=>{ isoPitch=Number(e.target.value); const sc=$('isoScene'); if(sc)sc.style.transform=isoTransform(); });
+  $('yawRange').addEventListener('input',e=>{ isoYaw=Number(e.target.value); const sc=$('isoScene'); if(sc)sc.style.transform=isoTransform(); });
+  $('tglGrid').addEventListener('change',()=>{ if(view==='iso')renderIso(); });
+  $('tglShadow').addEventListener('change',()=>{ if(view==='iso')renderIso(); });
+  $('planView').addEventListener('click',e=>{ const g=e.target.closest('[data-unit]'); if(g)openDrawer(g.dataset.unit); });
+  const iso=$('isoView');
+  iso.addEventListener('pointerdown',e=>{ isoDrag={x:e.clientX,y:e.clientY,yaw:isoYaw,pitch:isoPitch,moved:false}; iso.setPointerCapture&&iso.setPointerCapture(e.pointerId); });
+  iso.addEventListener('pointermove',e=>{
+    if(!isoDrag) return;
+    const dx=e.clientX-isoDrag.x, dy=e.clientY-isoDrag.y;
+    if(Math.abs(dx)+Math.abs(dy)>4) isoDrag.moved=true;
+    isoYaw=isoDrag.yaw+dx*0.35; isoPitch=Math.max(30,Math.min(82,isoDrag.pitch-dy*0.25));
+    const sc=$('isoScene'); if(sc)sc.style.transform=isoTransform();
+  });
+  iso.addEventListener('pointerup',e=>{ if(isoDrag&&!isoDrag.moved){ const g=e.target.closest('[data-unit]'); if(g)openDrawer(g.dataset.unit); } isoDrag=null; });
+  iso.addEventListener('wheel',e=>{ e.preventDefault(); isoZoom=Math.max(0.55,Math.min(1.8,isoZoom-e.deltaY*0.0012)); $('zoomRange').value=Math.round(isoZoom*100); const z=$('isoZoom'); if(z)z.style.transform='scale('+isoZoom+')'; },{passive:false});
+  $('sideTabs').addEventListener('click',e=>{
+    const b=e.target.closest('[data-panel]'); if(!b) return;
+    document.querySelectorAll('#sideTabs button').forEach(x=>x.classList.toggle('active',x===b));
+    document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+b.dataset.panel));
+  });
+  $('aiDemoBtn').addEventListener('click',runAiDemo);
+  $('aiResult').addEventListener('click',e=>{
+    if(e.target.closest('#confirmImport')) confirmImport();
+    if(e.target.closest('#cancelImport')){ $('aiResult').innerHTML=''; $('aiProgress').classList.add('hidden'); }
+  });
+  $('genRoomBtn').addEventListener('click',genRoom);
+  $('gapList').addEventListener('click',e=>{ const b=e.target.closest('[data-goto]'); if(b)openDrawer(b.dataset.goto); });
+  $('expList').addEventListener('click',e=>{
+    const buy=e.target.closest('[data-buy]');
+    if(buy){ toast('「'+buy.dataset.buy+'」已加入采购清单（演示）'); return; }
+    const h=e.target.closest('[data-exptoggle]'); if(!h) return;
+    const id=h.dataset.exptoggle;
+    activeExp=activeExp===id?null:id;
+    if(activeExp) cardState={type:'exp',id:activeExp};
+    renderExps(); renderStage(); renderCard();
+  });
+  $('equipSearch').addEventListener('input',e=>{ query=e.target.value; renderEquip(); renderStage(); });
+  $('equipSort').addEventListener('change',e=>{ sortMode=e.target.value; renderEquip(); });
+  $('equipFilter').addEventListener('change',e=>{ filterCat=e.target.value; renderEquip(); });
+  $('equipList').addEventListener('click',e=>{ if(e.target.closest('.eq-cb'))return; const r=e.target.closest('[data-open]'); if(r)openDrawer(r.dataset.open); });
+  $('equipList').addEventListener('change',e=>{ const cb=e.target.closest('.eq-cb'); if(!cb)return; if(cb.checked)selected.add(cb.dataset.sel); else selected.delete(cb.dataset.sel); renderBulk(); });
+  $('selAll').addEventListener('change',e=>{ const vis=visibleItems(); if(e.target.checked)vis.forEach(h=>selected.add(h.u.id+'|'+h.li+'|'+h.ii)); else vis.forEach(h=>selected.delete(h.u.id+'|'+h.li+'|'+h.ii)); renderEquip(); });
+  $('bulkDel').addEventListener('click',bulkDelete);
+  $('svSave').addEventListener('click',saveView);
+  $('savedViews').addEventListener('change',e=>{ if(e.target.value!=='')applyView(Number(e.target.value)); });
+  $('dwClose').addEventListener('click',closeDrawer);
+  $('drawerMask').addEventListener('click',closeDrawer);
+  $('dwBody').addEventListener('click',e=>{
+    const lb=e.target.closest('[data-lib]');
+    if(lb){ const id=lb.dataset.lib; closeDrawer(); cardState={type:'lib',id,more:false}; renderCard(); return; }
+    const del=e.target.closest('[data-del]');
+    if(del){ const [li,ii]=del.dataset.del.split(':').map(Number); deleteItem(li,ii); return; }
+    const lm=e.target.closest('[data-lmove]');
+    if(lm){ const [li,dir]=lm.dataset.lmove.split(':').map(Number); moveLayer(li,dir); return; }
+    const ld=e.target.closest('[data-ldel]');
+    if(ld){ deleteLayer(Number(ld.dataset.ldel)); return; }
+    const ai=e.target.closest('[data-additem]');
+    if(ai){ addFormLayer=Number(ai.dataset.additem); const u=findUnit(selUnit); $('dwBody').innerHTML=buildDrawerBody(u,addFormLayer); const inp=$('aiName'); if(inp)inp.focus(); return; }
+    if(e.target.closest('#aiAdd')){ addItem(Number(e.target.closest('#aiAdd').dataset.li)); return; }
+    const lh=e.target.closest('[data-layer]');
+    if(lh){ lh.closest('.layer').classList.toggle('open'); return; }
+    if(e.target.closest('#dwGenBtn')){ genPlaceholderContent(selUnit); return; }
+    if(e.target.closest('#dwFillBtn')){ fillMissingFields(selUnit); return; }
+  });
+  $('dwBody').addEventListener('dragstart',e=>{ const box=e.target.closest('[data-layerbox]'); if(!box)return; dragLayer=Number(box.dataset.layerbox); e.dataTransfer.effectAllowed='move'; try{e.dataTransfer.setData('text/plain',String(dragLayer));}catch(err){} });
+  $('dwBody').addEventListener('dragover',e=>{ const box=e.target.closest('[data-layerbox]'); if(!box||dragLayer==null)return; e.preventDefault(); document.querySelectorAll('#dwBody .layer').forEach(x=>x.classList.remove('drag-over')); box.classList.add('drag-over'); });
+  $('dwBody').addEventListener('drop',e=>{ const box=e.target.closest('[data-layerbox]'); if(!box||dragLayer==null)return; e.preventDefault(); reorderLayer(dragLayer,Number(box.dataset.layerbox)); dragLayer=null; });
+  $('dwBody').addEventListener('dragend',()=>{ dragLayer=null; document.querySelectorAll('#dwBody .layer').forEach(x=>x.classList.remove('drag-over')); });
+  $('dwFoot').addEventListener('click',e=>{
+    if(e.target.closest('#dwLocate')){ $('drawer').classList.remove('open'); $('drawerMask').classList.remove('open'); renderStage(); toast('已在图中高亮该柜（选中态）'); return; }
+    if(e.target.closest('#dwEdit')){ const u=findUnit(selUnit); if(!u)return; editMode=true; $('dwBody').innerHTML=buildDrawerBody(u); renderDrawerFoot(u); return; }
+    if(e.target.closest('#dwCancelEdit')){ const u=findUnit(selUnit); if(!u)return; editMode=false; $('dwBody').innerHTML=buildDrawerBody(u); renderDrawerFoot(u); return; }
+    if(e.target.closest('#dwSave')){ saveEdit(); return; }
+    if(e.target.closest('#dwAutoComp')){ autoCompartment(selUnit); return; }
+    if(e.target.closest('#dwDelete')){ deleteUnit(); return; }
+  });
+  $('newUnitBtn').addEventListener('click',openNewUnit);
+  $('nuCreate').addEventListener('click',createUnit);
+  $('nuCancel').addEventListener('click',()=>$('newUnitMask').classList.remove('open'));
+  $('newUnitMask').addEventListener('click',e=>{ if(e.target===$('newUnitMask'))$('newUnitMask').classList.remove('open'); });
+  $('exportBtn').addEventListener('click',()=>{
+    const data=JSON.stringify({exportedAt:new Date().toISOString(),room:room(),librarySubset:LIB.map(l=>l.id)},null,2);
+    const blob=new Blob([data],{type:'application/json'});
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=room().name+'-器材数据.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+    toast('已导出当前实验室的结构化数据（JSON）');
+  });
+  $('resetBtn').addEventListener('click',()=>{
+    DB=clone(BASE); linkLibrary();
+    selUnit=null; activeExp=null; query=''; filterCat=''; undoSnapshot=null; editMode=false;
+    selected.clear(); addFormLayer=null; pendingInbound=null; cardState={type:'todo'};
+    $('equipSearch').value=''; $('aiResult').innerHTML=''; $('aiProgress').classList.add('hidden');
+    closeDrawer(); renderAll();
+    toast('演示已重置为初始状态');
+  });
+  $('aboutBtn').addEventListener('click',()=>$('aboutMask').classList.add('open'));
+  $('aboutClose').addEventListener('click',()=>$('aboutMask').classList.remove('open'));
+  $('aboutMask').addEventListener('click',e=>{ if(e.target===$('aboutMask'))$('aboutMask').classList.remove('open'); });
+  document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ closeDrawer(); closeAdv(); $('aboutMask').classList.remove('open'); $('newUnitMask').classList.remove('open'); $('simMask').classList.remove('open'); $('simHost').innerHTML=''; } });
+}
+
+/* ============ 启动 ============ */
+linkLibrary();
+bind();
+renderAll();
+requestAnimationFrame(tickLoop);
+(function(){
+  const hp=new URLSearchParams(location.hash.slice(1));
+  const rm=hp.get('room');
+  if(rm&&DB[rm]&&rm!==roomId){ roomId=rm; renderAll(); }
+  const v=hp.get('view');
+  if(v==='iso'){ view='iso'; document.querySelectorAll('#viewSeg button').forEach(x=>x.classList.toggle('active',x.dataset.view==='iso')); renderStage(); }
+  const un=hp.get('unit');
+  if(un&&findUnit(un)) openDrawer(un);
+  const q=hp.get('q');
+  if(q) omniSubmit(q);
+})();
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@
 // =============================================================
 
 import type { ReportEntry } from '@shared/types/reports'
-import { FileText, Play, RefreshCw } from 'lucide-react'
+import { Download, FileText, Play, RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
 import { Button } from '../../components/Button'
 import { EmptyState } from '../../components/EmptyState'
@@ -25,9 +25,11 @@ export function ReportsPage() {
     content,
     contentLoading,
     generating,
+    downloading,
     select,
     fetchList,
     generateNow,
+    downloadSelected,
   } = useReportsData()
 
   const sorted = useMemo(() => entries, [entries])
@@ -41,6 +43,22 @@ export function ReportsPage() {
           'AI 生成的周报、风险汇总与谈话计划产物(每周五自动生成,可一键补跑)',
         )}
         actions={[
+          ...(selectedName
+            ? [
+                <Button
+                  type="button"
+                  key="download"
+                  onClick={() => void downloadSelected()}
+                  disabled={downloading}
+                  size="sm"
+                >
+                  <Download size={13} />
+                  {downloading
+                    ? t('common.loading', '加载中…')
+                    : t('page.reports.download', '下载报告')}
+                </Button>,
+              ]
+            : []),
           <Button
             type="button"
             key="generate"

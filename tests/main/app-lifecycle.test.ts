@@ -11,6 +11,14 @@ type Handler = (...args: unknown[]) => void
 
 const mocks = vi.hoisted(() => ({
   registerAppProtocol: vi.fn(),
+  internalHostStart: vi.fn(),
+  internalHostStop: vi.fn(),
+  internalHostForward: vi.fn(),
+  internalHostWsUrl: vi.fn(() => 'ws://127.0.0.1:43210/ws?k=secret'),
+  internalHostWsProtocol: vi.fn(() => 'ea-bearer.secret'),
+  internalHostEntryUrl: vi.fn(() => 'http://127.0.0.1:43210/bootstrap?k=secret'),
+  internalHostPageUrl: vi.fn(() => 'http://127.0.0.1:43210/'),
+  configureInternalHostWebSocket: vi.fn(),
   initLogger: vi.fn(),
   sweep: vi.fn(),
   configureDshNode: vi.fn(),
@@ -95,6 +103,17 @@ vi.mock('electron', () => ({
 }))
 vi.mock('@earendil-works/pi-ai/compat', () => ({ getEnvApiKey: vi.fn() }))
 vi.mock('../../src/main/ipc/index', () => ({ registerAllHandlers: mocks.registerAllHandlers }))
+vi.mock('../../src/main/services/internal-host-service', () => ({
+  internalHostService: {
+    start: mocks.internalHostStart,
+    stop: mocks.internalHostStop,
+    handleAppRequest: mocks.internalHostForward,
+    websocketUrl: mocks.internalHostWsUrl,
+    websocketProtocol: mocks.internalHostWsProtocol,
+    entryUrl: mocks.internalHostEntryUrl,
+    pageUrl: mocks.internalHostPageUrl,
+  },
+}))
 vi.mock('../../src/main/services/backup-service', () => ({ initAutoBackup: mocks.initAutoBackup }))
 vi.mock('../../src/main/services/channels/manager', () => ({
   channelManager: { setWindow: mocks.setWindow, autoStart: mocks.autoStart },
@@ -146,10 +165,10 @@ vi.mock('../../src/main/utils/logger', () => ({
   log: vi.fn(),
 }))
 vi.mock('../../src/main/utils/open-external', () => ({ openExternalUrl: vi.fn() }))
-vi.mock('../../src/main/bootstrap/app-protocol', () => ({ registerAppProtocol: mocks.registerAppProtocol }))
 vi.mock('../../src/main/bootstrap/close-behavior', () => ({ handleWindowClose: mocks.handleWindowClose }))
 vi.mock('../../src/main/bootstrap/window', () => ({
   createMainWindow: mocks.createMainWindow,
+  configureInternalHostWebSocket: mocks.configureInternalHostWebSocket,
   resolveAppIcon: vi.fn(() => '/icon.png'),
 }))
 
@@ -174,6 +193,8 @@ describe('app-lifecycle.startApp', () => {
     mocks.ensureBridge.mockResolvedValue({ port: 4321 })
     mocks.dbInit.mockResolvedValue(undefined)
     mocks.registerAllHandlers.mockResolvedValue(undefined)
+    mocks.internalHostStart.mockResolvedValue({ port: 43210, close: vi.fn() })
+    mocks.internalHostStop.mockResolvedValue(undefined)
     mocks.autoStart.mockResolvedValue(undefined)
     mocks.webUiInit.mockResolvedValue(undefined)
     currentWin = makeWin()
@@ -193,10 +214,10 @@ describe('app-lifecycle.startApp', () => {
     mainState.mainWindow = null
   })
 
-  it('生产启动: app:// 协议加载,协议/日志/db/IPC/频道/托盘全链就位', async () => {
+  it('生产启动: loopback 同源 Host 加载,协议/日志/db/IPC/频道/托盘全链就位', async () => {
     process.env.NODE_ENV = 'production'
     await startApp()
-    expect(mocks.registerAppProtocol).toHaveBeenCalled()
+    expect(mocks.registerAppProtocol).not.toHaveBeenCalled()
     expect(mocks.initLogger).toHaveBeenCalledWith('info')
     expect(mocks.sweep).toHaveBeenCalled()
     expect(mocks.configureDshRuntime).toHaveBeenCalledWith(expect.objectContaining({
@@ -206,7 +227,17 @@ describe('app-lifecycle.startApp', () => {
     expect(mocks.ensureBridge).toHaveBeenCalled()
     expect(mocks.dbInit).toHaveBeenCalled()
     expect(mocks.registerAllHandlers).toHaveBeenCalledWith(currentWin)
-    expect(currentWin.webContents.loadURL).toHaveBeenCalledWith('app://index/index.html')
+    expect(mocks.configureInternalHostWebSocket).not.toHaveBeenCalled()
+    expect(mocks.internalHostStart).toHaveBeenCalledTimes(1)
+    expect(mocks.registerAllHandlers.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.internalHostStart.mock.invocationCallOrder[0],
+    )
+    expect(mocks.internalHostStart.mock.invocationCallOrder[0]).toBeLessThan(
+      currentWin.loadURL.mock.invocationCallOrder[0],
+    )
+    expect(currentWin.webContents.loadURL).toHaveBeenCalledWith(
+      'http://127.0.0.1:43210/bootstrap?k=secret',
+    )
     expect(currentWin.webContents.openDevTools).not.toHaveBeenCalled()
     expect(mocks.registerBitableSync).toHaveBeenCalled()
     expect(mocks.registerAutoBackup).toHaveBeenCalled()
@@ -216,18 +247,37 @@ describe('app-lifecycle.startApp', () => {
     expect(mainState.mainWindow).toBe(currentWin)
   })
 
-  it('开发启动: VITE_DEV_SERVER_URL 加载 dev 地址并开 DevTools', async () => {
+  it('开发启动: 同一 Host 代理 Vite,加载 loopback 同源入口并开 DevTools', async () => {
     process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173'
     await startApp()
-    expect(currentWin.webContents.loadURL).toHaveBeenCalledWith('http://localhost:5173')
+    expect(mocks.internalHostStart).toHaveBeenCalledWith('http://localhost:5173')
+    expect(currentWin.webContents.loadURL).toHaveBeenCalledWith(
+      'http://127.0.0.1:43210/bootstrap?k=secret',
+    )
     expect(currentWin.webContents.openDevTools).toHaveBeenCalledWith({ mode: 'detach' })
   })
 
-  it('IPC 注册失败降级: 记日志但渲染层照常加载(不白窗)', async () => {
+  it('IPC 注册失败: fail-closed 显示恢复页,不带残缺 registry 启动', async () => {
     process.env.NODE_ENV = 'production'
     mocks.registerAllHandlers.mockRejectedValue(new Error('handler boom'))
     await startApp()
-    expect(currentWin.webContents.loadURL).toHaveBeenCalledWith('app://index/index.html')
+    expect(currentWin.webContents.loadURL).toHaveBeenCalledTimes(1)
+    const target = currentWin.webContents.loadURL.mock.calls[0]?.[0] as string
+    expect(target.startsWith('data:text/html;charset=utf-8,')).toBe(true)
+    expect(decodeURIComponent(target.split(',').slice(1).join(','))).toContain('业务处理器未能完整注册')
+    expect(mocks.internalHostStart).not.toHaveBeenCalled()
+  })
+
+  it('内部 Host 启动失败: 显示原生恢复页,不加载 app://,不继续业务初始化', async () => {
+    process.env.NODE_ENV = 'production'
+    mocks.internalHostStart.mockRejectedValue(new Error('listen boom'))
+    await startApp()
+    expect(currentWin.webContents.loadURL).toHaveBeenCalledTimes(1)
+    const target = currentWin.webContents.loadURL.mock.calls[0]?.[0] as string
+    expect(target.startsWith('data:text/html;charset=utf-8,')).toBe(true)
+    expect(decodeURIComponent(target.split(',').slice(1).join(','))).toContain('桌面服务启动失败')
+    expect(mocks.webUiInit).not.toHaveBeenCalled()
+    expect(mocks.initTray).not.toHaveBeenCalled()
   })
 
   it('渲染进程崩溃: 非干净退出限 3 次自动重载,超限放弃;clean-exit 忽略', async () => {
@@ -261,7 +311,7 @@ describe('app-lifecycle.startApp', () => {
     fail(-105) // 首次主帧失败 → 1s 后重试
     await vi.advanceTimersByTimeAsync(1100)
     expect(currentWin.webContents.loadURL).toHaveBeenCalledTimes(2)
-    expect(currentWin.webContents.loadURL).toHaveBeenLastCalledWith('app://index/index.html')
+    expect(currentWin.webContents.loadURL).toHaveBeenLastCalledWith('http://127.0.0.1:43210/')
 
     fail(-105) // 再失败 → data: 兜底
     await vi.advanceTimersByTimeAsync(1100)

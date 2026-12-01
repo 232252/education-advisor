@@ -11,7 +11,9 @@ import type { UnifiedSettings } from '@shared/types'
 import { useState } from 'react'
 import { useIpcSubscription } from '../../../hooks/useIpcSubscription'
 import { setLang, useT } from '../../../i18n'
+import { hostErrorText } from '../../../lib/host-error'
 import { getAPI } from '../../../lib/ipc-client'
+import { hasWebUiCapability, isWebUiRuntime } from '../../../lib/runtime-env'
 import { btnStyle, cn, INPUT_SM } from '../../../lib/ui-utils'
 import { toast } from '../../../stores/toastStore'
 import {
@@ -38,6 +40,7 @@ const UPDATE_BTN_EMERALD =
 
 export function GeneralSection({ settings, onSave }: GeneralSectionProps) {
   const { t } = useT()
+  const canCheckUpdate = !isWebUiRuntime() || hasWebUiCapability('host-admin')
 
   // ===== 自动更新 (M31) =====
   const [phase, setPhase] = useState<UpdatePhase>('idle')
@@ -75,7 +78,7 @@ export function GeneralSection({ settings, onSave }: GeneralSectionProps) {
       }
     } catch (err) {
       console.error('[Settings] checkUpdate failed:', err)
-      toast.error(t('toast.settings.checkUpdateFailed'))
+      toast.error(hostErrorText(err, t('toast.settings.checkUpdateFailed')))
     }
   }
 
@@ -338,10 +341,27 @@ export function GeneralSection({ settings, onSave }: GeneralSectionProps) {
       >
         {/* M31: 检查 → 发现新版本 → 下载(进度条) → 重启安装 状态机 */}
         <div className="flex flex-col items-end gap-1.5">
+          {!canCheckUpdate && (
+            <span className="max-w-xs text-[10px] text-amber-600 dark:text-amber-400">
+              {t(
+                'settings.updateRequiresHostAdmin',
+                '检查更新需 host-admin 权限，请使用桌面应用或本地 Web 管理端。',
+              )}
+            </span>
+          )}
           {phase === 'idle' && (
             <button
               type="button"
               onClick={() => void handleCheck()}
+              disabled={!canCheckUpdate}
+              title={
+                canCheckUpdate
+                  ? undefined
+                  : t(
+                      'settings.updateRequiresHostAdmin',
+                      '检查更新需 host-admin 权限，请使用桌面应用或本地 Web 管理端。',
+                    )
+              }
               className={cn(btnStyle('secondary'), UPDATE_BTN_BLUE)}
             >
               {t('page.settings.general.checkUpdate', '检查更新')}

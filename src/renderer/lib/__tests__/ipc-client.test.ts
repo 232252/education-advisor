@@ -3,8 +3,14 @@
 // 此前零覆盖。getErrorMessage 是纯函数,getAPI 验证 window.api 缺失抛错
 // =============================================================
 
-import { describe, expect, it, vi } from 'vitest'
-import { getAPI, getErrorMessage } from '../ipc-client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getAPI, getErrorMessage, setWebApiOverride } from '../ipc-client'
+import type { WindowAPI } from '../window-api'
+
+afterEach(() => {
+  setWebApiOverride(null)
+  delete (window as unknown as { api?: unknown }).api
+})
 
 describe('getErrorMessage — 优先级', () => {
   it('data 为非空字符串时优先返回 data', () => {
@@ -62,6 +68,16 @@ describe('getErrorMessage — 优先级', () => {
 })
 
 describe('getAPI — window.api 可用性', () => {
+  it('Web 数据面覆盖原生 IPC，清空后回退 window.api', () => {
+    const nativeApi = { eaa: {} } as unknown as WindowAPI
+    const webApi = { eaa: {} } as unknown as WindowAPI
+    ;(window as unknown as { api: WindowAPI }).api = nativeApi
+    setWebApiOverride(webApi)
+    expect(getAPI()).toBe(webApi)
+    setWebApiOverride(null)
+    expect(getAPI()).toBe(nativeApi)
+  })
+
   it('window.api 存在时返回它', () => {
     const fakeApi = { eaa: {}, chat: {}, ai: {} }
     vi.stubGlobal('api', fakeApi)
@@ -73,7 +89,7 @@ describe('getAPI — window.api 可用性', () => {
 
   it('window.api 缺失时抛错', () => {
     delete (window as unknown as { api: unknown }).api
-    expect(() => getAPI()).toThrow(/window\.api/)
+    expect(() => getAPI()).toThrow(/Host API/)
   })
 
   it('抛出的错误是描述性消息', () => {
@@ -83,7 +99,7 @@ describe('getAPI — window.api 可用性', () => {
       expect.fail('should have thrown')
     } catch (e) {
       expect(e).toBeInstanceOf(Error)
-      expect((e as Error).message).toContain('not available')
+      expect((e as Error).message).toContain('not installed')
     }
   })
 })

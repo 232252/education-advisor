@@ -23,7 +23,7 @@ uncompressed payload.
 | dsh closure | One STORE zip, `resources/dsh-runtime/dsh-runtime.zip` | The dsh child is stock `node` (`vendor/dsh-node`, pinned 26.13.1). It cannot read `app.asar`. A zip is one file for NSIS to write. First launch extracts it under userData and skips the extract when the sha256 is unchanged. |
 | Connection center | One STORE zip, `resources/dsh-im/dsh-im.zip` | `link:` needs a real directory, so the tree cannot stay inside `app.asar`. Same first-launch extract. |
 | Office PDF | One deflate zip, copied by `afterPack` into `resources/office-kit/` | The kit is already a compressed binary blob (~66 MB). Deflating it once is enough. Do not pre-extract the ~735 files. The copy on the GitHub Release is the repair channel, not a reason to drop it from the installer. |
-| `app.asar` | Main, preload, renderer, and the JS the main process requires | asar is an uncompressed concatenation. The NSIS 7z is what compresses it. |
+| `app.asar` | Main, renderer, and the JS the main process requires | asar is an uncompressed concatenation. The NSIS 7z is what compresses it. |
 | `asarUnpack` | `*.node`, `*.dll`, `*.exe`, `*.dylib`, `*.so` only | Loaders need real paths. Unpacking `**/node_modules/**` turns the install into tens of thousands of files. Install time is dominated by file count and antivirus scans, not by LZMA decode. |
 | NSIS payload | Default 7z level: `-mx=9`, LZMA2, 64 MB dictionary | electron-builder's archive step uses level 9 for 7z when `compression` is unset. `compression: store` and `ELECTRON_BUILDER_COMPRESSION_LEVEL=0` are `-mx=0` and produce a ~0.8–1.1 GB Setup. |
 | Teacher toolchain | No `pnpm`, no `@pnpm/exe` | The connection center rewrites profile links. It does not run pnpm on the teacher machine. The pnpm package root is eight hardlinked copies of a ~50 MB program; once copied they become real files (~391 MB on disk). |
@@ -152,12 +152,11 @@ the `prepackage` call visible in the script itself.
   `ELECTRON_BUILDER_COMPRESSION_LEVEL=0`.
 - Refuses to start when the STORE zips are missing, or when a Windows
   pack does not have exactly one office-kit zip.
-- Refuses to start when `dist/main` lacks `index.cjs` or `preload.cjs`,
-  or holds build outputs that no entry references. `dist/main` is shared
-  by the main and preload builds, so Vite never empties it; hashed chunks
-  from earlier builds pile up in a reused working tree and NSIS packs
-  them (2026-11-28: 244 stale chunks, +44 MiB in `app.asar`, Setup.exe
-  373.4 MB). `npm run build` collects them after every successful write.
+- Refuses to start when `dist/main` lacks `index.cjs`, or holds build outputs
+  that no entry references. The main build collects unreachable hashed chunks
+  after every successful write, so stale files from earlier builds do not pile
+  up in a reused working tree and get packed (2026-11-28: 244 stale chunks,
+  +44 MiB in `app.asar`, Setup.exe 373.4 MB).
 - Deletes `release-v11/win-unpacked`, `linux-unpacked`, and `mac*`
   directories before every attempt. It does not delete a renamed
   Setup.exe you kept for comparison.

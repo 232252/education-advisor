@@ -2,19 +2,23 @@
 // 教师点击确认 — 对话工具在主进程里停下，等界面 ConfirmDialog
 //
 // confirm:true 是模型自己填的参数，不能当作教师已经点过确认。
-// 高费用（极致 AI）和破坏性写入（删考试）走这里：把请求推到渲染进程，
+// 高费用（极致 AI）、破坏性写入（删考试）和实验室写入走这里：把请求推到渲染进程，
 // Promise 直到教师点确认或取消才结束。取消时调用方不得落库。
 // =============================================================
 
 import { randomUUID } from 'node:crypto'
+import { getCurrentHostCallContext } from '../ipc/handle'
 
-export type TeacherConfirmKind = 'extreme-grading' | 'delete-exam'
+export type TeacherConfirmKind = 'extreme-grading' | 'delete-exam' | 'lab-write'
 
 export interface TeacherConfirmRequest {
   id: string
   kind: TeacherConfirmKind
   /** 任务名或考试名，展示用，不是文案 */
   detail?: string
+  clientId?: string
+  sessionId?: string
+  runId?: string
 }
 
 type Waiter = {
@@ -54,6 +58,7 @@ export function resetTeacherConfirmForTests(): void {
 
 function cancelledMessage(kind: TeacherConfirmKind): string {
   if (kind === 'extreme-grading') return '教师取消了极致 AI 模式，未创建或更改任务'
+  if (kind === 'lab-write') return '教师取消了实验室写入，实验室台账未更改'
   return '教师取消了删除考试，未删除'
 }
 
@@ -62,7 +67,7 @@ function cancelledMessage(kind: TeacherConfirmKind): string {
  * 没有窗口、或本轮已被中止时抛错，调用方不得继续写入。
  */
 export async function requestTeacherConfirm(
-  input: { kind: TeacherConfirmKind; detail?: string },
+  input: { kind: TeacherConfirmKind; detail?: string; sessionId?: string; runId?: string },
   signal?: AbortSignal,
 ): Promise<boolean> {
   if (!sender) {
@@ -71,10 +76,14 @@ export async function requestTeacherConfirm(
   if (signal?.aborted) {
     throw new Error('教师确认已中断，操作已取消')
   }
+  const context = getCurrentHostCallContext()
   const req: TeacherConfirmRequest = {
     id: randomUUID(),
     kind: input.kind,
     detail: input.detail,
+    clientId: context?.clientId,
+    sessionId: input.sessionId ?? context?.sessionId,
+    runId: input.runId ?? context?.runId,
   }
   return new Promise((resolve, reject) => {
     let settled = false
@@ -112,7 +121,7 @@ export async function requestTeacherConfirm(
 
 /** 教师点取消时抛错，调用方必须放在任何写入之前。 */
 export async function requireTeacherConfirm(
-  input: { kind: TeacherConfirmKind; detail?: string },
+  input: { kind: TeacherConfirmKind; detail?: string; sessionId?: string; runId?: string },
   signal?: AbortSignal,
 ): Promise<void> {
   const accepted = await requestTeacherConfirm(input, signal)

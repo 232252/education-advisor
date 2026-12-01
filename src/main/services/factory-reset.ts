@@ -59,6 +59,7 @@ export async function factoryResetAll(): Promise<void> {
   await emptyDir(paths.memoryDir)
   await emptyDir(paths.userSkillsDir)
   await emptyDir(path.join(resolveAppDataDir(), 'webui-uploads'))
+  await emptyDir(path.join(resolveAppDataDir(), 'internal-host-uploads'))
 
   const userData = app.getPath('userData')
   // batch165: 先清内存与挂起写盘,再删文件 —— 顺序反过来时,重置前刚点过的

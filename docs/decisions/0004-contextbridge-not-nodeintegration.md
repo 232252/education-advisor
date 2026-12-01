@@ -1,8 +1,10 @@
-# 0004 — contextBridge, not nodeIntegration
+# 0004 — contextBridge, not nodeIntegration（历史）
 
-**Status**: Accepted
+**Status**: Superseded by [ADR 0012](./0012-electron-shell-in-process-host-same-origin-web.md)
 **Date**: 2026-06-09
 **Authors**: The maintainer team
+
+> 本 ADR 保留了“禁止 nodeIntegration”的安全原则，但其中通过 preload/contextBridge 暴露 `window.api` 的实现决策已被 0012 替代。当前目标是纯沙箱 Web Renderer 通过同源 HTTP/WS 访问进程内 Host，业务不经过 Electron IPC。
 
 ## Context
 

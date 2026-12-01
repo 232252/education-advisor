@@ -49,6 +49,30 @@ const mocks = vi.hoisted(() => ({
   refineRubricStandards: vi.fn(async () => []),
   buildSummaryCsv: vi.fn(() => '\uFEFFcsv'),
   calibrateOverlayTemplate: vi.fn(async () => ({})),
+  resolveUploadedFile: vi.fn(async (fileId: string) => ({
+    path: `C:/uploads/${fileId}.jpg`,
+    name: `${fileId}.jpg`,
+    size: 3,
+  })),
+  printService: {
+    printOverlay: vi.fn(async () => ({ ok: true })),
+    exportSummaryCsv: vi.fn(async () => ({
+      downloadId: 'd1',
+      fileName: 'summary.csv',
+      mimeType: 'text/csv',
+      bytes: 3,
+      expiresAt: '2026-12-01T00:00:00.000Z',
+      url: '/downloads/d1',
+    })),
+    exportPdf: vi.fn(async () => ({
+      downloadId: 'd2',
+      fileName: 'annotated.pdf',
+      mimeType: 'application/pdf',
+      bytes: 3,
+      expiresAt: '2026-12-01T00:00:00.000Z',
+      url: '/downloads/d2',
+    })),
+  },
   invalidateOnExamsWrite: vi.fn(),
   invalidateOnGradesWrite: vi.fn(),
   writeFile: vi.fn(async () => {}),
@@ -92,6 +116,15 @@ vi.mock('../../src/main/services/grading/summary-export', () => ({
 vi.mock('../../src/main/services/grading/template-calibrate', () => ({
   calibrateOverlayTemplate: mocks.calibrateOverlayTemplate,
 }))
+vi.mock('../../src/main/services/print-service', () => ({
+  printService: mocks.printService,
+}))
+vi.mock('../../src/main/services/webui/file-plane', () => ({
+  resolveUploadedFile: mocks.resolveUploadedFile,
+}))
+vi.mock('../../src/main/services/paths', () => ({
+  resolveAppDataDir: () => 'C:/app-data',
+}))
 vi.mock('../../src/main/ipc/academic/cache', () => ({
   invalidateOnExamsWrite: mocks.invalidateOnExamsWrite,
   invalidateOnGradesWrite: mocks.invalidateOnGradesWrite,
@@ -105,6 +138,7 @@ vi.mock('../../src/main/utils/atomic-write', () => ({
   atomicWrite: mocks.atomicWrite,
 }))
 
+import { createWebInvokeEvent } from '../../src/main/ipc/handle'
 import { registerGradingHandlers } from '../../src/main/ipc/grading-handlers'
 import * as IPC from '@shared/ipc-channels'
 
@@ -210,7 +244,7 @@ describe('grading-handlers IPC 边界', () => {
     expect(mocks.extractRubricFromSamples).toHaveBeenCalledWith(['a.jpg'])
   })
 
-  it('silentPrint: 非法 order/duplexMode 拒绝;合法时静默无边距打印', async () => {
+  it('silentPrint: 非法 order/duplexMode 拒绝;合法时委托隐藏任务打印服务', async () => {
     await expectRejected(IPC.IPC_GRADING_OVERLAY_SILENT_PRINT, 't1', { order: 'random' })
     await expectRejected(IPC.IPC_GRADING_OVERLAY_SILENT_PRINT, 't1', { duplexMode: 'both' })
     const r = await callOk<{ success: boolean; data: { ok: boolean } }>(
@@ -218,31 +252,24 @@ describe('grading-handlers IPC 边界', () => {
       't1',
       { duplexMode: 'longEdge' },
     )
-    expect(r.success).toBe(true)
-    expect(r.data.ok).toBe(true)
-    const printOpts = mocks.win.webContents.print.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(printOpts.silent).toBe(true)
-    expect(printOpts.margins).toEqual({ marginType: 'none' })
-    expect(printOpts.duplexMode).toBe('longEdge')
+    expect(r).toEqual({ success: true, data: { ok: true } })
+    expect(mocks.printService.printOverlay).toHaveBeenCalledWith('t1', expect.objectContaining({
+      duplexMode: 'longEdge',
+    }))
+    expect(mocks.win.webContents.print).not.toHaveBeenCalled()
   })
 
-  it('exportSummaryCsv: filePath 校验拒绝;合法时写盘并返回字节数', async () => {
-    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', '')
-    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', 3)
-    // 防呆: 路径穿越/NUL/非法扩展名必须拒绝(WebUI 网关全通道复用此 handler)
-    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', 'C:/out/../evil.csv')
-    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', 'C:/out/a\0b.csv')
-    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', 'C:/out/evil.exe')
-    const r = await callOk<{ success: boolean; data: { bytes: number } }>(
+  it('exportSummaryCsv: 拒绝主机路径;合法文件名委托 Host 下载任务', async () => {
+    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', { filePath: '' })
+    await expectRejected(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', { filePath: 'C:/out/a.csv' })
+    const r = await callOk<{ success: boolean; data: { downloadId: string; url: string } }>(
       IPC.IPC_GRADING_EXPORT_SUMMARY_CSV,
       't1',
-      'C:/out/summary.csv',
+      { fileName: 'summary.csv' },
     )
-    expect(r.success).toBe(true)
-    expect(r.data.bytes).toBeGreaterThan(0)
-    // batch185: 必须走原子写(写失败不毁原文件),而不是直接 writeFile
-    expect(mocks.atomicWrite).toHaveBeenCalledWith('C:/out/summary.csv', expect.any(String))
-    expect(mocks.writeFile).not.toHaveBeenCalled()
+    expect(r.data.url).toBe('/downloads/d1')
+    expect(mocks.printService.exportSummaryCsv).toHaveBeenCalledWith('t1', 'summary.csv', 'local')
+    expect(mocks.atomicWrite).not.toHaveBeenCalled()
   })
 
   // 防呆: fullMark=0/负数/null 经 Number() 都是"有限数"被放行,
@@ -259,23 +286,27 @@ describe('grading-handlers IPC 边界', () => {
     expect(mocks.refineRubricStandards).toHaveBeenCalled()
   })
 
-  it('exportAnnotatedPdf: filePath 穿越/NUL/非法扩展名拒绝', async () => {
+  it('exportAnnotatedPdf: 拒绝主机路径/非法 duplex;合法选项委托 Host PDF 任务', async () => {
+    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', undefined)
+    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', { filePath: 'C:/out/a.pdf' })
     await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
-      filePath: 'C:/out/../evil.pdf',
+      fileName: 'a.pdf',
+      duplexMode: 'both',
     })
-    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
-      filePath: 'C:/out/a\0b.pdf',
-    })
-    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
-      filePath: 'C:/out/evil.exe',
-    })
-    const r = await callOk<{ success: boolean }>(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
-      filePath: 'C:/out/annotated.pdf',
-    })
-    expect(r.success).toBe(true)
-    // batch185: PDF 同样走原子写
-    expect(mocks.atomicWrite).toHaveBeenCalledWith('C:/out/annotated.pdf', expect.anything())
-    expect(mocks.writeFile).not.toHaveBeenCalled()
+    const r = await callOk<{ data: { downloadId: string; url: string } }>(
+      IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF,
+      't1',
+      { fileName: 'a.pdf', paperSpecId: 'b5', duplexMode: 'simplex', mode: 'report' },
+    )
+    expect(r.data.url).toBe('/downloads/d2')
+    expect(mocks.printService.exportPdf).toHaveBeenCalledWith('t1', expect.objectContaining({
+      fileName: 'a.pdf',
+      paperSpecId: 'b5',
+      duplexMode: 'simplex',
+      mode: 'report',
+    }), 'local')
+    expect(mocks.win.webContents.printToPDF).not.toHaveBeenCalled()
+    expect(mocks.atomicWrite).not.toHaveBeenCalled()
   })
 })
 
@@ -327,7 +358,9 @@ describe('grading-handlers IPC 边界 — CRUD 与套打回写', () => {
     await expectRejected(IPC.IPC_GRADING_IMPORT_PAPERS, 't1', { files: [] })
     const batches = [{ files: ['a.jpg'] }]
     await callOk(IPC.IPC_GRADING_IMPORT_PAPERS, 't1', batches)
-    expect(mocks.gradingService.importPapers).toHaveBeenCalledWith('t1', batches)
+    expect(mocks.gradingService.importPapers).toHaveBeenCalledWith('t1', [
+      { files: [{ path: 'a.jpg' }] },
+    ])
   })
 
   it('assignPaper: taskId/paperId 非字符串、studentName 既非字符串也非 null 拒绝;null(取消指派)与字符串都放行', async () => {
@@ -369,11 +402,16 @@ describe('grading-handlers IPC 边界 — CRUD 与套打回写', () => {
     expect(mocks.abortGrading).toHaveBeenCalledWith('t1')
   })
 
-  it('readFile: taskId/storedName 非字符串拒绝;合法则委托(落盘名的安全判定在 service)', async () => {
+  it('readFile: taskId/storedName 非字符串或非本任务文件拒绝;合法则委托', async () => {
     await expectRejected(IPC.IPC_GRADING_READ_FILE, 't1', 3)
     await expectRejected(IPC.IPC_GRADING_READ_FILE, null, 'a.jpg')
+    mocks.gradingService.getTask.mockResolvedValueOnce({ id: 't1', papers: [{ files: [{ storedName: 'a.jpg' }] }] } as never)
     await callOk(IPC.IPC_GRADING_READ_FILE, 't1', 'a.jpg')
     expect(mocks.gradingService.readPaperFile).toHaveBeenCalledWith('t1', 'a.jpg')
+
+    mocks.gradingService.getTask.mockResolvedValueOnce({ id: 't1', papers: [] } as never)
+    await expectRejected(IPC.IPC_GRADING_READ_FILE, 't1', 'other.jpg')
+    expect(mocks.gradingService.readPaperFile).toHaveBeenCalledTimes(1)
   })
 
   it('detectQuads: 默认带 AI 兜底;显式关掉才只跑本地 CV;结果带上最新任务', async () => {
@@ -430,43 +468,64 @@ describe('grading-handlers IPC 边界 — CRUD 与套打回写', () => {
     expect(r.data).toEqual({ task: { id: 't1', papers: [] }, result: {} })
   })
 
-  it('exportAnnotatedPdf: opts 缺省 / filePath 非字符串 / duplexMode 非法 拒绝;合法时先确认任务存在再打印', async () => {
-    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', undefined)
-    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', { filePath: 3 })
-    await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
-      filePath: 'C:/out/a.pdf',
-      duplexMode: 'both',
-    })
-    // 任务不存在时不得打印(getTask 抛错 → 失败信封)
-    mocks.gradingService.getTask.mockRejectedValueOnce(new Error('任务不存在'))
-    const failed = await expectRejected(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
-      filePath: 'C:/out/a.pdf',
-    })
-    expect(failed.error).toContain('任务不存在')
-    expect(mocks.win.webContents.printToPDF).not.toHaveBeenCalled()
-
-    const r = await callOk<{ data: { bytes: number } }>(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, 't1', {
-      filePath: 'C:/out/a.pdf',
-      paperSpecId: 'a4',
-      duplexMode: 'simplex',
-    })
-    expect(r.data.bytes).toBe(3)
-    const printOpts = mocks.win.webContents.printToPDF.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(printOpts.margins).toEqual({ top: 0, bottom: 0, left: 0, right: 0 })
-    expect(printOpts.duplexMode).toBe('simplex')
-    expect(mocks.atomicWrite).toHaveBeenCalledWith('C:/out/a.pdf', expect.anything())
-  })
-
-  it('silentPrint: 打印回调报失败时如实带回 data.ok(外层仍是 success: true,由界面按 data.ok 提示)', async () => {
-    mocks.win.webContents.print.mockImplementationOnce((_opts, cb) => cb(false, 'printer unavailable'))
+  it('silentPrint: 打印服务失败如实带回 data.ok', async () => {
+    mocks.printService.printOverlay.mockResolvedValueOnce({ ok: false, reason: 'printer unavailable' })
     const r = await callOk<{ success: boolean; data: { ok: boolean; reason?: string } }>(
       IPC.IPC_GRADING_OVERLAY_SILENT_PRINT,
       't1',
       { deviceName: 'HP', order: 'name-asc' },
     )
     expect(r).toEqual({ success: true, data: { ok: false, reason: 'printer unavailable' } })
-    const printOpts = mocks.win.webContents.print.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(printOpts.deviceName).toBe('HP')
-    expect(printOpts).not.toHaveProperty('duplexMode')
+    expect(mocks.printService.printOverlay).toHaveBeenCalledWith('t1', expect.objectContaining({
+      deviceName: 'HP',
+      order: 'name-asc',
+    }))
+    expect(mocks.win.webContents.print).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [IPC.IPC_GRADING_IMPORT_PAPERS, ['t1', [{ files: [{ path: '/host/secret.pdf' }] }]]],
+    [IPC.IPC_GRADING_EXTRACT_RUBRIC, [['/host/secret.pdf']]],
+    [IPC.IPC_GRADING_CALIBRATE_TEMPLATE, ['t1', ['/host/secret.pdf']]],
+  ])('Web 上传拒绝主机路径 %s', async (channel, args) => {
+    const fn = handlers.get(channel)
+    if (!fn) throw new Error(`handler not registered: ${channel}`)
+    const result = await fn(createWebInvokeEvent(() => {}, { principal: 'teacher', clientId: 'c1' }), ...args)
+    expect(result).toMatchObject({ success: false, error: expect.any(String) })
+    expect(mocks.resolveUploadedFile).not.toHaveBeenCalled()
+  })
+
+  it('Web import/extract/calibrate: 合法 fileId 解析后放行,不再二次拒绝', async () => {
+    const event = createWebInvokeEvent(() => {}, { principal: 'teacher', clientId: 'c1' })
+    const invoke = async (channel: string, ...args: unknown[]) => handlers.get(channel)?.(event, ...args)
+    expect(await invoke(IPC.IPC_GRADING_IMPORT_PAPERS, 't1', [{ files: [{ fileId: 'f_a' }] }])).toMatchObject({ success: true })
+    expect(mocks.gradingService.importPapers).toHaveBeenCalledWith('t1', [
+      { files: [{ path: 'C:/uploads/f_a.jpg', name: 'f_a.jpg' }] },
+    ])
+    expect(await invoke(IPC.IPC_GRADING_EXTRACT_RUBRIC, [{ fileId: 'f_b' }])).toMatchObject({ success: true })
+    expect(mocks.extractRubricFromSamples).toHaveBeenCalledWith(['C:/uploads/f_b.jpg'])
+    expect(await invoke(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, 't1', [{ fileId: 'f_c' }])).toMatchObject({ success: true })
+    expect(mocks.calibrateOverlayTemplate).toHaveBeenCalledWith('t1', ['C:/uploads/f_c.jpg'])
+    expect(mocks.resolveUploadedFile).toHaveBeenCalledWith('f_a', {
+      ownerClientId: 'c1',
+      uploadsDir: expect.stringContaining('webui-uploads'),
+    })
+  })
+
+  it('Web read-paper-file 是任务作用域业务读取,不依赖 native-device', async () => {
+    mocks.gradingService.getTask.mockResolvedValueOnce({ id: 't1', papers: [{ files: [{ storedName: 'a.jpg' }] }] } as never)
+    const event = createWebInvokeEvent(() => {}, { principal: 'teacher', clientId: 'c1' })
+    const result = await handlers.get(IPC.IPC_GRADING_READ_FILE)?.(event, 't1', 'a.jpg')
+    expect(result).toMatchObject({ success: true })
+    expect(mocks.gradingService.readPaperFile).toHaveBeenCalledWith('t1', 'a.jpg')
+  })
+
+  it('Web CSV/PDF 导出返回受控下载 ticket,不写主机路径', async () => {
+    const event = createWebInvokeEvent(() => {}, { principal: 'teacher', clientId: 'c1' })
+    const csv = await handlers.get(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV)?.(event, 't1', { fileName: 'summary.csv' })
+    const pdf = await handlers.get(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF)?.(event, 't1', { fileName: 'a.pdf' })
+    expect(csv).toMatchObject({ success: true, data: { url: '/downloads/d1' } })
+    expect(pdf).toMatchObject({ success: true, data: { url: '/downloads/d2' } })
+    expect(mocks.atomicWrite).not.toHaveBeenCalled()
   })
 })

@@ -17,6 +17,7 @@ import {
 } from '@shared/agent-output-markers'
 import type { AgentConfig, AgentExecution, AgentRunSource, AgentStatus } from '@shared/types'
 import type { BrowserWindow } from 'electron'
+import { updateCurrentHostCallContext } from '../../ipc/handle'
 import { errText } from '../../utils/err-text'
 import { log, logChat } from '../../utils/logger'
 import { resolveApiKey, selectModelForRun } from '../agent-model-selector'
@@ -207,6 +208,7 @@ async function executeAgentRunInner(
   // 运行隔离: 分配唯一 runId 并登记 — 渠道流式订阅据此过滤排队期前序
   // 运行的增量(隐私隔离);finally 清除。
   const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  updateCurrentHostCallContext({ runId, agentId: id, sessionId: options?.chatSessionId })
   setActiveRunId(id, runId)
 
   // ── 隐私自动脱敏(fail-closed) ──

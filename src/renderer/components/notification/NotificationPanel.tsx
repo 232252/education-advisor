@@ -32,6 +32,7 @@ import {
   useNotificationStore,
 } from '../../stores/notificationStore'
 import { formatRelativeTime } from './relative-time'
+import { WebNotificationSettings } from './WebNotificationSettings'
 
 const LEVEL_ICON: Record<NotificationLevel, LucideIcon> = {
   success: CheckCircle2,
@@ -166,6 +167,8 @@ export function NotificationPanel({ onClose, anchorRef, panelRef }: Notification
           )}
         </div>
       </div>
+
+      <WebNotificationSettings />
 
       {/* 通知列表 */}
       <div className="max-h-[420px] overflow-y-auto">

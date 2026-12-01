@@ -16,6 +16,7 @@ import type { DshImAPI } from '@shared/api/dsh-im'
 import type { EaaAPI } from '@shared/api/eaa'
 import type { FeishuAPI } from '@shared/api/feishu'
 import type { GradingAPI } from '@shared/api/grading'
+import type { LabAPI } from '@shared/api/lab'
 import type { LogAPI } from '@shared/api/log'
 import type { McpAPI } from '@shared/api/mcp'
 import type { MemoryAPI } from '@shared/api/memory'
@@ -65,6 +66,8 @@ export interface WindowAPI {
   reports: ReportsAPI
   // AI 批改作业
   grading: GradingAPI
+  // eaa-lab 实验室台账
+  lab: LabAPI
   // R2+ 记忆管理
   memory: MemoryAPI
   /** 对话工具等待教师点击确认 */

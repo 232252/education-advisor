@@ -1,0 +1,181 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LabData, LabImportPlan, LabImportPreview } from '../../src/shared/api/lab'
+
+const fixture: LabData = {
+  schemaVersion: 1,
+  revision: 4,
+  buildings: [{ id: 'b1', name: '实验楼', floors: ['f1'] }],
+  floors: [{ id: 'f1', buildingId: 'b1', name: '2F', order: 2 }],
+  rooms: [{ id: 'r1', floorId: 'f1', name: '化学实验室', width: 9, depth: 7, unitIds: ['u1'], experimentIds: ['e1'], sourceIds: [] }],
+  units: [{
+    id: 'u1', roomId: 'r1', code: 'C-01', name: '药品柜', category: 'cabinet', kind: 'cabinet',
+    x: 1, y: 1, width: 1.2, depth: 0.5, height: 2, missingFields: [], status: 'complete',
+    layers: [{ id: 'l1', name: '第一层', order: 1, items: [
+      { id: 'i1', name: '烧杯', spec: '250mL', quantity: 12, unit: '个', status: 'ok', note: '', standardRefs: [] },
+      { id: 'i2', name: '铁架台', spec: '', quantity: 2, unit: '个', status: 'ok', note: '', standardRefs: [] },
+    ] }],
+  }],
+  experiments: [{ id: 'e1', name: '二氧化碳制取', tag: '初中', needs: [{ name: '烧杯', quantity: 20 }] }],
+  sources: [], standardRefs: [], changes: [],
+}
+
+const plan: LabImportPlan = {
+  planId: 'plan-1', baseRevision: 4, operations: [{ op: 'upsert', entity: 'unit', id: 'u1' }], data: fixture,
+}
+const preview: LabImportPreview = { status: 'preview', plan, message: '预览未写入' }
+const mocks = vi.hoisted(() => ({
+  init: vi.fn(),
+  get: vi.fn(),
+  upsertItem: vi.fn(),
+  itemDelete: vi.fn(),
+  checkExperiment: vi.fn(),
+  importPreview: vi.fn(),
+  importApply: vi.fn(),
+  pickFile: vi.fn(),
+}))
+
+vi.mock('../../src/renderer/lib/ipc-client', () => ({
+  getAPI: () => ({ lab: mocks }),
+}))
+vi.mock('../../src/renderer/lib/dialog', () => ({ pickFile: mocks.pickFile }))
+vi.mock('../../src/renderer/stores/toastStore', () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}))
+
+import { LabPage } from '../../src/renderer/pages/Lab/LabPage'
+
+describe('LabPage M1', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.init.mockResolvedValue({ success: true, data: { status: 'initialized', revision: 0 } })
+    mocks.get.mockResolvedValue({ success: true, data: fixture })
+    mocks.upsertItem.mockResolvedValue({ success: true, data: {} })
+    mocks.itemDelete.mockResolvedValue({ success: true, data: {} })
+    mocks.checkExperiment.mockResolvedValue({
+      success: true,
+      data: {
+        status: 'checked', experimentId: 'e1', ready: false,
+        requirements: [{ name: '烧杯', spec: '', required: 20, available: 12, missing: 8, unit: '个', mixedUnits: false, itemIds: ['i1'] }],
+        shortages: [{ name: '烧杯', spec: '', required: 20, available: 12, missing: 8, unit: '个', mixedUnits: false, itemIds: ['i1'] }],
+      },
+    })
+    mocks.importPreview.mockResolvedValue({ success: true, data: preview })
+    mocks.importApply.mockResolvedValue({ success: true, data: { status: 'applied', operations: 1, revision: 5 } })
+    mocks.pickFile.mockResolvedValue('C:\\eaa-data\\lab-imports\\source.json')
+  })
+
+  it('空台账显示初始化按钮，点击后显式确认并刷新', async () => {
+    mocks.get.mockResolvedValue({
+      success: true,
+      data: { ...fixture, buildings: [], floors: [], rooms: [], units: [], experiments: [] },
+    })
+    render(<LabPage />)
+    const button = await screen.findByRole('button', { name: '初始化台账' })
+    fireEvent.click(button)
+    await waitFor(() => expect(mocks.init).toHaveBeenCalledWith(true))
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2))
+  })
+
+  it('渲染楼层、房间、柜体、分层器材与实验空态', async () => {
+    render(<LabPage />)
+    expect((await screen.findAllByText('化学实验室')).length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: /2F/ })).toBeTruthy()
+    expect(screen.getByText('C-01')).toBeTruthy()
+    expect(screen.getByText('烧杯')).toBeTruthy()
+    expect(screen.getByText('第一层')).toBeTruthy()
+    expect(screen.getByLabelText('选择实验')).toBeTruthy()
+    expect(mocks.get).toHaveBeenCalledWith({ forceRefresh: true })
+  })
+
+  it('搜索按器材名称过滤，并显示无匹配状态', async () => {
+    render(<LabPage />)
+    await screen.findByText('烧杯')
+    fireEvent.change(screen.getByLabelText('搜索房间、器材或规格'), { target: { value: '铁架' } })
+    expect(screen.getByText('铁架台')).toBeTruthy()
+    expect(screen.queryByText('烧杯')).toBeNull()
+    fireEvent.change(screen.getByLabelText('搜索房间、器材或规格'), { target: { value: '不存在的器材' } })
+    expect(screen.getByText('当前柜体没有匹配的器材')).toBeTruthy()
+  })
+
+  it('新增器材提交带 confirmed:true，保存后刷新持久化数据', async () => {
+    render(<LabPage />)
+    await screen.findByText('烧杯')
+    fireEvent.click(screen.getByRole('button', { name: '新增器材' }))
+    fireEvent.change(await screen.findByLabelText('名称'), { target: { value: '试管' } })
+    fireEvent.change(await screen.findByLabelText('数量'), { target: { value: '24' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(mocks.upsertItem).toHaveBeenCalledTimes(1))
+    expect(mocks.upsertItem).toHaveBeenCalledWith({
+      unitId: 'u1', confirmed: true,
+      item: expect.objectContaining({ name: '试管', quantity: 24, unit: '个', status: 'ok' }),
+    })
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2))
+  })
+
+  it('删除先二次确认，取消不调用 IPC', async () => {
+    render(<LabPage />)
+    await screen.findByText('烧杯')
+    fireEvent.click(screen.getByRole('button', { name: '删除 烧杯' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText(/确定删除/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(mocks.itemDelete).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '删除 烧杯' }))
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    await waitFor(() => expect(mocks.itemDelete).toHaveBeenCalledWith({ unitId: 'u1', itemId: 'i1', confirmed: true }))
+  })
+
+  it('实验核对显示缺口，不调用 AI', async () => {
+    render(<LabPage />)
+    await screen.findByText('烧杯')
+    fireEvent.click(screen.getByRole('button', { name: '核对缺口' }))
+    expect(await screen.findByText('发现 1 项缺口')).toBeTruthy()
+    expect(screen.getByText('缺 8')).toBeTruthy()
+    expect(mocks.checkExperiment).toHaveBeenCalledWith('e1')
+  })
+
+  it('JSON 导入先预览再显式应用', async () => {
+    render(<LabPage />)
+    await screen.findByText('烧杯')
+    fireEvent.click(screen.getByRole('button', { name: '选择文件并预览' }))
+    expect(await screen.findByText('1 项变更 · 基于版本 4')).toBeTruthy()
+    expect(mocks.importPreview).toHaveBeenCalledWith('C:\\eaa-data\\lab-imports\\source.json')
+    expect(mocks.importApply).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '应用导入' }))
+    await waitFor(() => expect(mocks.importApply).toHaveBeenCalledWith({ plan, confirmed: true }))
+    expect(await screen.findByText('尚未预览导入内容')).toBeTruthy()
+  })
+
+  it('空台账显示引导，加载失败显示错误与重试', async () => {
+    mocks.get.mockResolvedValueOnce({
+      success: true,
+      data: { ...fixture, revision: 0, buildings: [], floors: [], rooms: [], units: [], experiments: [] },
+    })
+    const { unmount } = render(<LabPage />)
+    expect(await screen.findByText('实验室台账还是空的')).toBeTruthy()
+    expect(screen.getByText('尚未预览导入内容')).toBeTruthy()
+    unmount()
+
+    mocks.get.mockResolvedValueOnce({ success: false, error: '台账损坏' })
+    render(<LabPage />)
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByText('台账损坏')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '重试' })).toBeTruthy()
+  })
+
+  it('写操作未落定前禁用重复提交', async () => {
+    let resolve!: (value: unknown) => void
+    mocks.upsertItem.mockReturnValueOnce(new Promise((done) => { resolve = done }))
+    render(<LabPage />)
+    await screen.findByText('烧杯')
+    fireEvent.click(screen.getByRole('button', { name: '新增器材' }))
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '试管' } })
+    const save = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement
+    fireEvent.click(save)
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(mocks.upsertItem).toHaveBeenCalledTimes(1)
+    await act(async () => resolve({ success: true, data: {} }))
+  })
+})

@@ -5,11 +5,11 @@
 // 主进程 handler 校验同一值域)。
 // =============================================================
 
+import type { GradingDownloadTask, GradingPrintOptions } from '@shared/api/grading'
 import { sortPapersForPrint } from '@shared/grading-helpers'
 import type { GradingPaper, GradingTask, PrintOrder } from '@shared/types'
 import { useCallback, useRef, useState } from 'react'
 import { tr, useT } from '../../../i18n'
-import { saveAs } from '../../../lib/dialog'
 import { getAPI } from '../../../lib/ipc-client'
 import { toast } from '../../../stores/toastStore'
 import { loadPaperImageUrls } from '../lib/paper-images'
@@ -19,12 +19,25 @@ export interface GradingMarksPrintView {
   imageUrls: string[]
 }
 
+/** The URL is a same-origin, one-time gateway ticket; never a host file path. */
+function downloadTask(task: GradingDownloadTask): void {
+  const anchor = document.createElement('a')
+  anchor.href = task.url
+  anchor.download = task.fileName
+  anchor.rel = 'noopener'
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+}
+
 export function useGradingMarksPrint() {
   const { t } = useT()
   const [task, setTask] = useState<GradingTask | null>(null)
   const [views, setViews] = useState<GradingMarksPrintView[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [exportingCsv, setExportingCsv] = useState(false)
   // 代际令牌: close/新导出递增,作废在途加载(同 useStudentPrintData 口径) —
   // 否则逐卷 await 期间关闭浮层,晚到的 setTask/setViews 把旧数据"复活"。
   const reqGenRef = useRef(0)
@@ -60,37 +73,59 @@ export function useGradingMarksPrint() {
   )
 
   /**
-   * 逐页批注 PDF 直出: 对当前已渲染的批阅痕迹窗口调主进程
-   * webContents.printToPDF(打印 CSS 已滤出批注文档),B5/8K/16K 走
-   * paperSpecToPdfPageSize 英寸口径自定义纸。
+   * Host PDF task. The renderer sends task-scoped paper ids/options only; the
+   * main process loads task files, prints in a hidden window and returns a
+   * short-lived controlled download ticket.
    */
-  const exportPdf = useCallback(async () => {
+  const exportPdf = useCallback(
+    async (options: GradingPrintOptions = {}) => {
+      if (!task || !views) return
+      setExporting(true)
+      try {
+        const r = await getAPI().grading.exportAnnotatedPdf(task.id, {
+          ...options,
+          paperIds: views.map((view) => view.paper.id),
+          fileName:
+            options.fileName ??
+            tr('page.grading.exportPdf.defaultName', { name: task.name }, '{name}-批阅痕迹.pdf'),
+          paperSpecId: options.paperSpecId ?? task.overlayPrint?.paperSpecId,
+        })
+        if (r.success && r.data) {
+          downloadTask(r.data)
+          toast.success(t('page.grading.exportPdf.done', 'PDF 已导出'))
+        } else {
+          toast.error(r.error ?? t('page.grading.exportPdf.fail', '导出失败'))
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err))
+      } finally {
+        setExporting(false)
+      }
+    },
+    [task, views, t],
+  )
+
+  const exportSummaryCsv = useCallback(async () => {
     if (!task) return
-    const filePath = await saveAs({
-      title: t('page.grading.exportPdf.saveTitle', '导出批注 PDF'),
-      defaultPath: tr(
-        'page.grading.exportPdf.defaultName',
-        { name: task.name },
-        '{name}-批阅痕迹.pdf',
-      ),
-      filters: [{ name: 'PDF', extensions: ['pdf'] }],
-    })
-    if (!filePath) return
-    setExporting(true)
+    setExportingCsv(true)
     try {
-      const r = await getAPI().grading.exportAnnotatedPdf(task.id, {
-        filePath,
-        paperSpecId: task.overlayPrint?.paperSpecId,
+      const r = await getAPI().grading.exportSummaryCsv(task.id, {
+        fileName: tr(
+          'page.grading.exportCsv.defaultName',
+          { name: task.name },
+          '{name}-成绩汇总.csv',
+        ),
       })
-      if (r.success) {
-        toast.success(t('page.grading.exportPdf.done', 'PDF 已导出'))
+      if (r.success && r.data) {
+        downloadTask(r.data)
+        toast.success(t('page.grading.exportCsv.done', 'CSV 已导出'))
       } else {
-        toast.error(r.error ?? t('page.grading.exportPdf.fail', '导出失败'))
+        toast.error(r.error ?? t('page.grading.exportCsv.fail', '导出失败'))
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     } finally {
-      setExporting(false)
+      setExportingCsv(false)
     }
   }, [task, t])
 
@@ -101,5 +136,15 @@ export function useGradingMarksPrint() {
     setLoading(false)
   }, [])
 
-  return { task, views, loading, exporting, printPapers, exportPdf, close }
+  return {
+    task,
+    views,
+    loading,
+    exporting,
+    exportingCsv,
+    printPapers,
+    exportPdf,
+    exportSummaryCsv,
+    close,
+  }
 }

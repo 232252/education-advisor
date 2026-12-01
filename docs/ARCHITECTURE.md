@@ -1,11 +1,17 @@
 # Architecture
 
 > **The big picture.** This document is the canonical reference for how
-> the three processes (main, renderer, EAA CLI) fit together, how the
-> state flows, and why each decision was made.
+> the Electron shell, in-process Host, renderer, dsh subprocesses and EAA CLI
+> fit together, how state flows, and why each decision was made.
 >
-> If you only have 10 minutes, read the [Overview](#overview) and the
-> [Data flow](#data-flow) sections. If you have an hour, read the whole
+> The implemented architecture is **Electron Shell + in-process Host + same-origin Web UI**.
+> W1 built the WebUI feature plane, W2 moved the desktop onto that Web mode,
+> and W3 completed direct loopback same-origin hosting with zero business IPC.
+> See the [dsh adaptation roadmap](./DSH_ADAPTATION_ROADMAP.md)
+> and [ADR 0012](./decisions/0012-electron-shell-in-process-host-same-origin-web.md).
+>
+> If you only have 10 minutes, read the [Overview](#overview) and
+> the [Data flow](#data-flow) sections. If you have an hour, read the whole
 > thing — the rest of the codebase will read faster afterwards.
 
 ## Repository scale (auto-generated)
@@ -17,13 +23,13 @@ hand-edit these numbers; run `node scripts/doc-stats.mjs --write`.
 <!-- doc-stats:start -->
 | 维度 | 数量 |
 | --- | --- |
-| 页面数 | 14 |
-| 路由数 | 16 |
-| IPC 通道数 | 196 |
-| Service 文件数 | 339 |
-| IPC handler 文件数 | 55 |
+| 页面数 | 15 |
+| 路由数 | 17 |
+| IPC 通道数 | 208 |
+| Service 文件数 | 347 |
+| IPC handler 文件数 | 57 |
 | Zustand store 模块数 | 7 |
-| Preload API 文件数 | 29 |
+| Preload API 文件数 | 30 |
 | Shared 类型文件数 | 19 |
 | Agent 数 | 18 |
 <!-- doc-stats:end -->
@@ -31,8 +37,8 @@ hand-edit these numbers; run `node scripts/doc-stats.mjs --write`.
 ## Table of contents
 
 - [Overview](#overview)
-- [The three processes](#the-three-processes)
-- [The IPC contract](#the-ipc-contract)
+- [The shell, Host and renderer](#the-shell-host-and-renderer)
+- [The business RPC contract](#the-business-rpc-contract)
 - [The channel layer (connection hub)](#the-channel-layer-connection-hub)
 - [The agent runtime (dsh subprocess)](#the-agent-runtime-dsh-subprocess)
 - [The connection center (dsh-im)](#the-connection-center-dsh-im)
@@ -49,364 +55,199 @@ hand-edit these numbers; run `node scripts/doc-stats.mjs --write`.
 
 ## Overview
 
-Education Advisor is a **three-process** desktop application:
+Education Advisor is being reshaped into a **DSH-style desktop application**:
 
-```
-   ┌──────────────────────┐
-   │       Teacher        │
-   └──────────┬───────────┘
-              │ clicks, types, talks
-              ▼
-   ┌──────────────────────────────────────────────────────────────┐
-   │                  Education Advisor (this repo)                   │
-   │                                                              │
-   │   ┌────────────┐    ┌────────────┐    ┌────────────┐         │
-   │   │ Dashboard  │    │   Chat     │    │  Students  │  ...    │
-   │   └─────┬──────┘    └─────┬──────┘    └─────┬──────┘         │
-   │         └──────────────────┴────────────────┘                │
-   │                            │                                 │
-   │                  window.api  (contextBridge)                 │
-   │                            │                                 │
-   │   ┌────────────────────────▼────────────────────────────┐    │
-   │   │          Main process (Electron's Node 24)          │    │
-   │   │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────┐  │    │
-   │   │  │ IPC      │→│ service  │→│ SQLite   │ │ Tray / │  │    │
-   │   │  │ handlers │  │ modules  │  │ db       │ │ Update │  │    │
-   │   │  └──────────┘ └──────────┘ └──────────┘ └────────┘  │    │
-   │   │       ▲             ▲                                │    │
-   │   │       │  cron       │  tool calls                    │    │
-   │   │  ┌────┴─────────────┴────────────┐                   │    │
-   │   │  │         18 agents             │                   │    │
-   │   │  │  (Markdown-defined, least-     │                   │    │
-   │   │  │   privilege, tier-routed)     │                   │    │
-   │   │  └───────────────────────────────┘                   │    │
-   │   └────────────────────────┬────────────────────────────┘    │
-   │                            │                                 │
-   │                  eaa-bridge (subprocess)                     │
-   │                            │                                 │
-   └────────────────────────────┼─────────────────────────────────┘
-                                │  JSON over stdin/stdout
-                                ▼
-   ┌──────────────────────────────────────────────────────────────┐
-   │  eaa-cli  (Rust · 19.5 MB Windows binary · 6 platforms)     │
-   │  https://github.com/232252/education-advisor                 │
-   │                                                              │
-   │   ┌────────┐  ┌────────┐  ┌────────┐  ┌────────┐  ┌────────┐ │
-   │   │events  │  │entities│  │privacy │  │export  │  │dashboard│ │
-   │   └────────┘  └────────┘  └────────┘  └────────┘  └────────┘ │
-   │                                                              │
-   │  • Atomic file writes (tmp → fsync → rename)                 │
-   │  • File lock (advisory) for multi-process safety             │
-   │  • AES-256-GCM PII mapping                                   │
-   │  • Reason-code schema validation                             │
-   │  • Append-only event log (JSON-Lines)                        │
-   └──────────────────────────────────────────────────────────────┘
+```text
+Teacher
+  │
+  ▼
+Sandboxed React Renderer
+  │  same-origin HTTP / WebSocket only
+  ▼
+In-process Host (Electron main process)
+  ├─ static Web UI + /api/* + WS + uploads/downloads/tasks
+  ├─ authentication / principal / capabilities / event broker
+  ├─ education business services
+  └─ dsh SDK / dsh-im / MCP / EAA CLI adapters
+
+Electron Shell
+  ├─ window / tray / OS notifications / close-to-tray / daemon reuse
+  └─ update install / restart / graceful shutdown
 ```
 
-The crucial property: **the desktop side never writes student data
-directly**. Every write goes through the EAA bridge, which goes through
-the EAA CLI, which goes through its file-locked, atomic-write event
-store. The desktop app is a **view + agent orchestrator**; the Rust
-binary is the **writer of record**.
+W1/W2/W3 are implemented. The desktop loads the in-process Host's
+loopback URL directly. There is no custom app protocol, WebSocket shim,
+business preload/contextBridge, `window.api` fallback, or production
+`ipcMain` business registration. The logical `ipc` names remain as
+historical contract names, not as a transport.
+
+The crucial data property is unchanged: **the desktop and Host never write
+student data directly**. Every write goes through the EAA bridge and Rust
+EAA CLI, which owns file locks, atomic writes and the append-only event store.
+The renderer and Host are a **view + agent orchestrator**; the Rust binary is
+the **writer of record**.
+
+DSH's desktop reference architecture reuses its Web UI. EAA reuses the same
+Host/Web data-plane pattern but keeps its own React UI; adopting the official
+DSH UI is a separate product decision.
 
 ---
 
-## The three processes
+## The shell, Host and renderer
 
-### Process 1: Renderer (Chromium tab)
+### Renderer: sandboxed Web client
 
-- **Runtime**: Chromium 156 (bundled with Electron 45; the renderer build
-  targets `chrome150` as a conservative baseline — see `vite.config.renderer.ts`)
-- **Language**: TypeScript + React 19
-- **Build tool**: Vite 8
-- **Entry**: `src/renderer/main.tsx` → `src/renderer/App.tsx`
-- **Sandbox**: `contextIsolation: true`, `nodeIntegration: false`,
-  `sandbox: false` (we need the preload bridge)
+- **Runtime**: Chromium bundled with Electron 45, or a browser for WebUI.
+- **Language**: TypeScript + React 19.
+- **Build tool**: Vite 8.
+- **Entry**: `src/renderer/main.tsx` → `src/renderer/App.tsx`.
+- **Security**: `contextIsolation: true`, `nodeIntegration: false`,
+  `sandbox: true`; no business preload, contextBridge or `window.api`.
 
 The renderer has **zero direct access** to:
 
-- The file system
-- The network
-- The database
-- The child processes
+- the host file system;
+- the database;
+- child processes;
+- Electron APIs.
 
-Every operation that needs any of those goes through `window.api`,
-which is a thin proxy over `ipcRenderer.invoke`.
+Every product operation goes through the same-origin Host client. The only
+`window.api` support is an explicit Vitest test stub; production never reads it.
 
 **Shared hook layer** (`src/renderer/hooks/`) — pages must not
 hand-roll loading boilerplate:
 
-- `useIpcQuery` — single-source IPC load: token-based stale guard,
-  unmount guard, cascade `onData` (awaited inside the try, so a
-  failing cascade follows the failure path), configurable failure
-  policy (default `console.error` + toast; `onError`/`keepDataOnError`
-  per call site).
-- `useMultiLoader` — parallel multi-source load with per-key
-  progressive settle (`readyKeys`).
-- `useMountedRef` — the one unmount guard; async callbacks drop
-  state writes after unmount.
-- `useConfirmAction` / `useConfirmDialog` — the confirm-dialog state
-  machines; `useAutoDismiss` — self-clearing transient messages.
+- `useIpcQuery` — single-source load with stale/unmount guards and failure policy.
+- `useMultiLoader` — parallel loaders with per-key progressive settle.
+- `useMountedRef` — the shared unmount guard.
+- `useConfirmAction` / `useConfirmDialog` — confirmation state machines.
 
-Chat streaming deltas and agent live output go through module-level
-50 ms batchers (`stores/chat/delta-batch.ts`,
-`stores/agent/live-output.ts`) instead of per-event `set()` calls.
+Chat streaming deltas and agent live output use module-level batchers instead
+of per-event store updates.
 
-### Process 2: Main (Node 24 + Electron 45)
+### Electron Shell and in-process Host
 
-- **Runtime**: Node 24 with Electron 45's hardened main process
-- **Language**: TypeScript (compiled to CJS for Electron)
-- **Build tool**: Vite 8 (with `ssr: true` and `lib.entry` config)
-- **Entry**: `src/main/index.ts` (246 lines, reads end-to-end in 10 minutes)
-- **Privileges**: full Node.js + Electron privileges, but the renderer
-  doesn't share this space
+- **Runtime**: Node 24 with Electron 45.
+- **Language**: TypeScript compiled to CJS.
+- **Entry**: `src/main/index.ts`.
+- **Shell owns**: window lifecycle, tray, OS notifications, close behavior,
+  background residency/daemon reuse, auto-start, update install and shutdown.
+- **Host owns**: static resources, `/api/*`, WebSocket, authentication,
+  authorization, uploads, downloads, print/PDF/backup tasks, event fan-out and
+  graceful close.
 
-The main process owns:
+The Host runs **inside the Electron main process**. It is not a private sidecar
+and does not use Node IPC as a business transport. dsh SDK, dsh-im, MCP and the
+Rust CLI keep their existing subprocess or HTTP transports.
 
-- The window lifecycle (create / show / hide / close)
-- The system tray
-- The auto-update flow
-- The IPC handlers (one entry module per domain — the doc-stats table
-  at the top of this file counts the files and channels)
-- The service modules (agent loop, dsh runtime, EAA bridge, cron, …)
-- The SQLite database
-- The EAA child process
-- The privacy keystore
-- The log rotation
+The Host never trusts the renderer. Every RPC validates input, principal,
+surface, capability and resource ownership. Same-origin removes CORS and custom
+protocol glue; it does **not** remove authentication.
 
-The main process **never trusts the renderer**. Every IPC handler
-validates its inputs (TypeBox schemas for the complex ones), sanitizes
-its outputs, and never exposes more than the renderer needs.
+### EAA CLI (Rust)
 
-### Process 3: EAA CLI (Rust)
+- **Runtime**: pre-built Rust binary.
+- **Transport**: spawned child process; JSON over stdin/stdout.
+- **Concurrency**: advisory file lock.
+- **Atomicity**: every write uses `tmp → fsync → rename`.
 
-- **Runtime**: A pre-built Rust binary, ~19.5 MB on Windows x64
-- **Source**: <https://github.com/232252/education-advisor>
-- **Distribution**: per-platform tagged release
-- **Transport**: spawned as a child process; JSON over stdin/stdout
-- **Concurrency**: advisory file lock (`flock(2)` on Unix, `LockFileEx`
-  on Windows) for multi-process safety
-- **Atomicity**: every write is `tmp → fsync → rename`
-
-The EAA CLI owns:
-
-- The event log (append-only, JSON-Lines)
-- The entity store (students, classes)
-- The privacy mapping table (AES-256-GCM-encrypted)
-- The reason-code schema
-- The dashboard generator
-- The data validation
-
-The EAA CLI is the **only process that writes student data**. This is
-the central design decision of the project.
+The EAA CLI owns the event log, entity store, privacy mapping, reason-code
+schema, dashboard generation and data validation. It remains the only writer of
+student data.
 
 ---
 
-## The IPC contract
+## The business RPC contract
 
-The IPC channel count is tracked by the auto-generated
-repository-scale table at the top of this file (`npm run doc:stats`
-guards it in CI). The channels in `src/shared/ipc-channels.ts` are
-grouped by namespace (per-namespace counts calibrated 2026-10 against
-the source):
+Business calls use the Host HTTP/WS RPC contract. Logical channel strings remain
+in `src/shared/ipc-channels.ts` and the handler registration facade remains in
+`src/main/ipc/handle.ts`; those historical names do not mean Electron IPC.
+`src/main/rpc/registry.ts` is the transport-independent registry, and calls carry
+a `HostCallContext` through AsyncLocalStorage. Existing handlers still receive a
+compatibility event shape with an explicit WebSocket event sink; production
+registers no business `ipcMain` handlers.
 
 | Namespace | Count | Purpose |
-| --- | --- | --- |
-| `ai:*` | 11 | LLM provider / model / chat / OAuth / custom models |
-| `ollama:*` | 7 | Local models (detect / serve / list / pull / delete / progress) |
-| `agent:*` | 9 | Agent lifecycle (list / get / update / toggle / soul / rules / run / abort / status-update) |
-| `eaa:*` | 24 | Data engine (info / score / ranking / replay / add / revert / history / search / range / tag / stats / validate / export / students / import / codes / doctor / summary / dashboard / export-formats / invalidate-cache) |
-| `privacy:*` | 8 | Privacy engine (init / load / list / add / dryrun / backup / lock / status) |
-| `cron:*` | 8 | Scheduler (list / add / update / remove / toggle / run-now / get-logs / status-update) |
-| `skill:*` | 4 | User-injected skills (list / get / save / delete) |
-| `mcp:*` | 8 | MCP (list / connect / disconnect / list-tools / test / add / update / remove) |
-| `settings:*` | 3 | App settings (get / set / reset) |
-| `sys:*` | 16 | System (open/save-dialog / get-path / get-version / update flow / printers / WebUI / factory reset / read-file / restart-app) |
-| `backup:*` | 4 | Backup / restore (create-dialog / restore-dialog / list-auto / delete-auto) |
-| `profile:*` | 2 | Student profile (get / set) |
-| `academic:*` | 8 | Academics (get-config / list-exams / create-exam / delete-exam / get-grades / batch-set-grades / remove-grades / get-class-grades) |
-| `class:*` | 8 | Classes (list / create / update / archive / restore / delete / assign / assign-progress) |
-| `chat:*` | 5 | Conversation persistence (save / load / delete-session / list-sessions / rename) |
-| `feishu:*` | 4 | Feishu open platform (test / status / bitable / diagnose — bot transport moved to dsh-im) |
-| `log:*` | 7 | Logs (list / read / clear / filter / search / export-dialog / write-renderer) |
-| `memory:*` | 3 | Agent memory (list / delete-entry / clear) |
-| `reports:*` | 2 | Markdown reports (list / read) |
-| `students:*` | 4 | Student Excel import (parse-excel / import-excel / import-progress / import-template) |
-| `grading:*` | 27 | AI paper grading (import / detect / rubric / run / review / publish / export / print overlay) |
-| `channels:*` | 8 | Connection hub adapters (list / start / stop / test / QR login / status push) |
-| `dsh-im:*` | 4 | dsh-im connection center (show / hide / closed / plugin-install) |
+| --- | ---: | --- |
+| `ai:*` | 13 | Providers, models, keys, chat and stream events |
+| `ollama:*` | 7 | Local model detection, serve, pull, delete and progress |
+| `agent:*` | 9 | Agent lifecycle, manual run, abort and status |
+| `eaa:*` | 25 | Data engine, entities, events, import/export, cache and doctor |
+| `lab:*` | 7 | Laboratory ledger, import, gaps and confirmed writes |
+| `privacy:*` | 8 | Privacy engine, lock, backup and status |
+| `cron:*` | 8 | Scheduler CRUD, run-now, logs and status |
+| `skill:*` | 4 | Skill list/read/save/delete |
+| `mcp:*` | 8 | MCP connections and tools |
+| `settings:*` | 3 | Settings read/write/reset |
+| `memory:*` | 3 | Long-term memory list/delete/clear |
+| `reports:*` | 3 | Report list/read/download |
+| `sys:*` | 16 | Paths, files, updates, printers, WebUI and restart |
+| `backup:*` | 4 | Backup create/restore/list/delete |
+| `profile:*` | 2 | Student profile read/write |
+| `academic:*` | 8 | Exams and grades |
+| `students:*` | 4 | Excel parse/import/template/progress |
+| `grading:*` | 26 | Grading tasks, review, publish, print and export |
+| `class:*` | 8 | Class CRUD, assignment and progress |
+| `chat:*` | 5 | Conversation persistence |
+| `feishu:*` | 4 | Feishu open-platform integration |
+| `channels:*` | 8 | Connection hub adapters and status |
+| `dsh-im:*` | 5 | Native view control, progress, close and plugin status |
+| `office-kit:*` | 2 | Office component status/install |
+| `log:*` | 8 | Log list/read/clear/export and renderer forwarding |
+| `teacher-confirm:*` | 2 | Confirmation request/respond |
+| `agent-question:*` | 2 | Agent question request/respond |
+| `workspace:*` | 2 | Session file list/save-as |
 
-Every channel is a string constant exported from a single file. Every
-channel has a corresponding handler in `src/main/ipc/`. The handler
-validates the input and calls a service method. The service does the
-work, with full main-process privileges.
+### Transport mapping
 
-The renderer never sees the IPC channel name; it sees a method on
-`window.api`. The contextBridge in `src/main/preload/index.ts` is the
-single point of trust.
+- **HTTP `/api/*`**: unary RPC and Fetch-style calls.
+- **WebSocket**: streaming, invoke/send frames, events and reconnect snapshots.
+- **Upload/download endpoints**: binary file transfer, export tickets and tasks.
+- **Electron IPC**: not a production business transport; registration exists only
+  when `VITEST=true` so legacy handler tests can exercise their original shape.
 
-### Three kinds of IPC traffic
-
-1. **Request / response** — `ipcRenderer.invoke(channel, ...args)`. The
-   renderer awaits a return value. Used for 90% of operations.
-2. **Event push** — `ipcRenderer.on(channel, handler)`. The main
-   process pushes state updates (agent status, chat stream, cron
-   status). Returns a cancellation function for clean up.
-   Cleanup contract (audited 2026-09-04, both sides mandatory):
-   the preload `subscribe()` wrapper returns a `removeListener`
-   closure, every renderer consumer unsubscribes in effect cleanup
-   or action `finally`, and every main-process push site guards
-   `webContents.isDestroyed()` before `send`.
-3. **One-way fire** — `ipcRenderer.send(channel, ...args)`. Used only
-   for `log:write-renderer`, where the renderer is telling the main
-   process "console.log happened".
-
-### How `src/main/ipc/` is organized
-
-Every IPC domain follows the same four rules (M18, enforced by
-convention and review):
-
-1. **One top-level `xxx-handlers.ts` entry per domain.** It only
-   aggregates `registerXxxHandlers()` calls plus one log line —
-   no handler logic, ≤ 40 lines (see `eaa-handlers.ts`).
-2. **Split into a subdirectory only when the domain grows past
-   ~150 lines or has ≥ 3 handler groups.** Domains hovering at
-   ~200 lines in a single file (sys / settings / cron / agent /
-   feishu) are intentionally not split yet — the churn cost
-   outweighs the benefit. Revisit when a domain passes ~300 lines.
-3. **Four file roles inside a domain subdirectory:**
-   `xxx-handlers.ts` (handler registration), `params.ts` (input
-   validation/assembly — must reuse `utils/sanitize.ts` or document
-   why the semantics differ, see `privacy/params.ts` and
-   `profile-handlers.ts` for the annotated-variant pattern),
-   `cache.ts` (cache creation/invalidation), and `state.ts`
-   (shared mutable state, e.g. `ai/state.ts`).
-4. **Tests assert against the implementation file, not the
-   aggregation entry.** A source-structure assertion should point
-   at where the code actually lives (e.g. `eaa/handlers-system.ts`),
-   so moving handler bodies never requires rewriting assertions.
-5. **`handleIpc()` (`ipc/handle.ts`) is the default handler
-   skeleton** — fail-logging + failure envelope + optional IPC
-   timer. Raw `ipcMain.handle` is reserved for streaming pushes
-   (`ai:chat`, `class:assign`), rethrow-contract channels
-   (`log:*`, the renderer expects a promise rejection), and
-   custom-shape responses (`privacy:status`). Failure envelopes
-   are per-domain contracts, kept intact via the `onError` opt:
-   EAA uses `{success,error,stderr,exitCode}` (`eaa/failures.ts`,
-   the renderer's `getErrorMessage` reads `data`/`stderr` first),
-   privacy uses `{success,data}` (error text lives in `data`),
-   `cron:*`/`agent:*` run/abort use `{success,message}`.
+Every call is checked twice: the Host gateway checks channel/capability policy,
+and the handler validates arguments, resource ownership and run/session scope.
+Unknown or unclassified capabilities fail closed.
 
 ---
 
 ## The channel layer (connection hub)
 
-Chat platforms reach the app through a four-layer pipeline so that adding
-a channel means writing one adapter directory plus one manifest —
-queueing, agent dispatch, streaming cards, dedup, file handling, status
-reporting, and settings UI are all shared. Fourteen adapters ship today:
-Feishu, DingTalk, WeCom, QQ, WeChat, Tencent Yuanbao and Huawei Xiaoyi
-(domestic), Telegram, Slack, Discord, Matrix, Mattermost, Email and MQTT.
-Everything lives under `src/main/services/channels/`:
+The connection center is the official **dsh-im plugin** (`vendor/dsh-im`,
+`@xmanrui/dsh-im` 5.10.0). It runs in a dedicated `dsh web` host and owns chat
+channel login, connection state and message transport. The legacy in-process
+channel adapters are no longer the primary connection-center path.
 
-```
-Renderer 连接中心 (Settings/channels/*: card wall, SchemaForm)
-        │  channels:list / start / stop / test  +  status push
-        ▼
-ChannelManager (manager.ts)  ── registry, lifecycle, status fan-out,
-        │                       settings: channels.<id>.* + keystore
-        ▼
-ChannelAdapter (types.ts)    ── per-platform: connect/disconnect/
-        │                       getStatus/sendReply/push/fetchAttachment
-        ▼
-bridge/pipeline.ts           ── platform-agnostic inbound pipeline:
-        │                       dedup → chat-queue (merge window) →
-        │                       command router → agent-runner
-        │                       (streaming, source='channel') → reply
-        ▼
-runtime/                     ── chat-queue, dedup-cache, recent-files,
-                                attachment-store, command/router
+```text
+React connection center
+  │  Host RPC: open / status / progress / close
+  ▼
+Host dsh-im supervisor
+  │  dsh web --no-open (dedicated DSH_HOME)
+  ▼
+dsh-im + eaa-panel + education bundles
+  │
+  ▼
+Feishu / DingTalk / WeCom / QQ / WeChat / Slack / Telegram / …
 ```
 
-Key contracts (wire types in
-[`src/shared/types/channel.ts`](../src/shared/types/channel.ts)):
+Key contracts:
 
-- **Manifest-driven UI.** Each adapter ships a `manifest.ts`
-  (id, name, icon, `configSchema: ConfigField[]` with `showIf` /
-  patterns, `setupGuide` steps, `capabilities`). The renderer renders
-  the config form from the schema — a new channel needs zero new UI
-  components. `manifest.ts` validates manifests at registration.
-- **Secrets never round-trip.** Secrets are stored in the OS keystore
-  and surfaced to the renderer only as the `__keystore__` placeholder;
-  saving the literal means "change", saving the placeholder means
-  "keep".
-- **Five-state status.** `not-configured / disabled / connecting /
-  connected / error` (+ `degraded` substate when streaming falls back
-  to edit-message). The manager derives status from settings and
-  merges live adapter status, fanning it out over
-  `channels:status-update` to both the desktop renderer and the WebUI
-  (phone browser) — channels:* handlers go through `handleIpc`, so the
-  WebUI gateway inherits them for free.
-- **Agent source isolation.** Channel-triggered agent runs are stamped
-  `source: 'channel'`; the UI's abort/switch-session only cancels
-  `ui` runs, and the renderer filters non-ui status events out of the
-  chat view (`AgentRunSource` in `src/shared/types/agent.ts`).
-- **Settings migration.** Legacy `feishu.appId/domain` migrate to
-  `channels.feishu.*` once (with a `.bak-channels-migration` backup)
-  and mirror back bidirectionally, because outbound integrations
-  (alerts, Bitable sync) still read `feishu.*`
-  (`src/main/services/settings/migrate-channels.ts`).
-
-The Feishu implementation lives in
-[`adapters/feishu/`](../src/main/services/channels/adapters/feishu/)
-(WS long-connection, CardKit streaming, group policy). DingTalk
-(stage 2, `adapters/dingtalk/`) self-implements Stream Mode (WSS
-gateway + ticket handshake, business-dedup on `msgId`, AI-card
-typewriter streaming with a text-fallback via `sessionWebhook`,
-two-hop `downloadCode` file downloads). WeCom (stage 3, beta,
-`adapters/wecom/`) self-implements the smart-bot long-connection
-protocol (subscribe/ping frames, `aibot_respond_msg` streaming on the
-callback's `req_id` with a 10-minute hard window guarded 30s early,
-`disconnected_event` takeover = no reconnect, attachments prefetched
-and AES-256-CBC decrypted on receipt because their URL expires in 5
-minutes). The legacy `src/main/services/feishu-bot/` files,
-`feishu-bot-service.ts`, and the `feishu:bot-*` IPC were retired with
-stage 2.
-
-**Cross-adapter guard rails (`adapters/_shared/`, `runtime/`).** Every
-long-connection adapter goes through the same helpers, and a table-driven
-contract test (`tests/main/channels/outbound-contract-all-adapters.test.ts`)
-applies each rule to all adapters, so a new channel cannot opt out:
-
-- `ws-teardown.ts` — closing a socket always leaves exactly one no-op
-  `error` listener on it. `ws` can still emit errors during the closing
-  handshake; without a listener they surface as uncaught exceptions.
-- `outbound-media.ts` — outbound media sources come from model output
-  (`[IMAGE: …]` / `[FILE: …]` markers and `content.media`). Local paths go
-  through the same guard as the file-reading tools (`assertReadableTarget`),
-  URLs fetched by this machine must be public http(s), byte limits are
-  checked before reading, and one failed attachment never fails the reply.
-- `acl.ts` — DM / group access control (`open` / `allowlist` / `deny`).
-  Parsed fail-closed: an unknown mode is `deny`, never `open`. The
-  manifests render these fields as dropdowns from `ACL_MODE_OPTIONS`.
-- `debounce.ts` / `reconnect.ts` / `health.ts` — inbound merge window,
-  shared backoff table, diagnostics counters.
-- `runtime/lru-map.ts` — bounded, access-recency cache for per-user /
-  per-session bookkeeping.
-- Lifecycle convention (batches 178–182, 197, 200): every client has a
-  connection generation and an interruptible open phase, so `stop()` /
-  `disconnect()` always settles promptly and a late `open` never revives
-  a stopped connection.
-
-Yuanbao (`adapters/yuanbao/`, beta) speaks the protobuf `ConnMsg`
-protocol over WebSocket (`protobufjs`, sign-token auth, COS media upload).
-Xiaoyi (`adapters/xiaoyi/`, beta) is an A2A client with a primary link and
-an opt-in backup link (the documented backup is a bare IP and skips TLS
-verification, so it is off until a teacher enters it). Protocol logic in
-these adapters is ported from QwenPaw (Apache-2.0); see
-`THIRD-PARTY-NOTICES.md`. New behaviour merged from that work is opt-in
-or equivalent to the previous behaviour (ACL `open`, debounce `0`, Feishu
-reactions off, group @-mention still required).
+- **Official plugin, not a fork.** dsh-im and the EAA panel use the public
+  `dshImClient` v1 contract and official bundle/profile loading.
+- **Same tools as teacher chat.** The web profile receives the same hardening
+  patch, model credentials, education MCP groups and skill directory as the sdk
+  profile.
+- **Desktop embed.** The current shell uses a top-level `WebContentsView`
+  because dsh-im login cookies are `SameSite=Strict`; a cross-origin iframe
+  would lose them.
+- **Web embed.** W1 adds a fixed same-origin `/im/*` proxy so browsers can use
+  an iframe or new tab without receiving the dsh-im token in React.
+- **Events.** Progress, close and install-state changes must use the Host event
+  broker. Direct `webContents.send` is a migration defect, not the target.
+- **Native Feishu integration.** `feishu:*` remains for Bitable sync and teacher
+  pushes; it uses a separate App ID/Secret, not dsh-im QR credentials.
 
 ---
 
@@ -468,14 +309,11 @@ conversation lives in `src/main/services/dsh/`:
   disabled by a patch generated at connection-center boot from the
   manifest's `uiRowsDisabled` (row ids computed at package time). In
   development (no manifest) the full UI is still there.
-- **Credentials without a dsh setup wizard** (`provider-patch.ts`).
-  dsh's model routing is not a built-in enum, so the app declares a
-  route for every provider it holds a key for (a cordis patch against
-  dsh's `llm-pi-ai` line). Route names reuse the pi provider ids
-  (built-in alias: `deepseek → deepseek-official`; user renames live in
-  `settings.models.dshRoutes`). Keys never enter the patch file — only
-  env-var names; the values are injected into the subprocess
-  environment at launch.
+- **Credentials without a dsh setup wizard** (`provider-profile-patch.ts` and
+  `dsh-model-settings.ts`). Model routes are declared in the official profile
+  configuration, not by passing a legacy provider patch to `dsh --patch`. Keys
+  never enter the profile file — only env-var names; values are injected into the
+  subprocess environment at launch. The old `eaa-llm-providers` bundle is retired.
 - **Host hardening** (`hardening.ts`). The `sdk` profile bundles a
   full harness tool roster (bash, file read/write, web, subagents, …)
   and `initialize` has no tool filter. The hardening patch disables
@@ -493,11 +331,10 @@ conversation lives in `src/main/services/dsh/`:
   lowercase-dashed rules, tool names rewritten to their MCP-visible
   forms) and pinned via a `skill-filesystem` patch.
 - **Event mapping** (`stream-mapper.ts` / `agent-facade.ts`). dsh
-  `SessionEvent`s are mapped onto the same `StreamEvent` contract the
-  renderer and IPC pushes already speak, and the facade projects turn
-  events into the `AgentEvent` shape the existing agent loop
-  (`agent/execution.ts`) consumes — the loop did not change shape with
-  the runtime swap.
+  `SessionEvent`s are mapped onto the existing `StreamEvent` contract and the
+  facade projects turn events into the `AgentEvent` shape consumed by the
+  renderer. The target delivery path is the Host event broker, not
+  `webContents.send`.
 
 ---
 
@@ -505,12 +342,9 @@ conversation lives in `src/main/services/dsh/`:
 
 > 连接中心要留的是 IM 功能，不是官方 Harness 首页。随包与升级政策见 [DeepSeek 核心运行时规划](./DSH_CORE_RUNTIME.md)。
 
-The chat-channel management panel is not a home-grown settings page —
-it is the official **dsh-im plugin** (`vendor/dsh-im`, package
-`@xmanrui/dsh-im` 5.9.1), and the channels it owns (Feishu, DingTalk,
-WeCom, WeCom App, QQ, WeChat, Slack, Telegram, Discord, WhatsApp,
-iMessage, Matrix, Email — `src/shared/dsh-im-channels.ts`) are answered
-by dsh-im itself, not by the app's adapters.
+The chat-channel management panel is the official **dsh-im plugin**
+(`vendor/dsh-im`, package `@xmanrui/dsh-im` 5.10.0). The channels it owns are
+answered by dsh-im itself, not by the legacy in-process adapters.
 
 How it is hosted (`src/main/services/dsh/im-host.ts`):
 
@@ -524,12 +358,10 @@ How it is hosted (`src/main/services/dsh/im-host.ts`):
 3. The panel is embedded as a **top-level `WebContentsView`**, not an
    iframe: the login cookies are `SameSite=Strict`, which a cross-origin
    iframe would drop.
-4. Four IPC channels wire the embed: `dsh-im:show` / `dsh-im:hide` /
-   `dsh-im:closed` / `dsh-im:plugin-install`
-   (`src/shared/ipc-channels.ts`, handlers in
-   `src/main/ipc/dsh-im-handlers.ts`). The plugin center in Settings
-   reports install stamps for the roster / grades / grading plugins on
-   both the sdk and web profiles.
+4. Host RPC wires the embed: `dsh-im:show` / `dsh-im:hide` /
+   `dsh-im:closed` / `dsh-im:plugin-install`, with progress events delivered
+   through the Host event broker. W1 adds a same-origin `/im/*` web proxy so
+   browsers can complete the same channel workflows.
 
 The native Feishu open-platform integration (`feishu:*`) survives for
 Bitable sync and teacher pushes — that uses its own App ID/Secret, not
@@ -545,13 +377,13 @@ with the prompt "Alice just handed in her homework 10 minutes late, +2":
 ```
 [1] User clicks "Run now" in the Agents page
     ↓
-[2] Renderer calls window.api.agent.runManual('class-monitor', 'Alice ...', history)
+[2] Renderer calls the Host client: agent.runManual('class-monitor', 'Alice ...', history)
     ↓
-[3] Preload bridges to ipcRenderer.invoke('agent:run-manual', ...)
+[3] Same-origin HTTP /api or WebSocket invoke frame
     ↓
-[4] Main process: agent-handlers.ts receives the call
+[4] Host gateway checks principal, surface, capability and argument schema
     ↓
-[5] agent-service.ts looks up the agent's config
+[5] Host RPC registry dispatches to agent-handlers / agent-service
     ↓
 [6] agent-service.ts builds the system prompt:
     - agents/class-monitor/SOUL.md
@@ -594,11 +426,11 @@ with the prompt "Alice just handed in her homework 10 minutes late, +2":
     ↓
 [15] LLM responds: "Done. Added +2 to Alice (BONUS_VARIABLE), event ID evt_a3f7c2...."
     ↓
-[16] agent-service streams the response back to the renderer as a series of StreamEvent messages
+[16] Host event broker streams StreamEvent messages over same-origin WebSocket
     ↓
 [17] Renderer (chatStore) accumulates the streamed chunks
     ↓
-[18] Renderer displays the response, persists it in SQLite (chat:save-message)
+[18] Renderer persists the message through the Host RPC chat:save-message
     ↓
 [19] User sees: "Done. Added +2 to Alice (BONUS_VARIABLE), event ID evt_a3f7c2...."
 ```
@@ -639,10 +471,11 @@ Zustand store modules (the `agent` and `chat` stores are sliced into
 - `notificationStore` — notification-center state
 - `paletteStore` — theme / color palette
 
-Stores are intentionally **thin**. The main process is the source of
-truth; the renderer stores are projections. The main process pushes
-state updates over IPC events (`agent:status-update`,
-`cron:status-update`, `ai:chat-stream`).
+Stores are intentionally **thin**. The Host is the source of truth; the
+renderer stores are projections. The Host pushes state updates over the Web
+data plane (`agent:status-update`, `cron:status-update`, `ai:chat-stream`).
+All business events use the Host WebSocket fan-out; there is no direct
+`webContents.send` business path.
 
 ### EAA CLI state
 
@@ -670,8 +503,7 @@ is the simplest possible model and the easiest to reason about.
 | --- | --- | --- | --- |
 | Prebuild resource check | `scripts/prebuild-check.mjs` | exit code（EAA 二进制 / agents/ / config/ 就绪） | npm `prebuild` hook（`npm run build` 前自动跑）、`prepackage` |
 | TypeScript compile (main) | Vite, `vite.config.main.ts` | `dist/main/index.cjs` + 带哈希 chunk | `npm run dev:main`, `npm run build` |
-| Main output collection | Vite 插件 `ea:gc-main-outdir`（判定在 `scripts/lib/dist-orphans.mjs`） | `dist/main` 只留下从 `index.cjs` / `preload.cjs` 可达的产物；旧构建的 chunk 被回收 | 每次主进程成功写出后（含 `--watch` 重建） |
-| TypeScript compile (preload) | Vite, `vite.config.preload.ts` | `dist/main/preload.cjs`（单文件内联，唯一 external = electron — sandboxed preload 的硬前提） | `npm run dev:preload`, `npm run build` |
+| Main output collection | Vite 插件 `ea:gc-main-outdir`（判定在 `scripts/lib/dist-orphans.mjs`） | `dist/main` 只留下从 `index.cjs` 可达的产物；旧构建的 chunk 被回收 | 每次主进程成功写出后（含 `--watch` 重建） |
 | TypeScript compile (renderer) | Vite, `vite.config.renderer.ts` | `dist/renderer/index.html` + assets | `npm run dev:renderer`, `npm run build` |
 | Bundle shape check | `scripts/bundle-shape-check.mjs` + `main-cjs-exports-check.mjs` + `dist-orphans-check.mjs` | exit code（懒加载分割 / ESM-only require / `dist/main` 残留产物三道守卫，见下节） | `npm run check:bundle`, CI |
 | Prepackage staging | `scripts/prepackage` chain in `package.json` | `vendor/dsh-node/`, office-kit zip, `build/dsh-runtime/dsh-runtime.zip`, `build/dsh-im/dsh-im.zip` | `npm run prepackage`. Automatic only before `npm run package`; `package:installer` calls it explicitly. See [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) |
@@ -681,9 +513,11 @@ is the simplest possible model and the easiest to reason about.
 | Test | Vitest 3.2 | test report | `npm run test` |
 | Package | electron-builder 26 | `release-v11/*.exe` | `npm run package`。`afterPack`（`scripts/after-pack-trim.mjs`）在打 7z 前补齐归档并修剪：剔 dxcompiler、剔应用根目录上的备份 / 临时文件、聚合许可文本，见 [INSTALLER_PACKING.md](./INSTALLER_PACKING.md) |
 
-The three Vite configs produce CommonJS for the main and preload
-bundles (because they load into Node.js processes) and ES modules for
-the renderer (because Chromium).
+The two Vite configs produce CommonJS for the main process and ES modules for
+the renderer. The in-process Host serves `dist/renderer` directly over loopback
+HTTP; there is no preload build or custom app protocol. The main build collects
+unreachable outputs after every successful write, and bundle gates enforce that
+only `index.cjs` and its reachable chunks remain.
 
 The dependency footprint is intentionally small:
 
@@ -728,10 +562,9 @@ The dependency footprint is intentionally small:
   unicode-range 命中的子集。
 - **守卫**：`scripts/bundle-shape-check.mjs` 断言懒库标记不进 entry 静态图、
   独立 chunk 存在、entry 总量 ≤400KB；CI 在 build 后强制执行。
-- **主进程产物目录不清理**：`dist/main` 由 main 与 preload 两个构建共用，Vite 不能
-  清空它，所以带哈希的 chunk 由主进程构建自己在每次写出后回收（只留入口可达的），
-  `dist-orphans-check.mjs` 复核、打包包装脚本启动前再拦一次——否则复用工作区的机器
-  会把几十次构建的残留一起打进安装包。
+- **主进程产物目录不清理**：`dist/main` 由主进程构建管理，Vite 不能
+  清空它，所以带哈希的 chunk 由主进程构建自己在每次写出后按 `index.cjs`
+  可达性回收。
 
 ---
 
@@ -785,13 +618,13 @@ Tauri parity project for v2.0 of the desktop client.
 ### Why Vite and not Webpack / Rollup directly?
 
 - Vite's HMR is the fastest in the ecosystem.
-- The two-config setup (one for the main process, one for the renderer)
-  is well-supported.
+- The two-config setup (main and renderer) is well-supported; the Host serves
+  the renderer over same-origin loopback HTTP.
 - The build output is small and well-bundled.
 
 ### Why Zustand and not Redux / MobX?
 
-- The state model is small (4 stores).
+- The state model is small (7 Zustand store modules).
 - We don't need time-travel debugging (the SQLite is the source of
   truth).
 - We don't need middleware (the main process is the trust boundary).
@@ -833,30 +666,34 @@ Tauri parity project for v2.0 of the desktop client.
 
 If you are new to the codebase, here is a 30-minute reading order:
 
-1. **[`src/main/index.ts`](../src/main/index.ts)** — the main process
-   entry point.
-2. **[`src/renderer/App.tsx`](../src/renderer/App.tsx)** — the renderer
-   entry point and route table.
-3. **[`src/shared/ipc-channels.ts`](../src/shared/ipc-channels.ts)** —
-   every IPC channel constant.
-4. **[`src/main/services/agent-service.ts`](../src/main/services/agent-service.ts)**
+1. **[ADR 0012](./decisions/0012-electron-shell-in-process-host-same-origin-web.md)** —
+   the target shell/Host/data-plane decision and W1/W2/W3 order.
+2. **[`src/main/index.ts`](../src/main/index.ts)** — the Electron shell entry point.
+3. **[`src/main/services/internal-host-service.ts`](../src/main/services/internal-host-service.ts)** —
+   the in-process Host assembly, loopback port, same-origin entry and Cookie bootstrap.
+4. **[`src/main/services/webui/gateway.ts`](../src/main/services/webui/gateway.ts)** —
+   static resources, HTTP/WS RPC, authentication, uploads and event fan-out.
+5. **[`src/renderer/App.tsx`](../src/renderer/App.tsx)** — the renderer entry point and route table.
+6. **[`src/shared/ipc-channels.ts`](../src/shared/ipc-channels.ts)** —
+   logical RPC channel constants; the name is historical, not the target transport.
+7. **[`src/main/services/agent-service.ts`](../src/main/services/agent-service.ts)**
    and **[`src/main/services/agent/`](../src/main/services/agent/)** —
    the agent-loop orchestrator and its domain slices (run-queue,
    execution, prompt-loading, status-tracking, timeout).
-5. **[`src/main/services/eaa-bridge.ts`](../src/main/services/eaa-bridge.ts)** —
+8. **[`src/main/services/eaa-bridge.ts`](../src/main/services/eaa-bridge.ts)** —
    the Rust bridge.
-6. **[`src/main/services/eaa-tools.ts`](../src/main/services/eaa-tools.ts)** —
+9. **[`src/main/services/eaa-tools.ts`](../src/main/services/eaa-tools.ts)** —
    the tool layer the agents use.
-7. **[`src/main/services/dsh/`](../src/main/services/dsh/)** — the dsh
-   agent runtime: `runtime.ts` (subprocess lifecycle over JSONRPC),
-   `agent-facade.ts` (the Agent-shaped facade the loop consumes),
-   `stream-mapper.ts` (SessionEvent → StreamEvent), `tool-bridge.ts` +
-   `eaa-mcp-server.ts` (per-run MCP tool mounting), `hardening.ts`
-   (harness-tool kill patch), `provider-patch.ts` (route + credential
-   declaration), `im-host.ts` (connection-center web host).
-8. **[`config/agents.yaml`](../config/agents.yaml)** — the agent registry.
-9. **[`agents/main/SOUL.md`](../agents/main/SOUL.md)** — the most-used agent.
-10. **[`agents/_shared/rules.md`](../agents/_shared/rules.md)** —
+10. **[`src/main/services/dsh/`](../src/main/services/dsh/)** — the dsh
+    agent runtime: `runtime.ts` (subprocess lifecycle over JSONRPC),
+    `agent-facade.ts` (the Agent-shaped facade the loop consumes),
+    `stream-mapper.ts` (SessionEvent → StreamEvent), `tool-bridge.ts` +
+    `eaa-mcp-server.ts` (per-run MCP tool mounting), `hardening.ts`
+    (harness-tool kill patch), profile-layer provider configuration,
+    `im-host.ts` (connection-center web host).
+11. **[`config/agents.yaml`](../config/agents.yaml)** — the agent registry.
+12. **[`agents/main/SOUL.md`](../agents/main/SOUL.md)** — the most-used agent.
+13. **[`agents/_shared/rules.md`](../agents/_shared/rules.md)** —
     the shared rulebook (M10: injected into every agent's system
     prompt; role `AGENTS.md` files keep only role-specific rules).
 

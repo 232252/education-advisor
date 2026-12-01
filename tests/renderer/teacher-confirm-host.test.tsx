@@ -40,6 +40,19 @@ describe('TeacherConfirmHost', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
+  it('实验室写入使用独立标题与确认文案，不落入删除考试分支', async () => {
+    harness.respond.mockClear()
+    const { unmount } = render(<TeacherConfirmHost />)
+    const listener = harness.listeners[harness.listeners.length - 1]
+    listener?.({ id: 'req-lab', kind: 'lab-write', detail: '新增器材：试管 12 个' })
+    expect(await screen.findByText('实验室台账写入')).toBeTruthy()
+    expect(screen.queryByText('删除这场考试？')).toBeNull()
+    expect(screen.getByText(/新增器材：试管 12 个/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '确认写入' }))
+    await waitFor(() => expect(harness.respond).toHaveBeenCalledWith('req-lab', true))
+    unmount()
+  })
+
   it('删考试使用危险确认，教师点确认才回传', async () => {
     harness.respond.mockClear()
     const { unmount } = render(<TeacherConfirmHost />)

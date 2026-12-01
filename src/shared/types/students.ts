@@ -119,5 +119,7 @@ export interface StudentImportProgress {
 export interface StudentImportTemplateResult {
   success: boolean
   error?: string
+  /** 桌面主机路径；WebUI 为 opaque download reference */
   filePath?: string
+  download?: import('@shared/api/sys').WebDownloadInfo
 }

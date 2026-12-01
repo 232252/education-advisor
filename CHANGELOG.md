@@ -12,8 +12,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- **dsh 架构统一适配：W1 → W2 → W3 已落地**：新增逻辑通道的集中访问策略，未分类通道默认拒绝；WebUI 区分 host / admin / web-admin / teacher / readonly，并按 internal-host / desktop-shell / remote-web 表面限制原生能力。WebUI 补齐 opaque fileId 上传、受控下载、打印/PDF、备份、dsh-im `/im/*` 同源代理、心跳、重连快照与事件隔离。W3 已完成：主窗口直接加载 `http://127.0.0.1:<port>/`，由主进程内 Host 提供静态资源、`/api/*`、同源 WS、认证和任务；移除 `app://`、认证转发、WS shim、preload/contextBridge、`window.api` 业务回退和业务 Electron IPC，构建收口为 main + renderer。真实 Electron 探针通过，业务 IPC 调用与注册均为 0；三平台门禁已接入 CI。WS 支持退避重连、显式幂等重放和服务端去重，dsh SDK 与 dsh-im 增加进程监督。实验室 M1 新增 Rust `lab` 台账命令、`eaa-lab` bundle、7 个 MCP 工具、`/lab` 宿主页和技能：支持房间/柜体/分层器材、JSON 导入预览/应用、实验缺口核对、确认写入与撤销；真实 Rust 二进制闭环通过。新增 app/dsh/im 最低兼容版本门禁。
+- **dsh 架构文档改为 W1 → W2 → W3**：W1 先把 WebUI 补成完整控制端，W2 再让桌面壳加载同一 Web 模式并证明正常业务零 Electron IPC，W3 把 Host 收口到 Electron 主进程、直接加载 loopback 同源地址并删除 `app://`、认证转发、WS shim 和业务 preload。新增 WebUI 功能矩阵与 ADR 0012；旧 ADR 0009/0004 标记为已被替代，0010 保留并补充表面与能力修订。实验室 DOCX 与原型已整理为 M1–M3 验收标准。
+
 ### Changed
 
+- **WebUI 逐域验收补齐隐私备份、恢复重启与管理入口**：隐私库 Web 备份不再把下载票据误当文件路径，改为写入隔离暂存后返回受控下载；备份恢复后，仅实际 loopback 来源的 Web 管理端可请求应用重启，普通远程来源仍拒绝并显示明确原因；WebUI 状态、打开管理和更换令牌的 ACL/handler 口径一致。报告中心新增真实下载（桌面另存为 / Web 一次性下载），文件名、扩展名、目录与符号链接边界共用校验；下载票据在 HEAD/GET 前重新校验创建时冻结的允许根，防止文件或目录被替换后逃逸。日志 Web 导出成功提示不再显示主机路径。教师端按 capability 隐藏或禁用无权限操作，Web 前台通知在授权后使用浏览器 Notification，后台或不支持时回退应用内通知。
 - **设置处理器的渠道部分收成一张表（batch266）**：读 / 写设置时，各渠道（飞书 / 钉钉 / 企微 / 微信 / QQ）的凭据进加密存储、读取时换成占位符、改配置后重连、恢复默认时清理，这四件事原先各写五份——恢复默认的清理清单就是因此漏了微信和 QQ。现在「哪个渠道、凭据键、设置里的字段、身份字段、哪些路径改了要重连」只在一张表里写一遍，四个入口都读它；新增一个渠道只改一处。行为不变（上一批的 30 例行为测试一字未改、全绿），另加 6 例守住这张表本身（路径都真实存在、互不重复、恢复默认清的是整张表、加密存储里没有凭据时不连）。
 
 ### Fixed

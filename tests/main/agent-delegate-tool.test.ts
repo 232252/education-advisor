@@ -18,6 +18,7 @@ import path from 'node:path'
 import { Check } from 'typebox/value'
 import type { AgentExecution } from '../../src/shared/types'
 import type { DelegateToolDeps } from '../../src/main/services/agent/delegate-tool'
+import { addWebUiFanoutListener } from '../../src/main/ipc/broadcast'
 
 // 源码在 import 期就读 process.resourcesPath 定配置目录:先钉到本文件专属的假目录,文件跑完还原
 await vi.hoisted(async () => (await import('./helpers/fake-resources')).pinFakeResourcesPath())
@@ -542,6 +543,10 @@ describe('M32: agentService 委托集成(main → academic)', () => {
     agentMock.specialistPrompts = []
     agentMock.delegateResults = []
     vi.mocked(fakeWin.webContents.send).mockClear()
+    const statusEvents: Array<{ agentId?: string; status?: string }> = []
+    const unsubscribe = addWebUiFanoutListener((channel, payload) => {
+      if (channel === 'agent:status-update') statusEvents.push(payload as { agentId?: string; status?: string })
+    })
 
     const exec = await agentService.runAgent(
       'main',
@@ -564,14 +569,11 @@ describe('M32: agentService 委托集成(main → academic)', () => {
       agentService as unknown as { activeDelegations: number }
     ).activeDelegations
     expect(activeDelegations).toBe(0)
-    // DSH 路径下委托不通过 mock 内部的工具执行链路，状态推送仅在 main agent 运行侧
-    const sendCalls = vi.mocked(fakeWin.webContents.send).mock.calls as unknown as Array<
-      [string, { agentId?: string; status?: string }]
-    >
-    // main agent 的 running 状态已发往渲染进程
+    // DSH 路径下委托不通过 mock 内部的工具执行链路，状态推送通过 Host 事件扇出
     expect(
-      sendCalls.some(([, payload]) => payload?.agentId === 'main' && payload?.status === 'running'),
+      statusEvents.some((payload) => payload?.agentId === 'main' && payload?.status === 'running'),
     ).toBe(true)
+    unsubscribe()
 
     cleanupMain()
     cleanupAcademic()

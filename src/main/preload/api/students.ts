@@ -20,7 +20,11 @@ export const studentsApi: StudentsAPI = {
     ipcInvoke(IPC.IPC_STUDENTS_PARSE_EXCEL, filePath) as Promise<StudentImportPreview>,
   // [w] 预览确认后逐条 add-student 批量导入
   importExcel: (params: StudentImportParams) =>
-    ipcInvoke(IPC.IPC_STUDENTS_IMPORT_EXCEL, params) as Promise<StudentImportResult>,
+    ipcInvoke(
+      IPC.IPC_STUDENTS_IMPORT_EXCEL,
+      { idempotencyKey: crypto.randomUUID() },
+      params,
+    ) as Promise<StudentImportResult>,
   // [w] 生成 Excel 导入模板到指定路径(路径来自 sys:save-dialog)
   importTemplate: (filePath: string) =>
     ipcInvoke(IPC.IPC_STUDENTS_IMPORT_TEMPLATE, filePath) as Promise<StudentImportTemplateResult>,

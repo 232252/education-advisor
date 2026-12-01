@@ -9,6 +9,7 @@ import { QrCode } from '../../../components/connection-center/QrCode'
 import { useT } from '../../../i18n'
 import { pickFile } from '../../../lib/dialog'
 import { getAPI } from '../../../lib/ipc-client'
+import { hasWebUiCapability, isWebUiRuntime } from '../../../lib/runtime-env'
 import { btnStyle, cn, INPUT_SM } from '../../../lib/ui-utils'
 import { toast } from '../../../stores/toastStore'
 import {
@@ -59,6 +60,7 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
   const [status, setStatus] = useState<WebUiStatus | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [showToken, setShowToken] = useState(false)
+  const canManageHost = !isWebUiRuntime() || hasWebUiCapability('host-admin')
 
   const refresh = useCallback(async () => {
     try {
@@ -259,6 +261,28 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
                       )}
                 </span>
               </span>
+              {canManageHost && status.ownerUrls?.[0] && (
+                <details className="w-full max-w-md rounded-lg border border-amber-200 bg-amber-50/60 p-2 text-left dark:border-amber-900/60 dark:bg-amber-950/20">
+                  <summary className="cursor-pointer text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                    {t(
+                      'page.settings.webui.ownerTitle',
+                      '本地 Web 管理端（可管理业务，不能调用原生设备）',
+                    )}
+                  </summary>
+                  <div className="mt-2 flex flex-col gap-1">
+                    <code className="break-all text-[10px] text-amber-900 dark:text-amber-100">
+                      {status.ownerUrls[0]}
+                    </code>
+                    <button
+                      type="button"
+                      className={btnStyle('secondary')}
+                      onClick={() => void copyUrl(status.ownerUrls?.[0] || '')}
+                    >
+                      {t('page.settings.webui.copyOwner', '复制管理地址')}
+                    </button>
+                  </div>
+                </details>
+              )}
             </>
           )}
           {status?.listening && bind !== 'loopback' && (

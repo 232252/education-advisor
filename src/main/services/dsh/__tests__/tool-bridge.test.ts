@@ -121,6 +121,8 @@ describe('按运行挂载（一次 agent 运行一个端点）', () => {
         tool('eaa_list_students'),
         tool('eaa_import_grades'),
         tool('eaa_grading_publish'),
+        tool('lab_list_rooms'),
+        tool('lab_upsert_item'),
       ],
     })
     expect(mount).not.toHaveProperty('patchPath')
@@ -129,6 +131,8 @@ describe('按运行挂载（一次 agent 运行一个端点）', () => {
       eaa_list_students: 'mcp__roster__eaa_list_students',
       eaa_import_grades: 'mcp__grades__eaa_import_grades',
       eaa_grading_publish: 'mcp__grading__eaa_grading_publish',
+      lab_list_rooms: 'mcp__lab__lab_list_rooms',
+      lab_upsert_item: 'mcp__lab__lab_upsert_item',
     })
     const env = pluginProcessEnv(mount.pluginEndpoints)
     expect(Object.keys(env).sort()).toEqual([
@@ -136,6 +140,8 @@ describe('按运行挂载（一次 agent 运行一个端点）', () => {
       'EAA_GRADES_MCP_URL',
       'EAA_GRADING_MCP_TOKEN',
       'EAA_GRADING_MCP_URL',
+      'EAA_LAB_MCP_TOKEN',
+      'EAA_LAB_MCP_URL',
       'EAA_MCP_TOKEN',
       'EAA_MCP_URL',
       'EAA_ROSTER_MCP_TOKEN',
@@ -146,6 +152,10 @@ describe('按运行挂载（一次 agent 运行一个端点）', () => {
     expect(await listedTools(byName.grades.url, byName.grades.token)).toEqual(['eaa_import_grades'])
     expect(await listedTools(byName.grading.url, byName.grading.token)).toEqual([
       'eaa_grading_publish',
+    ])
+    expect(await listedTools(byName.lab.url, byName.lab.token)).toEqual([
+      'lab_list_rooms',
+      'lab_upsert_item',
     ])
     expect(await listedTools(byName.eaa.url, byName.eaa.token)).toEqual(['eaa_score'])
 
