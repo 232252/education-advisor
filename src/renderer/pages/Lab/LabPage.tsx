@@ -53,6 +53,7 @@ export function LabPage() {
   const [busy, setBusy] = useState(false)
   const [importPreview, setImportPreview] = useState<LabImportPreview | null>(null)
   const requestSeq = useRef(0)
+  const selectedUnitRef = useRef('')
 
   const reload = useCallback(async () => {
     const seq = ++requestSeq.current
@@ -118,11 +119,14 @@ export function LabPage() {
   }, [rooms])
 
   useEffect(() => {
-    setUnitId((current) =>
-      roomUnits.some((unit) => unit.id === current) ? current : (roomUnits[0]?.id ?? ''),
-    )
-    setEditor(null)
-  }, [roomUnits])
+    const nextUnitId = roomUnits.some((unit) => unit.id === unitId)
+      ? unitId
+      : (roomUnits[0]?.id ?? '')
+    setUnitId(nextUnitId)
+    // 首次选中柜体可能晚于用户点击“新增器材”的 effect 落定；只在真正换柜时关闭编辑器。
+    if (selectedUnitRef.current && selectedUnitRef.current !== nextUnitId) setEditor(null)
+    selectedUnitRef.current = nextUnitId
+  }, [roomUnits, unitId])
 
   const saveItem = useCallback(
     async (item: LabItem) => {
