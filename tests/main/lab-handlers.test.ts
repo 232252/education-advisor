@@ -233,7 +233,7 @@ describe('lab-handlers IPC boundary', () => {
     })
     expect(mocks.resolveUploadedFile).toHaveBeenCalledWith('f_valid', {
       ownerClientId: 'client-a',
-      uploadsDir: 'C:\\app-data\\webui-uploads',
+      uploadsDir: path.join('C:\\app-data', 'webui-uploads'),
     })
     expect(mocks.execute.mock.calls[0][0].args).toContain('--dry-run')
   })
