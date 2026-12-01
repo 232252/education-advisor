@@ -77,8 +77,22 @@ function triggerDownload(value: unknown): void {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
   const download = (value as { download?: { url?: unknown } }).download
   if (!download || typeof download.url !== 'string' || !download.url) return
+  // Host 只返回同源受控下载端点；拒绝绝对 URL、跨源地址与脚本协议。
+  let target: URL
+  try {
+    target = new URL(download.url, window.location.origin)
+  } catch {
+    return
+  }
+  if (
+    target.origin !== window.location.origin ||
+    (target.protocol !== 'http:' && target.protocol !== 'https:') ||
+    (target.pathname !== '/download' && !target.pathname.startsWith('/downloads/'))
+  ) {
+    return
+  }
   const anchor = document.createElement('a')
-  anchor.href = download.url
+  anchor.href = target.toString()
   anchor.rel = 'noopener'
   anchor.style.display = 'none'
   document.body.appendChild(anchor)

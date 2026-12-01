@@ -68,7 +68,6 @@ async function main() {
       root: repoRoot,
       logLevel: 'warn',
       build: {
-        ssr: true,
         outDir: path.dirname(bundlePath),
         emptyOutDir: false,
         minify: false,

@@ -48,17 +48,13 @@ function isPathWithin(root: string, candidate: string): boolean {
   )
 }
 
-async function resolveReadableFile(filePath: string, allowSelected: boolean): Promise<string> {
+async function resolveReadableFile(filePath: string): Promise<string> {
   if (!path.isAbsolute(filePath)) {
     throw new Error('filePath must be an absolute path inside an allowed root or a selected file')
   }
   const uploadsRoot = path.join(resolveAppDataDir(), 'webui-uploads')
-  // WebUI 没有桌面选择句柄，先在词法边界拒绝，避免用 realpath 探测任意外机路径是否存在。
-  if (!allowSelected && !isPathWithin(path.resolve(uploadsRoot), path.resolve(filePath))) {
-    throw new Error('Access denied: filePath is outside the WebUI upload root')
-  }
   const realPath = await fsp.realpath(filePath)
-  if (allowSelected && selectedFiles.has(realPath)) return realPath
+  if (selectedFiles.has(realPath)) return realPath
 
   // WebUI 浏览器上传的唯一受控落盘根。realpath 同时封住根目录本身和文件为符号链接的逃逸。
   const realUploadsRoot = await fsp.realpath(uploadsRoot).catch(() => null)
@@ -275,7 +271,7 @@ export function registerSysHandlers(win: BrowserWindow) {
         displayName = uploaded.name
       } else {
         if (isWebUiInvokeEvent(e)) throw new Error('WebUI file reads require an opaque fileId')
-        readablePath = await resolveReadableFile(filePath, true)
+        readablePath = await resolveReadableFile(filePath)
       }
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) }
@@ -284,85 +280,91 @@ export function registerSysHandlers(win: BrowserWindow) {
     const responsePath = isWebUiInvokeEvent(e) ? (opaque ? filePath : undefined) : readablePath
     // R136 优化: 使用异步 fs API 避免阻塞主进程事件循环
     // (原 statSync + readFileSync 在读取大文件时会卡住所有并发 IPC)
-    const stats = await fsp.stat(readablePath)
-    if (!stats.isFile()) {
-      throw new Error(`Not a regular file: ${filePath}`)
-    }
-    const ext = path.extname(readablePath).toLowerCase()
-    // 简单 MIME 推断
-    const MIME_MAP: Record<string, string> = {
-      '.txt': 'text/plain',
-      '.md': 'text/markdown',
-      '.json': 'application/json',
-      '.yaml': 'text/yaml',
-      '.yml': 'text/yaml',
-      '.csv': 'text/csv',
-      '.html': 'text/html',
-      '.htm': 'text/html',
-      '.xml': 'text/xml',
-      '.js': 'text/javascript',
-      '.ts': 'text/typescript',
-      '.tsx': 'text/typescript',
-      '.jsx': 'text/javascript',
-      '.py': 'text/x-python',
-      '.rs': 'text/x-rust',
-      '.go': 'text/x-go',
-      '.java': 'text/x-java',
-      '.c': 'text/x-c',
-      '.cpp': 'text/x-c++',
-      '.h': 'text/x-c',
-      '.sh': 'text/x-shellscript',
-      '.sql': 'text/x-sql',
-      '.log': 'text/plain',
-      '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      '.xls': 'application/vnd.ms-excel',
-      '.pdf': 'application/pdf',
-      '.png': 'image/png',
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.gif': 'image/gif',
-      '.svg': 'image/svg+xml',
-      '.webp': 'image/webp',
-    }
-    const mimeType = MIME_MAP[ext] || 'application/octet-stream'
-    if (opts?.metaOnly) {
+    // 同一 FileHandle 完成 stat 与 read，避免路径在两次系统调用之间被替换。
+    const file = await fsp.open(readablePath, 'r')
+    try {
+      const stats = await file.stat()
+      if (!stats.isFile()) {
+        throw new Error(`Not a regular file: ${filePath}`)
+      }
+      const ext = path.extname(readablePath).toLowerCase()
+      // 简单 MIME 推断
+      const MIME_MAP: Record<string, string> = {
+        '.txt': 'text/plain',
+        '.md': 'text/markdown',
+        '.json': 'application/json',
+        '.yaml': 'text/yaml',
+        '.yml': 'text/yaml',
+        '.csv': 'text/csv',
+        '.html': 'text/html',
+        '.htm': 'text/html',
+        '.xml': 'text/xml',
+        '.js': 'text/javascript',
+        '.ts': 'text/typescript',
+        '.tsx': 'text/typescript',
+        '.jsx': 'text/javascript',
+        '.py': 'text/x-python',
+        '.rs': 'text/x-rust',
+        '.go': 'text/x-go',
+        '.java': 'text/x-java',
+        '.c': 'text/x-c',
+        '.cpp': 'text/x-c++',
+        '.h': 'text/x-c',
+        '.sh': 'text/x-shellscript',
+        '.sql': 'text/x-sql',
+        '.log': 'text/plain',
+        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.xls': 'application/vnd.ms-excel',
+        '.pdf': 'application/pdf',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.gif': 'image/gif',
+        '.svg': 'image/svg+xml',
+        '.webp': 'image/webp',
+      }
+      const mimeType = MIME_MAP[ext] || 'application/octet-stream'
+      if (opts?.metaOnly) {
+        return {
+          success: true,
+          path: responsePath,
+          name: displayName,
+          size: stats.size,
+          mimeType,
+        }
+      }
+      const MAX_SIZE = 10 * 1024 * 1024 // 10MB
+      if (stats.size > MAX_SIZE) {
+        throw new Error(`File too large: ${stats.size} bytes (max ${MAX_SIZE})`)
+      }
+      const isText = mimeType.startsWith('text/') || mimeType === 'application/json'
+      const isBinary = !isText
+      if (isBinary) {
+        // 二进制文件:返回 base64 编码
+        const buf = await file.readFile()
+        return {
+          success: true,
+          path: responsePath,
+          name: displayName,
+          size: stats.size,
+          mimeType,
+          encoding: 'base64',
+          content: buf.toString('base64'),
+        }
+      }
+      // 文本文件:返回 utf-8 字符串
+      const content = await file.readFile('utf-8')
       return {
         success: true,
         path: responsePath,
         name: displayName,
         size: stats.size,
         mimeType,
+        encoding: 'utf-8',
+        content,
       }
-    }
-    const MAX_SIZE = 10 * 1024 * 1024 // 10MB
-    if (stats.size > MAX_SIZE) {
-      throw new Error(`File too large: ${stats.size} bytes (max ${MAX_SIZE})`)
-    }
-    const isText = mimeType.startsWith('text/') || mimeType === 'application/json'
-    const isBinary = !isText
-    if (isBinary) {
-      // 二进制文件:返回 base64 编码
-      const buf = await fsp.readFile(readablePath)
-      return {
-        success: true,
-        path: responsePath,
-        name: displayName,
-        size: stats.size,
-        mimeType,
-        encoding: 'base64',
-        content: buf.toString('base64'),
-      }
-    }
-    // 文本文件:返回 utf-8 字符串
-    const content = await fsp.readFile(readablePath, 'utf-8')
-    return {
-      success: true,
-      path: responsePath,
-      name: displayName,
-      size: stats.size,
-      mimeType,
-      encoding: 'utf-8',
-      content,
+    } finally {
+      await file.close()
     }
   })
 

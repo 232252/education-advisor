@@ -83,10 +83,9 @@ async function probeHttpsBrowser(options: {
   settingsChannel: string
   readFileChannel: string
 }): Promise<Record<string, any>> {
-  const [{ startWebUiGateway }, { ensureWebUiTls }, { resolveUploadedFile }] = await Promise.all([
+  const [{ startWebUiGateway }, { ensureWebUiTls }] = await Promise.all([
     import('../../src/main/services/webui/gateway'),
     import('../../src/main/services/webui/tls'),
-    import('../../src/main/services/webui/file-plane'),
   ])
   const token = randomBytes(32).toString('base64url')
   const tokenCookieName = 'ea_probe_https_k'
@@ -345,10 +344,6 @@ async function probeHttpsBrowser(options: {
     assert.equal(business.uploadedFile.success, true, `HTTPS upload must be readable through the same renderer session: ${JSON.stringify({ uploadOwnerClientId: httpCookieOwnerClientId, httpHeaderClientIds: httpClientIds, rendererClientId: globals.clientId, wsInvokeClientId: business.wsInvokeClientId, readBack: business.uploadedFile })}`)
     assert.equal(business.uploadedFile.path, business.upload.fileId)
     assert.ok(!JSON.stringify(business.uploadedFile).includes(uploadsDir), 'upload read-back leaked the host uploads directory')
-    const uploadedFixturePath = (await resolveUploadedFile(business.upload.fileId, {
-      ownerClientId: httpCookieOwnerClientId,
-      uploadsDir,
-    })).path
     assert.equal(cookies.some((cookie) => ['ea_internal_k', 'ea_internal_cid', 'ea_k', 'ea_cid'].includes(cookie.name)), false, 'HTTPS session inherited another gateway cookie')
     assert.ok(cookieNames.includes(tokenCookieName), 'same-origin API must send the HTTPS token cookie')
 

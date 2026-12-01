@@ -152,6 +152,35 @@ describe('installWebBridge', () => {
     })
   })
 
+  it('仅自动点击同源受控下载端点，拒绝脚本与跨源 URL', async () => {
+    sessionStorage.setItem('ea-webui-k', 'T')
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      const p = installWebBridge()
+      const ws = mocks.instances[0]
+      ws.trigger('open', undefined)
+      await p
+      const result = lastRuntime().invoke('reports:download', 'weekly.md')
+      ws.trigger('message', {
+        data: JSON.stringify({ id: '1', type: 'result', data: { download: { url: '/download?ticket=t' } } }),
+      })
+      expect(click).toHaveBeenCalledTimes(1)
+      await result
+      const scriptResult = lastRuntime().invoke('reports:download', 'script.md')
+      const crossResult = lastRuntime().invoke('reports:download', 'cross.md')
+      ws.trigger('message', {
+        data: JSON.stringify({ id: '2', type: 'result', data: { download: { url: 'javascript:alert(1)' } } }),
+      })
+      ws.trigger('message', {
+        data: JSON.stringify({ id: '3', type: 'result', data: { download: { url: 'https://evil.example/file' } } }),
+      })
+      await Promise.all([scriptResult, crossResult])
+      expect(click).toHaveBeenCalledTimes(1)
+    } finally {
+      click.mockRestore()
+    }
+  })
+
   it('close: 挂起 invoke 全部拒绝', async () => {
     sessionStorage.setItem('ea-webui-k', 'T')
     const p = installWebBridge()
