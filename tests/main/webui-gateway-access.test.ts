@@ -37,6 +37,9 @@ class Client {
       this.ws.once('open', resolve)
       this.ws.once('error', reject)
     })
+    // open 只代表 TCP/WS 建立；等待控制帧落定后再让测试记录业务帧基线。
+    await this.waitFor((frame) => frame.type === 'hello')
+    await this.waitFor((frame) => frame.type === 'snapshot')
   }
   get clientId(): string {
     return this.frames.find((f) => f.clientId)?.clientId || ''
