@@ -4,12 +4,19 @@
 // 局域网模式拒绝公网来源；TLS 最低 1.2
 // =============================================================
 
-import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import fs, { createReadStream } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import http from 'node:http'
 import https from 'node:https'
 import { createRequire } from 'node:module'
-import { mimeForPath, resolveWithinRoot } from '../../bootstrap/app-protocol'
+import {
+  canAccessChannel,
+  capabilitiesFor,
+  isWebUiPrincipal,
+  type WebUiPrincipal,
+  type WebUiSurface,
+} from '../../ipc/access-policy'
 import { addWebUiFanoutListener } from '../../ipc/broadcast'
 import {
   createWebInvokeEvent,
@@ -18,9 +25,16 @@ import {
   invokeRegisteredHandler,
 } from '../../ipc/handle'
 import { log } from '../../utils/logger'
+import { printService } from '../print-service'
+import { contentDisposition, getDownloadService } from './downloads'
+import { newFileId, registerUploadedFile } from './file-plane'
+import { createDshImProxy } from './im-proxy'
 import {
+  clientIdCookie,
+  clientIdFromRequest,
   createAuthGuard,
   createPrefixCache,
+  isLoopbackAddress,
   originAllowed,
   parseRequestUrl,
   remoteAllowed,
@@ -31,6 +45,7 @@ import {
   type WebUiBind,
   type WebUiProtocol,
 } from './security'
+import { mimeForPath, resolveWithinRoot } from './static-files'
 import type { TlsMaterial } from './tls'
 import { createUploadPruner, createUploadSlots, receiveUpload } from './upload'
 
@@ -60,6 +75,29 @@ type WsClient = {
   on: (ev: string, cb: (...args: unknown[]) => void) => void
 }
 
+interface EventScope {
+  sessionId?: string
+  runId?: string
+  taskId?: string
+  agentId?: string
+  clientId?: string
+}
+
+interface EventSubscription extends EventScope {
+  channel: string
+}
+
+type GatewayConnection = WsClient & {
+  principal: WebUiPrincipal
+  surface: WebUiSurface
+  /** 实际 TCP 对端是否为 loopback；由网关从 socket 推导并绑定到连接。 */
+  loopback: boolean
+  clientId: string
+  stableClientId?: string
+  subscriptions: Map<string, EventSubscription[]>
+  lastSeen: number
+}
+
 // batch248:静态文件的 Content-Type 与 app:// 协议共用一张表(mimeForPath)——
 // 此前这里另抄了一份,少了 .ttf / .mp4 / .webp / .gif / .mjs:KaTeX 的字体与欢迎页的
 // 介绍视频在网页版里被当成 application/octet-stream 且带 nosniff。
@@ -70,6 +108,13 @@ const PREFIX_CACHE_TTL_MS = 10_000
 export interface GatewayOptions {
   port: number
   token: string
+  /** 本地 Web 管理端凭据；映射 web-admin，不能访问 native-device。 */
+  ownerToken?: string
+  /** 内部 Host 与远程 WebUI 使用不同 Cookie 名称，避免同主机跨端口串用。 */
+  tokenCookieName?: string
+  clientCookieName?: string
+  /** 内部 launch token 仅可用于 /bootstrap，且只消费一次。 */
+  bootstrapOnlyToken?: boolean
   protocol: WebUiProtocol
   bind: WebUiBind
   ipv6: boolean
@@ -80,6 +125,18 @@ export interface GatewayOptions {
   /** 清理暂存目录时不许删的文件(设置里引用的证书/私钥,网页版里选的落在暂存目录) */
   protectedUploads?: string[]
   devProxyUrl?: string
+  /**
+   * 仅内部宿主装配的可信连接解析器。浏览器连接不能通过查询参数申请 admin；
+   * 未提供时所有 WS 连接默认 teacher，显式 ?principal=readonly 可降为只读。
+   */
+  principalForRequest?: (req: IncomingMessage) => WebUiPrincipal | undefined
+  /** 内部宿主可签发稳定客户端身份；远程浏览器只能使用 HttpOnly ea_cid。 */
+  clientIdForRequest?: (req: IncomingMessage) => string | undefined
+  /** 连接表面由服务端装配决定，renderer 不能自报。 */
+  surface?: WebUiSurface
+  surfaceForRequest?: (req: IncomingMessage, principal: WebUiPrincipal) => WebUiSurface
+  /** 内部宿主额外允许的应用协议 origin;远程 WebUI 默认不允许 */
+  allowedOrigins?: string[]
 }
 
 export interface GatewayHandle {
@@ -92,6 +149,62 @@ interface RpcRequest {
   type?: string
   channel?: string
   args?: unknown[]
+  idempotencyKey?: string
+  /** 浏览器标签页跨重连保留的稳定 ID；仅用于幂等去重，不参与事件授权。 */
+  clientId?: string
+  sessionId?: string
+  runId?: string
+  taskId?: string
+  agentId?: string
+}
+
+const IDEMPOTENCY_TTL_MS = 5 * 60_000
+const IDEMPOTENCY_MAX_ENTRIES = 1_000
+
+type IdempotencyPayload = {
+  id?: string
+  type: 'result' | 'error'
+  data?: unknown
+  message?: string
+  code?: string
+  capability?: string
+  recoverAction?: string
+}
+type IdempotencyEntry = {
+  fingerprint: string
+  expiresAt: number
+  result: Promise<IdempotencyPayload>
+}
+
+/** 有界 TTL 缓存;关闭网关时整体 clear,不跨启动重放。 */
+function createIdempotencyCache() {
+  const entries = new Map<string, IdempotencyEntry>()
+  const prune = () => {
+    const now = Date.now()
+    for (const [key, entry] of entries) {
+      if (entry.expiresAt <= now) entries.delete(key)
+    }
+    while (entries.size >= IDEMPOTENCY_MAX_ENTRIES) {
+      const oldest = entries.keys().next().value
+      if (oldest === undefined) break
+      entries.delete(oldest)
+    }
+  }
+  return {
+    get(key: string): IdempotencyEntry | undefined {
+      const entry = entries.get(key)
+      if (entry && entry.expiresAt <= Date.now()) {
+        entries.delete(key)
+        return undefined
+      }
+      return entry
+    },
+    set(key: string, entry: IdempotencyEntry): void {
+      prune()
+      entries.set(key, entry)
+    },
+    clear: () => entries.clear(),
+  }
 }
 
 export { originAllowed, remoteAllowed } from './security'
@@ -120,7 +233,9 @@ async function proxyDev(
   // batch97: 畸形请求目标安全拒绝(正常相对路径解析结果与原实现一致)
   let target: URL
   try {
-    target = new URL(req.url || '/', devProxyUrl)
+    const base = new URL(devProxyUrl)
+    target = new URL(req.url || '/', base)
+    if (target.origin !== base.origin) throw new Error('cross-origin dev proxy target')
   } catch {
     write(res, 400, 'bad request target', 'text/plain; charset=utf-8')
     return
@@ -198,51 +313,307 @@ function serveStatic(res: http.ServerResponse, rendererRoot: string, urlPath: st
   stream.pipe(res)
 }
 
-async function handleWsMessage(ws: WsClient, raw: string): Promise<void> {
+const INTERACTION_CHANNELS = new Set(['teacher-confirm:request', 'agent-question:request'])
+const RESPONSE_CHANNELS = new Set(['teacher-confirm:respond', 'agent-question:respond'])
+
+function interactionRequestId(channel: string, payload: unknown): string | undefined {
+  if (!INTERACTION_CHANNELS.has(channel) || !payload || typeof payload !== 'object')
+    return undefined
+  const row = payload as { id?: unknown; requestId?: unknown }
+  const id = channel === 'teacher-confirm:request' ? row.id : row.requestId
+  return typeof id === 'string' && id ? id : undefined
+}
+
+function interactionResponseId(channel: string, args: unknown[]): string | undefined {
+  if (!RESPONSE_CHANNELS.has(channel)) return undefined
+  const first = args[0]
+  if (typeof first === 'string') return first
+  if (first && typeof first === 'object') {
+    const id = (first as { requestId?: unknown }).requestId
+    if (typeof id === 'string') return id
+  }
+  return undefined
+}
+
+function eventScope(payload: unknown): EventScope {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {}
+  const row = payload as Record<string, unknown>
+  const scope: EventScope = {}
+  for (const key of ['sessionId', 'runId', 'taskId', 'agentId', 'clientId'] as const) {
+    const value = row[key]
+    if (typeof value === 'string' && value) scope[key] = value
+  }
+  return scope
+}
+
+function subscriptionFromMessage(msg: RpcRequest): EventSubscription | null {
+  if (!msg.channel) return null
+  const subscription: EventSubscription = { channel: msg.channel }
+  for (const key of ['sessionId', 'runId', 'taskId', 'agentId'] as const) {
+    const value = msg[key]
+    if (typeof value === 'string' && value) subscription[key] = value
+  }
+  return subscription
+}
+
+function scopesFromArgs(channel: string, args: unknown[]): EventScope {
+  const scope: EventScope = {}
+  if (channel === 'agent:run-manual') {
+    if (typeof args[0] === 'string') scope.agentId = args[0]
+    if (typeof args[3] === 'string') scope.sessionId = args[3]
+  }
+  if (channel.startsWith('grading:') && typeof args[0] === 'string') scope.taskId = args[0]
+  for (const arg of args) {
+    if (!arg || typeof arg !== 'object' || Array.isArray(arg)) continue
+    const row = arg as Record<string, unknown>
+    for (const key of ['sessionId', 'runId', 'taskId', 'agentId'] as const) {
+      const value = row[key]
+      if (typeof value === 'string' && value) scope[key] = value
+    }
+  }
+  return scope
+}
+
+function subscriptionMatches(subscription: EventSubscription, scope: EventScope): boolean {
+  for (const key of ['sessionId', 'runId', 'taskId', 'agentId', 'clientId'] as const) {
+    const expected = scope[key]
+    if (expected && subscription[key] !== expected) return false
+  }
+  return true
+}
+
+async function handleWsMessage(
+  ws: GatewayConnection,
+  raw: string,
+  responseOwners: Map<string, string>,
+  scopeOwners: Map<string, { clientId: string; at: number }>,
+  uploadsDir: string,
+  inFlight: Set<GatewayConnection>,
+  idempotency: ReturnType<typeof createIdempotencyCache>,
+): Promise<void> {
   // 只在连接还开着时发;关了就丢(否则是对着已关闭的套接字说话)
   const reply = (payload: unknown) => {
     if (ws.readyState === 1) ws.send(JSON.stringify(payload))
   }
+  ws.lastSeen = Date.now()
   let msg: RpcRequest
   try {
     msg = JSON.parse(raw) as RpcRequest
   } catch {
-    reply({ type: 'error', message: 'invalid json' })
+    reply({
+      type: 'error',
+      message: 'invalid json',
+      code: 'INVALID_JSON',
+      capability: 'transport',
+      recoverAction: 'retry',
+    })
     return
   }
   // batch248:合法 JSON 但不是对象(null / 数字 / 数组)——以前直接读 msg.channel 抛 TypeError,
   // 成了没人处理的拒绝(全局兜底记一条日志),客户端什么也收不到
   if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
-    reply({ type: 'error', message: 'invalid request' })
+    reply({
+      type: 'error',
+      message: 'invalid request',
+      code: 'INVALID_REQUEST',
+      capability: 'transport',
+      recoverAction: 'retry',
+    })
+    return
+  }
+  if (msg.type === 'ping') {
+    reply({ type: 'pong', at: Date.now() })
+    return
+  }
+  if (msg.type === 'pong') return
+  if (msg.type === 'subscribe') {
+    const subscription = subscriptionFromMessage(msg)
+    if (!subscription) {
+      reply({
+        id: msg.id,
+        type: 'error',
+        message: 'invalid subscription',
+        code: 'INVALID_SUBSCRIPTION',
+        capability: 'subscription',
+        recoverAction: 'retry',
+      })
+      return
+    }
+    const decision = canAccessChannel(ws.principal, subscription.channel, ws.surface)
+    if (!decision.allowed) {
+      reply({
+        id: msg.id,
+        type: 'error',
+        message: decision.reason,
+        code: decision.code,
+        capability: decision.capability,
+        recoverAction: decision.recoverAction,
+      })
+      return
+    }
+    const list = ws.subscriptions.get(subscription.channel) ?? []
+    if (!list.some((item) => JSON.stringify(item) === JSON.stringify(subscription)))
+      list.push(subscription)
+    ws.subscriptions.set(subscription.channel, list)
+    reply({ id: msg.id, type: 'subscribed', channel: subscription.channel })
+    return
+  }
+  if (msg.type === 'unsubscribe') {
+    if (msg.channel) ws.subscriptions.delete(msg.channel)
+    reply({ id: msg.id, type: 'unsubscribed', channel: msg.channel })
     return
   }
   const channel = typeof msg.channel === 'string' ? msg.channel : ''
   const args = Array.isArray(msg.args) ? msg.args : []
+  const requesterId = ws.stableClientId ?? ws.clientId
+  const callScope = scopesFromArgs(channel, args)
   const send = (ch: string, payload: unknown) => {
     if (ws.readyState === 1) {
       ws.send(JSON.stringify({ type: 'event', channel: ch, data: payload }))
     }
   }
-  const event = createWebInvokeEvent(send)
+  const event = createWebInvokeEvent(send, {
+    principal: ws.principal,
+    surface: ws.surface,
+    clientId: requesterId,
+    uploadsDir,
+    // 服务端从已通过来源校验的实际连接推导，不读取 WS 帧/请求参数。
+    loopback: ws.loopback,
+    ...callScope,
+  })
+  const deny = (reason: string, extra?: Record<string, unknown>) =>
+    reply({
+      id: msg.id,
+      type: 'error',
+      message: reason,
+      code: extra?.code ?? 'RPC_DENIED',
+      capability: extra?.capability ?? channel,
+      recoverAction: extra?.recoverAction ?? 'contact-admin',
+      ...extra,
+    })
+  const responseId = interactionResponseId(channel, args)
+
+  if (msg.type === 'send' || msg.type === 'invoke') {
+    const decision = canAccessChannel(ws.principal, channel, ws.surface)
+    if (!decision.allowed) {
+      deny(decision.reason, {
+        code: decision.code,
+        capability: decision.capability,
+        recoverAction: decision.recoverAction,
+      })
+      return
+    }
+    // 确认/提问只能由收到该请求的连接作答；未知归属的远程请求也拒绝。
+    if (responseId && ws.principal !== 'admin' && ws.principal !== 'host') {
+      if (!responseOwners.get(responseId)) {
+        deny(`No interaction owner for request: ${responseId}`)
+        return
+      }
+    }
+  }
+
+  if (msg.type === 'invoke') {
+    for (const [key, value] of Object.entries(callScope)) {
+      scopeOwners.set(`${key}\u0000${value}`, { clientId: requesterId, at: Date.now() })
+    }
+  }
 
   if (msg.type === 'send') {
+    if (responseId) {
+      const owner = responseOwners.get(responseId)
+      if (owner !== ws.clientId) {
+        deny(`Interaction ${responseId} belongs to another client`)
+        return
+      }
+      dispatchSendHandler(channel, event, args)
+      responseOwners.delete(responseId)
+      return
+    }
     dispatchSendHandler(channel, event, args)
     return
   }
   if (msg.type !== 'invoke' || !msg.id) {
-    reply({ id: msg.id, type: 'error', message: 'invalid request' })
+    reply({
+      id: msg.id,
+      type: 'error',
+      message: 'invalid request',
+      code: 'INVALID_REQUEST',
+      capability: channel,
+      recoverAction: 'retry',
+    })
     return
   }
   if (!hasInvokeHandler(channel)) {
-    reply({ id: msg.id, type: 'error', message: `Unknown IPC channel: ${channel}` })
+    reply({
+      id: msg.id,
+      type: 'error',
+      message: `Unknown RPC channel: ${channel}`,
+      code: 'UNKNOWN_RPC_CHANNEL',
+      capability: channel,
+      recoverAction: 'upgrade-client',
+    })
+    return
+  }
+  if (responseId) {
+    const owner = responseOwners.get(responseId)
+    if (
+      owner !== ws.clientId &&
+      !((ws.principal === 'admin' || ws.principal === 'host') && !owner)
+    ) {
+      deny(`Interaction ${responseId} belongs to another client`)
+      return
+    }
+  }
+  const idempotencyKey = typeof msg.idempotencyKey === 'string' ? msg.idempotencyKey : ''
+  if (idempotencyKey.length > 128) {
+    deny('invalid idempotency key')
+    return
+  }
+  inFlight.add(ws)
+  const cacheKey = idempotencyKey
+    ? `${ws.principal}\u0000${requesterId}\u0000${idempotencyKey}`
+    : ''
+  const fingerprint = JSON.stringify([channel, args])
+  const cached = cacheKey ? idempotency.get(cacheKey) : undefined
+  if (cached && cached.fingerprint !== fingerprint) {
+    inFlight.delete(ws)
+    deny(`Idempotency key conflict: ${idempotencyKey}`)
     return
   }
   try {
-    const data = await invokeRegisteredHandler(channel, event, args)
-    reply({ id: msg.id, type: 'result', data })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    reply({ id: msg.id, type: 'error', message })
+    let payload: IdempotencyPayload
+    if (cached) {
+      payload = await cached.result
+    } else {
+      const result = (async (): Promise<IdempotencyPayload> => {
+        try {
+          const data = await invokeRegisteredHandler(channel, event, args)
+          return { id: msg.id, type: 'result', data }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          return {
+            id: msg.id,
+            type: 'error',
+            message,
+            code: 'RPC_HANDLER_FAILED',
+            capability: channel,
+            recoverAction: 'retry-or-contact-admin',
+          }
+        }
+      })()
+      if (cacheKey) {
+        idempotency.set(cacheKey, {
+          fingerprint,
+          expiresAt: Date.now() + IDEMPOTENCY_TTL_MS,
+          result,
+        })
+      }
+      payload = await result
+    }
+    if (responseId) responseOwners.delete(responseId)
+    reply({ ...payload, id: msg.id })
+  } finally {
+    inFlight.delete(ws)
   }
 }
 
@@ -330,29 +701,153 @@ function createAppServer(
 }
 
 export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> {
-  const clients = new Set<WsClient>()
+  const tokenCookieName = opts.tokenCookieName ?? 'ea_k'
+  const clientCookieName = opts.clientCookieName ?? 'ea_cid'
+  let bootstrapTokenConsumed = false
+  const clients = new Set<GatewayConnection>()
+  let connectionGeneration = 0
+  const inFlight = new Set<GatewayConnection>()
+  const responseOwners = new Map<string, string>()
+  const scopeOwners = new Map<string, { clientId: string; at: number }>()
+  const idempotency = createIdempotencyCache()
   const guard = createAuthGuard()
+  const imProxy = createDshImProxy({
+    getHost: async () => (await import('../../ipc/dsh-im-handlers')).getDshImHost(),
+    allowedOrigins: opts.allowedOrigins,
+  })
   // batch252:IPv6 允许段随网络变化刷新(最多每 10 秒重算一次)
   const currentPrefixes = createPrefixCache(PREFIX_CACHE_TTL_MS)
   // batch249:同时在收的上传有上限;暂存目录启动时清一次,之后收完文件顺手清
   const uploadSlots = createUploadSlots()
   const uploadPruner = createUploadPruner(opts.uploadsDir)
   const unsubFanout = addWebUiFanoutListener((channel, payload) => {
-    const frame = JSON.stringify({ type: 'event', channel, data: payload })
+    const requestId = interactionRequestId(channel, payload)
+    let owner: string | undefined
+    let dropInteraction = false
+    if (requestId) {
+      owner = responseOwners.get(requestId)
+      if (!owner) {
+        // 现有 sender 只有 requestId，没有来源连接。优先使用仍在执行的业务调用；
+        // 无法唯一识别发起者时不广播交互请求，避免把确认/提问发给其他客户端。
+        const explicitTarget =
+          payload && typeof payload === 'object'
+            ? (payload as { clientId?: unknown }).clientId
+            : undefined
+        const targetClient =
+          typeof explicitTarget === 'string'
+            ? [...clients].find(
+                (c) => c.clientId === explicitTarget || c.stableClientId === explicitTarget,
+              )
+            : undefined
+        if (targetClient) {
+          owner = targetClient.clientId
+        } else if (typeof explicitTarget === 'string') {
+          dropInteraction = true
+        } else {
+          const candidates = inFlight.size
+            ? [...inFlight]
+            : [...clients].filter((c) => c.principal !== 'admin')
+          const eligible = candidates.length ? candidates : [...clients]
+          if (eligible.length === 1 && canAccessChannel(eligible[0].principal, channel).allowed) {
+            owner = eligible[0].clientId
+          }
+        }
+        if (owner) responseOwners.set(requestId, owner)
+        else dropInteraction = true // 归属不明确：丢弃，绝不跨客户端广播
+      }
+    }
+    if (dropInteraction) return
+    const scope = eventScope(payload)
     for (const ws of clients) {
-      if (ws.readyState === 1) ws.send(frame)
+      if (ws.readyState !== 1) continue
+      if (!canAccessChannel(ws.principal, channel, ws.surface).allowed) continue
+      if (requestId && owner !== ws.clientId) continue
+      const connectionStableId = ws.stableClientId ?? ws.clientId
+      let ownedElsewhere = false
+      let ownedByThis = false
+      let hasUnknownScope = false
+      for (const key of ['sessionId', 'runId', 'taskId', 'agentId'] as const) {
+        const value = scope[key]
+        if (!value) continue
+        const scopeOwner = scopeOwners.get(`${key}\u0000${value}`)
+        if (!scopeOwner) {
+          hasUnknownScope = true
+          continue
+        }
+        if (scopeOwner.clientId !== connectionStableId) {
+          ownedElsewhere = true
+          break
+        }
+        ownedByThis = true
+      }
+      if (ownedElsewhere) continue
+      const subscriptions = ws.subscriptions.get(channel)
+      const subscriptionScope = { ...scope }
+      delete subscriptionScope.clientId
+      if (!subscriptions?.length) continue
+      if (
+        !(ownedByThis && !hasUnknownScope) &&
+        !subscriptions.some((subscription) => subscriptionMatches(subscription, subscriptionScope))
+      )
+        continue
+      // 普通事件保持原帧形状；仅定向事件附加 clientId，data 原样不改。
+      const frame = JSON.stringify(
+        requestId
+          ? { type: 'event', channel, data: payload, clientId: ws.clientId }
+          : { type: 'event', channel, data: payload },
+      )
+      ws.send(frame)
     }
   })
 
   const clientIp = (req: IncomingMessage) => req.socket.remoteAddress || ''
 
+  const requestTokens = (req: IncomingMessage, url: URL): string[] => {
+    if (opts.bootstrapOnlyToken && url.pathname !== '/bootstrap') {
+      return tokensFromRequest(
+        { headers: { cookie: req.headers.cookie } } as IncomingMessage,
+        tokenCookieName,
+      )
+    }
+    return tokensFromRequest(req, tokenCookieName)
+  }
+
   const admit = (req: IncomingMessage, res?: http.ServerResponse): boolean => {
+    const url = parseRequestUrl(req)
+    if (!url) {
+      if (res) write(res, 400, 'bad request target', 'text/plain; charset=utf-8')
+      return false
+    }
+    if (opts.bootstrapOnlyToken && url.pathname === '/bootstrap' && bootstrapTokenConsumed) {
+      if (res) write(res, 403, 'bootstrap token already consumed', 'text/plain; charset=utf-8')
+      return false
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      if (res) write(res, 403, 'cross-site request denied', 'text/plain; charset=utf-8')
+      return false
+    }
     const ip = clientIp(req)
+    if (opts.bind === 'loopback' && req.headers.host) {
+      try {
+        const host = new URL(`http://${req.headers.host}`)
+        if (
+          host.hostname !== '127.0.0.1' &&
+          host.hostname !== 'localhost' &&
+          host.hostname !== '[::1]'
+        ) {
+          if (res) write(res, 403, 'host denied', 'text/plain; charset=utf-8')
+          return false
+        }
+      } catch {
+        if (res) write(res, 400, 'bad host', 'text/plain; charset=utf-8')
+        return false
+      }
+    }
     if (!remoteAllowed(ip, opts.bind, currentPrefixes())) {
       if (res) write(res, 403, 'source denied', 'text/plain; charset=utf-8')
       return false
     }
-    if (!originAllowed(req, opts.protocol) && req.headers.origin) {
+    if (!originAllowed(req, opts.protocol, opts.allowedOrigins) && req.headers.origin) {
       if (res) write(res, 403, 'origin denied', 'text/plain; charset=utf-8')
       return false
     }
@@ -362,7 +857,19 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
     }
     // batch251:几份凭据里有一份对就放行——以前只比第一份,书签里过期的 ?k= 会盖过浏览器
     // 记住的有效 Cookie(401),还给这台设备记一次失败。只有全不对才算失败。
-    if (!tokensFromRequest(req).some((presented) => tokensMatch(presented, opts.token))) {
+    const presentedTokens = requestTokens(req, url)
+    const regularTokenValid = presentedTokens.some((presented) =>
+      tokensMatch(presented, opts.token),
+    )
+    const ownerTokenPresented = Boolean(
+      opts.ownerToken &&
+        presentedTokens.some((presented) => tokensMatch(presented, opts.ownerToken as string)),
+    )
+    if (ownerTokenPresented && !regularTokenValid && !isLoopbackAddress(ip)) {
+      if (res) write(res, 403, 'owner credential is loopback-only', 'text/plain; charset=utf-8')
+      return false
+    }
+    if (!regularTokenValid && !ownerTokenPresented) {
       guard.fail(ip)
       if (res) {
         write(
@@ -378,7 +885,24 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
     return true
   }
 
-  const onRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
+  const connectionPrincipal = (req: IncomingMessage, url: URL): WebUiPrincipal | undefined => {
+    const presented = requestTokens(req, url)
+    if (
+      opts.ownerToken &&
+      isLoopbackAddress(clientIp(req)) &&
+      presented.some((token) => tokensMatch(token, opts.ownerToken as string))
+    ) {
+      return 'web-admin'
+    }
+    const hosted = opts.principalForRequest?.(req)
+    if (hosted) return isWebUiPrincipal(hosted) ? hosted : undefined
+    const requested = url.searchParams.get('principal')
+    if (!requested) return 'teacher'
+    // admin 不是浏览器可自选的权限；内部宿主只能通过上面的可信解析器授予。
+    return requested === 'readonly' || requested === 'teacher' ? requested : undefined
+  }
+
+  const onRequest = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     // batch97: 畸形请求目标先于鉴权安全解析 — 原 new URL 抛错无守卫,
     // 未鉴权请求即可 uncaughtException 且响应永挂连接泄漏。
     const url = parseRequestUrl(req)
@@ -387,15 +911,88 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
       return
     }
     if (!admit(req, res)) return
-    const fromQuery = url.searchParams.get('k')
-    if (fromQuery && tokensMatch(fromQuery, opts.token)) {
-      res.setHeader('Set-Cookie', sessionCookie(opts.token, opts.protocol === 'https'))
+    const principal = connectionPrincipal(req, url)
+    if (!principal) {
+      write(res, 403, 'principal denied', 'text/plain; charset=utf-8')
+      return
     }
+    const appendCookie = (cookie: string): void => {
+      const existing = res.getHeader('Set-Cookie')
+      const cookies = Array.isArray(existing) ? existing : existing ? [String(existing)] : []
+      res.setHeader('Set-Cookie', [...cookies, cookie])
+    }
+    let requestClientId =
+      opts.clientIdForRequest?.(req) || clientIdFromRequest(req, opts.token, clientCookieName)
+    if (!requestClientId) {
+      requestClientId = randomUUID()
+      appendCookie(clientIdCookie(requestClientId, opts.token, clientCookieName))
+    }
+    const fromQuery = url.searchParams.get('k')
+    const mayRefreshFromQuery = !opts.bootstrapOnlyToken || url.pathname === '/bootstrap'
+    if (mayRefreshFromQuery && fromQuery && tokensMatch(fromQuery, opts.token)) {
+      appendCookie(sessionCookie(opts.token, opts.protocol === 'https', tokenCookieName))
+    } else if (
+      mayRefreshFromQuery &&
+      fromQuery &&
+      opts.ownerToken &&
+      tokensMatch(fromQuery, opts.ownerToken)
+    ) {
+      appendCookie(sessionCookie(opts.ownerToken, opts.protocol === 'https', tokenCookieName))
+    }
+    if (url.pathname === '/bootstrap' && req.method === 'GET') {
+      if (opts.bootstrapOnlyToken) bootstrapTokenConsumed = true
+      res.writeHead(303, { Location: '/', ...securityHeaders() })
+      res.end()
+      return
+    }
+    if (url.pathname === '/download' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const ticket = url.searchParams.get('ticket') || ''
+      if (!ticket) {
+        write(res, 400, 'missing download ticket', 'text/plain; charset=utf-8')
+        return
+      }
+      await getDownloadService().serve(ticket, req, res, requestClientId)
+      return
+    }
+    const printDownload = /^\/downloads\/([A-Za-z0-9_-]+)$/.exec(url.pathname)
+    if (printDownload && req.method === 'GET') {
+      let consumed: ReturnType<typeof printService.consumeDownload> | undefined
+      try {
+        consumed = printService.consumeDownload(printDownload[1], requestClientId)
+        res.writeHead(200, {
+          'Content-Type': consumed.mimeType,
+          'Content-Disposition': contentDisposition(consumed.fileName),
+          'Content-Length': consumed.bytes,
+          ...securityHeaders(),
+        })
+        await new Promise<void>((resolve, reject) => {
+          const stream = createReadStream(consumed?.filePath ?? '')
+          stream.on('error', reject)
+          res.on('error', reject)
+          stream.on('end', () => resolve())
+          stream.pipe(res)
+        })
+      } catch {
+        if (!res.headersSent) {
+          write(res, 404, 'download task not found or expired', 'text/plain; charset=utf-8')
+        } else {
+          res.destroy()
+        }
+      } finally {
+        if (consumed) await printService.releaseDownload(printDownload[1])
+      }
+      return
+    }
+    if (await imProxy.handleRequest(req, res)) return
     if (url.pathname === '/ws') {
       write(res, 426, 'upgrade required', 'text/plain; charset=utf-8')
       return
     }
     if (url.pathname === '/upload') {
+      if (principal === 'readonly') {
+        write(res, 403, 'readonly principal cannot upload', 'text/plain; charset=utf-8')
+        return
+      }
       if (req.method !== 'POST') {
         write(res, 405, 'method not allowed', 'text/plain; charset=utf-8')
         return
@@ -413,14 +1010,24 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
         try {
           const result = await receiveUpload(req, opts.uploadsDir)
           if (result.ok) {
-            // 收完顺手清一次旧文件(有间隔,不会每收一个就扫一遍目录)
+            // 收完顺手清一次旧文件(有间隔,不会每收一次就扫全目录)
             void uploadPruner.sweep(opts.protectedUploads ?? [])
+            const ownerClientId = requestClientId
+            const fileId = newFileId()
+            await registerUploadedFile({
+              fileId,
+              absolutePath: result.path,
+              ownerClientId,
+              uploadsDir: opts.uploadsDir,
+              name: result.name,
+              size: result.size,
+            })
             write(
               res,
               200,
               JSON.stringify({
                 success: true,
-                path: result.path,
+                fileId,
                 name: result.name,
                 size: result.size,
               }),
@@ -459,20 +1066,45 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
   const servers: Array<http.Server | https.Server> = []
   const wss = new WebSocketServer({ noServer: true })
 
-  const onUpgrade = (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+  const onUpgrade = async (
+    req: IncomingMessage,
+    socket: import('node:stream').Duplex,
+    head: Buffer,
+  ) => {
     // batch97: 畸形升级目标安全断连(与 onRequest 同口径,零 uncaught)
     const url = parseRequestUrl(req)
-    if (url?.pathname !== '/ws') {
+    if (!url) {
       socket.destroy()
       return
     }
     if (!admit(req)) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
+      const status = req.headers['sec-fetch-site'] === 'cross-site' ? 403 : 401
+      socket.write(`HTTP/1.1 ${status} Forbidden\r\nConnection: close\r\n\r\n`)
+      socket.destroy()
+      return
+    }
+    try {
+      if (await imProxy.handleUpgrade(req, socket, head)) return
+    } catch {
+      socket.destroy()
+      return
+    }
+    if (url.pathname !== '/ws') {
+      if (opts.devProxyUrl) {
+        proxyDevUpgrade(req, socket, head, opts.devProxyUrl)
+        return
+      }
+      socket.destroy()
+      return
+    }
+    const principal = connectionPrincipal(req, url)
+    if (!principal) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       socket.destroy()
       return
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req)
+      wss.emit('connection', ws, req, principal)
     })
   }
 
@@ -487,6 +1119,20 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
 
   wss.on('connection', (...args: unknown[]) => {
     const ws = args[0] as WsClient
+    const principal = isWebUiPrincipal(args[2]) ? args[2] : 'teacher'
+    const request = args[1] as IncomingMessage
+    const connection = Object.assign(ws, {
+      principal,
+      surface: opts.surfaceForRequest?.(request, principal) ?? opts.surface ?? 'remote-web',
+      loopback: isLoopbackAddress(request.socket.remoteAddress),
+      clientId: randomUUID(),
+      stableClientId:
+        opts.clientIdForRequest?.(request) ||
+        clientIdFromRequest(request, opts.token, clientCookieName) ||
+        randomUUID(),
+      subscriptions: new Map<string, EventSubscription[]>(),
+      lastSeen: Date.now(),
+    }) as GatewayConnection
     if (closing) {
       // 握手刚完成就赶上关停:直接断开,不入表
       try {
@@ -496,22 +1142,122 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
       }
       return
     }
-    clients.add(ws)
+    clients.add(connection)
+    connection.send(
+      JSON.stringify({
+        type: 'hello',
+        principal: connection.principal,
+        surface: connection.surface,
+        capabilities: [...capabilitiesFor(connection.principal, connection.surface)],
+        clientId: connection.clientId,
+        generation: ++connectionGeneration,
+      }),
+    )
+    connection.send(
+      JSON.stringify({
+        type: 'snapshot',
+        generation: connectionGeneration,
+        capabilities: [...capabilitiesFor(connection.principal, connection.surface)],
+        serverTime: Date.now(),
+      }),
+    )
     // batch248:连接上没挂 error 监听——手机断网、协议出错时 ws 往连接上抛 error,
     // 没人接就成了未捕获异常(主进程的全局兜底会记一条,但没必要走到那一步)。
     // 这类错误之后连接自己会关,不用记日志。
-    ws.on('error', () => {
+    connection.on('error', () => {
       /* 连接自己会关 */
     })
-    ws.on('message', (...msg: unknown[]) => {
+    connection.on('message', (...msg: unknown[]) => {
       // batch248:关停已开始就不再处理——编排层此时已把 handle 置空、界面显示「未监听」
       if (closing) return
-      void handleWsMessage(ws, String(msg[0]))
+      void handleWsMessage(
+        connection,
+        String(msg[0]),
+        responseOwners,
+        scopeOwners,
+        opts.uploadsDir,
+        inFlight,
+        idempotency,
+      ).catch((err) => {
+        log(
+          'warn',
+          'webui',
+          `WS message failed: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
     })
-    ws.on('close', () => {
-      clients.delete(ws)
+    connection.on('close', () => {
+      clients.delete(connection)
+      inFlight.delete(connection)
+      for (const [key, value] of scopeOwners) {
+        if (
+          value.clientId === connection.clientId ||
+          value.clientId === connection.stableClientId
+        ) {
+          scopeOwners.delete(key)
+        }
+      }
+      for (const [requestId, owner] of responseOwners) {
+        if (owner === connection.clientId) responseOwners.delete(requestId)
+      }
     })
   })
+
+  const heartbeat = setInterval(() => {
+    const now = Date.now()
+    for (const [key, value] of scopeOwners) {
+      if (now - value.at > 10 * 60_000) scopeOwners.delete(key)
+    }
+    for (const ws of clients) {
+      if (now - ws.lastSeen > 90_000) {
+        try {
+          ws.terminate()
+        } catch {
+          /* 连接已关闭 */
+        }
+        continue
+      }
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping', at: now }))
+    }
+  }, 30_000)
+  heartbeat.unref?.()
+
+  function proxyDevUpgrade(
+    req: IncomingMessage,
+    socket: import('node:stream').Duplex,
+    head: Buffer,
+    devProxyUrl: string,
+  ): void {
+    const base = new URL(devProxyUrl)
+    const target = new URL(req.url || '/', base)
+    if (target.origin !== base.origin) {
+      socket.destroy()
+      return
+    }
+    const upstream = http.request({
+      hostname: target.hostname,
+      port: target.port,
+      path: `${target.pathname}${target.search}`,
+      method: req.method,
+      headers: { ...req.headers, host: target.host },
+    })
+    upstream.on('upgrade', (res, upstreamSocket, upstreamHead) => {
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\n${Object.entries(res.headers)
+          .map(([key, value]) => `${key}: ${value}`)
+          .join('\r\n')}\r\n\r\n`,
+      )
+      if (upstreamHead.length) upstreamSocket.write(upstreamHead)
+      if (head.length) socket.write(head)
+      socket.pipe(upstreamSocket).pipe(socket)
+    })
+    upstream.on('response', (res) => {
+      socket.end(`HTTP/1.1 ${res.statusCode || 502} Bad Gateway\r\nConnection: close\r\n\r\n`)
+      res.resume()
+    })
+    upstream.on('error', () => socket.destroy())
+    req.pipe(upstream)
+  }
 
   /**
    * batch248:关停要立刻见效。以前对每个客户端只发关闭帧、等对方回——ws 库给这一步兜了 30 秒,
@@ -523,6 +1269,11 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
   const close = () =>
     new Promise<void>((resClose) => {
       closing = true
+      clearInterval(heartbeat)
+      imProxy.close()
+      void getDownloadService().dispose()
+      scopeOwners.clear()
+      idempotency.clear()
       unsubFanout()
       for (const ws of clients) {
         try {

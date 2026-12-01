@@ -12,6 +12,7 @@ import { useConfirmDialog } from '../../../hooks/useConfirmDialog'
 import { useDebouncedCallback } from '../../../hooks/useDebouncedCallback'
 import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
+import { isWebUiRuntime } from '../../../lib/runtime-env'
 import { BTN_SM_BLUE, BTN_SM_GRAY } from '../../../lib/ui-utils'
 import { toast } from '../../../stores/toastStore'
 import { Section } from '../components'
@@ -159,7 +160,9 @@ export function LogSection() {
                 if (result.canceled) return
                 if (result.bytes > 0) {
                   toast.success(
-                    `${t('page.settings.logs.exportedPrefix', '已导出 ')}${result.bytes}${t('page.settings.logs.exportedInfix', ' 字节到 ')}${result.path}`,
+                    isWebUiRuntime()
+                      ? t('page.settings.logs.downloadStarted', '日志下载已开始')
+                      : `${t('page.settings.logs.exportedPrefix', '已导出 ')}${result.bytes}${t('page.settings.logs.exportedInfix', ' 字节到 ')}${result.path}`,
                   )
                 } else {
                   toast.warning(t('toast.settings.exportEmpty'))

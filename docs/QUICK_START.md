@@ -112,7 +112,7 @@ in [INSTALLER_PACKING.md](./INSTALLER_PACKING.md).
 
 The output:
 
-- `dist/main/index.cjs` + `dist/main/preload.cjs` — the main + preload bundles
+- `dist/main/index.cjs` — the main-process bundle, including the in-process Host
 - `dist/renderer/index.html` + assets — the renderer bundle
 - `release-v11/Education-Advisor-Setup.exe` — the NSIS installer
   (version-free file name; the version is `package.json`)
@@ -170,8 +170,8 @@ source of truth — the in-app editor writes back to this file).
 
 - Read [`PROJECT_INTRO.md`](../PROJECT_INTRO.md) for the long-form
   reference.
-- Read [`ARCHITECTURE.md`](./ARCHITECTURE.md) to understand the
-  three-process model.
+- Read [`ARCHITECTURE.md`](./ARCHITECTURE.md) to understand the Electron shell,
+  in-process Host, renderer, and dsh/EAA child-process model.
 - Read [`AGENT_AUTHORING.md`](./AGENT_AUTHORING.md) to write your own
   agent.
 - Read [`DEVELOPMENT.md`](./DEVELOPMENT.md) to set up your dev

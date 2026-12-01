@@ -61,7 +61,7 @@ export function buildExportFileArgs(outputFile?: string): CommandArgsResult {
   // NUL/遍历/扩展名白名单统一守卫(与 Rust 端白名单对齐;无扩展名放行,CLI 补默认)
   const err = validatePathSafety(outputFile, {
     field: 'outputFile',
-    allowedExts: ['.csv', '.jsonl', '.html', '.json', '.txt'],
+    allowedExts: ['.csv', '.jsonl', '.html', '.json', '.txt', '.md'],
     extOptional: true,
   })
   if (err) return { ok: false, error: err }

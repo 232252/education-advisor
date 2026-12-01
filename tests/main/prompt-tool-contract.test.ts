@@ -22,6 +22,7 @@ vi.mock('electron', () => ({
 
 import yaml from 'yaml'
 import { getToolsByCapability } from '../../src/main/services/eaa/tools/registry'
+import { labReadTools, labWriteTools } from '../../src/main/services/eaa/tools/lab-tools'
 import type { AgentTool } from '@main/services/llm-contracts'
 
 const ROOT = path.resolve(__dirname, '../..')
@@ -89,6 +90,8 @@ describe('提示词声明的 eaa_* 工具必须真实可用（R2-02）', () => {
   it('内建技能声明的工具都真实存在', () => {
     const known = new Set<string>([
       ...getToolsByCapability(['all', 'delete']).map((t) => (t as AgentTool).name as string),
+      ...labReadTools.map((t) => t.name),
+      ...labWriteTools.map((t) => t.name),
       'read_file',
       'read_excel',
       'read_image',

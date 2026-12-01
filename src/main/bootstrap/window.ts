@@ -53,7 +53,7 @@ export function resolveAppIcon(): string | Electron.NativeImage | undefined {
   return appIcon
 }
 
-/** 创建主窗口(preload 路径断言 + contextIsolation 安全配置) */
+/** 创建纯 Web 主窗口：无 preload/contextBridge，保留 Electron 沙箱。 */
 export function createMainWindow(
   appIcon: string | Electron.NativeImage | undefined,
 ): BrowserWindow {
@@ -65,21 +65,9 @@ export function createMainWindow(
     title: 'Education Advisor',
     ...(appIcon ? { icon: appIcon } : {}),
     webPreferences: {
-      // P0-2 修复: 启动期断言 preload 存在，支持 .js/.cjs/.mjs 扩展名
-      preload: (() => {
-        for (const ext of ['.js', '.cjs', '.mjs']) {
-          const preloadPath = path.join(__dirname, `preload${ext}`)
-          if (fs.existsSync(preloadPath)) return preloadPath
-        }
-        throw new Error(
-          `[Main] preload not found at ${path.join(__dirname, 'preload.*')} — vite build 产物可能改名，` +
-            `请确认 vite.config.ts 输出格式与 main 入口一致`,
-        )
-      })(),
       contextIsolation: true,
       nodeIntegration: false,
-      // 沙箱开启的前提: preload 单文件内联(vite.config.preload.ts),
-      // 其 require 面仅 'electron'(构建产物验证),沙箱限定的 require 子集足够
+      // W3：主窗口是纯 Web Renderer，不挂 preload/contextBridge。
       sandbox: true,
     },
     titleBarStyle: 'default',

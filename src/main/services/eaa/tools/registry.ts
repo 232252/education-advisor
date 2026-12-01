@@ -22,6 +22,15 @@ import {
   gradingPublishTool,
   gradingSetStrategyTool,
 } from './grading-write-tools'
+import {
+  labCheckExperimentTool,
+  labFillGapsTool,
+  labGetUnitTool,
+  labImportSourceTool,
+  labListRoomsTool,
+  labSearchItemsTool,
+  labUpsertItemTool,
+} from './lab-tools'
 import { historyTool, queryScoreTool, searchEventsTool, tagTool } from './query-tools'
 import {
   codesTool,
@@ -169,6 +178,9 @@ export function getToolsByCapability(capabilities: string[]): AnyAgentTool[] {
       gradingSetStrategyTool,
       gradingPublishTool,
     ],
+    // 实验室是独立授权域：read/all 不隐含 lab_read，lab_read 也不隐含写入。
+    lab_read: [labListRoomsTool, labGetUnitTool, labSearchItemsTool, labCheckExperimentTool],
+    lab_write: [labImportSourceTool, labFillGapsTool, labUpsertItemTool],
   }
 
   for (const cap of capSet) {

@@ -30,6 +30,24 @@ export function TeacherConfirmHost() {
 
   if (!current) return null
 
+  if (current.kind === 'lab-write') {
+    const message = t(
+      'chat.confirm.labWrite.message',
+      '此操作将修改实验室台账。请核对操作内容后确认；取消不会更改台账。',
+    )
+    return (
+      <ConfirmDialog
+        open
+        title={t('chat.confirm.labWrite.title', '实验室台账写入')}
+        message={current.detail ? `${message}\n${current.detail}` : message}
+        confirmText={t('chat.confirm.labWrite.action', '确认写入')}
+        cancelText={t('chat.confirm.labWrite.cancel', '取消，不修改台账')}
+        onConfirm={() => answer(true)}
+        onCancel={() => answer(false)}
+      />
+    )
+  }
+
   if (current.kind === 'extreme-grading') {
     return (
       <ExtremeAiConfirmDialog

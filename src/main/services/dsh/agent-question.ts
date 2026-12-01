@@ -15,6 +15,7 @@ import type {
   AgentQuestionItem,
   AgentQuestionRequest,
 } from '@shared/api/agent-question'
+import { getCurrentHostCallContext } from '../../ipc/handle'
 
 /** 提问等待上限：教师长时间未答按取消收尾，避免子进程无限挂起 */
 const QUESTION_TIMEOUT_MS = 5 * 60 * 1000
@@ -69,17 +70,20 @@ export function resetAgentQuestionForTests(): void {
  * 不向模型抛错 —— 提问失败不应打断整轮对话。
  */
 export function requestAgentQuestion(
-  input: { sessionId: string; questions: AgentQuestionItem[] },
+  input: { sessionId: string; questions: AgentQuestionItem[]; runId?: string },
   signal?: AbortSignal,
 ): Promise<AgentQuestionResult> {
   const send = sender
   if (!send || signal?.aborted) {
     return Promise.resolve({ cancelled: true })
   }
+  const context = getCurrentHostCallContext()
   const req: AgentQuestionRequest = {
     requestId: randomUUID(),
     sessionId: input.sessionId,
     questions: input.questions,
+    clientId: context?.clientId,
+    runId: input.runId ?? context?.runId,
   }
   return new Promise<AgentQuestionResult>((resolve) => {
     let settled = false

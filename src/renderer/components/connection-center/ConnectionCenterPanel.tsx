@@ -1,14 +1,12 @@
 // =============================================================
 // ConnectionCenterPanel — 连接中心弹出面板
 //
-// 主界面是 DeepSeek 官方 dsh-im。登录 cookie 不能进跨源 iframe，
-// 所以这里只占一块区域，真正的页面由主进程贴到这块区域上。
-// 打开后侧栏直接停在 IM 插件，飞书 / 企微 / 钉钉 / QQ 在这里登录。
-// 外壳只留一条关闭和「数据同步」。标题和平台列表用官方页面自己的。
+// dsh-im 通过固定 /im/ 同源代理嵌入 iframe；token 和宿主地址只在主进程。
+// 桌面 WebContentsView 是可选优化，正常 Web 流程不依赖坐标测量。
 // =============================================================
 
 import { Settings, X } from 'lucide-react'
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useT } from '../../i18n'
@@ -34,9 +32,7 @@ interface PanelBox {
 }
 
 /**
- * 贴在侧栏右侧，占满剩余窗口。
- * 剩下的宽度不够官方 IM 页左右分栏时，改为铺满窗口，避免频道栏被挤到二维码上面。
- * 不用 transform 动画：原生子视图跟不上 CSS 位移，停下来会错一截。
+ * 贴在侧栏右侧，占满剩余窗口；只用于 React 外壳定位，不测量 iframe 坐标。
  */
 export function computePanelBox(
   anchor: HTMLElement,
@@ -69,7 +65,7 @@ export function ConnectionCenterPanel({
   const { t } = useT()
   const openFailed = t('connectionCenter.im.openFailed', 'IM 面板没有打开')
   const navigate = useNavigate()
-  const viewportRef = useRef<HTMLDivElement>(null)
+  const [attempt, setAttempt] = useState(0)
   const [pos, setPos] = useState<PanelBox>(() => {
     const anchor = anchorRef.current
     if (anchor && typeof window !== 'undefined') return computePanelBox(anchor)
@@ -87,7 +83,9 @@ export function ConnectionCenterPanel({
     }
   })
   const [error, setError] = useState<string | null>(null)
-  // 首开要在线装 ~100MB 依赖：把主进程的启动阶段进度亮出来，替代静默等待
+  const [opened, setOpened] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  // 首开进度由 Host 事件统一推送，替代静默等待。
   const [progress, setProgress] = useState<string | null>(null)
 
   useEffect(() => {
@@ -95,46 +93,24 @@ export function ConnectionCenterPanel({
   }, [])
 
   useEffect(() => {
-    if (error) return
-    const el = viewportRef.current
-    if (!el) return
+    // attempt 是重试票据：即使值不变之外的渲染也不该重新启动宿主。
+    void attempt
     let disposed = false
-    let last = ''
-    const push = () => {
-      const rect = el.getBoundingClientRect()
-      if (rect.width < 8 || rect.height < 8) return
-      const next = `${Math.round(rect.x)}:${Math.round(rect.y)}:${Math.round(rect.width)}:${Math.round(rect.height)}`
-      if (next === last) return
-      last = next
-      void getAPI()
-        .dshIm.show({
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          width: Math.round(rect.width),
-          height: Math.round(rect.height),
-        })
-        .then((result) => {
-          if (disposed) return
-          if (!result.ok) setError(result.error || openFailed)
-        })
-        .catch((err: unknown) => {
-          if (!disposed) setError(err instanceof Error ? err.message : String(err))
-        })
-    }
-    push()
-    // 打开后的第一帧高度有时还是 0。补一次测量，之后只在区域真的变了再贴。
-    const follow = window.requestAnimationFrame(() => push())
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => push()) : null
-    ro?.observe(el)
-    window.addEventListener('resize', push)
+    setError(null)
+    setLoaded(false)
+    void getAPI()
+      .dshIm.open()
+      .then((result) => {
+        if (!disposed && result.ok) setOpened(true)
+        if (!disposed && !result.ok) setError(result.error || openFailed)
+      })
+      .catch((err: unknown) => {
+        if (!disposed) setError(err instanceof Error ? err.message : String(err))
+      })
     return () => {
       disposed = true
-      window.cancelAnimationFrame(follow)
-      ro?.disconnect()
-      window.removeEventListener('resize', push)
-      void getAPI().dshIm.hide()
     }
-  }, [error, openFailed])
+  }, [attempt, openFailed])
 
   useEffect(() => {
     return getAPI().dshIm.onClosed(onClose)
@@ -199,7 +175,7 @@ export function ConnectionCenterPanel({
             <button
               type="button"
               onClick={() => {
-                setError(null)
+                setAttempt((value) => value + 1)
               }}
               className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
             >
@@ -207,20 +183,52 @@ export function ConnectionCenterPanel({
             </button>
           </div>
         ) : (
-          <div ref={viewportRef} data-testid="dsh-im-viewport" className="relative w-full h-full">
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-              <span className="animate-pulse">
-                {t('connectionCenter.im.loading', '正在打开 IM 插件…')}
-              </span>
-              {progress && (
-                <span
-                  data-testid="dsh-im-progress"
-                  className="text-xs text-gray-400 dark:text-gray-500 max-w-[80%] truncate"
-                >
-                  {progress}
+          <div className="relative w-full h-full" data-testid="dsh-im-viewport">
+            {opened ? (
+              <>
+                <iframe
+                  title="dsh-im"
+                  data-testid="dsh-im-frame"
+                  src="/im/"
+                  referrerPolicy="same-origin"
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
+                  className="absolute inset-0 w-full h-full border-0 bg-white"
+                  onLoad={() => {
+                    setLoaded(true)
+                    setProgress(null)
+                  }}
+                />
+                {!loaded && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-black/20">
+                    <span className="animate-pulse">
+                      {t('connectionCenter.im.loading', '正在打开 IM 插件…')}
+                    </span>
+                    {progress && (
+                      <span
+                        data-testid="dsh-im-progress"
+                        className="text-xs text-gray-400 dark:text-gray-500 max-w-[80%] truncate"
+                      >
+                        {progress}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+                <span className="animate-pulse">
+                  {t('connectionCenter.im.loading', '正在打开 IM 插件…')}
                 </span>
-              )}
-            </div>
+                {progress && (
+                  <span
+                    data-testid="dsh-im-progress"
+                    className="text-xs text-gray-400 dark:text-gray-500 max-w-[80%] truncate"
+                  >
+                    {progress}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

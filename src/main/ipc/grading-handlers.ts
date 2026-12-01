@@ -4,12 +4,8 @@
 // grading:run 为异步作业: 启动即返回,进度经 IPC_GRADING_PROGRESS 推送。
 // =============================================================
 
-import {
-  type PageQuad,
-  paperSpecById,
-  paperSpecToPdfPageSize,
-  paperSpecToPrintPageSize,
-} from '@shared/grading-geometry'
+import type { GradingPrintOptions } from '@shared/api/grading'
+import type { PageQuad } from '@shared/grading-geometry'
 import { isPrintDuplexMode, isPrintOrder, type StudentCandidate } from '@shared/grading-helpers'
 import * as IPC from '@shared/ipc-channels'
 import type {
@@ -18,23 +14,96 @@ import type {
   RubricQuestion,
   TeacherReview,
 } from '@shared/types'
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { abortGrading, regradePapers, startGrading } from '../services/grading/grading-pipeline'
 import { gradingService } from '../services/grading/grading-service'
 import { identifyUnassignedPapers } from '../services/grading/identify-papers'
 import { detectQuadsForTask } from '../services/grading/page-quad-detect'
 import { extractRubricFromSamples } from '../services/grading/rubric-extract'
 import { refineRubricStandards } from '../services/grading/rubric-refine'
-import { buildSummaryCsv } from '../services/grading/summary-export'
 import { calibrateOverlayTemplate } from '../services/grading/template-calibrate'
-import { atomicWrite } from '../utils/atomic-write'
-import { validatePathSafety } from '../utils/sanitize'
+import { printService } from '../services/print-service'
+import { resolveUploadedFile } from '../services/webui/file-plane'
 import { invalidateOnExamsWrite, invalidateOnGradesWrite } from './academic/cache'
-import { handleIpc } from './handle'
+import { getWebUploadsDir, handleIpc, isWebUiInvokeEvent } from './handle'
 
 /** 普通对象才算「是对象」——数组也是 typeof 'object',不排掉的话「patch 必须是对象」拦不住数组 */
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function ownerOf(event: IpcMainInvokeEvent): string {
+  const clientId = (event as IpcMainInvokeEvent & { clientId?: string }).clientId
+  return typeof clientId === 'string' ? clientId : 'local'
+}
+
+interface GradingFileRef {
+  path: string
+  name?: string
+}
+
+/**
+ * Web uploads are opaque fileIds owned by the current connection. Desktop keeps
+ * the existing dialog path contract; Web callers can never smuggle a host path.
+ */
+async function resolveFileRefs(
+  event: IpcMainInvokeEvent,
+  refs: unknown,
+): Promise<GradingFileRef[]> {
+  if (!Array.isArray(refs)) throw new Error('files/paths 必须是数组')
+  const web = isWebUiInvokeEvent(event)
+  const out: GradingFileRef[] = []
+  for (const ref of refs) {
+    if (web) {
+      if (!isRecord(ref) || typeof ref.fileId !== 'string' || ref.fileId.length === 0) {
+        throw new Error('Web 上传文件必须提供非空 fileId')
+      }
+      if ('path' in ref) throw new Error('Web 上传文件不能提供主机路径')
+      const clientId = (event as IpcMainInvokeEvent & { clientId?: string }).clientId
+      if (!clientId) throw new Error('Web 上传文件缺少连接归属')
+      const resolved = await resolveUploadedFile(ref.fileId, {
+        ownerClientId: clientId,
+        uploadsDir: getWebUploadsDir(event),
+      })
+      out.push({
+        path: resolved.path,
+        name: typeof ref.name === 'string' ? ref.name : resolved.name,
+      })
+      continue
+    }
+    if (typeof ref === 'string' && ref.length > 0) {
+      out.push({ path: ref })
+      continue
+    }
+    if (isRecord(ref) && typeof ref.path === 'string' && ref.path.length > 0) {
+      out.push({ path: ref.path, name: typeof ref.name === 'string' ? ref.name : undefined })
+      continue
+    }
+    throw new Error('文件引用必须是路径或 fileId')
+  }
+  return out
+}
+
+function parsePrintOptions(value: unknown): GradingPrintOptions {
+  const o = isRecord(value) ? value : {}
+  if (o.order !== undefined && !isPrintOrder(o.order)) {
+    throw new Error('非法 order(合法值 name-asc|name-desc|upload-asc)')
+  }
+  if (o.duplexMode !== undefined && !isPrintDuplexMode(o.duplexMode)) {
+    throw new Error('非法 duplexMode(合法值 simplex|shortEdge|longEdge)')
+  }
+  if (o.mode !== undefined && !['paper', 'report', 'overlay'].includes(String(o.mode))) {
+    throw new Error('非法 mode(合法值 paper|report|overlay)')
+  }
+  return {
+    deviceName: typeof o.deviceName === 'string' && o.deviceName ? o.deviceName : undefined,
+    paperSpecId: typeof o.paperSpecId === 'string' ? o.paperSpecId : undefined,
+    order: isPrintOrder(o.order) ? o.order : undefined,
+    duplexMode: isPrintDuplexMode(o.duplexMode) ? o.duplexMode : undefined,
+    mode: o.mode as GradingPrintOptions['mode'],
+    fileName: typeof o.fileName === 'string' ? o.fileName : undefined,
+    paperIds: Array.isArray(o.paperIds) ? (o.paperIds as string[]) : undefined,
+  }
 }
 
 function parseRoster(v: unknown): StudentCandidate[] {
@@ -81,11 +150,19 @@ export function registerGradingHandlers(win: BrowserWindow): void {
     return { success: true }
   })
 
-  handleIpc(IPC.IPC_GRADING_IMPORT_PAPERS, async (_e, taskId: string, batches: unknown) => {
+  handleIpc(IPC.IPC_GRADING_IMPORT_PAPERS, async (e, taskId: string, batches: unknown) => {
     if (typeof taskId !== 'string' || taskId.length === 0)
       throw new Error('taskId 必须是非空字符串')
     if (!Array.isArray(batches)) throw new Error('batches 必须是数组')
-    return { success: true, data: await gradingService.importPapers(taskId, batches as never) }
+    const resolvedBatches = []
+    for (const batch of batches) {
+      if (!isRecord(batch)) throw new Error('每个导入批次必须是对象')
+      resolvedBatches.push({ files: await resolveFileRefs(e, batch.files) })
+    }
+    return {
+      success: true,
+      data: await gradingService.importPapers(taskId, resolvedBatches as never),
+    }
   })
 
   handleIpc(
@@ -182,11 +259,17 @@ export function registerGradingHandlers(win: BrowserWindow): void {
     return { success: true, data: abortGrading(taskId) }
   })
 
-  // 复核工作台: 读取试卷扫描件(base64)
+  // Task-scoped business read: the name must belong to this task, not merely be
+  // a safe basename. WebUI uses the same handler without native-device access.
   handleIpc(IPC.IPC_GRADING_READ_FILE, async (_e, taskId: string, storedName: string) => {
     if (typeof taskId !== 'string' || typeof storedName !== 'string') {
       throw new Error('taskId/storedName 必须是字符串')
     }
+    const task = await gradingService.getTask(taskId)
+    const owned =
+      task.papers.some((paper) => paper.files.some((file) => file.storedName === storedName)) ||
+      (task.overlayTemplate?.files ?? []).some((file) => file.storedName === storedName)
+    if (!owned) throw new Error('文件不属于该批改任务')
     return { success: true, data: await gradingService.readPaperFile(taskId, storedName) }
   })
 
@@ -203,16 +286,17 @@ export function registerGradingHandlers(win: BrowserWindow): void {
   })
 
   // 样卷识别→量规草稿(轻校验路径;扩展名/大小/存在性在 rubric-extract 深校验)
-  handleIpc(IPC.IPC_GRADING_EXTRACT_RUBRIC, async (_e, paths: unknown) => {
+  handleIpc(IPC.IPC_GRADING_EXTRACT_RUBRIC, async (e, refs: unknown) => {
     if (
-      !Array.isArray(paths) ||
-      paths.length === 0 ||
-      paths.length > 8 ||
-      paths.some((p) => typeof p !== 'string' || p.length === 0)
+      !Array.isArray(refs) ||
+      refs.length === 0 ||
+      refs.length > 8 ||
+      refs.some((p) => typeof p !== 'string' && !isRecord(p))
     ) {
-      throw new Error('paths 必须是 1~8 个非空字符串路径')
+      throw new Error('refs 必须是 1~8 个文件引用')
     }
-    return { success: true, data: await extractRubricFromSamples(paths as string[]) }
+    const files = await resolveFileRefs(e, refs)
+    return { success: true, data: await extractRubricFromSamples(files.map((file) => file.path)) }
   })
 
   // 评分标准自动细化: 量规草稿→逐题扣分点(轻校验;结构清洗在 rubric-refine)
@@ -304,110 +388,61 @@ export function registerGradingHandlers(win: BrowserWindow): void {
   )
 
   // 母版标定: 样卷留档 + AI 模板逐题定位(视觉模型)
-  handleIpc(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, async (_e, taskId: string, paths: unknown) => {
+  handleIpc(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, async (e, taskId: string, refs: unknown) => {
     if (typeof taskId !== 'string' || taskId.length === 0) {
       throw new Error('taskId 必须是非空字符串')
     }
     if (
-      !Array.isArray(paths) ||
-      paths.length === 0 ||
-      paths.length > 8 ||
-      paths.some((p) => typeof p !== 'string' || p.length === 0)
+      !Array.isArray(refs) ||
+      refs.length === 0 ||
+      refs.length > 8 ||
+      refs.some((p) => typeof p !== 'string' && !isRecord(p))
     ) {
-      throw new Error('paths 必须是 1~8 个非空字符串路径')
+      throw new Error('refs 必须是 1~8 个文件引用')
     }
-    const result = await calibrateOverlayTemplate(taskId, paths as string[])
+    const files = await resolveFileRefs(e, refs)
+    const result = await calibrateOverlayTemplate(
+      taskId,
+      files.map((file) => file.path),
+    )
     const task = await gradingService.getTask(taskId)
     return { success: true, data: { task, result } }
   })
 
-  // 静默连打: 打印当前窗口(套打模式 DOM 已由打印 CSS 滤成纯红痕层);
-  // 参数写死 实际尺寸+无边距,根除驱动「适合页面」缩放风险;
-  // duplexMode 透传 electron print 同名字段(字段名是 duplexMode 非 duplex),
-  // order 为连打排序留档(渲染层已按该序渲染)——两者都做值域校验,
-  // 传了非法值直接抛错,防 UI 契约漂移
+  // Exact-size overlay printing runs in an isolated hidden task window. The
+  // main window is never printed; ordinary preview printing stays window.print().
   handleIpc(IPC.IPC_GRADING_OVERLAY_SILENT_PRINT, async (_e, taskId: string, opts: unknown) => {
     if (typeof taskId !== 'string' || taskId.length === 0) {
       throw new Error('taskId 必须是非空字符串')
     }
-    const o = isRecord(opts) ? opts : {}
-    const specId = typeof o.paperSpecId === 'string' ? o.paperSpecId : undefined
-    const deviceName =
-      typeof o.deviceName === 'string' && o.deviceName.length > 0 ? o.deviceName : undefined
-    if (o.order !== undefined && !isPrintOrder(o.order)) {
-      throw new Error('非法 order(合法值 name-asc|name-desc|upload-asc)')
-    }
-    if (o.duplexMode !== undefined && !isPrintDuplexMode(o.duplexMode)) {
-      throw new Error('非法 duplexMode(合法值 simplex|shortEdge|longEdge)')
-    }
-    const duplexMode = isPrintDuplexMode(o.duplexMode) ? o.duplexMode : undefined
-    // pageSize 维持微米口径(paperSpecToPrintPageSize 服务 webContents.print)
-    const pageSize = paperSpecToPrintPageSize(paperSpecById(specId))
-    return await new Promise<{ success: boolean; data?: { ok: boolean; reason?: string } }>(
-      (resolve) => {
-        win.webContents.print(
-          {
-            silent: true,
-            deviceName,
-            pageSize,
-            margins: { marginType: 'none' },
-            printBackground: true,
-            ...(duplexMode ? { duplexMode } : {}),
-          },
-          (ok, reason) => resolve({ success: true, data: { ok, reason } }),
-        )
-      },
-    )
+    const result = await printService.printOverlay(taskId, parsePrintOptions(opts))
+    return { success: true, data: result }
   })
 
-  // 成绩汇总 CSV: 路径来自渲染层保存对话框;纯函数 builder + 主进程写盘
-  // (内容自带 \uFEFF,utf-8 写出即 utf-8-sig,Excel 双击直开)
-  handleIpc(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, async (_e, taskId: string, filePath: unknown) => {
-    if (typeof taskId !== 'string' || taskId.length === 0) {
-      throw new Error('taskId 必须是非空字符串')
-    }
-    if (typeof filePath !== 'string' || filePath.length === 0) {
-      throw new Error('filePath 必须是非空字符串')
-    }
-    // 防呆: WebUI 网关全通道复用此 handler,路径必须过安全校验
-    // (穿越/NUL/扩展名白名单),否则可任意写盘。
-    const csvPathErr = validatePathSafety(filePath, { field: 'filePath', allowedExts: ['.csv'] })
-    if (csvPathErr) throw new Error(csvPathErr)
-    const task = await gradingService.getTask(taskId)
-    const csv = buildSummaryCsv(task)
-    // batch185: 原子写 —— 直接 writeFile 会先在目标文件上截断,写盘失败(磁盘满/
-    // 被占用/退出)时教师原来的好文件已被毁、只剩半份 CSV(少了学生却看不出来)。
-    await atomicWrite(filePath, csv)
-    return { success: true, data: { bytes: Buffer.byteLength(csv, 'utf-8') } }
-  })
-
-  // 逐页批注 PDF 直出: 把当前窗口(打印 CSS 下的批注文档)打成 PDF 落盘。
-  // pageSize 走 paperSpecToPdfPageSize——printToPDF 的数字对象单位是英寸,
-  // 与 print 的微米口径(paperSpecToPrintPageSize)互斥,禁止跨 API 复用。
-  handleIpc(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, async (_e, taskId: string, opts: unknown) => {
+  // Host export task + one-time controlled download ticket. No renderer path.
+  handleIpc(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, async (e, taskId: string, opts: unknown) => {
     if (typeof taskId !== 'string' || taskId.length === 0) {
       throw new Error('taskId 必须是非空字符串')
     }
     const o = isRecord(opts) ? opts : {}
-    if (typeof o.filePath !== 'string' || o.filePath.length === 0) {
-      throw new Error('filePath 必须是非空字符串')
+    if ('filePath' in o) throw new Error('不支持主机路径；请使用受控下载任务')
+    const fileName = typeof o.fileName === 'string' ? o.fileName : undefined
+    return {
+      success: true,
+      data: await printService.exportSummaryCsv(taskId, fileName, ownerOf(e)),
     }
-    const pdfPathErr = validatePathSafety(o.filePath, { field: 'filePath', allowedExts: ['.pdf'] })
-    if (pdfPathErr) throw new Error(pdfPathErr)
-    if (o.duplexMode !== undefined && !isPrintDuplexMode(o.duplexMode)) {
-      throw new Error('非法 duplexMode(合法值 simplex|shortEdge|longEdge)')
+  })
+
+  // Host PDF task uses the trusted serializer and a hidden window, then returns
+  // an opaque download ticket. The gateway must stream and release that ticket.
+  handleIpc(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, async (e, taskId: string, opts: unknown) => {
+    if (typeof taskId !== 'string' || taskId.length === 0) {
+      throw new Error('taskId 必须是非空字符串')
     }
-    await gradingService.getTask(taskId)
-    const specId = typeof o.paperSpecId === 'string' ? o.paperSpecId : undefined
-    const duplexMode = isPrintDuplexMode(o.duplexMode) ? o.duplexMode : undefined
-    const pdf = await win.webContents.printToPDF({
-      printBackground: true,
-      margins: { top: 0, bottom: 0, left: 0, right: 0 },
-      pageSize: paperSpecToPdfPageSize(paperSpecById(specId)),
-      ...(duplexMode ? { duplexMode } : {}),
-    })
-    // batch185: 同上,PDF 也走原子写(半份 PDF 打不开,但原文件不能被毁)
-    await atomicWrite(o.filePath, pdf)
-    return { success: true, data: { bytes: pdf.length } }
+    if (!isRecord(opts)) throw new Error('opts 必须是对象')
+    const o = opts
+    if ('filePath' in o) throw new Error('不支持主机路径；请使用受控下载任务')
+    const options = parsePrintOptions(o)
+    return { success: true, data: await printService.exportPdf(taskId, options, ownerOf(e)) }
   })
 }

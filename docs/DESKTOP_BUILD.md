@@ -7,7 +7,7 @@
 
 ## Table of contents
 
-- [The three Vite configs](#the-three-vite-configs)
+- [The two Vite configs](#the-two-vite-configs)
 - [Local dev build](#local-dev-build)
 - [Production build](#production-build)
 - [Windows packaging (NSIS)](#windows-packaging-nsis)
@@ -20,16 +20,13 @@
 
 ---
 
-## The three Vite configs
+## The two Vite configs
 
-The project has three Vite configs because Electron runs distinct
-processes with different output requirements (`npm run dev` starts all
-three):
+The project has two Vite configs (`npm run dev` starts both):
 
 | Config | Purpose | Output |
 | --- | --- | --- |
-| `vite.config.main.ts` | The main process | `dist/main/index.cjs` |
-| `vite.config.preload.ts` | The preload bridge (single-file inline) | `dist/main/preload.cjs` |
+| `vite.config.main.ts` | The main process, including the in-process Host | `dist/main/index.cjs` |
 | `vite.config.renderer.ts` | The renderer (Chromium) | `dist/renderer/index.html` + assets |
 
 The main-process config:
@@ -49,18 +46,12 @@ The main-process config:
   a hidden dynamic import. It stays in `node_modules` — which is why
   `electron-builder.yml` unpacks `**/node_modules/**` from the asar.
 
-The preload config:
-
-- Builds a **single-file inline** CJS bundle whose only external is
-  `electron` — a sandboxed preload is only allowed to `require`
-  `electron`, so it cannot have shared chunks.
-
 The renderer config:
 
 - Uses the standard `react()` plugin.
-- Has `base: './'` because Electron loads from `file://`.
+- Has `base: './'` so assets resolve beneath the Host-served entry URL.
 - Targets `chrome150` (conservative baseline; Electron 45 ships Chromium 156).
-- Has HMR enabled by default.
+- Has HMR enabled by default; the Host proxies it to Vite in development.
 
 ---
 
@@ -74,10 +65,11 @@ npm run dev
 npm run dev:electron
 ```
 
-The dev servers watch the source and rebuild on change. The
-Electron shell loads the renderer from `http://localhost:5173`
-(with HMR) and the main process from the freshly-built
-`dist/main/index.cjs`.
+The dev servers watch the source and rebuild on change. The Electron
+shell loads the in-process Host's loopback URL. In development the Host
+proxies renderer assets and HMR to Vite, so `http://localhost:5173` is
+the upstream, not the main-window origin. The main process loads from
+the freshly-built `dist/main/index.cjs`.
 
 If you only want to rebuild without launching Electron:
 
@@ -98,22 +90,19 @@ launching.
 ## Production build
 
 ```bash
-# Build the main + preload + renderer bundles
+# Build the main + renderer bundles
 npm run build
 
 # Output:
-#   dist/main/index.cjs      (CommonJS)
-#   dist/main/preload.cjs    (CommonJS, single-file inline)
+#   dist/main/index.cjs      (CommonJS, including the in-process Host)
 #   dist/renderer/index.html
 #   dist/renderer/assets/    (hashed JS / CSS / image filenames)
 ```
 
-`dist/main` is shared by the main and preload builds, so Vite never
-empties it. The main build therefore collects its own stale chunks after
-every successful write (plugin `ea:gc-main-outdir`): only files reachable
-from `index.cjs` / `preload.cjs` stay. `npm run check:bundle` re-checks,
-and `scripts/run-electron-builder.mjs` refuses to pack while leftovers
-are present.
+The main build collects its own stale chunks after every successful write
+(plugin `ea:gc-main-outdir`): only files reachable from `index.cjs` stay.
+`npm run check:bundle` re-checks, and `scripts/run-electron-builder.mjs`
+refuses to pack while leftovers are present.
 
 `npm run build` auto-runs the npm `prebuild` hook first
 (`scripts/prebuild-check.mjs`), which aborts the build when core
@@ -469,14 +458,15 @@ npm run package
 **Fix**: install the Visual Studio Build Tools with the C++
 workload (see [QUICK_START.md](./QUICK_START.md#1-prerequisites)).
 
-### `preload not found` on launch
+### Internal Host fails to start or the loopback page cannot load
 
-**Error**: in the main process log, "preload not found at
-dist/main/preload.cjs".
+**Error**: the shell shows the Host recovery page, or DevTools cannot load
+`http://127.0.0.1:<port>/`.
 
-**Fix**: run `npm run build` first. The preload script is built by its
-own Vite config (`vite.config.preload.ts`, output `preload.cjs`), not
-the renderer config.
+**Fix**: run `npm run build`, confirm `dist/main/index.cjs` and
+`dist/renderer/index.html` exist, then inspect the main-process log for Host
+startup or bootstrap errors. The desktop has no preload build and does not
+fall back to business IPC when the Host is unavailable.
 
 ### Windows SmartScreen blocks the installer
 

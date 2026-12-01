@@ -2,12 +2,16 @@
 // 教师点击确认 API — 对话工具暂停时渲染进程弹出 ConfirmDialog
 // =============================================================
 
-export type TeacherConfirmKind = 'extreme-grading' | 'delete-exam'
+export type TeacherConfirmKind = 'extreme-grading' | 'delete-exam' | 'lab-write'
 
 export interface TeacherConfirmRequest {
   id: string
   kind: TeacherConfirmKind
   detail?: string
+  /** Host 调用上下文，用于把确认请求绑定到发起连接/运行。 */
+  clientId?: string
+  sessionId?: string
+  runId?: string
 }
 
 export interface TeacherConfirmAPI {

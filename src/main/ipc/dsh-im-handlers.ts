@@ -1,13 +1,17 @@
 // =============================================================
-// dsh-im 连接中心：主进程里开一块 WebContentsView
+// dsh-im 连接中心 IPC 与桌面可选子视图
 //
-// dsh web 的登录 cookie 是 SameSite=Strict。渲染进程用 iframe 去嵌
-// 127.0.0.1 时，303 换 cookie 的那一步会被浏览器丢掉，面板只能看到 401。
-// 所以这块页面作为窗口自己的子视图加载，令牌不进渲染进程。
+// Web 流程只使用 open/status/stop 和固定 /im/ 同源入口。桌面
+// WebContentsView 仍是可选优化；所有状态统一从 Host 事件出口分发。
 // =============================================================
 
 import { dirname, join } from 'node:path'
-import type { DshImBounds, DshImShowResult } from '@shared/api/dsh-im'
+import type {
+  DshImBounds,
+  DshImHostStatus,
+  DshImOpenResult,
+  DshImShowResult,
+} from '@shared/api/dsh-im'
 import * as IPC from '@shared/ipc-channels'
 import type { Rectangle } from 'electron'
 import { app, type BrowserWindow, shell, WebContentsView } from 'electron'
@@ -17,14 +21,24 @@ import {
   prepareDshImEducationLaunch,
   releaseDshImEducationLaunch,
 } from '../services/dsh/im-education'
-import { DSH_IM_INSTALL_STAMP, DSH_IM_STAMP, DshImWebHost } from '../services/dsh/im-host'
+import {
+  DSH_IM_INSTALL_STAMP,
+  DSH_IM_STAMP,
+  type DshImHostSupervisorEvent,
+  DshImWebHost,
+  emitDshImHostEvent,
+  onDshImHostEvent,
+} from '../services/dsh/im-host'
 import { readEducationPluginInstall } from '../services/dsh/plugin-status'
 import {
   getConfiguredDshBin,
   isElectronMainProcess,
   resolveDshEntryPath,
 } from '../services/dsh/runtime'
-import { handleIpc } from './handle'
+import { sendToRenderer } from './broadcast'
+import { handleIpc, isWebUiNativeDeniedEvent } from './handle'
+
+let unsubscribeHostEvents: (() => void) | null = null
 
 let mainWindow: BrowserWindow | null = null
 let host: DshImWebHost | null = null
@@ -52,6 +66,11 @@ function toolsRoot(): string {
     : join(app.getAppPath(), 'vendor', 'eaa-tools')
 }
 
+/** 仅供固定 /im 代理在主进程内取得宿主；不是 Renderer/Web 可达接口。 */
+export async function getDshImHost(): Promise<DshImWebHost> {
+  return getHost()
+}
+
 async function getHost(): Promise<DshImWebHost> {
   if (!host) {
     await waitForDshRuntime()
@@ -70,11 +89,10 @@ async function getHost(): Promise<DshImWebHost> {
       prepareLaunch: (patchDir) =>
         prepareDshImEducationLaunch({ patchDir, win: mainWindow ?? undefined }),
       releaseLaunch: releaseDshImEducationLaunch,
-      // 依赖已随包，正常首开不联网；进度事件只在组件损坏走在线修复时上屏
-      onProgress: (progress) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send(IPC.IPC_DSH_IM_PROGRESS, progress)
-        }
+      readInstallStatus,
+      // 宿主事件统一出口负责 progress/closed/install；这里只清理桌面优化缓存。
+      onSupervisorEvent: (event: DshImHostSupervisorEvent) => {
+        if (event.type === 'exit') invalidateHostCaches()
       },
     })
   }
@@ -118,6 +136,12 @@ function ensureView(win: BrowserWindow): WebContentsView {
       sandbox: true,
     },
   })
+  const ownedView = view
+  ownedView.webContents.on('render-process-gone', () => {
+    if (view !== ownedView) return
+    invalidateViewCaches()
+    emitDshImHostEvent({ type: 'closed', reason: 'render-process-gone' })
+  })
   view.webContents.setWindowOpenHandler(({ url }) => {
     let parsed: URL | null = null
     try {
@@ -158,7 +182,7 @@ function ensureView(win: BrowserWindow): WebContentsView {
     if (!close) return
     event.preventDefault()
     hideView(win)
-    if (!win.isDestroyed()) win.webContents.send(IPC.IPC_DSH_IM_CLOSED)
+    emitDshImHostEvent({ type: 'closed' })
   })
   return view
 }
@@ -190,6 +214,35 @@ function hideView(win: BrowserWindow): void {
   }
 }
 
+function invalidateViewCaches(): void {
+  pageLoad = null
+  boundsTicket += 1
+  visible = false
+  const current = view
+  view = null
+  if (current) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.contentView.removeChildView(current)
+      } catch {
+        // 主窗口可能正在关闭
+      }
+    }
+    if (!current.webContents.isDestroyed()) {
+      try {
+        current.webContents.close()
+      } catch {
+        // renderer 已崩溃时 close 可能同步抛错；缓存仍已失效
+      }
+    }
+  }
+}
+
+function invalidateHostCaches(): void {
+  boot = null
+  invalidateViewCaches()
+}
+
 async function ensureBoot(): Promise<DshImShowResult & { url?: string }> {
   if (!boot) {
     boot = getHost().then((host) =>
@@ -208,20 +261,60 @@ async function ensureBoot(): Promise<DshImShowResult & { url?: string }> {
   return boot
 }
 
-export function stopDshImHost(): void {
-  visible = false
-  boot = null
-  pageLoad = null
-  const current = view
-  view = null
-  if (current && !current.webContents.isDestroyed()) current.webContents.close()
-  host?.stop()
+export async function stopDshImHost(): Promise<void> {
+  invalidateHostCaches()
+  const current = host
   host = null
+  await current?.stop()
+}
+
+function readInstallStatus() {
+  return readEducationPluginInstall({
+    vendorRoot: dirname(toolsRoot()),
+    sdkHome: join(app.getPath('userData'), 'dsh-sdk-home'),
+    webHome: join(app.getPath('userData'), 'dsh-web-home'),
+    imStampName: DSH_IM_STAMP,
+    imStampValue: DSH_IM_INSTALL_STAMP,
+  })
+}
+
+async function ensureWebOpen(): Promise<DshImOpenResult> {
+  try {
+    const result = await (await getHost()).open()
+    // 只把固定同源入口交给 React；内部带 token 的 URL 不跨 IPC 边界。
+    return result.ok ? { ok: true, url: '/im/' } : { ok: false, error: result.error }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
 }
 
 export function registerDshImHandlers(win: BrowserWindow): void {
   mainWindow = win
-  handleIpc(IPC.IPC_DSH_IM_SHOW, async (_event, bounds: DshImBounds) => {
+  unsubscribeHostEvents?.()
+  unsubscribeHostEvents = onDshImHostEvent((event) => {
+    if (event.type === 'progress') sendToRenderer(win, IPC.IPC_DSH_IM_PROGRESS, event.progress)
+    if (event.type === 'closed') sendToRenderer(win, IPC.IPC_DSH_IM_CLOSED, undefined)
+    if (event.type === 'install') sendToRenderer(win, IPC.IPC_DSH_IM_INSTALL, event.install)
+  })
+
+  handleIpc(IPC.IPC_DSH_IM_OPEN, async () => ensureWebOpen())
+  handleIpc(IPC.IPC_DSH_IM_STATUS, async (): Promise<DshImHostStatus> => {
+    const current = await getHost()
+    return current.status()
+  })
+  handleIpc(IPC.IPC_DSH_IM_STOP, async () => {
+    await stopDshImHost()
+    return { ok: true }
+  })
+
+  handleIpc(IPC.IPC_DSH_IM_SHOW, async (event, bounds: DshImBounds) => {
+    if (isWebUiNativeDeniedEvent(event)) {
+      return {
+        ok: false,
+        error: 'WebUI 不能打开主机原生连接中心视图，请在桌面端操作',
+        code: 'WEBUI_NATIVE_CAPABILITY_DENIED',
+      }
+    }
     const next = asBounds(bounds)
     if (!next) return { ok: false, error: '连接中心区域还没有布局好' }
     if (win.isDestroyed()) return { ok: false, error: '主窗口已经关闭' }
@@ -234,10 +327,11 @@ export function registerDshImHandlers(win: BrowserWindow): void {
       return { ok: false, error: result.error || 'IM 面板没有返回地址' }
     const child = ensureView(win)
     if (!pageLoad) {
-      pageLoad = child.webContents.loadURL(result.url).catch((err: unknown) => {
-        pageLoad = null
+      const loading: Promise<void> = child.webContents.loadURL(result.url).catch((err: unknown) => {
+        if (pageLoad === loading) pageLoad = null
         throw err
       })
+      pageLoad = loading
     }
     await pageLoad
     if (ticket !== boundsTicket || !visible || win.isDestroyed()) return { ok: true }
@@ -249,17 +343,20 @@ export function registerDshImHandlers(win: BrowserWindow): void {
     return { ok: true }
   })
 
-  handleIpc(IPC.IPC_DSH_IM_HIDE, async () => {
+  handleIpc(IPC.IPC_DSH_IM_HIDE, async (event) => {
+    if (isWebUiNativeDeniedEvent(event)) {
+      return {
+        ok: false,
+        error: 'WebUI 不能控制主机原生连接中心视图，请在桌面端操作',
+        code: 'WEBUI_NATIVE_CAPABILITY_DENIED',
+      }
+    }
     if (!win.isDestroyed()) hideView(win)
   })
 
-  handleIpc(IPC.IPC_DSH_IM_PLUGIN_INSTALL, async () =>
-    readEducationPluginInstall({
-      vendorRoot: dirname(toolsRoot()),
-      sdkHome: join(app.getPath('userData'), 'dsh-sdk-home'),
-      webHome: join(app.getPath('userData'), 'dsh-web-home'),
-      imStampName: DSH_IM_STAMP,
-      imStampValue: DSH_IM_INSTALL_STAMP,
-    }),
-  )
+  handleIpc(IPC.IPC_DSH_IM_PLUGIN_INSTALL, async () => {
+    const install = readInstallStatus()
+    emitDshImHostEvent({ type: 'install', install })
+    return install
+  })
 }

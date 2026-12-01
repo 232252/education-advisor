@@ -68,15 +68,45 @@ function parseMentionedChannels(dirs) {
   return set
 }
 
+/** A: 集中访问策略表覆盖的通道常量集合；未分类通道在运行时默认拒绝。 */
+function parseAccessPolicyChannels() {
+  const src = stripComments(
+    fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc', 'access-policy.ts'), 'utf8'),
+  )
+  const set = new Set()
+  const re = /^\s*\[?IPC\.(IPC_[A-Z0-9_]+)\]?:\s*'(public-read|business-write|host-admin|native-device)'/gm
+  let m
+  while ((m = re.exec(src)) !== null) set.add(m[1])
+  return set
+}
+
 function runStatic() {
   const C = parseChannelConstants()
   const H = parseHandledChannels()
   const P = parsePreloadInvokes()
+  const A = parseAccessPolicyChannels()
   console.log(
-    `[ipc-contract:static] 通道常量 |C|=${C.size}, ipcMain.handle |H|=${H.size}, preload invoke |P|=${P.size}`,
+    `[ipc-contract:static] 通道常量 |C|=${C.size}, ipcMain.handle |H|=${H.size}, preload invoke |P|=${P.size}, access policy |A|=${A.size}`,
   )
 
   let failed = false
+
+  // 全通道策略覆盖：新增共享常量漏分类必须红，策略表也不能引用不存在的通道。
+  const unclassified = [...C].filter((x) => !A.has(x)).sort()
+  const unknownPolicy = [...A].filter((x) => !C.has(x)).sort()
+  if (unclassified.length > 0) {
+    failed = true
+    console.log(`✗ 未分类通道 (${unclassified.length})，远程默认拒绝；请更新 access-policy.ts:`)
+    for (const x of unclassified) console.log(`  - ${x}`)
+  }
+  if (unknownPolicy.length > 0) {
+    failed = true
+    console.log(`✗ 访问策略引用未定义通道 (${unknownPolicy.length}):`)
+    for (const x of unknownPolicy) console.log(`  - ${x}`)
+  }
+  if (unclassified.length === 0 && unknownPolicy.length === 0) {
+    console.log('✓ 访问策略覆盖全部 IPC invoke/send/event 通道')
+  }
 
   // 健全性: H/P 引用的常量必须存在于通道常量表 C
   const unknownInH = [...H].filter((x) => !C.has(x)).sort()

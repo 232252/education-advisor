@@ -213,6 +213,23 @@ describe('settings:get', () => {
     got.general.theme = 'mutated'
     expect(settingsService.getSettings().general.theme).not.toBe('mutated')
   })
+
+  it('WebUI 可读业务设置，但拿不到主机数据目录与 TLS 路径', async () => {
+    await set('general.dataDir', 'C:\\private\\teacher-data')
+    await set('general.webUiTlsCertPath', 'C:\\private\\cert.pem')
+    await set('general.webUiTlsKeyPath', 'C:\\private\\key.pem')
+    const remote = (await getHandler({ webUi: true, principal: 'teacher' })) as Record<string, any>
+    expect(remote.general.theme).toBe(settingsService.getSettings().general.theme)
+    expect(remote.general.dataDir).toBe('')
+    expect(remote.general.webUiTlsCertPath).toBe('')
+    expect(remote.general.webUiTlsKeyPath).toBe('')
+    const desktop = await get()
+    expect(desktop.general.dataDir).toBe('C:\\private\\teacher-data')
+    expect(desktop.general.webUiTlsKeyPath).toBe('C:\\private\\key.pem')
+    const internalAdmin = (await getHandler({ webUi: true, principal: 'admin' })) as Record<string, any>
+    expect(internalAdmin.general.dataDir).toBe('C:\\private\\teacher-data')
+    expect(internalAdmin.general.webUiTlsKeyPath).toBe('C:\\private\\key.pem')
+  })
 })
 
 describe('settings:set — 校验', () => {

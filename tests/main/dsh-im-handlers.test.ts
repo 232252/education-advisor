@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
     windowOpenHandler: ((d: { url: string }) => { action: string }) | null = null
     navHandlers: Array<(e: { preventDefault: () => void }, url: string) => void> = []
     inputHandlers: Array<(e: { preventDefault: () => void }, i: unknown) => void> = []
+    lifecycleHandlers: Array<() => void> = []
     loadURL = vi.fn(async (u: string) => {
       this.url = u
     })
@@ -36,6 +37,7 @@ const mocks = vi.hoisted(() => {
     on(ev: string, fn: never) {
       if (ev === 'will-navigate') this.navHandlers.push(fn as never)
       if (ev === 'before-input-event') this.inputHandlers.push(fn as never)
+      if (ev === 'render-process-gone') this.lifecycleHandlers.push(fn as never)
     }
     isDestroyed() {
       return this.destroyed
@@ -75,6 +77,8 @@ const mocks = vi.hoisted(() => {
     prepareLaunch: vi.fn(),
     releaseLaunch: vi.fn(),
     send: vi.fn(),
+    status: vi.fn(() => ({ phase: 'idle', generation: 0, attempt: 0, ready: false })),
+    hostListeners: new Set<(event: unknown) => void>(),
   }
 })
 
@@ -93,10 +97,21 @@ vi.mock('electron', () => ({
     }
   },
 }))
+vi.mock('../../src/main/ipc/broadcast', () => ({
+  sendToRenderer: (_win: unknown, channel: string, payload: unknown) => mocks.send(channel, payload),
+}))
 vi.mock('../../src/main/ipc/handle', () => ({
   handleIpc: (ch: string, fn: (...args: unknown[]) => Promise<unknown>) => {
     mocks.handlers.set(ch, fn)
   },
+  isWebUiNativeDeniedEvent: (e: unknown) =>
+    Boolean(
+      e &&
+        typeof e === 'object' &&
+        (e as { webUi?: boolean }).webUi &&
+        (e as { principal?: string }).principal !== 'admin',
+    ),
+  createWebInvokeEvent: () => ({ webUi: true, principal: 'teacher' }),
 }))
 vi.mock('../../src/main/services/dsh/im-host', () => ({
   DSH_IM_STAMP: 'im.stamp',
@@ -107,6 +122,15 @@ vi.mock('../../src/main/services/dsh/im-host', () => ({
     }
     open = mocks.open
     stop = mocks.stop
+    status = mocks.status
+    getUpstreamUrl = () => null
+  },
+  onDshImHostEvent: (listener: (event: unknown) => void) => {
+    mocks.hostListeners.add(listener)
+    return () => mocks.hostListeners.delete(listener)
+  },
+  emitDshImHostEvent: (event: unknown) => {
+    for (const listener of mocks.hostListeners) listener(event)
   },
 }))
 vi.mock('../../src/main/services/dsh/plugin-status', () => ({
@@ -133,9 +157,12 @@ vi.mock('../../src/main/services/dsh/bundled-archive', () => ({
 import { app } from 'electron'
 import { waitForDshImRoot } from '../../src/main/services/dsh/bundled-archive'
 import {
-  registerDshImHandlers,
-  stopDshImHost,
-} from '../../src/main/ipc/dsh-im-handlers'
+  IPC_DSH_IM_OPEN,
+  IPC_DSH_IM_STATUS,
+  IPC_DSH_IM_STOP,
+} from '../../src/shared/ipc-channels'
+import { registerDshImHandlers, stopDshImHost } from '../../src/main/ipc/dsh-im-handlers'
+import { emitDshImHostEvent } from '../../src/main/services/dsh/im-host'
 
 function makeWin(destroyed = false) {
   const children: unknown[] = []
@@ -171,10 +198,57 @@ describe('dsh-im-handlers', () => {
     vi.clearAllMocks()
     mocks.handlers.clear()
     mocks.views.length = 0
+    mocks.hostListeners.clear()
+    mocks.status.mockReturnValue({ phase: 'idle', generation: 0, attempt: 0, ready: false })
     stopDshImHost()
     win = makeWin()
     registerDshImHandlers(win as never)
     mocks.open.mockResolvedValue({ ok: true, url: 'http://127.0.0.1:4900/im' })
+  })
+
+  it('Web open 只返回固定同源入口；status/stop 不依赖原生视图', async () => {
+    const open = mocks.handlers.get(IPC_DSH_IM_OPEN)!
+    mocks.open.mockResolvedValueOnce({ ok: true, url: 'http://127.0.0.1:4900/?token=secret' })
+    await expect(open({ webUi: true, principal: 'teacher' } as never)).resolves.toEqual({
+      ok: true,
+      url: '/im/',
+    })
+    expect(mocks.views).toHaveLength(0)
+
+    const status = { phase: 'ready', generation: 2, attempt: 0, ready: true, url: '/im/' }
+    mocks.status.mockReturnValueOnce(status)
+    await expect(mocks.handlers.get(IPC_DSH_IM_STATUS)?.({ webUi: true } as never)).resolves.toEqual(status)
+    await expect(mocks.handlers.get(IPC_DSH_IM_STOP)?.({ webUi: true } as never)).resolves.toEqual({ ok: true })
+    expect(mocks.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('Host progress/closed/install 事件统一分发，不要求 WebContentsView', () => {
+    emitDshImHostEvent({ type: 'progress', progress: { phase: 'web', message: 'starting' } })
+    emitDshImHostEvent({ type: 'closed' })
+    emitDshImHostEvent({ type: 'install', install: { im: true } })
+    expect(mocks.send.mock.calls).toEqual([
+      [IPC.IPC_DSH_IM_PROGRESS, { phase: 'web', message: 'starting' }],
+      [IPC.IPC_DSH_IM_CLOSED, undefined],
+      ['dsh-im:install', { im: true }],
+    ])
+    expect(mocks.views).toHaveLength(0)
+  })
+
+  it('WebUI 不能 show/hide 原生连接中心视图，也不得启动 host', async () => {
+    const show = mocks.handlers.get(IPC.IPC_DSH_IM_SHOW)!
+    const hide = mocks.handlers.get(IPC.IPC_DSH_IM_HIDE)!
+    await expect(show({ webUi: true } as never, BOUNDS)).resolves.toMatchObject({
+      ok: false,
+      code: 'WEBUI_NATIVE_CAPABILITY_DENIED',
+      error: expect.stringContaining('WebUI'),
+    })
+    await expect(hide({ webUi: true } as never)).resolves.toMatchObject({
+      ok: false,
+      code: 'WEBUI_NATIVE_CAPABILITY_DENIED',
+    })
+    expect(mocks.open).not.toHaveBeenCalled()
+    expect(mocks.hostCtor).not.toHaveBeenCalled()
+    expect(mocks.views).toHaveLength(0)
   })
 
   it('bounds 防呆: 非有限值/过小拒;小数取整', async () => {
@@ -278,7 +352,7 @@ describe('dsh-im-handlers', () => {
     const evt = { preventDefault: vi.fn() }
     view.webContents.inputHandlers[0](evt as never, { type: 'keyDown', key: 'Escape' })
     expect(win.contentView.children).toHaveLength(0)
-    expect(mocks.send).toHaveBeenCalledWith(IPC.IPC_DSH_IM_CLOSED)
+    expect(mocks.send).toHaveBeenCalledWith(IPC.IPC_DSH_IM_CLOSED, undefined)
     // Alt+C 同效;普通按键忽略
     mocks.send.mockClear()
     view.webContents.inputHandlers[0](
@@ -338,6 +412,59 @@ describe('dsh-im-handlers', () => {
         webHome: expect.stringContaining('dsh-web-home'),
       }),
     )
+  })
+
+  it('host exit: 清 boot/pageLoad/view 缓存，下次 show 重开宿主并加载新 URL', async () => {
+    await callShow(win, BOUNDS)
+    const firstView = mocks.views[0]
+    const opts = mocks.hostCtor.mock.calls[0][0] as {
+      onSupervisorEvent: (event: unknown) => void
+    }
+    opts.onSupervisorEvent({ type: 'exit', generation: 1, code: 1, signal: null, error: 'gone' })
+    emitDshImHostEvent({ type: 'closed', reason: 'gone' })
+    expect(firstView.webContents.close).toHaveBeenCalled()
+    expect(win.contentView.children).toHaveLength(0)
+    expect(mocks.send).toHaveBeenCalledWith(IPC.IPC_DSH_IM_CLOSED, undefined)
+
+    mocks.open.mockResolvedValueOnce({ ok: true, url: 'http://127.0.0.1:4901/im' })
+    await expect(callShow(win, BOUNDS)).resolves.toEqual({ ok: true })
+    expect(mocks.open).toHaveBeenCalledTimes(2)
+    expect(mocks.views).toHaveLength(2)
+    expect(mocks.views[1].webContents.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4901/im')
+  })
+
+  it('host exit 作废旧 boot：旧结果不得在新一代 show 中加载或摆放', async () => {
+    let resolveOldBoot: (value: unknown) => void = () => {}
+    mocks.open.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveOldBoot = resolve }),
+    )
+    const oldShow = callShow(win, BOUNDS)
+    await vi.waitFor(() => expect(mocks.open).toHaveBeenCalledTimes(1))
+    const opts = mocks.hostCtor.mock.calls[0][0] as {
+      onSupervisorEvent: (event: unknown) => void
+    }
+    opts.onSupervisorEvent({ type: 'exit', generation: 1, code: 1, signal: null, error: 'gone' })
+    resolveOldBoot({ ok: true, url: 'http://127.0.0.1:4999/stale' })
+    await expect(oldShow).resolves.toEqual({ ok: true })
+    expect(mocks.views).toHaveLength(0)
+
+    mocks.open.mockResolvedValueOnce({ ok: true, url: 'http://127.0.0.1:4902/im' })
+    await callShow(win, BOUNDS)
+    expect(mocks.views).toHaveLength(1)
+    expect(mocks.views[0].webContents.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4902/im')
+  })
+
+  it('render-process-gone: 丢弃 view/pageLoad，下次 show 重建视图但复用仍有效的 host URL', async () => {
+    await callShow(win, BOUNDS)
+    const firstView = mocks.views[0]
+    firstView.webContents.lifecycleHandlers[0]()
+    expect(firstView.webContents.close).toHaveBeenCalled()
+    expect(mocks.send).toHaveBeenCalledWith(IPC.IPC_DSH_IM_CLOSED, undefined)
+
+    await expect(callShow(win, BOUNDS)).resolves.toEqual({ ok: true })
+    expect(mocks.open).toHaveBeenCalledTimes(1)
+    expect(mocks.views).toHaveLength(2)
+    expect(mocks.views[1].webContents.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4900/im')
   })
 
   it('stopDshImHost: 关视图停主机', async () => {

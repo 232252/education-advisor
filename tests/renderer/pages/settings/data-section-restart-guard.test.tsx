@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../../../src/renderer/lib/ipc-client', () => ({
+  errText: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   getAPI: () => ({
     backup: {
       restoreDialog: mocks.restoreDialog,
@@ -114,6 +115,31 @@ describe('DataSection — 恢复后重启引导', () => {
     expect(screen.getByText('立即重启')).toBeTruthy()
     fireEvent.click(restartBtn)
     await waitFor(() => expect(mocks.restartApp).toHaveBeenCalled())
+  })
+
+  it('重启被 capability 拒绝: 保留重启对话框并显示结构化原因', async () => {
+    mocks.restartApp.mockRejectedValue(
+      Object.assign(new Error('restart denied'), {
+        code: 'CAPABILITY_DENIED',
+        capability: 'host-admin',
+        recoverAction: 'login-with-required-role',
+      }),
+    )
+    render(
+      <MemoryRouter>
+        <DataSection settings={settings} onSave={() => {}} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByText('数据与备份'))
+    fireEvent.click(screen.getAllByRole('button', { name: '从备份恢复' })[0])
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '从备份恢复' }))
+    fireEvent.click(await screen.findByText('立即重启'))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled())
+    const message = mocks.toastError.mock.calls[0]?.[0] as string
+    expect(message).toContain('CAPABILITY_DENIED')
+    expect(message).toContain('restart denied')
+    expect(screen.getByText('立即重启')).toBeTruthy()
   })
 
   it('恢复失败/取消: 不弹重启对话框(回归锚)', async () => {

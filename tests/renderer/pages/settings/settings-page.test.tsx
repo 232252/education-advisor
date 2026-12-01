@@ -127,6 +127,10 @@ class DumpBoundary extends Component<{ children: ReactNode }, { err: Error | nul
 }
 
 import { SettingsPage } from '../../../../src/renderer/pages/Settings/SettingsPage'
+import {
+  setWebUiCapabilities,
+  setWebUiRuntime,
+} from '../../../../src/renderer/lib/runtime-env'
 
 // Section 组件经 useLocation 做锚点揭示(#connection/#webui),需要 Router 上下文
 // (真实应用挂在 HashRouter 下);统一经 renderPage 包 MemoryRouter。
@@ -144,7 +148,35 @@ function renderPage() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  setWebUiRuntime(false)
+  setWebUiCapabilities([])
   api.settings.get = vi.fn(async () => ({}))
+})
+
+describe('SettingsPage — 远程教师能力', () => {
+  it('无 host-admin 时提示只读，禁用设置输入且不挂载管理区', async () => {
+    setWebUiRuntime(true)
+    setWebUiCapabilities(['public-read', 'business-write'])
+    renderPage()
+    expect(await screen.findByText(/当前教师账号为只读访问/)).toBeTruthy()
+    expect(document.querySelector('fieldset')?.disabled).toBe(true)
+    expect(screen.queryByText('日志查看')).toBeNull()
+    expect(screen.queryByText('数据与备份')).toBeNull()
+    expect(screen.queryByRole('button', { name: /本机 WebUI/ })).toBeNull()
+    expect(api.log.list).not.toHaveBeenCalled()
+    expect(api.backup.listAuto).not.toHaveBeenCalled()
+    expect(api.settings.reset).not.toHaveBeenCalled()
+  })
+
+  it('有 host-admin 的本地 Web 管理端保留全部管理区', async () => {
+    setWebUiRuntime(true)
+    setWebUiCapabilities(['public-read', 'business-write', 'host-admin'])
+    renderPage()
+    expect(await screen.findByText('日志查看')).toBeTruthy()
+    expect(screen.getByText('数据与备份')).toBeTruthy()
+    expect(screen.queryByText(/当前教师账号为只读访问/)).toBeNull()
+    expect(document.querySelector('fieldset')?.disabled).toBe(false)
+  })
 })
 
 describe('SettingsPage', () => {

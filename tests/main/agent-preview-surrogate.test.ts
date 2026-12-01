@@ -17,21 +17,21 @@ vi.mock('../../src/main/utils/logger', () => ({
 }))
 
 const { createEventCollector } = await import('../../src/main/services/agent/event-collector')
+const { addWebUiFanoutListener } = await import('../../src/main/ipc/broadcast')
 
 // JSON.stringify 把孤代理转义为 \udXXX 文本,须按转义形态检测
 const LONE = /\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f][0-9a-f]{2})|(?<!\\ud[89ab][0-9a-f]{2})\\ud[c-f][0-9a-f]{2}/i
 
 function collect(events: unknown[]) {
   const sent: Array<Record<string, unknown>> = []
-  const win = {
-    isDestroyed: () => false,
-    webContents: {
-      send: (_ch: string, payload: unknown) => sent.push(payload as Record<string, unknown>),
-    },
-  }
+  const unsubscribe = addWebUiFanoutListener((_channel, payload) =>
+    sent.push(payload as Record<string, unknown>),
+  )
+  const win = { isDestroyed: () => false, webContents: { send: vi.fn() } }
   const collector = createEventCollector(win as never, 'a1')
   for (const e of events) collector.handler(e as never)
   collector.flushPendingOutput()
+  unsubscribe()
   return sent
 }
 

@@ -28,6 +28,8 @@ export const JSON_COMPATIBLE_COMMANDS = new Set<string>([
   'range',
   'summary',
   'list-students',
+  // 实验室台账命令统一输出 JSON；读写均经桥串行，避免 import/apply 与查询交错。
+  'lab',
 ])
 
 /** 已知会产生文本/文件输出的命令(不追加 --output json) */
@@ -66,6 +68,8 @@ export const WRITE_COMMANDS = new Set<string>([
   // replay 全量重放事件重建分数/排名 — 是写操作,需串行化,
   // 成功后经写钩子失效读缓存(此前被当静态读缓存 30s,二次点击不执行)
   'replay',
+  // lab 子命令里有写入；桥层只看到顶层命令，统一串行化最稳妥。
+  'lab',
 ])
 
 /**

@@ -8,6 +8,7 @@
 // 测试注入假客户端即可。
 // =============================================================
 
+import type { ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,6 +16,12 @@ import { delimiter, dirname, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AgentQuestionItem } from '@shared/api/agent-question'
 import type { StreamEvent, TokenUsage } from '@shared/types/ai'
+import {
+  createBackoffState,
+  DEFAULT_RECONNECT_DELAYS_MS,
+  nextBackoffDelay,
+  resetBackoff,
+} from '../channels/adapters/_shared/reconnect'
 import { requestAgentQuestion } from './agent-question'
 import { dshRuntimeBin, dshSdkEntry, waitForDshRuntime } from './bundled-archive'
 import { configureDshCatalogRoot } from './dsh-model-catalog'
@@ -76,6 +83,38 @@ export interface DshSubscriptionLike {
   close(): void
 }
 
+const DSH_SUPERVISOR_STABLE_RESET_MS = 60_000
+
+export interface DshProcessExit {
+  code: number | null
+  signal: NodeJS.Signals | null
+  error?: string
+}
+
+export type DshSupervisorPhase = 'idle' | 'starting' | 'ready' | 'backoff' | 'failed' | 'disposed'
+
+export interface DshSupervisorState {
+  phase: DshSupervisorPhase
+  /** 每次创建 client 自增；旧代的完成/退出结果不得改写新代状态。 */
+  generation: number
+  /** 当前连续崩溃后的重建次数。 */
+  attempt: number
+  nextRetryAt?: number
+  lastError?: string
+}
+
+export type DshSupervisorEvent =
+  | { type: 'starting' | 'ready' | 'disposed'; generation: number }
+  | {
+      type: 'exit'
+      generation: number
+      error: string
+      code: number | null
+      signal: NodeJS.Signals | null
+    }
+  | { type: 'backoff'; generation: number; attempt: number; delayMs: number }
+  | { type: 'exhausted'; generation: number; attempt: number; error: string }
+
 /** @deepseek-ai/dsh-sdk-client 的 HarnessClient 中被本模块使用的子集 */
 export interface DshClientLike {
   initialize(params: {
@@ -101,6 +140,11 @@ export interface DshClientLike {
   /** filter 是纯谓词，不是数据回调；事件只从 subscription 取 */
   subscribe(filter: (n: DshNotification) => boolean): DshSubscriptionLike
   close(): Promise<void>
+  /**
+   * 可测的进程退出接缝。真实 SDK 暂未公开该钩子，由 runtime 监听其 child；
+   * 假客户端可实现它，避免单测依赖真实子进程。
+   */
+  onProcessExit?(listener: (exit: DshProcessExit) => void): () => void
 }
 
 export interface DshChatStreamParams {
@@ -166,6 +210,42 @@ export async function loadSdkClient(): Promise<new (options: unknown) => DshClie
 
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value))
+}
+
+/**
+ * SDK 0.2.2-rc.5 未公开 process-exit 事件，但 HarnessClient.start() 会把
+ * spawn 结果放在 child 字段。这里只读该接缝；未来 SDK 提供公开钩子后优先用钩子。
+ */
+function watchClientProcess(
+  client: DshClientLike,
+  listener: (exit: DshProcessExit) => void,
+): () => void {
+  if (client.onProcessExit) return client.onProcessExit(listener)
+  const child = (client as unknown as { child?: ChildProcess }).child
+  if (!child || typeof child.once !== 'function') return () => undefined
+  let notified = false
+  const notify = (exit: DshProcessExit) => {
+    if (notified) return
+    notified = true
+    listener(exit)
+  }
+  const onExit = (code: number | null, signal: NodeJS.Signals | null) => notify({ code, signal })
+  const onError = (error: Error) => notify({ code: null, signal: null, error: error.message })
+  child.once('exit', onExit)
+  child.once('error', onError)
+  return () => {
+    child.removeListener('exit', onExit)
+    child.removeListener('error', onError)
+  }
+}
+
+function dshProcessExitError(exit: DshProcessExit): Error {
+  const detail = exit.error
+    ? `error=${exit.error}`
+    : `code=${exit.code ?? 'null'}${exit.signal ? ` signal=${exit.signal}` : ''}`
+  return new Error(
+    `dsh SDK 子进程已退出（${detail}），当前运行已中止；不会自动重放已提交操作，请确认状态后重试`,
+  )
 }
 
 /**
@@ -529,6 +609,21 @@ export function createDshRuntime(
 export class DshRuntime {
   private client: DshClientLike | null = null
   private starting: Promise<DshClientLike> | null = null
+  private restart: Promise<DshClientLike> | null = null
+  private cancelRestart: (() => void) | null = null
+  private resetBackoffWhenStable: (() => void) | null = null
+  private unwatchClient: (() => void) | null = null
+  private generation = 0
+  private startingGeneration = 0
+  private phase: DshSupervisorPhase = 'idle'
+  private readonly backoff = createBackoffState({
+    maxAttempts: DEFAULT_RECONNECT_DELAYS_MS.length,
+  })
+  private nextRetryAt: number | undefined
+  private lastError: string | undefined
+  /** 每代独立的失败与订阅；旧代退出不能关闭新代正在进行的运行。 */
+  private readonly processFailures = new Map<number, Error>()
+  private readonly processSubscriptions = new Map<number, Set<DshSubscriptionLike>>()
   private sessionSeq = 0
   private activeTurns = 0
   /** 会话键 → 稳定 sessionId（跨进程一致，dsh 据此持久化/恢复历史） */
@@ -584,6 +679,8 @@ export class DshRuntime {
        * 直连纯解析链路不开。审批（approval）始终不开，守住最小权限。
        */
       enableQuestions?: boolean
+      /** 生命周期状态/事件接缝：测试与宿主观察用，不影响 client 协议。 */
+      onSupervisorEvent?: (event: DshSupervisorEvent) => void
     },
   ) {}
 
@@ -605,35 +702,174 @@ export class DshRuntime {
     })
   }
 
-  /** 同一运行时只握手一次，多个 turn 复用同一子进程 */
+  get supervisorState(): DshSupervisorState {
+    return {
+      phase: this.phase,
+      generation: this.generation,
+      attempt: this.backoff.attempts,
+      ...(this.nextRetryAt === undefined ? {} : { nextRetryAt: this.nextRetryAt }),
+      ...(this.lastError === undefined ? {} : { lastError: this.lastError }),
+    }
+  }
+
+  private emitSupervisor(event: DshSupervisorEvent): void {
+    try {
+      this.opts.onSupervisorEvent?.(event)
+    } catch (err) {
+      console.warn('[dsh] supervisor event listener failed:', err)
+    }
+  }
+
+  private isCurrentGeneration(generation: number): boolean {
+    return generation === this.generation && !this.disposed
+  }
+
+  private closeSubscriptions(generation: number): void {
+    const subscriptions = this.processSubscriptions.get(generation)
+    this.processSubscriptions.delete(generation)
+    for (const sub of subscriptions ?? []) {
+      try {
+        sub.close()
+      } catch {
+        // 退出清理尽力而为；失败由 sub.next()/prompt 的拒绝继续传播
+      }
+    }
+  }
+
+  private scheduleRestart(generation: number, error: Error): void {
+    if (this.disposed || generation !== this.generation || this.restart) return
+    const delayMs = nextBackoffDelay(this.backoff)
+    this.lastError = error.message
+    if (delayMs === null) {
+      this.phase = 'failed'
+      this.nextRetryAt = undefined
+      this.emitSupervisor({
+        type: 'exhausted',
+        generation,
+        attempt: this.backoff.attempts,
+        error: error.message,
+      })
+      return
+    }
+    this.phase = 'backoff'
+    this.nextRetryAt = Date.now() + delayMs
+    this.emitSupervisor({ type: 'backoff', generation, attempt: this.backoff.attempts, delayMs })
+    let cancel = () => {}
+    const waiting = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.cancelRestart = null
+        resolve()
+      }, delayMs)
+      cancel = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+    this.cancelRestart = cancel
+    const restart = waiting.then(() => {
+      if (!this.isCurrentGeneration(generation)) throw new Error('dsh 重启已取消')
+      // 必须先摘掉自引用：start() 不能又拿到当前这个 restart promise。
+      this.restart = null
+      this.cancelRestart = null
+      this.nextRetryAt = undefined
+      return this.start()
+    })
+    this.restart = restart
+    void restart.catch(() => undefined)
+    void restart
+      .finally(() => {
+        if (this.restart === restart) {
+          this.restart = null
+          this.cancelRestart = null
+          this.nextRetryAt = undefined
+        }
+      })
+      .catch(() => undefined)
+  }
+
+  private handleProcessExit(client: DshClientLike, generation: number, exit: DshProcessExit): void {
+    const error = dshProcessExitError(exit)
+    const firstFailure = !this.processFailures.has(generation)
+    // 空闲崩溃没有 turn 需要唤醒，不保留 Error；进行中/握手失败则保留到该代收尾。
+    if (this.activeTurns > 0 || this.startingGeneration === generation) {
+      this.processFailures.set(generation, error)
+    }
+    this.closeSubscriptions(generation)
+    if (this.client === client) this.client = null
+    if (this.startingGeneration === generation) {
+      this.starting = null
+      this.startingGeneration = 0
+    }
+    // 旧 client 的退出只清理自己的订阅，绝不能撤销新代或重新安排重启。
+    if (!this.isCurrentGeneration(generation)) return
+    this.resetBackoffWhenStable?.()
+    this.resetBackoffWhenStable = null
+    this.unwatchClient?.()
+    this.unwatchClient = null
+    this.resumedSessions.clear()
+    this.phase = 'backoff'
+    this.emitSupervisor({
+      type: 'exit',
+      generation,
+      error: error.message,
+      code: exit.code,
+      signal: exit.signal,
+    })
+    void client.close().catch(() => undefined)
+    if (firstFailure) this.scheduleRestart(generation, error)
+  }
+
+  /** 同一运行时只握手一次，多个 turn 复用同一子进程；崩溃后按原 opts 重建。 */
   private start(): Promise<DshClientLike> {
-    // batch178: 已关停的运行时不得再起进程 —— 调用方(路由切换/退出)关停后
-    // 应重建实例;否则会在"已关闭"的实例上悄悄拉一个没人管的子进程。
     if (this.disposed) return Promise.reject(new Error('dsh 运行时已关闭,请重建实例'))
     if (this.client) return Promise.resolve(this.client)
-    if (!this.starting) {
-      this.starting = (async () => {
-        const client = this.opts.createClient
-          ? await this.opts.createClient()
-          : new (await loadSdkClient())(
-              dshLaunchOptions({
-                cwd: this.cwd,
-                patches: this.opts.patches,
-                env: this.opts.env,
-                ...(this.opts.enableQuestions
-                  ? {
-                      onUserQuestion: (request, context) =>
-                        requestAgentQuestion(
-                          {
-                            sessionId: request.sessionId,
-                            questions: request.questions as AgentQuestionItem[],
-                          },
-                          context.signal,
-                        ),
-                    }
-                  : {}),
-              }),
-            )
+    if (this.starting) return this.starting
+    if (this.restart) return this.restart
+    // 自动重建达到上限后不继续刷进程；用户再次调用视为一次新的恢复意图。
+    if (this.phase === 'failed') resetBackoff(this.backoff)
+
+    const generation = ++this.generation
+    this.startingGeneration = generation
+    this.processFailures.delete(generation)
+    this.lastError = undefined
+    this.nextRetryAt = undefined
+    this.phase = 'starting'
+    this.emitSupervisor({ type: 'starting', generation })
+
+    const starting = (async () => {
+      const client = this.opts.createClient
+        ? await this.opts.createClient()
+        : new (await loadSdkClient())(
+            dshLaunchOptions({
+              cwd: this.cwd,
+              patches: this.opts.patches,
+              env: this.opts.env,
+              ...(this.opts.enableQuestions
+                ? {
+                    onUserQuestion: (request, context) =>
+                      requestAgentQuestion(
+                        {
+                          sessionId: request.sessionId,
+                          questions: request.questions as AgentQuestionItem[],
+                        },
+                        context.signal,
+                      ),
+                  }
+                : {}),
+            }),
+          )
+      if (generation !== this.generation && !this.disposed) {
+        try {
+          await client.close()
+        } catch {
+          // 旧代必须收掉刚创建的进程
+        }
+        throw new Error('dsh 运行时已关闭,启动已取消')
+      }
+      const unwatch = watchClientProcess(client, (exit) =>
+        this.handleProcessExit(client, generation, exit),
+      )
+      try {
         await client.initialize({
           cwd: this.cwd,
           provider: this.opts.provider ?? '',
@@ -643,25 +879,54 @@ export class DshRuntime {
             ? {}
             : { reasoningEffort: this.opts.reasoningEffort }),
         })
-        // batch178: 握手期间被 dispose(切模型路由/退出应用)→ 立刻关掉刚起来的
-        // 子进程。原实现直接把 client 赋给"已关闭"的实例,进程再没人 close:
-        // dsh 子进程继续持有 MCP 工具端点与 API Key env,反复切路由累积孤儿进程。
-        if (this.disposed) {
-          try {
-            await client.close()
-          } catch {
-            // 关停失败也不掩盖"运行时已关闭"这个事实
-          }
-          throw new Error('dsh 运行时已关闭,启动已取消')
+      } catch (err) {
+        unwatch()
+        try {
+          await client.close()
+        } catch {
+          // 保留初始化失败作为主错误
         }
-        this.client = client
-        return client
-      })()
-      this.starting.catch(() => {
-        this.starting = null
-      })
-    }
-    return this.starting
+        if (this.activeTurns === 0) this.processFailures.delete(generation)
+        throw err
+      }
+      if (!this.isCurrentGeneration(generation) || this.processFailures.has(generation)) {
+        unwatch()
+        try {
+          await client.close()
+        } catch {
+          // 旧代不得成为可用 client
+        }
+        const failure = this.processFailures.get(generation)
+        if (this.activeTurns === 0) this.processFailures.delete(generation)
+        throw failure ?? new Error('dsh 运行时已关闭,启动已取消')
+      }
+      this.client = client
+      this.unwatchClient = unwatch
+      this.starting = null
+      this.startingGeneration = 0
+      this.phase = 'ready'
+      this.lastError = undefined
+      // 仅在稳定运行一段时间后重置预算，避免“起来即崩”绕过指数退避上限。
+      this.resetBackoffWhenStable?.()
+      const stableTimer = setTimeout(() => {
+        this.resetBackoffWhenStable = null
+        if (this.phase === 'ready') resetBackoff(this.backoff)
+      }, DSH_SUPERVISOR_STABLE_RESET_MS)
+      stableTimer.unref?.()
+      this.resetBackoffWhenStable = () => clearTimeout(stableTimer)
+      this.emitSupervisor({ type: 'ready', generation })
+      return client
+    })()
+    this.starting = starting
+    void starting.catch((err: unknown) => {
+      if (this.starting !== starting) return
+      this.starting = null
+      this.startingGeneration = 0
+      if (!this.disposed && this.isCurrentGeneration(generation)) {
+        this.scheduleRestart(generation, toError(err))
+      }
+    })
+    return starting
   }
 
   /** dsh 对未知 id 惰性创建 agent+session，故每个 turn 用新 id */
@@ -732,6 +997,10 @@ export class DshRuntime {
     } finally {
       this.activeTurns -= 1
       if (this.activeTurns === 0) {
+        for (const failedGeneration of this.processFailures.keys()) {
+          if (failedGeneration !== this.startingGeneration)
+            this.processFailures.delete(failedGeneration)
+        }
         const gate = this.idleGate
         this.idleGate = DshRuntime.openIdleGate()
         gate.release()
@@ -746,8 +1015,15 @@ export class DshRuntime {
 
   private async *rawTurnEvents(params: DshChatStreamParams): AsyncGenerator<DshSessionEvent> {
     const client = await this.start()
+    const generation = this.generation
+    const failure = this.processFailures.get(generation)
+    if (failure) throw failure
     const sessionKey = params.sessionKey
     const sessionId = sessionKey ? this.sessionIdForKey(sessionKey) : this.nextSessionId()
+    const throwIfFailed = () => {
+      const processFailure = this.processFailures.get(generation)
+      if (processFailure) throw processFailure
+    }
 
     // 原生多轮：新进程首轮先恢复 dsh 持久化历史。resume 失败（无持久化/跨版本
     // 不兼容等）回退文本前缀老路径，对话不中断。同进程后续轮 dsh 已持有上下文。
@@ -757,11 +1033,13 @@ export class DshRuntime {
         if (client.resumeSession) await client.resumeSession(sessionId)
         nativeTranscript = true
       } catch (err) {
+        throwIfFailed()
         console.warn(
           `[dsh] resumeSession(${sessionId}) 失败，回退文本前缀:`,
           err instanceof Error ? err.message : err,
         )
       }
+      throwIfFailed()
       this.resumedSessions.add(sessionId)
     }
 
@@ -771,12 +1049,14 @@ export class DshRuntime {
       try {
         await client.setWorkingDirectory(sessionId, params.workingDirectory)
       } catch (err) {
+        throwIfFailed()
         console.warn(
           `[dsh] setWorkingDirectory(${sessionId}) 失败（忽略）:`,
           err instanceof Error ? err.message : err,
         )
       }
     }
+    throwIfFailed()
 
     const isCommand = params.command === true && typeof client.request === 'function'
 
@@ -786,6 +1066,12 @@ export class DshRuntime {
       if (sessionIdOf(n) !== sessionId) return false
       return n.method === 'session.event' || (isCommand && n.method === 'session.query.completed')
     })
+    let subscriptions = this.processSubscriptions.get(generation)
+    if (!subscriptions) {
+      subscriptions = new Set()
+      this.processSubscriptions.set(generation, subscriptions)
+    }
+    subscriptions.add(sub)
 
     let promptError: Error | null = null
     const dispatch = isCommand
@@ -797,7 +1083,7 @@ export class DshRuntime {
     void Promise.resolve(dispatch)
       .then(() => undefined)
       .catch((err: unknown) => {
-        promptError = toError(err)
+        promptError = this.processFailures.get(generation) ?? toError(err)
         // 唤醒仍等事件的 next()，否则会永久挂起
         sub.close()
       })
@@ -808,8 +1094,9 @@ export class DshRuntime {
         try {
           notification = await sub.next()
         } catch (err) {
-          throw promptError ?? toError(err)
+          throw this.processFailures.get(generation) ?? promptError ?? toError(err)
         }
+        throwIfFailed()
         // 指令高层活动收尾：纯状态指令到此结束（无 turn/end）。
         if (isCommand && notification.method === 'session.query.completed') break
         const event = (notification.params as unknown as DshSessionEventNotification)
@@ -821,6 +1108,8 @@ export class DshRuntime {
       }
       if (promptError) throw promptError
     } finally {
+      subscriptions.delete(sub)
+      if (subscriptions.size === 0) this.processSubscriptions.delete(generation)
       sub.close()
     }
   }
@@ -860,13 +1149,30 @@ export class DshRuntime {
   }
 
   async dispose(): Promise<void> {
-    // batch178: 置 disposed 后再取引用 —— 握手中的 start 看到该标志会自行 close
-    // 刚起来的子进程;这里 await 在途 start,保证 dispose 返回时进程已收干净。
-    this.disposed = true
+    // 先失效 generation，再关 child；旧代初始化完成/退出都不能改写新状态。
+    if (!this.disposed) {
+      this.disposed = true
+      this.generation += 1
+      this.phase = 'disposed'
+      this.nextRetryAt = undefined
+      this.emitSupervisor({ type: 'disposed', generation: this.generation })
+    }
+    this.cancelRestart?.()
+    this.cancelRestart = null
+    this.restart = null
+    this.resetBackoffWhenStable?.()
+    this.resetBackoffWhenStable = null
+    this.unwatchClient?.()
+    this.unwatchClient = null
     const pending = this.starting
     const client = this.client
     this.client = null
     this.starting = null
+    this.startingGeneration = 0
+    if (client && this.activeTurns > 0) {
+      this.processFailures.set(this.generation - 1, new Error('dsh 运行时已关闭，当前运行已中止'))
+    }
+    for (const generation of this.processSubscriptions.keys()) this.closeSubscriptions(generation)
     if (client) {
       try {
         await client.close()

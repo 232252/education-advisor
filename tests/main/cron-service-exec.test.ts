@@ -47,6 +47,7 @@ vi.mock('../../src/main/services/feishu-service', () => ({
 }))
 
 const { cronService } = await import('../../src/main/services/cron-service')
+const { addWebUiFanoutListener } = await import('../../src/main/ipc/broadcast')
 
 // batch228: 文件级收尾先落定写盘(shutdown 会等在途的节流写盘);见 test-teardown-hygiene
 afterAll(async () => {
@@ -98,11 +99,14 @@ describe('cronService executeTask 补充', () => {
         modelTier: 'low_cost',
       })
 
+      const events: unknown[] = []
+      const unsubscribe = addWebUiFanoutListener((_channel, payload) => events.push(payload))
       await cronService.runNow(id)
+      unsubscribe()
 
       expect(runner).toHaveBeenCalledWith('test-agent', '运行一下', expect.anything())
-      // 状态应广播
-      expect(mocks.webContentsSend).toHaveBeenCalled()
+      // 状态应通过 Host WebSocket 事件扇出
+      expect(events.length).toBeGreaterThan(0)
       // 任务 lastStatus 应为 success
       const task = cronService.listTasks().find((t) => t.id === id)
       expect(task?.lastStatus).toBe('success')

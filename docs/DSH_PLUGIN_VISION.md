@@ -1,8 +1,8 @@
 # 教育参谋 × DeepSeek Harness：现状与插件化计划
 
-随包范围（要功能、不要官方界面）和小升级走 GitHub CI 的做法，以 [DeepSeek 核心运行时规划](./DSH_CORE_RUNTIME.md) 为准。官方插件写法和各功能是否做成插件，以 [官方插件标准与产品插件化计划](./DSH_PLUGIN_STANDARD.md) 为准。
+随包范围（要功能、不要官方界面）和小升级走 GitHub CI 的做法，以 [DeepSeek 核心运行时规划](./DSH_CORE_RUNTIME.md) 为准。官方插件写法和各功能是否做成插件，以 [官方插件标准与产品插件化计划](./DSH_PLUGIN_STANDARD.md) 为准。宿主形态严格按 W1 → W2 → W3 推进：先补齐 WebUI 全功能，再让桌面壳加载同一 Web 模式，最后收口主进程内 Host、loopback 同源和零业务 IPC，见 [dsh 架构统一适配路线图](./DSH_ADAPTATION_ROADMAP.md) 与 [ADR 0012](./decisions/0012-electron-shell-in-process-host-same-origin-web.md)。
 
-桌面端的 Agent 循环已经走 DeepSeek Harness **0.2.2-rc.5**（`createDshAgent`；2026-11-29 由 rc.1 升上来），不再创建 Pi Agent。连接中心的页面是官方 **dsh-im 5.10.0**（`vendor/dsh-im`，与 npm 发布产物一致）。宿主只负责窗口、密钥、dsh 进程和插件目录。
+桌面端的 Agent 循环已经走 DeepSeek Harness **0.2.2-rc.5**（`createDshAgent`；2026-11-29 由 rc.1 升上来），不再创建 Pi Agent。连接中心的页面是官方 **dsh-im 5.10.0**（`vendor/dsh-im`，与 npm 发布产物一致）。宿主负责进程内 Host、窗口、密钥、dsh 进程、插件目录与桌面生命周期。
 
 官方 `integrations/desktop-panel` 只在桌面 iframe 里启用（`window.parent !== window`）。教育参谋用的是顶层 `WebContentsView`（登录 cookie 是 SameSite=Strict，跨源 iframe 会丢），所以侧栏入口放在 `vendor/dsh-im/integrations/eaa-panel`，槽位和 `dshImClient` v1 与官方接入说明一致。
 
@@ -25,25 +25,29 @@
 | 学生 / 班级档案 | `vendor/eaa-roster`。公开名 `mcp__roster__*`。页面仍是 `/students` `/classes` | 卸掉它不影响操行查询 | 高 |
 | 成绩与学业预警 | `vendor/eaa-grades`。公开名 `mcp__grades__*` | 预警叙述仍由学业角色的说明负责 | 高 |
 | 作业批改 | `vendor/eaa-grading`。公开名 `mcp__grading__*` | 未归组不猜姓名的规则仍在工具实现里 | 高 |
+| 实验室台账 | `vendor/eaa-lab`。公开名 `mcp__lab__*`；Rust `lab` 命令单一写入，`/lab` 页面留在宿主 | M1 已落地：台账、导入预览/应用、实验缺口、确认写入；M2/M3 见实验室设计 | 高 |
 | 周报 / 督导 / 谈话计划 | `agents/*` 定时任务 | `eaa-agents`：每个角色一个插件，调度只负责叫醒 | 中 |
 | 家校草稿 | home_school 角色 | `eaa-home-school`：只出草稿，不发送 | 中 |
 | 安全 / 纪律记录 | safety、discipline-officer | `eaa-discipline`：原因码与确认协议留在插件里 | 中 |
 | 技能 | 正文仍在 `skills/` 和用户技能目录。每次运行复制该角色看得到的那一份，改成 dsh 的短横线名字，由 `tool-skill` 加载。页面 `/skills` 仍是编辑入口 | 中 |
 | 定时任务 | `/scheduler` 仍由宿主叫醒角色 | dsh-schedule 只往已经打开的会话里投提醒，替不了早上没人对话也要跑的日报 | 中 |
-| 模型与密钥 | `/models` 目前是 pi 目录 + 宿主 `--patch`，对话会报 no adapter。改为官方 bundle 配置 `llm-pi-ai`（见标准文档 2.8）。页面留在宿主，密钥仍只在 keystore | `eaa-llm-providers`（本轮落地） | 高 |
+| 模型与密钥 | `/models` 已改为读写 profile 层的 `llm-pi-ai` 配置；旧 `eaa-llm-providers` bundle 已退役并由宿主拆除旧链接。页面留在宿主，密钥仍只在 keystore | 已落地，不再作为新插件 | 高 |
 | 隐私引擎 | `/privacy` | 留在宿主：脱敏发生在工具结果离开本机之前 | 低（宿主职责） |
 | 报告中心 | `/reports` | `eaa-reports`：读已有快照写文件，不自己改操行数据 | 低 |
 | 设置 / 更新 / 托盘 | `/settings`、托盘 | 留在 Electron 宿主 | 不做插件 |
 
-宿主永远留下的只有四件事：窗口与更新、密钥与隐私、dsh 进程、插件安装目录。其余页面都应该能单独开关。
+宿主永远留下的不只是四件事：窗口与更新、密钥与隐私、dsh 进程、插件安装目录，还包括进程内 Host、同源静态/API/WS、认证授权、业务服务、事件总线、上传下载与任务、托盘/通知/关闭驻留等外壳生命周期。这里“薄”的是 Electron 适配层，不是把业务 Host 删掉。插件不等于 renderer API；DSH manifest 也不直接授予桌面通道权限。
 
 ## 接下来按这个顺序做
 
-1. **连接中心只留官方插件。** 侧栏和设置页打开的是同一块 dsh-im。设置页剩下的是多维表格同步，不再放一套旧频道卡片。
-2. **教师对话和连接中心共用一套工具。** sdk profile 负责应用里的对话；web profile 负责 dsh-im 收到的渠道消息。两边都由宿主注入 MCP、写操作确认和隐私脱敏，学生数据不进插件包。
-3. **一个功能一个插件。** 花名册、成绩、批改已经各自是插件，和操行插件并排装进 web 与 sdk。某次运行的工具集里没有某一组，宿主就不给那组地址，插件保持关闭。坏了只卸这一个。
-4. **技能用 dsh 自带的 skill 插件。** 正文留在本仓库。模型用 `skill` 工具加载，不再从系统提示里拿一份 `read_file` 清单。定时任务仍由宿主调度：dsh 的 schedule 插件解决不了「没开会话也要出日报」。
-5. **升级插件不改壳。** `vendor/dsh-im` 跟官方 zip 的程序文件对齐；版本对不上时用 `dsh plugin allow-version`，不在主程序里打补丁。
+1. **W1：先把 WebUI 做成完整控制端。** 按 [WebUI 功能矩阵](./WEBUI_FEATURE_MATRIX.md) 补齐文件进出、下载导出、打印/PDF、备份、dsh-im Web 入口、事件隔离和重连；此阶段不先改桌面壳。
+2. **W2：桌面壳加载同一 Web 模式。** 桌面与浏览器共用 Renderer 和 Host 数据面，正常业务路径零 Electron IPC；托盘、通知、关闭驻留、daemon 复用和升级由外壳接入 Host 事件。
+3. **W3：主进程 Host、同源与零胶水。** 主窗口直接加载 `http://127.0.0.1:<port>/`，删除 `app://`、认证转发、WS shim、业务 preload 和业务 `ipcMain`。
+4. **连接中心只留官方插件。** 侧栏和设置页打开同一块 dsh-im；Web 端通过固定同源 `/im/*` 代理完成相同业务操作。
+5. **教师对话和连接中心共用一套工具。** sdk profile 负责应用里的对话；web profile 负责 dsh-im 收到的渠道消息。两边都由宿主注入 MCP、写操作确认和隐私脱敏，学生数据不进插件包。
+6. **一个功能一个插件。** 花名册、成绩、批改、实验室各自是官方 bundle；某次运行没有某一组，宿主就不给那组地址。
+7. **技能用 dsh 自带的 skill 插件。** 正文留在本仓库；定时任务仍由宿主调度。
+8. **升级插件不改壳。** `vendor/dsh-im` 跟官方 zip 对齐；版本不匹配时走官方允许版本机制，不在主程序里打补丁。
 
 ## 远景
 

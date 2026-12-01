@@ -3,13 +3,14 @@
 //
 // 桌面: sys.openDialog / saveDialog。
 // 浏览器 WebUI: 本机 <input type="file"> 选出文件后 POST /upload 落到
-// 主机暂存目录,返回主机绝对路径(Agent 的 read_excel / 批改工具需要路径)。
+// 主机暂存目录，只返回 opaque fileId（Agent/readFile 在主进程解析）。
 // 不能走 Electron showOpenDialog — 那会在跑应用的电脑上弹框,手机选不到。
 // =============================================================
 
+import type { WebDownloadInfo } from '@shared/api/sys'
 import { t } from '../i18n'
 import { getAPI } from './ipc-client'
-import { isWebUiRuntime, readWebUiToken } from './runtime-env'
+import { getWebUiClientId, isWebUiRuntime, readWebUiToken } from './runtime-env'
 
 interface FileDialogFilter {
   name: string
@@ -78,6 +79,7 @@ async function uploadBrowserFile(file: File): Promise<string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/octet-stream',
     'X-Filename': encodeURIComponent(file.name),
+    'X-EA-Client-Id': getWebUiClientId(),
   }
   if (token) headers['X-EA-Token'] = token
   for (let attempt = 0; ; attempt++) {
@@ -107,11 +109,17 @@ async function uploadBrowserFile(file: File): Promise<string> {
           : text || `upload failed: ${res.status}`,
       )
     }
-    const data = (await res.json()) as { success?: boolean; path?: string; error?: string }
-    if (!data.success || !data.path) {
-      throw new Error(data.error || 'upload failed')
+    const data = (await res.json()) as {
+      success?: boolean
+      fileId?: string
+      path?: string
+      error?: string
     }
-    return data.path
+    if (!data.success || !data.fileId) {
+      // 旧网关若仍回传主机绝对路径，明确失败 rather than 把路径泄漏给 renderer。
+      throw new Error(data.error || 'upload response missing opaque fileId')
+    }
+    return data.fileId
   }
 }
 
@@ -154,8 +162,47 @@ export async function pickFiles(opts: OpenFileDialogOptions): Promise<string[]> 
   return result.filePaths
 }
 
-/** 打开「保存文件」对话框,返回目标路径;取消或未填返回 null */
+/** 等待 handler 把 pending ticket 对应的文件写出，然后触发浏览器原生下载。 */
+async function downloadWhenReady(download: WebDownloadInfo): Promise<void> {
+  const deadline = Date.now() + 9 * 60_000
+  for (;;) {
+    const headers: Record<string, string> = {}
+    const token = readWebUiToken()
+    if (token) headers['X-EA-Token'] = token
+    const res = await fetch(download.url, { method: 'HEAD', headers, credentials: 'include' })
+    if (res.status === 200) {
+      const anchor = document.createElement('a')
+      anchor.href = download.url
+      anchor.download = download.filename
+      anchor.style.display = 'none'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      return
+    }
+    if (res.status !== 409 || Date.now() >= deadline) {
+      throw new Error(`download failed: ${res.status}`)
+    }
+    await delay(500)
+  }
+}
+
+/** 打开「保存文件」对话框；WebUI 返回受控 pending download reference。 */
 export async function saveAs(opts: SaveFileDialogOptions): Promise<string | null> {
+  if (isWebUiRuntime()) {
+    const result = (await getAPI().sys.saveDialog(opts)) as
+      | { canceled?: boolean; filePath?: string; download?: WebDownloadInfo; error?: string }
+      | undefined
+    if (!result || result.canceled || !result.filePath || !result.download) {
+      if (result?.error) throw new Error(result.error)
+      return null
+    }
+    // 不阻塞调用方：它随后会 invoke 导出 handler 写文件。失败只记录，避免未处理拒绝。
+    void downloadWhenReady(result.download).catch((err: unknown) => {
+      console.error('[WebUI] download failed:', err)
+    })
+    return result.filePath
+  }
   const result = (await getAPI().sys.saveDialog(opts)) as
     | { canceled: boolean; filePath?: string }
     | undefined

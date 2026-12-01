@@ -17,6 +17,7 @@ type Fn = (...args: unknown[]) => void
 
 class FakeWS {
   url: string
+  readyState = 1
   sent: string[] = []
   listeners = new Map<string, Fn[]>()
   constructor(url: string) {
@@ -37,6 +38,9 @@ class FakeWS {
 vi.mock('@shared/ipc-runtime', () => ({ setIpcRuntime: mocks.setIpcRuntime }))
 vi.mock('../../../src/renderer/lib/runtime-env', () => ({
   setWebUiRuntime: mocks.setWebUiRuntime,
+  setWebUiCapabilities: vi.fn(),
+  setHostGeneration: vi.fn(),
+  getWebUiClientId: () => 'test-client-id',
 }))
 
 import { installWebBridge } from '../../../src/renderer/lib/web-bridge'
@@ -111,7 +115,7 @@ describe('installWebBridge', () => {
 
     const r1 = rt.invoke('db:query', 1, 2)
     const r2 = rt.invoke('db:other')
-    expect(JSON.parse(ws.sent[0])).toEqual({ id: '1', type: 'invoke', channel: 'db:query', args: [1, 2] })
+    expect(JSON.parse(ws.sent[0])).toMatchObject({ id: '1', type: 'invoke', channel: 'db:query', args: [1, 2] })
     expect(JSON.parse(ws.sent[1])).toMatchObject({ id: '2', channel: 'db:other' })
 
     ws.trigger('message', { data: 'garbage{{{' })
@@ -141,7 +145,7 @@ describe('installWebBridge', () => {
     expect(got).toEqual([42])
 
     rt.send('ui:toast', 'hi')
-    expect(JSON.parse(ws.sent.at(-1) as string)).toEqual({
+    expect(JSON.parse(ws.sent.at(-1) as string)).toMatchObject({
       type: 'send',
       channel: 'ui:toast',
       args: ['hi'],

@@ -73,10 +73,16 @@ describe('MainLayout — 全局键盘快捷键', () => {
     expect(navigate).toHaveBeenCalledWith('/chat')
   })
 
-  it('Ctrl+9 → /skills (第 9 项;批改作业插入第 6 位后顺延)', () => {
+  it('Ctrl+7 → /lab (实验室插入第 7 项)', () => {
+    renderLayout()
+    fireEvent.keyDown(window, { key: '7', ctrlKey: true })
+    expect(navigate).toHaveBeenCalledWith('/lab')
+  })
+
+  it('Ctrl+9 → /models (前 9 项包含实验室后顺延)', () => {
     renderLayout()
     fireEvent.keyDown(window, { key: '9', ctrlKey: true })
-    expect(navigate).toHaveBeenCalledWith('/skills')
+    expect(navigate).toHaveBeenCalledWith('/models')
   })
 
   it('Cmd(meta)+3 → /students', () => {

@@ -35,7 +35,7 @@ describe('readEducationPluginInstall', () => {
     const vendor = tempDir()
     const sdk = tempDir()
     const web = tempDir()
-    for (const name of ['eaa-roster', 'eaa-grades', 'eaa-grading', 'eaa-tools']) {
+    for (const name of ['eaa-roster', 'eaa-grades', 'eaa-grading', 'eaa-tools', 'eaa-lab']) {
       writePlugin(vendor, name)
       const stamp = `@education-advisor/${name}@0.1.0`
       writeStamp(sdk, `eaa-plugin.sdk.${name}.stamp`, stamp)
@@ -57,6 +57,7 @@ describe('readEducationPluginInstall', () => {
       grades: true,
       grading: true,
       conduct: true,
+      lab: true,
     })
   })
 
@@ -86,5 +87,6 @@ describe('readEducationPluginInstall', () => {
     expect(row.grades).toBe(false)
     expect(row.grading).toBe(false)
     expect(row.conduct).toBe(true)
+    expect(row.lab).toBe(false)
   })
 })

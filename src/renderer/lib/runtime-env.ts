@@ -6,6 +6,16 @@
 // =============================================================
 
 let webUi = false
+let capabilities = new Set<string>()
+let generation = 0
+
+export function setHostGeneration(value: number): void {
+  generation = value
+}
+
+export function getHostGeneration(): number {
+  return generation
+}
 
 export function setWebUiRuntime(on: boolean): void {
   webUi = on
@@ -13,6 +23,29 @@ export function setWebUiRuntime(on: boolean): void {
 
 export function isWebUiRuntime(): boolean {
   return webUi
+}
+
+export function setWebUiCapabilities(next: string[]): void {
+  capabilities = new Set(next)
+}
+
+export function hasWebUiCapability(capability: string): boolean {
+  return capabilities.has(capability)
+}
+
+export function getWebUiClientId(): string {
+  try {
+    const existing = sessionStorage.getItem('ea-webui-client-id')
+    if (existing) return existing
+    const created =
+      typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `web-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    sessionStorage.setItem('ea-webui-client-id', created)
+    return created
+  } catch {
+    return `web-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  }
 }
 
 export function readWebUiToken(): string {

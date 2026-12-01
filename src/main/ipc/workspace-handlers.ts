@@ -4,21 +4,56 @@
 // =============================================================
 
 import { copyFile } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { basename, isAbsolute, join, relative } from 'node:path'
 import * as IPC from '@shared/ipc-channels'
 import { type BrowserWindow, dialog } from 'electron'
-import { listSessionFiles, resolveSessionFile } from '../services/dsh/session-workspace'
+import {
+  listSessionFiles,
+  resolveSessionFile,
+  sessionWorkspaceDir,
+} from '../services/dsh/session-workspace'
 import { resolveAppDataDir } from '../services/paths'
+import { getDownloadService } from '../services/webui/downloads'
+import {
+  isOpaqueFileId,
+  newFileId,
+  registerSessionFile,
+  resolveFileReference,
+} from '../services/webui/file-plane'
 import { handleIpc, isWebUiInvokeEvent } from './handle'
+
+function webOwner(event: unknown): string {
+  const clientId = (event as { clientId?: unknown } | null)?.clientId
+  return typeof clientId === 'string' ? clientId : ''
+}
 
 export function registerWorkspaceHandlers(win: BrowserWindow): void {
   handleIpc(
     IPC.IPC_WORKSPACE_LIST,
-    async (_e, sessionId: unknown) => {
+    async (e, sessionId: unknown) => {
       if (typeof sessionId !== 'string' || !sessionId) {
         return { success: false, error: 'sessionId required', files: [] }
       }
       const files = await listSessionFiles(resolveAppDataDir(), sessionId)
+      if (isWebUiInvokeEvent(e)) {
+        const ownerClientId = webOwner(e)
+        if (!ownerClientId) return { success: false, error: 'WebUI clientId required', files: [] }
+        const root = sessionWorkspaceDir(resolveAppDataDir(), sessionId)
+        if (!root) return { success: false, error: 'invalid sessionId', files: [] }
+        const opaqueFiles = []
+        for (const file of files) {
+          const fileId = newFileId()
+          await registerSessionFile({
+            fileId,
+            absolutePath: join(root, ...file.path.split('/')),
+            rootDir: root,
+            ownerClientId,
+            name: file.path,
+          })
+          opaqueFiles.push({ fileId, path: file.path, size: file.size })
+        }
+        return { success: true, files: opaqueFiles }
+      }
       return { success: true, files }
     },
     {
@@ -30,15 +65,44 @@ export function registerWorkspaceHandlers(win: BrowserWindow): void {
   handleIpc(
     IPC.IPC_WORKSPACE_SAVE_AS,
     async (e, sessionId: unknown, relPath: unknown) => {
-      // batch125: WebUI 不能弹主机对话框(sys-handlers 同契约) —
-      // 局域网手机用户原可触发教师主机模态框阻塞 UI。
-      if (isWebUiInvokeEvent(e)) {
-        return { success: false, canceled: true, error: 'WebUI 不支持另存为对话框' }
-      }
       if (typeof sessionId !== 'string' || typeof relPath !== 'string') {
         return { success: false, error: 'sessionId and relPath required' }
       }
-      const source = await resolveSessionFile(resolveAppDataDir(), sessionId, relPath)
+      const appData = resolveAppDataDir()
+      const source = await resolveSessionFile(appData, sessionId, relPath)
+      let downloadSource = source
+      const sessionRoot = sessionWorkspaceDir(appData, sessionId)
+      if (isWebUiInvokeEvent(e)) {
+        const ownerClientId = webOwner(e)
+        if (!ownerClientId) return { success: false, error: 'WebUI clientId required' }
+        if (isOpaqueFileId(relPath)) {
+          const file = await resolveFileReference(relPath, { ownerClientId })
+          if (file.kind !== 'session' || !sessionRoot) {
+            return { success: false, error: '文件不存在或路径非法' }
+          }
+          const rel = relative(sessionRoot, file.path)
+          if (
+            rel === '..' ||
+            rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) ||
+            isAbsolute(rel)
+          ) {
+            return { success: false, error: '文件不存在或路径非法' }
+          }
+          downloadSource = file.path
+        } else if (!source) {
+          return { success: false, error: '文件不存在或路径非法' }
+        }
+        if (!downloadSource || !sessionRoot) {
+          return { success: false, error: '文件不存在或路径非法' }
+        }
+        const download = await getDownloadService().createForFile({
+          absolutePath: downloadSource,
+          rootDir: sessionRoot,
+          filename: basename(downloadSource),
+          ownerClientId,
+        })
+        return { success: true, download }
+      }
       if (!source) return { success: false, error: '文件不存在或路径非法' }
       if (!win || win.isDestroyed()) return { success: false, error: '窗口不可用' }
       const result = await dialog.showSaveDialog(win, {

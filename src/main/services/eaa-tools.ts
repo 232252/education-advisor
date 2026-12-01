@@ -22,6 +22,17 @@ export {
   gradingPublishTool,
   gradingSetStrategyTool,
 } from './eaa/tools/grading-write-tools'
+export {
+  labCheckExperimentTool,
+  labFillGapsTool,
+  labGetUnitTool,
+  labImportSourceTool,
+  labListRoomsTool,
+  labReadTools,
+  labSearchItemsTool,
+  labUpsertItemTool,
+  labWriteTools,
+} from './eaa/tools/lab-tools'
 export { historyTool, queryScoreTool, searchEventsTool, tagTool } from './eaa/tools/query-tools'
 export {
   allEAATools,

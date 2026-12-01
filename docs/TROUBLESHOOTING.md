@@ -185,25 +185,12 @@ If the error is in a path alias (`@main/*`, `@renderer/*`,
 `@shared/*`), make sure both `tsconfig.json` and the relevant
 `vite.config.*.ts` define the alias.
 
-### `npm run build` fails with "preload not found"
+### The main-process build leaves stale chunks
 
-**Error**:
-
-```
-Error: preload not found at dist/main/preload.cjs
-```
-
-**Cause**: the main process Vite config didn't produce the
-preload script. This usually happens when the vite build is
-cancelled mid-build.
-
-**Fix**:
-
-```bash
-# Clean and rebuild
-npm run clean
-npm run build
-```
+The main build collects unreachable outputs after every successful write.
+On a reused working tree, interrupted or older builds can still leave
+hashed chunks behind (2026-11-28: 244 stale chunks, +44 MiB in
+`app.asar`, about 3 MB of Setup.exe).
 
 ### The installer (or `app.asar`) is tens of MB larger than on CI
 
@@ -212,9 +199,9 @@ has neither, so the same commit can pass on CI and fail the 310 MB
 budget locally. Measure `release-v11/win-unpacked/*` and its
 `resources/*` one component at a time before blaming `app.asar`.
 
-**1. `dist/main` holds chunks from earlier builds.** The main and
-preload builds share that directory, so Vite never empties it, and the
-hashed chunks of every previous build stay until something removes them
+**1. `dist/main` holds chunks from earlier builds.** The main build collects
+unreachable outputs after every successful write, but interrupted or older
+builds can still leave hashed chunks in a reused working tree
 (2026-11-28: 244 stale chunks, +44 MiB in `app.asar`, about 3 MB of
 Setup.exe).
 
@@ -293,8 +280,8 @@ npm run package
 
 ### The app crashes on launch with no error
 
-**Cause**: usually a missing preload script or a corrupt
-`userData/` directory.
+**Cause**: the in-process Host failed to start, a required resource is missing,
+  or `userData/` is corrupt.
 
 **Fix**:
 
@@ -302,7 +289,9 @@ npm run package
    - **Windows**: `%APPDATA%\Education Advisor\logs\main-*.log`
    - **macOS**: `~/Library/Application Support/Education Advisor/logs/main-*.log`
    - **Linux**: `~/.config/Education Advisor/logs/main-*.log`
-2. If the log says "preload not found", run `npm run build`.
+2. If the log reports an internal Host/bootstrap failure, rebuild with
+   `npm run build` and verify `dist/main/index.cjs` and
+   `dist/renderer/index.html` exist.
 3. If the log says "Cannot read settings.json", delete
    `userData/settings.json` and restart (you'll lose your
    in-app settings, but the shipped defaults will be re-applied).
@@ -319,13 +308,14 @@ issue or a missing asset.
 **Fix**:
 
 1. Open DevTools (`Ctrl+Shift+I` or `Cmd+Opt+I`).
-2. Check the **Console** tab for errors.
-3. If you see "Failed to load module script", run
+2. Confirm the address is `http://127.0.0.1:<port>/` (a hash route is normal).
+   In development, Vite on port 5173 is only the Host's upstream.
+3. Check the **Console** tab for errors.
+4. If you see "Failed to load module script", run
    `npm run build` to rebuild the renderer.
-4. If you see "Refused to connect", check that
-   `process.env.VITE_DEV_SERVER_URL` is set (or that the
-   renderer dev server is running on `http://localhost:5173`).
-5. If you see "Cannot find module 'react'", run
+5. If the page cannot connect, check the main-process log for internal Host
+   startup/bootstrap failures and confirm the loopback port is listening.
+6. If you see "Cannot find module 'react'", run
    `npm ci` to make sure the deps are installed.
 
 ### The window opens but is unresponsive

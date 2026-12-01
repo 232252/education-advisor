@@ -27,6 +27,7 @@ import {
   UPLOAD_RETENTION_DAYS,
 } from '../../src/main/services/webui/upload'
 import { type GatewayHandle, startWebUiGateway } from '../../src/main/services/webui/gateway'
+import { resolveUploadedFile } from '../../src/main/services/webui/file-plane'
 
 const tmpDir = path.join(fileTmpDir(), `webui-gw-upload-${Date.now()}`)
 const uploadsDir = path.join(tmpDir, 'uploads')
@@ -144,20 +145,28 @@ async function ageFile(file: string, days: number): Promise<void> {
 }
 
 describe('网关上传收件', () => {
-  it('带令牌 POST /upload 落盘并返回主机路径', async () => {
+  it('带令牌 POST /upload 落盘并返回 opaque fileId', async () => {
     const gw = await startHttp()
     const res = await postUpload(gw.port, Buffer.from('hello'))
     expect(res.status).toBe(200)
     const data = JSON.parse(res.text) as {
       success: boolean
-      path: string
+      fileId: string
       name: string
       size: number
     }
     expect(data).toMatchObject({ success: true, name: 'roster.xlsx', size: 5 })
-    expect(path.dirname(data.path)).toBe(uploadsDir)
-    expect(await fsp.readFile(data.path, 'utf8')).toBe('hello')
-    expect(await namesIn()).toEqual([path.basename(data.path)])
+    expect(data.fileId).toMatch(/^f_[A-Za-z0-9_-]+$/)
+    expect(data).not.toHaveProperty('path')
+    const uploaded = await resolveUploadedFile(data.fileId, {
+      ownerClientId: decodeURIComponent(
+        /ea_cid=([^;]+)/.exec(res.headers['set-cookie']?.[0] || '')?.[1] || '',
+      ).split('.')[0],
+      uploadsDir,
+    })
+    expect(path.dirname(uploaded.path)).toBe(uploadsDir)
+    expect(await fsp.readFile(uploaded.path, 'utf8')).toBe('hello')
+    expect(await namesIn()).toEqual([path.basename(uploaded.path)])
   })
 
   it('声明的 Content-Length 超限 → 立刻 413,且响应要求关闭连接(不读完正文)', async () => {

@@ -1,21 +1,33 @@
 // =============================================================
-// IPC 客户端封装 — 类型安全的 window.api 调用
-// 域接口类型单一来源在 @shared/api(经 ./window-api 聚合):
-//   getAPI / getErrorMessage 既有导出签名不变
+// Host 客户端封装 — 桌面与浏览器共用同源 Web 数据面
+// 域接口类型单一来源在 @shared/api(经 ./window-api 聚合)
 // =============================================================
 
 import { translateEaaError } from './eaa-error-messages'
 import { envelopeFailureText, type IpcEnvelope } from './ipc-envelope'
 import type { WindowAPI } from './window-api'
 
+declare global {
+  interface ImportMeta {
+    readonly env: { readonly MODE: string }
+  }
+}
+
 export type { WindowAPI } from './window-api'
+
+let webApiOverride: WindowAPI | null = null
+
+/** 安装唯一业务运行时：同源 Host Client。 */
+export function setWebApiOverride(api: WindowAPI | null): void {
+  webApiOverride = api
+}
 
 /** 获取 API 客户端（带安全检查） */
 export function getAPI(): WindowAPI {
-  if (!window.api) {
-    throw new Error('window.api is not available. Are you running inside Electron?')
-  }
-  return window.api
+  if (webApiOverride) return webApiOverride
+  // 仅测试环境允许注入 window.api 桩；生产构建只有 Host Client。
+  if (import.meta.env.MODE === 'test' && window.api) return window.api
+  throw new Error('Host API is not installed')
 }
 
 /**

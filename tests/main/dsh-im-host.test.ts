@@ -35,7 +35,7 @@ vi.mock('../../src/main/services/dsh/plugin-install', () => ({
   ensureProfileHasEaaTools: mocks.ensureProfileHasEaaTools,
 }))
 
-import { DSH_IM_INSTALL_STAMP, DSH_IM_STAMP, DshImWebHost } from '../../src/main/services/dsh/im-host'
+import { DSH_IM_INSTALL_STAMP, DSH_IM_STAMP, DshImWebHost, onDshImHostEvent } from '../../src/main/services/dsh/im-host'
 import { EAA_HOST_UI_PATCH_FILE } from '../../src/main/services/dsh/im-host-ui'
 import { dshPluginLinkSpec } from '../../src/main/services/dsh/im-url'
 import { packageModuleDir, resolveDshProfileDir } from '../../src/main/services/dsh/plugin-links'
@@ -321,7 +321,7 @@ describe('DshImWebHost', () => {
       dshPluginLinkSpec(join(layout.imDir, 'integrations', 'eaa-panel')),
     )
 
-    host.stop()
+    await host.stop()
     recs = []
     p = host.open()
     await flushHelpers()
@@ -379,6 +379,32 @@ describe('DshImWebHost', () => {
     expect(realpathSync(packageModuleDir(profileDir, 'eaa-dsh-im-panel'))).toBe(realpathSync(panelDir))
   })
 
+  it('status 与 Host 事件只暴露同源入口，progress/install/closed 统一出口', async () => {
+    const layout = makeLayout()
+    const install = { im: true, roster: true, grades: true, grading: true, conduct: true, lab: true }
+    const events: Array<{ type: string }> = []
+    const unsubscribe = onDshImHostEvent((event) => events.push(event))
+    const host = makeHost(layout, { readInstallStatus: () => install })
+    try {
+      expect(host.status()).toMatchObject({ phase: 'idle', ready: false })
+      const pending = host.open()
+      await flushHelpers()
+      webChildren()[0].stdout.emit('data', 'dsh web: http://127.0.0.1:49336/?token=secret')
+      await pending
+      expect(host.status()).toEqual({
+        phase: 'ready', generation: 1, attempt: 0, ready: true, url: '/im/', install,
+      })
+      expect(JSON.stringify(host.status())).not.toContain('secret')
+      expect(host.getUpstreamUrl()).toContain('token=secret')
+      expect(events.map((event) => event.type)).toEqual(['progress', 'progress', 'install'])
+      await host.stop()
+      expect(events.at(-1)?.type).toBe('closed')
+    } finally {
+      unsubscribe()
+      await host.stop()
+    }
+  })
+
   it('120 秒无公告: 超时自愈 kill + releaseLaunch', async () => {
     vi.useFakeTimers()
     const layout = makeLayout()
@@ -419,7 +445,7 @@ describe('DshImWebHost', () => {
     const web = webChildren()[0]
     web.stdout.emit('data', 'dsh web: http://127.0.0.1:4/?t=w')
     await p
-    host.stop()
+    await host.stop()
     expect(web.kill).toHaveBeenCalled()
     expect(release).toHaveBeenCalled()
     // 重开: 新 web 子进程
@@ -429,5 +455,43 @@ describe('DshImWebHost', () => {
     webChildren()[1].stdout.emit('data', 'dsh web: http://127.0.0.1:5/?t=v')
     const r2 = await p2
     expect(r2.url).toBe('http://127.0.0.1:5/?t=v')
+  })
+
+  it('崩溃后清 URL/环境并按 backoff 重启；并发 open 去重且旧 generation 输出被忽略', async () => {
+    vi.useFakeTimers()
+    const layout = makeLayout()
+    const events: Array<{ type: string; generation?: number }> = []
+    const host = makeHost(layout, {
+      onSupervisorEvent: (event: { type: string; generation?: number }) => events.push(event),
+    })
+    const firstOpen = host.open()
+    await vi.advanceTimersByTimeAsync(20)
+    const oldChild = webChildren()[0]
+    oldChild.stdout.emit('data', 'dsh web: http://127.0.0.1:10/?t=old')
+    await firstOpen
+
+    oldChild.emit('exit', 1)
+    expect(host.supervisorState).toMatchObject({ phase: 'backoff', generation: 1, attempt: 1 })
+    expect(events.map((event) => event.type)).toEqual(['opening', 'ready', 'exit', 'backoff'])
+
+    const secondOpen = host.open()
+    const duplicateOpen = host.open()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(webChildren()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(webChildren()).toHaveLength(2)
+
+    // 旧代的公告/退出都不得覆盖新代 child、URL 或 supervisor 状态。
+    oldChild.stdout.emit('data', 'dsh web: http://127.0.0.1:11/?t=stale')
+    oldChild.emit('exit', 1)
+    expect(host.supervisorState).toMatchObject({ phase: 'opening', generation: 2 })
+    const newChild = webChildren()[1]
+    newChild.stdout.emit('data', 'dsh web: http://127.0.0.1:12/?t=new')
+    const [second, duplicate] = await Promise.all([secondOpen, duplicateOpen])
+    expect(second).toEqual({ ok: true, url: 'http://127.0.0.1:12/?t=new' })
+    expect(duplicate).toEqual(second)
+    expect(host.supervisorState).toMatchObject({ phase: 'ready', generation: 2, attempt: 1 })
+    void host.stop()
   })
 })

@@ -23,11 +23,13 @@ import {
   isAlreadyExistsError,
   registerRosterPrivacy,
 } from '../../services/profile-import'
+import { getDownloadService, isDownloadReference } from '../../services/webui/downloads'
+import { isOpaqueFileId, resolveUploadedFile } from '../../services/webui/file-plane'
 import { atomicWrite } from '../../utils/atomic-write'
 import { errText } from '../../utils/err-text'
 import { sanitizeClassId, sanitizeName } from '../../utils/sanitize'
 import { invalidateStudentsCacheNow } from '../eaa/cache'
-import { handleIpc } from '../handle'
+import { getWebUploadsDir, handleIpc, isWebUiInvokeEvent } from '../handle'
 import {
   buildClassIndex,
   MAX_IMPORT_ROWS,
@@ -48,17 +50,46 @@ async function fetchExistingStudentNames(): Promise<Set<string>> {
   return new Set(students.filter((s) => s.status !== 'Deleted').map((s) => s.name))
 }
 
+function webOwner(event: unknown): string {
+  const clientId = (event as { clientId?: unknown } | null)?.clientId
+  return typeof clientId === 'string' ? clientId : ''
+}
+
+async function resolveExcelInput(
+  event: unknown,
+  filePath: string,
+  extensions: string[],
+): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+  if (isWebUiInvokeEvent(event) && isOpaqueFileId(filePath)) {
+    try {
+      const file = await resolveUploadedFile(filePath, {
+        ownerClientId: webOwner(event),
+        uploadsDir: getWebUploadsDir(event),
+      })
+      return { ok: true, path: file.path }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  const validated = validateExcelFilePath(filePath, extensions)
+  if (!validated.ok) return validated
+  if (isWebUiInvokeEvent(event)) {
+    return { ok: false, error: 'WebUI Excel input requires an opaque fileId' }
+  }
+  return { ok: true, path: filePath }
+}
+
 export function registerStudentExcelHandlers(): void {
   handleIpc(
     IPC.IPC_STUDENTS_PARSE_EXCEL,
-    async (_e, filePath: string): Promise<StudentImportPreview> => {
-      const validated = validateExcelFilePath(filePath)
-      if (!validated.ok) {
-        return { success: false, error: validated.error, rows: [], errors: [], totalRows: 0 }
+    async (e, filePath: string): Promise<StudentImportPreview> => {
+      const resolved = await resolveExcelInput(e, filePath, ['.xlsx', '.xls', '.csv'])
+      if (!resolved.ok) {
+        return { success: false, error: resolved.error, rows: [], errors: [], totalRows: 0 }
       }
       // batch111: 多表合并 — 原 readExcelMatrix 只读首表,寄宿/走读分表
       // 第 2 表起学生全部丢失且无提示(Agent 链路早已用 parseStudentImportSheets)。
-      const sheets = readExcelSheets(filePath)
+      const sheets = readExcelSheets(resolved.path)
       const existingNames = await fetchExistingStudentNames()
       const classIndex = buildClassIndex(classService.list())
       return parseStudentImportSheets(sheets, existingNames, classIndex)
@@ -210,7 +241,36 @@ export function registerStudentExcelHandlers(): void {
 
   handleIpc(
     IPC.IPC_STUDENTS_IMPORT_TEMPLATE,
-    async (_e, filePath: string): Promise<StudentImportTemplateResult> => {
+    async (e, filePath: string): Promise<StudentImportTemplateResult> => {
+      if (isWebUiInvokeEvent(e)) {
+        const ownerClientId = webOwner(e)
+        if (!ownerClientId) return { success: false, error: 'WebUI clientId required' }
+        const downloads = getDownloadService()
+        const created = isDownloadReference(filePath)
+          ? {
+              reference: filePath,
+              download: undefined,
+            }
+          : await downloads.create({
+              filename: 'students-import-template.xlsx',
+              ownerClientId,
+            })
+        try {
+          const destination = downloads.resolveDestination(created.reference, ownerClientId)
+          const { utils, write } = loadXlsx()
+          const workbook = utils.book_new()
+          const worksheet = utils.aoa_to_sheet([[...TEMPLATE_HEADERS]])
+          worksheet['!cols'] = TEMPLATE_HEADERS.map((h) => ({ wch: Math.max(12, h.length + 4) }))
+          utils.book_append_sheet(workbook, worksheet, TEMPLATE_SHEET_NAME)
+          const buf = write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+          await atomicWrite(destination, buf)
+          const download = await downloads.finalize(created.reference, ownerClientId)
+          return { success: true, filePath: created.reference, download }
+        } catch (err) {
+          downloads.cancel(created.reference, ownerClientId)
+          throw err
+        }
+      }
       const validated = validateExcelFilePath(filePath, ['.xlsx'])
       if (!validated.ok) {
         return { success: false, error: validated.error }

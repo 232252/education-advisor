@@ -2,10 +2,15 @@
 // Preload API — AI 批改 (Grading) 域
 // =============================================================
 
-import type { GradingAPI, GradingRosterEntry } from '@shared/api/grading'
+import type {
+  GradingAPI,
+  GradingFileRef,
+  GradingPrintOptions,
+  GradingRosterEntry,
+} from '@shared/api/grading'
 import * as IPC from '@shared/ipc-channels'
 import { ipcInvoke } from '@shared/ipc-runtime'
-import type { GradingTaskStatus, PrintDuplexMode, TeacherReview } from '@shared/types'
+import type { GradingTaskStatus, TeacherReview } from '@shared/types'
 import { subscribe } from './subscribe'
 
 export const gradingApi: GradingAPI = {
@@ -14,14 +19,20 @@ export const gradingApi: GradingAPI = {
   // [r] 单个任务
   getTask: (taskId: string) => ipcInvoke(IPC.IPC_GRADING_GET, taskId),
   // [w] 新建任务
-  createTask: (input: unknown) => ipcInvoke(IPC.IPC_GRADING_CREATE, input),
+  createTask: (input: unknown) =>
+    ipcInvoke(IPC.IPC_GRADING_CREATE, { idempotencyKey: crypto.randomUUID() }, input),
   // [w] 更新任务
   updateTask: (taskId: string, patch: unknown) => ipcInvoke(IPC.IPC_GRADING_UPDATE, taskId, patch),
   // [c] 删除任务 — UI 二次确认
   deleteTask: (taskId: string) => ipcInvoke(IPC.IPC_GRADING_DELETE, taskId),
   // [w] 导入试卷
   importPapers: (taskId: string, batches) =>
-    ipcInvoke(IPC.IPC_GRADING_IMPORT_PAPERS, taskId, batches),
+    ipcInvoke(
+      IPC.IPC_GRADING_IMPORT_PAPERS,
+      { idempotencyKey: crypto.randomUUID() },
+      taskId,
+      batches,
+    ),
   // [w] 归组指派
   assignPaper: (taskId: string, paperId: string, studentName: string | null) =>
     ipcInvoke(IPC.IPC_GRADING_ASSIGN_PAPER, taskId, paperId, studentName),
@@ -33,7 +44,13 @@ export const gradingApi: GradingAPI = {
     ipcInvoke(IPC.IPC_GRADING_MERGE_PAPERS, taskId, anchorId, sourceId),
   // [w] 保存复核
   saveReview: (taskId: string, paperId: string, review: TeacherReview) =>
-    ipcInvoke(IPC.IPC_GRADING_SAVE_REVIEW, taskId, paperId, review),
+    ipcInvoke(
+      IPC.IPC_GRADING_SAVE_REVIEW,
+      { idempotencyKey: crypto.randomUUID() },
+      taskId,
+      paperId,
+      review,
+    ),
   // [w] 状态迁移
   setStatus: (taskId: string, status: GradingTaskStatus) =>
     ipcInvoke(IPC.IPC_GRADING_SET_STATUS, taskId, status),
@@ -52,9 +69,10 @@ export const gradingApi: GradingAPI = {
   readPaperFile: (taskId: string, storedName: string) =>
     ipcInvoke(IPC.IPC_GRADING_READ_FILE, taskId, storedName),
   // [w] 发布批改结果进学业管线
-  publish: (taskId: string) => ipcInvoke(IPC.IPC_GRADING_PUBLISH, taskId),
+  publish: (taskId: string) =>
+    ipcInvoke(IPC.IPC_GRADING_PUBLISH, { idempotencyKey: crypto.randomUUID() }, taskId),
   // [w] 样卷识别→量规草稿(视觉模型,无状态)
-  extractRubric: (paths: string[]) => ipcInvoke(IPC.IPC_GRADING_EXTRACT_RUBRIC, paths),
+  extractRubric: (refs: GradingFileRef[]) => ipcInvoke(IPC.IPC_GRADING_EXTRACT_RUBRIC, refs),
   // [w] 评分标准自动细化: 参考答案→逐题扣分点(纯文本模型,无状态)
   refineRubric: (questions) => ipcInvoke(IPC.IPC_GRADING_REFINE_RUBRIC, questions),
   // [w] 从卷面手写姓名/编号识别归属(视觉模型;唯一命中才自动指派)
@@ -70,14 +88,12 @@ export const gradingApi: GradingAPI = {
   overlaySilentPrint: (taskId, opts) =>
     ipcInvoke(IPC.IPC_GRADING_OVERLAY_SILENT_PRINT, taskId, opts),
   // [w] 套打回写: 母版标定
-  calibrateOverlayTemplate: (taskId, paths) =>
-    ipcInvoke(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, taskId, paths),
-  // [w] 成绩汇总 CSV 导出(渲染层保存对话框拿路径,主进程写盘)
-  exportSummaryCsv: (taskId: string, filePath: string) =>
-    ipcInvoke(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, taskId, filePath),
-  // [w] 逐页批注 PDF 直出(当前窗口 printToPDF;英寸口径自定义纸)
-  exportAnnotatedPdf: (
-    taskId: string,
-    opts: { filePath: string; paperSpecId?: string; duplexMode?: PrintDuplexMode },
-  ) => ipcInvoke(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, taskId, opts),
+  calibrateOverlayTemplate: (taskId, refs) =>
+    ipcInvoke(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, taskId, refs),
+  // [w] 成绩汇总 CSV Host 导出任务(一次性受控下载 ticket)
+  exportSummaryCsv: (taskId: string, opts?: { fileName?: string }) =>
+    ipcInvoke(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, taskId, opts),
+  // [w] 逐页批注 PDF Host 任务(隐藏窗口 + 精确纸型)
+  exportAnnotatedPdf: (taskId: string, opts: GradingPrintOptions) =>
+    ipcInvoke(IPC.IPC_GRADING_EXPORT_ANNOTATED_PDF, taskId, opts),
 }

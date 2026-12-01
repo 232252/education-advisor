@@ -46,6 +46,13 @@ import {
   gradingFromFilesTool,
   gradingSetStrategyTool,
   gradingPublishTool,
+  labCheckExperimentTool,
+  labFillGapsTool,
+  labGetUnitTool,
+  labImportSourceTool,
+  labListRoomsTool,
+  labSearchItemsTool,
+  labUpsertItemTool,
 } from '../../src/main/services/eaa-tools'
 
 describe('getToolsByCapability — 通配符', () => {
@@ -201,6 +208,32 @@ describe('getToolsByCapability — read / write 分组', () => {
   })
 })
 
+describe('getToolsByCapability — 实验室独立授权', () => {
+  it('lab_read 只含四个查询工具，不隐含写入或学生 read', () => {
+    expect(getToolsByCapability(['lab_read'])).toEqual([
+      labListRoomsTool,
+      labGetUnitTool,
+      labSearchItemsTool,
+      labCheckExperimentTool,
+    ])
+    expect(getToolsByCapability(['read'])).not.toContain(labListRoomsTool)
+  })
+
+  it('lab_write 只含三个需教师确认的写入工具', () => {
+    expect(getToolsByCapability(['lab_write'])).toEqual([
+      labImportSourceTool,
+      labFillGapsTool,
+      labUpsertItemTool,
+    ])
+    expect(getToolsByCapability(['lab_read'])).not.toContain(labUpsertItemTool)
+  })
+
+  it('all/* 不隐式授权实验室工具', () => {
+    expect(getToolsByCapability(['all'])).not.toContain(labListRoomsTool)
+    expect(getToolsByCapability(['all'])).not.toContain(labUpsertItemTool)
+  })
+})
+
 describe('getToolsByCapability — 组合 / 边界', () => {
   it('多项 capability 合并去重', () => {
     const tools = getToolsByCapability(['score', 'score', 'history'])
@@ -296,6 +329,8 @@ describe('allEAATools — 集合完整性', () => {
       'import_students',
       'import_grades',
       'grading',
+      'lab_read',
+      'lab_write',
     ]).map((t) => t.name)
     expect(names).not.toContain('eaa_delete_student')
     expect(names).toContain('eaa_restore_class')
@@ -303,5 +338,7 @@ describe('allEAATools — 集合完整性', () => {
     expect(names).toContain('eaa_delete_exam')
     expect(names).toContain('eaa_grading_set_strategy')
     expect(names).toContain('eaa_grading_from_files')
+    expect(names).toContain('lab_list_rooms')
+    expect(names).toContain('lab_upsert_item')
   })
 })

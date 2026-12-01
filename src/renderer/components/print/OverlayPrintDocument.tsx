@@ -33,6 +33,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { tr, useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
+import { hasWebUiCapability, isWebUiRuntime } from '../../lib/runtime-env'
 import { cn } from '../../lib/ui-utils'
 import { toast } from '../../stores/toastStore'
 import { Button } from '../Button'
@@ -76,6 +77,11 @@ export function OverlayPrintDocument({
   printOrder,
 }: OverlayPrintDocumentProps) {
   const { t } = useT()
+  const canSilentPrint = !isWebUiRuntime() || hasWebUiCapability('native-device')
+  const silentPrintUnavailable = t(
+    'page.grading.overlay.silentUnavailable',
+    '静默打印需 native-device 能力，远程教师账号请使用本机桌面应用。',
+  )
   const [sizes, setSizes] = useState<SizeMap>({})
   const [specId, setSpecId] = useState<string>(() => task.overlayPrint?.paperSpecId ?? '')
   const [calibration, setCalibration] = useState<OverlayCalibration>(
@@ -100,6 +106,7 @@ export function OverlayPrintDocument({
   const paperAnchorRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   useEffect(() => {
+    if (!canSilentPrint) return
     let alive = true
     getAPI()
       .sys.listPrinters()
@@ -110,7 +117,7 @@ export function OverlayPrintDocument({
     return () => {
       alive = false
     }
-  }, [])
+  }, [canSilentPrint])
 
   const loadMaster = async () => {
     const tpl = task.overlayTemplate
@@ -144,6 +151,10 @@ export function OverlayPrintDocument({
   }
 
   const silentPrint = async () => {
+    if (!canSilentPrint) {
+      toast.warning(silentPrintUnavailable)
+      return
+    }
     if (viewMode === 'calibration') {
       toast.warning(t('page.grading.overlay.silentCalib', '请先返回套打预览,再按顺序套打'))
       return
@@ -162,6 +173,7 @@ export function OverlayPrintDocument({
         paperSpecId: effectiveSpecId,
         order: printOrder,
         duplexMode,
+        paperIds: views.map((view) => view.paper.id),
       })
       if (res.data?.ok) {
         toast.success(
@@ -562,6 +574,8 @@ export function OverlayPrintDocument({
             size="sm"
             variant="success"
             loading={silentPrinting}
+            disabled={!canSilentPrint}
+            title={canSilentPrint ? undefined : silentPrintUnavailable}
             onClick={() => void silentPrint()}
           >
             {silentPrinting

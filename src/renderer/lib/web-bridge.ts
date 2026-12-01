@@ -1,10 +1,16 @@
 // =============================================================
 // 浏览器 WebUI — WS/WSS 传输,组装与 Electron 相同的 window.api
 // 令牌来自 ?k= 或 sessionStorage;两处都没有时凭网关种的 Cookie 连(batch247)
+// 首次连接保持原语义;成功连接后断线自动指数退避重连。
 // =============================================================
 
-import { setIpcRuntime } from '@shared/ipc-runtime'
-import { setWebUiRuntime } from './runtime-env'
+import { type IpcEventScope, type IpcInvokeOptions, setIpcRuntime } from '@shared/ipc-runtime'
+import {
+  getWebUiClientId,
+  setHostGeneration,
+  setWebUiCapabilities,
+  setWebUiRuntime,
+} from './runtime-env'
 
 interface RpcResult {
   id?: string
@@ -12,7 +18,35 @@ interface RpcResult {
   channel?: string
   data?: unknown
   message?: string
+  code?: string
+  capability?: string
+  recoverAction?: string
 }
+
+class HostRpcError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+    readonly capability?: string,
+    readonly recoverAction?: string,
+  ) {
+    super(message)
+    this.name = 'HostRpcError'
+  }
+}
+
+interface PendingInvoke {
+  resolve: (v: unknown) => void
+  reject: (e: Error) => void
+  replay?: IdempotentReplay
+}
+
+interface IdempotentReplay {
+  frame: string
+}
+
+const INITIAL_RECONNECT_DELAY_MS = 500
+const MAX_RECONNECT_DELAY_MS = 30_000
 
 function readToken(): string {
   const params = new URLSearchParams(window.location.search)
@@ -35,26 +69,57 @@ function readToken(): string {
   }
 }
 
+function readClientId(): string {
+  return getWebUiClientId()
+}
+
+function triggerDownload(value: unknown): void {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const download = (value as { download?: { url?: unknown } }).download
+  if (!download || typeof download.url !== 'string' || !download.url) return
+  const anchor = document.createElement('a')
+  anchor.href = download.url
+  anchor.rel = 'noopener'
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+}
+
+function invokeOptions(firstArg: unknown): IpcInvokeOptions | undefined {
+  if (!firstArg || typeof firstArg !== 'object' || Array.isArray(firstArg)) return undefined
+  const key = (firstArg as IpcInvokeOptions).idempotencyKey
+  return typeof key === 'string' && key.length > 0 ? { idempotencyKey: key } : undefined
+}
+
 export function installWebBridge(): Promise<boolean> {
-  const https = window.location.protocol === 'https:'
-  const http = window.location.protocol === 'http:'
+  const protocol = window.location.protocol
+  const https = protocol === 'https:'
+  const http = protocol === 'http:'
   if (!https && !http) {
     return Promise.resolve(false)
   }
   const token = readToken()
+  const clientId = readClientId()
   // batch247:没有 token 也连。第一次用 ?k= 打开后网关种下 Cookie(ea_k),之后从书签 / 历史重访
   // 是没有 k 的:页面本身凭 Cookie 打得开,可桥以前见到没 token 就不连——应用起不来,还提示
   // 「确认地址里带有访问令牌」。网关的 WS 升级同样认 Cookie(浏览器握手时自己带上),连就是了;
   // 真没有 Cookie 时握手不过,走下面的 error / 超时照常拒装。
-  const wsUrl = token
-    ? `${https ? 'wss' : 'ws'}://${window.location.host}/ws?k=${encodeURIComponent(token)}`
-    : `${https ? 'wss' : 'ws'}://${window.location.host}/ws`
+  // 内部 Host 与远程 WebUI 都从当前页面 origin 推导同源 WS；认证由浏览器 Cookie 携带。
+  const wsUrl = `${https ? 'wss' : 'ws'}://${window.location.host}/ws${token ? `?k=${encodeURIComponent(token)}` : ''}`
 
   return new Promise((resolve) => {
     let settled = false
-    const ws = new WebSocket(wsUrl)
-    const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+    let firstConnectionFailed = false
+    let socket: WebSocket | null = null
+    let everOpened = false
+    let reconnectTimer: number | null = null
+    let reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+    const pending = new Map<string, PendingInvoke>()
+    // 断线时所有调用方都会立即收到 reject;仅显式幂等的帧保留到重连后重放。
+    const replayQueue: IdempotentReplay[] = []
     const listeners = new Map<string, Set<(data: unknown) => void>>()
+    const subscriptionScopes = new Map<string, { scope: IpcEventScope; count: number }>()
     let nextId = 1
     // 防呆: 连接关闭标志 — close 后新 invoke 不得入 pending 永久挂起
     // (ws.send 静默丢弃且不会再有 close 事件),立即 reject。
@@ -62,81 +127,229 @@ export function installWebBridge(): Promise<boolean> {
     const timer = window.setTimeout(() => {
       if (!settled) {
         settled = true
+        firstConnectionFailed = true
         resolve(false)
       }
     }, 8000)
 
-    ws.addEventListener('open', () => {
-      if (settled) return
-      settled = true
-      window.clearTimeout(timer)
-      setWebUiRuntime(true)
-      setIpcRuntime({
-        invoke(channel, ...args) {
-          const id = String(nextId++)
-          return new Promise((res, rej) => {
-            // 防呆: 连接已关闭 → 立即拒绝,不入 pending 挂起
-            if (closed) {
-              rej(new Error('WebUI connection closed'))
-              return
-            }
-            pending.set(id, { resolve: res, reject: rej })
-            ws.send(JSON.stringify({ id, type: 'invoke', channel, args }))
-          })
-        },
-        on(channel, listener) {
-          let set = listeners.get(channel)
-          if (!set) {
-            set = new Set()
-            listeners.set(channel, set)
-          }
-          set.add(listener)
-          return () => {
-            set?.delete(listener)
-          }
-        },
-        send(channel, ...args) {
-          ws.send(JSON.stringify({ type: 'send', channel, args }))
-        },
-      })
-      resolve(true)
-    })
-
-    ws.addEventListener('message', (ev) => {
-      let msg: RpcResult
-      try {
-        msg = JSON.parse(String(ev.data)) as RpcResult
-      } catch {
-        return
-      }
-      if (msg.type === 'event' && msg.channel) {
-        const set = listeners.get(msg.channel)
-        if (set) {
-          for (const cb of set) cb(msg.data)
-        }
-        return
-      }
-      if (!msg.id) return
-      const waiter = pending.get(msg.id)
-      if (!waiter) return
-      pending.delete(msg.id)
-      if (msg.type === 'error') waiter.reject(new Error(msg.message || 'WebUI RPC error'))
-      else waiter.resolve(msg.data)
-    })
-
-    ws.addEventListener('error', () => {
-      if (!settled) {
-        settled = true
-        window.clearTimeout(timer)
-        resolve(false)
-      }
-    })
-    ws.addEventListener('close', () => {
+    const rejectPending = (): void => {
       closed = true
       for (const waiter of pending.values()) {
+        if (waiter.replay) replayQueue.push(waiter.replay)
         waiter.reject(new Error('WebUI connection closed'))
       }
       pending.clear()
-    })
+    }
+
+    const scheduleReconnect = (): void => {
+      if (!everOpened || reconnectTimer !== null) return
+      const delay = reconnectDelay
+      reconnectDelay = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null
+        connect()
+      }, delay)
+    }
+
+    const sendSubscription = (ws: WebSocket, channel: string, scope: IpcEventScope): void => {
+      if (ws.readyState !== 1) return
+      ws.send(JSON.stringify({ type: 'subscribe', channel, ...scope }))
+    }
+
+    const flushSubscriptions = (ws: WebSocket): void => {
+      for (const [key, entry] of subscriptionScopes) {
+        if (entry.count > 0) sendSubscription(ws, key.split('\n')[0], entry.scope)
+      }
+    }
+
+    const runtime = {
+      invoke(channel: string, ...args: unknown[]): Promise<unknown> {
+        const id = String(nextId++)
+        const options = invokeOptions(args[0])
+        const rpcArgs = options ? args.slice(1) : args
+        const frame = JSON.stringify({
+          id,
+          type: 'invoke',
+          channel,
+          clientId,
+          args: rpcArgs,
+          ...(options ? { idempotencyKey: options.idempotencyKey } : {}),
+        })
+        return new Promise((res, rej) => {
+          // 防呆: 连接已关闭 → 立即拒绝,不入 pending 挂起。
+          if (closed || !socket || socket.readyState !== 1) {
+            rej(new Error('WebUI connection closed'))
+            return
+          }
+          pending.set(id, {
+            resolve: res,
+            reject: rej,
+            replay: options ? { frame } : undefined,
+          })
+          try {
+            socket.send(frame)
+          } catch (error) {
+            pending.delete(id)
+            rej(error instanceof Error ? error : new Error('WebUI invoke failed'))
+          }
+        })
+      },
+      on(
+        channel: string,
+        listener: (data: unknown) => void,
+        scope: IpcEventScope = {},
+      ): () => void {
+        let set = listeners.get(channel)
+        if (!set) {
+          set = new Set()
+          listeners.set(channel, set)
+        }
+        set.add(listener)
+        const key = `${channel}\n${JSON.stringify(scope)}`
+        const subscription = subscriptionScopes.get(key)
+        if (subscription) subscription.count += 1
+        else {
+          subscriptionScopes.set(key, { scope, count: 1 })
+          if (socket) sendSubscription(socket, channel, scope)
+        }
+        return () => {
+          set?.delete(listener)
+          const current = subscriptionScopes.get(key)
+          if (!current) return
+          current.count -= 1
+          if (current.count > 0) return
+          subscriptionScopes.delete(key)
+          if (
+            ![...listeners.values()].some((items) => items.size > 0) ||
+            !listeners.get(channel)?.size
+          ) {
+            socket?.send(JSON.stringify({ type: 'unsubscribe', channel }))
+          }
+        }
+      },
+      send(channel: string, ...args: unknown[]): void {
+        // 普通发送永不跨连接重放;断线期间直接丢弃,与旧 WebSocket.send 行为一致。
+        if (closed || !socket || socket.readyState !== 1) return
+        socket.send(JSON.stringify({ type: 'send', channel, clientId, args }))
+      },
+    }
+
+    const connect = (): void => {
+      closed = false
+      const ws = new WebSocket(wsUrl)
+      socket = ws
+
+      ws.addEventListener('open', () => {
+        // 首次握手超时/失败后迟到的 open 不得改变拒装结果。
+        if (firstConnectionFailed) return
+        clearTimeout(timer)
+        const reconnected = everOpened
+        everOpened = true
+        reconnectDelay = INITIAL_RECONNECT_DELAY_MS
+        closed = false
+        setWebUiRuntime(true)
+        // 重连后重新安装 runtime;监听器与退订函数继续使用同一份映射。
+        setIpcRuntime({ ...runtime })
+        flushSubscriptions(ws)
+        resolve(true)
+        if (reconnected) window.dispatchEvent(new CustomEvent('ea:host-reconnected'))
+        const replays = replayQueue.splice(0)
+        for (const replay of replays) {
+          // 重放没有原始调用方等待结果:调用方已在断线时收到明确 reject。
+          // 保留相同 id/key,由服务端幂等去重;响应仅作释放,不自动重发普通写入。
+          try {
+            ws.send(replay.frame)
+          } catch {
+            /* 下一次 close 会处理后续重连 */
+          }
+        }
+      })
+
+      ws.addEventListener('message', (ev) => {
+        let msg: RpcResult
+        try {
+          msg = JSON.parse(String(ev.data)) as RpcResult
+        } catch {
+          return
+        }
+        if (msg.type === 'ping') {
+          if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'pong', at: Date.now() }))
+          return
+        }
+        if (msg.type === 'pong') return
+        if (msg.type === 'hello') {
+          const hello = msg as RpcResult & { capabilities?: unknown; generation?: unknown }
+          if (Array.isArray(hello.capabilities)) {
+            setWebUiCapabilities(
+              hello.capabilities.filter((item): item is string => typeof item === 'string'),
+            )
+          }
+          if (typeof hello.generation === 'number') setHostGeneration(hello.generation)
+          return
+        }
+        if (msg.type === 'snapshot') {
+          const snapshot = msg as RpcResult & { capabilities?: unknown; generation?: unknown }
+          if (Array.isArray(snapshot.capabilities)) {
+            setWebUiCapabilities(
+              snapshot.capabilities.filter((item): item is string => typeof item === 'string'),
+            )
+          }
+          if (typeof snapshot.generation === 'number') setHostGeneration(snapshot.generation)
+          window.dispatchEvent(
+            new CustomEvent('ea:host-snapshot', { detail: { generation: snapshot.generation } }),
+          )
+          return
+        }
+        if (msg.type === 'event' && msg.channel) {
+          const set = listeners.get(msg.channel)
+          if (set) {
+            for (const cb of set) cb(msg.data)
+          }
+          return
+        }
+        if (!msg.id) return
+        const waiter = pending.get(msg.id)
+        if (!waiter) return
+        pending.delete(msg.id)
+        if (msg.type === 'error') {
+          waiter.reject(
+            new HostRpcError(
+              msg.message || 'WebUI RPC error',
+              msg.code,
+              msg.capability,
+              msg.recoverAction,
+            ),
+          )
+        } else {
+          triggerDownload(msg.data)
+          waiter.resolve(msg.data)
+        }
+      })
+
+      ws.addEventListener('error', () => {
+        if (!settled) {
+          settled = true
+          firstConnectionFailed = true
+          clearTimeout(timer)
+          resolve(false)
+        }
+      })
+      ws.addEventListener('close', () => {
+        // 忽略已被新连接替换的旧 socket 事件,避免旧 close 拒绝新请求。
+        if (socket !== ws) return
+        rejectPending()
+        socket = null
+        scheduleReconnect()
+      })
+    }
+
+    try {
+      connect()
+    } catch {
+      settled = true
+      firstConnectionFailed = true
+      clearTimeout(timer)
+      resolve(false)
+    }
   })
 }

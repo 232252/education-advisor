@@ -22,6 +22,7 @@ import {
   listenHost,
   tokenBits,
   WEBUI_ACCESS_TOKEN_KEY,
+  WEBUI_OWNER_TOKEN_KEY,
 } from './webui/security'
 import {
   ensureWebUiTls,
@@ -52,6 +53,7 @@ function asBind(value: unknown): WebUiBind {
 class WebUiService {
   private handle: GatewayHandle | null = null
   private token = ''
+  private ownerToken = ''
   private fingerprint: string | null = null
   private usingCustomCert = false
   private lastError: string | null = null
@@ -114,6 +116,22 @@ class WebUiService {
     return this.token
   }
 
+  private ensureOwnerToken(): string {
+    if (isUsableAccessToken(this.ownerToken)) return this.ownerToken
+    const stored = keystoreService.getSecret(WEBUI_OWNER_TOKEN_KEY) || ''
+    if (isUsableAccessToken(stored)) {
+      this.ownerToken = stored
+      return this.ownerToken
+    }
+    if (!keystoreService.loaded) {
+      void this.awaitKeystore()
+      return ''
+    }
+    this.ownerToken = generateAccessToken()
+    keystoreService.setSecret(WEBUI_OWNER_TOKEN_KEY, this.ownerToken)
+    return this.ownerToken
+  }
+
   /** keystore 加载在途的等待(同一时刻只挂一个) */
   private keystoreWait: Promise<void> | null = null
 
@@ -152,6 +170,7 @@ class WebUiService {
       s.general.webUiTlsCertPath || '',
       s.general.webUiTlsKeyPath || '',
       this.token,
+      this.ownerToken,
     ].join('|')
   }
 
@@ -166,10 +185,15 @@ class WebUiService {
     const bind = asBind(s.general.webUiBind)
     const ipv6 = s.general.webUiIpv6 !== false
     const token = this.ensureToken()
+    const ownerToken = this.ensureOwnerToken()
     const port = this.handle?.port ?? clampPort(s.general.webUiPort)
     const listening = this.handle !== null
     const urlOpts = { protocol, ipv6, includeLan: bind !== 'loopback' }
     const urls = listening ? listListenUrls(port, token, urlOpts) : []
+    const ownerUrls =
+      listening && ownerToken
+        ? listListenUrls(port, ownerToken, { protocol, ipv6: false, includeLan: false })
+        : []
     const direct = listening
       ? listDirectAccess(port, token, urlOpts)
       : { loopback: [], lanIpv4: [], lanIpv6: [] }
@@ -189,6 +213,8 @@ class WebUiService {
       usingCustomCert: this.usingCustomCert,
       tokenBits: tokenBits(token),
       accessToken: token,
+      ownerAccessToken: ownerToken,
+      ownerUrls,
       error: this.lastError,
     }
   }
@@ -204,6 +230,7 @@ class WebUiService {
     await keystoreService.ready()
     keystoreService.deleteSecret(LEGACY_CF_TUNNEL_SECRET_KEY)
     this.ensureToken()
+    this.ensureOwnerToken()
     if (!this.tick) {
       this.tick = setInterval(() => {
         void this.syncFromSettings()
@@ -226,6 +253,7 @@ class WebUiService {
     // batch250:令牌以 keystore 为准,等它加载落定再定(startKey 里有令牌)
     await keystoreService.ready()
     this.ensureToken()
+    this.ensureOwnerToken()
     const key = this.startKey()
     if (!want) {
       await this.stop()
@@ -272,6 +300,7 @@ class WebUiService {
    */
   forgetAccessToken(): void {
     this.token = ''
+    this.ownerToken = ''
   }
 
   async openInBrowser(): Promise<{ success: boolean; url?: string; error?: string }> {
@@ -365,6 +394,7 @@ class WebUiService {
           this.handle = await startWebUiGateway({
             port,
             token,
+            ownerToken: this.ownerToken || undefined,
             protocol,
             bind,
             ipv6,

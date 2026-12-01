@@ -3,12 +3,15 @@
 // 默认：局域网可达，但公网来源丢弃；令牌不轮换，长度固定。
 // =============================================================
 
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 
 export const WEBUI_ACCESS_TOKEN_KEY = 'webui-access-token'
+/** 本地 Web 管理端凭据；不能由普通 teacher 链接自选。 */
+export const WEBUI_OWNER_TOKEN_KEY = 'webui-owner-token'
+export const WEBUI_CLIENT_COOKIE = 'ea_cid'
 /** 旧 Cloudflare 隧道密钥，启动时清掉 */
 export const LEGACY_CF_TUNNEL_SECRET_KEY = 'webui-cf-tunnel-token'
 export const ACCESS_TOKEN_BYTES = 32
@@ -167,9 +170,11 @@ export function remoteAllowed(
 export function originAllowed(
   req: Pick<IncomingMessage, 'headers'>,
   protocol: WebUiProtocol,
+  allowedOrigins: readonly string[] = [],
 ): boolean {
   const origin = req.headers.origin
   if (!origin) return true
+  if (allowedOrigins.includes(origin)) return true
   try {
     const o = new URL(origin)
     if (o.protocol !== `${protocol}:`) return false
@@ -200,7 +205,7 @@ export function parseRequestUrl(req: IncomingMessage): URL | null {
  * 会盖过浏览器记住的新 Cookie(401,还计一次失败)。
  * 畸形百分号编码的那一条跳过,不影响其余凭据(防呆见下)。
  */
-export function tokensFromRequest(req: IncomingMessage): string[] {
+export function tokensFromRequest(req: IncomingMessage, cookieName = 'ea_k'): string[] {
   const out: string[] = []
   const url = parseRequestUrl(req)
   const q = url?.searchParams.get('k')
@@ -213,7 +218,7 @@ export function tokensFromRequest(req: IncomingMessage): string[] {
   const header = req.headers['x-ea-token']
   if (typeof header === 'string' && header) out.push(header)
   const cookie = req.headers.cookie || ''
-  const m = /(?:^|;\s*)ea_k=([^;]+)/.exec(cookie)
+  const m = new RegExp(`(?:^|;\\s*)${cookieName}=([^;]+)`).exec(cookie)
   if (m) {
     // 防呆: 畸形百分号编码(如 ea_k=%)使 decodeURIComponent 抛 URIError,
     // 网关 admit 无 try-catch → 未鉴权请求即可崩溃主进程。这一条丢弃,走正常鉴权失败。
@@ -226,14 +231,50 @@ export function tokensFromRequest(req: IncomingMessage): string[] {
   return out
 }
 
-/** 请求带来的第一份凭据(顺序见 tokensFromRequest);没有给空串 */
-export function tokenFromRequest(req: IncomingMessage): string {
-  return tokensFromRequest(req)[0] ?? ''
+export function clientIdFromRequest(
+  req: Pick<IncomingMessage, 'headers'>,
+  secret?: string,
+  cookieName = WEBUI_CLIENT_COOKIE,
+): string {
+  const cookie = req.headers.cookie || ''
+  const match = new RegExp(`(?:^|;\\s*)${cookieName}=([^;]+)`).exec(cookie)
+  if (!match?.[1]) return ''
+  try {
+    const raw = decodeURIComponent(match[1])
+    const [value, signature] = raw.split('.')
+    if (!value || !/^[A-Za-z0-9_-]{8,128}$/.test(value)) return ''
+    if (secret) {
+      if (!signature) return ''
+      const expected = createHmac('sha256', secret).update(value).digest('base64url')
+      const a = Buffer.from(signature)
+      const b = Buffer.from(expected)
+      if (a.length !== b.length || !timingSafeEqual(a, b)) return ''
+    }
+    return value
+  } catch {
+    return ''
+  }
 }
 
-export function sessionCookie(token: string, secure: boolean): string {
+export function clientIdCookie(
+  clientId: string,
+  secret?: string,
+  cookieName = WEBUI_CLIENT_COOKIE,
+): string {
+  const value = secret
+    ? `${clientId}.${createHmac('sha256', secret).update(clientId).digest('base64url')}`
+    : clientId
+  return `${cookieName}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict`
+}
+
+/** 请求带来的第一份凭据(顺序见 tokensFromRequest);没有给空串 */
+export function tokenFromRequest(req: IncomingMessage, cookieName = 'ea_k'): string {
+  return tokensFromRequest(req, cookieName)[0] ?? ''
+}
+
+export function sessionCookie(token: string, secure: boolean, cookieName = 'ea_k'): string {
   const parts = [
-    `ea_k=${encodeURIComponent(token)}`,
+    `${cookieName}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Strict',

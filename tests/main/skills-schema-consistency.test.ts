@@ -30,6 +30,7 @@ vi.mock('electron', () => ({
 }))
 
 const { allEAATools } = await import('../../src/main/services/eaa/tools/registry')
+const { labReadTools, labWriteTools } = await import('../../src/main/services/eaa/tools/lab-tools')
 const { allFileTools } = await import('../../src/main/services/file-tools')
 const { allUtilityTools } = await import('../../src/main/services/utility-tools')
 const { createMemoryTool } = await import('../../src/main/services/agent/memory-tool')
@@ -48,6 +49,8 @@ const REPO_ROOT = path.resolve(__dirname, '../..')
 /** 全量工具目录(含工厂创建的 agent 工具,统一起见 catalog 用假 deps 构建) */
 const catalog = [
   ...allEAATools,
+  ...labReadTools,
+  ...labWriteTools,
   ...allFileTools,
   ...allUtilityTools,
   createMemoryTool('consistency-test'),

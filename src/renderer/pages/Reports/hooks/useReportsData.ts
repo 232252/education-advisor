@@ -29,6 +29,8 @@ export function useReportsData() {
   const [content, setContent] = useState('')
   const [contentLoading, setContentLoading] = useState(false)
   const [generating, setGenerating] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
   // onData 闭包用 ref 读最新选中项,fetchList 依赖收口为稳定引用
   const selectedNameRef = useRef(selectedName)
   selectedNameRef.current = selectedName
@@ -127,16 +129,35 @@ export function useReportsData() {
     }
   }, [fetchList])
 
+  const downloadSelected = useCallback(async () => {
+    const name = selectedNameRef.current
+    if (!name || downloading) return
+    setDownloadError(null)
+    setDownloading(true)
+    try {
+      const r = await getAPI().reports.download(name)
+      if (!r.success && !r.canceled) {
+        setDownloadError(r.error ?? tr('reports.downloadFailed', {}))
+      }
+    } catch (err) {
+      setDownloadError(errText(err))
+    } finally {
+      setDownloading(false)
+    }
+  }, [downloading])
+
   return {
     entries,
     loading,
-    error: loadError ?? generateError,
+    error: loadError ?? generateError ?? downloadError,
     selectedName,
     content,
     contentLoading,
     generating,
+    downloading,
     select,
     fetchList,
     generateNow,
+    downloadSelected,
   }
 }

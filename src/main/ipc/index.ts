@@ -17,6 +17,7 @@ import { registerDshImHandlers } from './dsh-im-handlers'
 import { registerEAAHandlers } from './eaa-handlers'
 import { registerFeishuHandlers } from './feishu-handlers'
 import { registerGradingHandlers } from './grading-handlers'
+import { registerLabHandlers } from './lab-handlers'
 import { registerLogHandlers } from './log-handlers'
 import { registerMcpHandlers } from './mcp-handlers'
 import { registerMemoryHandlers } from './memory-handlers'
@@ -44,7 +45,7 @@ export async function registerAllHandlers(win: BrowserWindow) {
   registerChannelHandlers(win)
   registerDshImHandlers(win)
   registerOfficeKitHandlers()
-  registerReportsHandlers()
+  registerReportsHandlers(win)
   registerProfileHandlers()
   registerLogHandlers()
   registerFeishuHandlers(win)
@@ -54,6 +55,7 @@ export async function registerAllHandlers(win: BrowserWindow) {
   registerMcpHandlers(win)
   registerAcademicHandlers()
   registerGradingHandlers(win)
+  registerLabHandlers()
   registerBackupHandlers(win)
   registerMemoryHandlers(win)
   registerTeacherConfirmHandlers(win)

@@ -7,6 +7,7 @@ import ReactDOM from 'react-dom/client'
 import { createWindowApi } from '../main/preload/api/create-window-api'
 import { App } from './App'
 import { initHtmlLang, startHealWatcher } from './i18n'
+import { setWebApiOverride } from './lib/ipc-client'
 import { installWebBridge } from './lib/web-bridge'
 import type { WindowAPI } from './lib/window-api'
 // Inter Variable(西文/数字主字体) — 必须在 globals.css 之前加载，
@@ -50,19 +51,18 @@ function renderApp(): void {
 }
 
 async function boot(): Promise<void> {
-  if (!window.api) {
-    const ok = await installWebBridge()
-    if (!ok) {
-      renderConnecting(
-        window.location.protocol !== 'https:' && window.location.protocol !== 'http:'
-          ? '请使用桌面应用给出的访问地址。'
-          : '无法连上本机 WebUI。请先确认桌面应用正在运行，且 WebUI 已设为「长期开启」或处在定时时段；然后用桌面应用设置里带访问令牌的地址重新打开（换过令牌或清过浏览器数据后需要重新扫码）。',
-      )
-      return
-    }
-    window.api = createWindowApi() as WindowAPI
+  const ok = await installWebBridge()
+  if (ok) {
+    const api = createWindowApi() as WindowAPI
+    setWebApiOverride(api)
+    renderApp()
+    return
   }
-  renderApp()
+  renderConnecting(
+    window.location.protocol !== 'https:' && window.location.protocol !== 'http:'
+      ? '请使用桌面应用给出的访问地址。'
+      : '无法连上本机 WebUI。请先确认桌面应用正在运行，且 WebUI 已设为「长期开启」或处在定时时段；然后用桌面应用设置里带访问令牌的地址重新打开（换过令牌或清过浏览器数据后需要重新扫码）。',
+  )
 }
 
 void boot()

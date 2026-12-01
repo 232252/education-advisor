@@ -2,7 +2,11 @@
 // IPC API 类型 — 会话工作目录 (window.api.workspace)
 // =============================================================
 
+import type { WebDownloadInfo } from './sys'
+
 export interface WorkspaceFileEntry {
+  /** WebUI opaque 文件句柄；桌面为空 */
+  fileId?: string
   /** 相对会话目录的路径（正斜杠） */
   path: string
   size: number
@@ -17,5 +21,12 @@ export interface WorkspaceAPI {
   saveAs: (
     sessionId: string,
     relPath: string,
-  ) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>
+  ) => Promise<{
+    success: boolean
+    path?: string
+    canceled?: boolean
+    error?: string
+    /** WebUI 一次性受控下载 */
+    download?: WebDownloadInfo
+  }>
 }

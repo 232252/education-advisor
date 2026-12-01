@@ -7,6 +7,7 @@
 import type { AgentStatusPayload, CronTask } from '@shared/types'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setWebUiRuntime } from '../../../lib/runtime-env'
 import { useAgentStore } from '../../../stores/agent/store'
 import { useNotificationStore } from '../../../stores/notificationStore'
 import { _resetCronNameCacheForTest, useNotificationListener } from '../useNotificationListener'
@@ -17,6 +18,7 @@ const cronListMock = vi.fn<() => Promise<CronTask[]>>()
 
 beforeEach(() => {
   vi.clearAllMocks()
+  setWebUiRuntime(false)
   localStorage.clear()
   useNotificationStore.getState().clear()
   _resetCronNameCacheForTest()
@@ -37,6 +39,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  setWebUiRuntime(false)
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   delete (window as unknown as { api?: unknown }).api
 })
 
@@ -148,6 +153,56 @@ describe('useNotificationListener — agent 事件', () => {
   it('未挂载 listener 时事件不产生通知', () => {
     emitAgentEvent({ agentId: 'a1', status: 'error', error: 'x' })
     expect(useNotificationStore.getState().notifications).toHaveLength(0)
+  })
+})
+
+describe('useNotificationListener — Web 系统通知', () => {
+  function installNotification(permission: NotificationPermission) {
+    const ctor = vi.fn()
+    Object.assign(ctor, { permission, requestPermission: vi.fn(async () => permission) })
+    vi.stubGlobal('Notification', ctor)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    return ctor
+  }
+
+  it('Web 已授权且前台时同时发送系统通知和应用内通知', () => {
+    const ctor = installNotification('granted')
+    setWebUiRuntime(true)
+    render(<Probe />)
+    emitAgentEvent({ agentId: 'a1', status: 'error', error: 'API 超时' })
+    expect(ctor).toHaveBeenCalledTimes(1)
+    expect(useNotificationStore.getState().notifications).toHaveLength(1)
+  })
+
+  it('后台时回退应用内通知，不发送系统通知', () => {
+    const ctor = installNotification('granted')
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    setWebUiRuntime(true)
+    render(<Probe />)
+    emitAgentEvent({ agentId: 'a1', status: 'error', error: 'API 超时' })
+    expect(ctor).not.toHaveBeenCalled()
+    expect(useNotificationStore.getState().notifications).toHaveLength(1)
+  })
+
+  it('拒绝授权或不支持时保留应用内通知', () => {
+    installNotification('denied')
+    setWebUiRuntime(true)
+    const { unmount } = render(<Probe />)
+    emitAgentEvent({ agentId: 'a1', status: 'error', error: 'API 超时' })
+    expect(useNotificationStore.getState().notifications).toHaveLength(1)
+    unmount()
+    vi.stubGlobal('Notification', undefined)
+    render(<Probe />)
+    emitAgentEvent({ agentId: 'a1', status: 'error', error: 'still in app' })
+    expect(useNotificationStore.getState().notifications).toHaveLength(2)
+  })
+
+  it('Electron 不调用浏览器 Notification', () => {
+    const ctor = installNotification('granted')
+    render(<Probe />)
+    emitAgentEvent({ agentId: 'a1', status: 'error', error: 'desktop' })
+    expect(ctor).not.toHaveBeenCalled()
+    expect(useNotificationStore.getState().notifications).toHaveLength(1)
   })
 })
 

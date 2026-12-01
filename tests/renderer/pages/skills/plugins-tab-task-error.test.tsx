@@ -24,7 +24,7 @@ vi.mock('../../../../src/renderer/lib/ipc-client', () => ({
     ollama: { detect: async () => ({ running: false, models: [] }) },
     grading: { listTasks: mocks.listTasks },
     dshIm: {
-      pluginInstall: async () => ({ im: true, roster: true, grades: true, grading: true, conduct: true }),
+      pluginInstall: async () => ({ im: true, roster: true, grades: true, grading: true, conduct: true, lab: true }),
     },
     officeKit: {
       status: async () => ({ state: 'ready', source: 'bundled' }),

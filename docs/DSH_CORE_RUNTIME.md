@@ -3,7 +3,7 @@
 - 状态：已拍板。方向变更须再明确同意。
 - 日期：2026-11-11
 - 范围：教育参谋桌面端随包的 DeepSeek Harness 底层。不改变「Latest 仍是 v3.3.3、未确认不合并正式版」的发布纪律。
-- 相关文档：[插件化远景](./DSH_PLUGIN_VISION.md)、[架构总述](./ARCHITECTURE.md)、[安装包离线瘦身](./superpowers/specs/2026-11-09-installer-offline-slim.md)、[官方插件标准与产品插件化计划](./DSH_PLUGIN_STANDARD.md)
+- 相关文档：[插件化远景](./DSH_PLUGIN_VISION.md)、[架构总述](./ARCHITECTURE.md)、[安装包离线瘦身](./superpowers/specs/2026-11-09-installer-offline-slim.md)、[官方插件标准与产品插件化计划](./DSH_PLUGIN_STANDARD.md)、[ADR 0012：Electron 外壳、进程内 Host 与同源 Web 数据面](./decisions/0012-electron-shell-in-process-host-same-origin-web.md)
 
 这份文档把三件事定死：底层用哪些能力、哪些只是官方界面可以丢掉、以后官方小升级怎样做到改版本号再跑 GitHub CI 就能跟上。
 
@@ -16,6 +16,7 @@
 3. **大部分能力都留在运行时里。** 不因为暂时不对教师模型开放，就把官方工具包从运行时删掉。包在，以后能用；对模型可见与否，用补丁按行 id 开关，和「装没装」分开。
 4. **小升级要对齐官方，少改宿主。** 同主线的小更新（补包、修 bug、加渠道、加工具行）应做到：改一处版本号，跑 GitHub CI，通过就打测试预发布。只有官方公开 API 或加载模型发生大变动时，才接受这边重构。
 5. **禁止用行号或改官方前端源码来适配。** 补丁只认 cordis 行 id 和已约定的公开接口。魔改官方界面越深，每次升级越贵，这正好是要避免的。
+6. **宿主按 W1 → W2 → W3 收口。** 先补 WebUI 全功能，再让桌面壳加载同一 Web 模式，最后把 Host 收口到主进程并实现 loopback 同源、零自定义协议、零业务 IPC。同源不等于无认证。
 
 ---
 
@@ -201,10 +202,11 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 均先在本机改、装、测，通过后再推 GitHub、打测试预发布。不自动改 Latest，不把未确认的正式版覆盖上去。
 
 1. **把本文定为随包与升级政策。** 在 CI 里补第 4.3 节门禁（可先在现有测试中加清单，再接到 Quality gates）。
-2. **连接中心回到 IM 面板。** 插件链接必须指向当前解压目录；安装戳要带路径。不要再打开官方 Harness 首页。这是功能修复，不是改方向。
-3. **打包按官方 sdk 闭包 + 显示层排除规则出运行时。** 现有插件在打包时预装进 profile；运行时不带 `pnpm` 树，也不带 `@pnpm/exe`。连接中心只用最小 IM 宿主。
-4. **对话界面补齐循环可视化**（工具调用、思考、用量），始终用本应用 UI，不嵌官方页。
-5. 之后的产品功能，按 [插件化远景](./DSH_PLUGIN_VISION.md) 和 [官方插件标准](./DSH_PLUGIN_STANDARD.md) 以官方 bundle / 技能形态往这层核心上加。模型设置是第一个按该标准落地的项：把路由写进 profile 层的 `llm-pi-ai` 配置，不再把 EAA/pi 目录事后 `--patch` 进 DSH。
+2. **按 W1/W2/W3 完成宿主收口。** W1 先补 WebUI 文件、下载、打印、备份、dsh-im、事件与重连；W2 让桌面壳使用同一 Web Renderer；W3 直接加载 loopback 同源 Host 并删除业务 IPC。详见 [适配路线图](./DSH_ADAPTATION_ROADMAP.md)。
+3. **连接中心回到 IM 面板。** 插件链接必须指向当前解压目录；安装戳要带路径。不要再打开官方 Harness 首页。这是功能修复，不是改方向。
+4. **打包按官方 sdk 闭包 + 显示层排除规则出运行时。** 现有插件在打包时预装进 profile；运行时不带 `pnpm` 树，也不带 `@pnpm/exe`。连接中心只用最小 IM 宿主。
+5. **对话界面补齐循环可视化**（工具调用、思考、用量），始终用本应用 UI，不嵌官方页。
+6. 之后的产品功能，按 [插件化远景](./DSH_PLUGIN_VISION.md) 和 [官方插件标准](./DSH_PLUGIN_STANDARD.md) 以官方 bundle / 技能形态往这层核心上加。模型设置已经落地：路由写在 profile 层的 `llm-pi-ai` 配置，不再把 EAA/pi 目录事后 `--patch` 进 DSH。
 
 ---
 
@@ -214,4 +216,5 @@ Office 转 PDF 用的 `office-kit`、随包 Node，属于产品功能或运行�
 - 不把官方「探索未至之境」嵌进对话，也不再靠裁剪官方页来化妆。
 - 不从运行时删除官方工具包，只为了「现在模型用不到」。
 - 不把 `pnpm` 或 `@pnpm/exe` 随包。教师机不在现场安装插件；以后的插件都是开发完成后再打进安装包。
+- 不新增私有 Host sidecar 或 Node IPC 业务控制面。
 - 未经确认，不把本路线的包发成正式版或改 Latest。

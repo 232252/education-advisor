@@ -23,6 +23,7 @@ import type {
   EAAValidateData,
   SetStudentMetaParams,
 } from '@shared/types'
+import type { WebDownloadInfo } from './sys'
 
 export interface EaaAPI {
   info: () => Promise<EAAResult<EAAInfoData>>
@@ -37,7 +38,11 @@ export interface EaaAPI {
   tag: (tag?: string) => Promise<EAAResult<EAATagListData | EAATagDetailData>>
   stats: () => Promise<EAAResult<EAAStatsData>>
   validate: () => Promise<EAAResult<EAAValidateData>>
-  export: (format: string, outputFile?: string) => Promise<EAAResult<string>>
+  /** WebUI outputFile 可传 saveAs 返回的 download:<ticket> */
+  export: (
+    format: string,
+    outputFile?: string,
+  ) => Promise<EAAResult<string> & { download?: WebDownloadInfo }>
   listStudents: () => Promise<EAAResult<EAAStudentList>>
   addStudent: (name: string) => Promise<EAAResult<string>>
   deleteStudent: (name: string, reason?: string) => Promise<EAAResult<string>>
@@ -46,7 +51,7 @@ export interface EaaAPI {
   codes: () => Promise<EAAResult<EAACodesData>>
   doctor: () => Promise<EAAResult<EAADoctorData>>
   summary: (since?: string, until?: string) => Promise<EAAResult<EAASummaryData>>
-  dashboard: (outputDir?: string) => Promise<EAAResult<string>>
+  dashboard: (outputDir?: string) => Promise<EAAResult<string> & { download?: WebDownloadInfo }>
   exportFormats: () => Promise<string[]>
   invalidateCache: () => Promise<{ success: boolean }>
 }

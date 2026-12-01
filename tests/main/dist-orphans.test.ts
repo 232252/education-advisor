@@ -37,7 +37,6 @@ function pollutedDir() {
   write(dir, 'agent-service-A1b2C3d4.cjs.map', '{"version":3}')
   write(dir, 'cron-service-B2c3D4e5.cjs', 'module.exports = {}')
   write(dir, 'identify-papers-C3d4E5f6.cjs', 'module.exports = {}')
-  write(dir, 'preload.cjs', 'require("electron")')
   const stale = new Map<string, number>()
   for (const name of [
     'identify-papers-D4e5F6a7.cjs',
@@ -62,7 +61,6 @@ const LIVE = [
   'cron-service-B2c3D4e5.cjs',
   'identify-papers-C3d4E5f6.cjs',
   'index.cjs',
-  'preload.cjs',
 ].sort()
 
 describe('dist/main orphan detection', () => {
@@ -72,7 +70,7 @@ describe('dist/main orphan detection', () => {
     expect(result.exists).toBe(true)
     expect(result.undecidable).toBe(false)
     expect(result.ok).toBe(false)
-    expect(result.entriesPresent).toEqual(['index.cjs', 'preload.cjs'])
+    expect(result.entriesPresent).toEqual(['index.cjs'])
     expect(result.live).toEqual(LIVE)
     expect(names(result.orphans)).toEqual([...stale.keys()].sort())
     expect(result.orphanBytes).toBe([...stale.values()].reduce((a, b) => a + b, 0))
@@ -142,7 +140,7 @@ describe('dist/main orphan detection', () => {
   })
 
   it('keeps the entries list pinned to the real build outputs', () => {
-    expect(MAIN_OUTDIR_ENTRIES).toEqual(['index.cjs', 'preload.cjs'])
+    expect(MAIN_OUTDIR_ENTRIES).toEqual(['index.cjs'])
     expect(collectLiveFiles(pollutedDir().dir).live).toEqual(LIVE)
   })
 })
@@ -156,7 +154,6 @@ describe('dist/main orphan collection', () => {
     expect(result.skipped).toEqual([])
     expect(result.orphanBytes).toBe([...stale.values()].reduce((a, b) => a + b, 0))
     expect(readdirSync(dir).sort()).toEqual([...LIVE, 'assets', 'notes.txt'].sort())
-    expect(readFileSync(join(dir, 'preload.cjs'), 'utf8')).toBe('require("electron")')
     expect(findOrphanFiles(dir).ok).toBe(true)
   })
 
@@ -226,7 +223,7 @@ describe('orphan collection wiring', () => {
     const hook = plugin?.writeBundle as unknown as (this: unknown, options: { dir: string }) => void
     hook.call({ info: () => {}, warn: () => {} }, { dir })
     expect(readdirSync(dir).filter((name) => stale.has(name))).toEqual([])
-    expect(readdirSync(dir)).toContain('preload.cjs')
+    expect(readdirSync(dir)).toContain('index.cjs')
     expect(readdirSync(dir)).toContain('notes.txt')
   })
 
@@ -239,20 +236,11 @@ describe('orphan collection wiring', () => {
     expect(readdirSync(dir)).toContain('openai-F6a7B8c9.cjs')
   })
 
-  it('the preload build still shares the directory without owning the collection', async () => {
-    const { default: config } = (await import('../../vite.config.preload.ts')) as unknown as { default: { plugins?: unknown[]; build: { emptyOutDir: boolean } } }
-    expect(config.build.emptyOutDir).toBe(false)
-    expect(JSON.stringify(config.plugins ?? [])).not.toContain('ea:gc-main-outdir')
-    const main = readFileSync(join(root, 'vite.config.main.ts'), 'utf8')
-    expect(main).toContain('emptyOutDir: false')
-    expect(main).toContain("from './scripts/lib/dist-orphans.mjs'")
-  })
-
   it('the pack wrapper refuses orphans and a dist/main without both entries', () => {
     const wrapper = readFileSync(join(root, 'scripts', 'run-electron-builder.mjs'), 'utf8')
     expect(wrapper).toContain("from './lib/dist-orphans.mjs'")
     expect(wrapper).toContain('findOrphanFiles(')
-    expect(wrapper).toContain("'index.cjs', 'preload.cjs'")
+    expect(wrapper).toContain("'index.cjs'")
   })
 
   it('check:bundle runs the orphan guard after the build', () => {

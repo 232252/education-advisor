@@ -54,7 +54,11 @@ describe('chatApi — invoke 通道与参数', () => {
       model: 'gpt-4o',
     }
     void chatApi.saveMessage(msg)
-    expect(mocks.invoke).toHaveBeenCalledWith(IPC.IPC_CHAT_SAVE_MESSAGE, msg)
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      IPC.IPC_CHAT_SAVE_MESSAGE,
+      { idempotencyKey: expect.any(String) },
+      msg,
+    )
   })
 
   it('loadMessages: 透传可选 sessionId', () => {

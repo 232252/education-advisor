@@ -9,7 +9,7 @@
 // =============================================================
 
 import { debug } from '@shared/debug'
-import { app, protocol } from 'electron'
+import { app } from 'electron'
 import { startApp } from './bootstrap/app-lifecycle'
 import { mainState } from './bootstrap/state'
 import { stopDshImHost } from './ipc/dsh-im-handlers'
@@ -19,6 +19,7 @@ import { feishuBotService } from './services/channels/adapters/feishu/connection
 import { cronService } from './services/cron-service'
 import { dbService } from './services/db-service'
 import { eaaBridge } from './services/eaa-bridge'
+import { internalHostService } from './services/internal-host-service'
 import { keystoreService } from './services/keystore-service'
 import { ollamaService } from './services/ollama-service'
 import { settingsService } from './services/settings-service'
@@ -57,21 +58,6 @@ app.setAppUserModelId('com.education-advisor.app')
 // 在此提前开跑,与 Chromium 引导期并行,把 openDatabase/建表/预编译的耗时
 // 完全移出首帧关键路径(startApp 中的 await 直取同一 in-flight Promise)
 void dbService.init()
-
-// P0 修复: 注册 app:// 自定义协议，解决生产模式 file:// 协议下 ES Module CORS 问题
-// 必须在 app.whenReady() 之前调用
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: 'app',
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
-    },
-  },
-])
 
 // 启用 CDP 远程调试(arch-P0-3 修复: remote-allow-origins 限 localhost 防同网段 RCE)
 // 测试阶段默认开启(用户指示: "直接开着吧,真正到要用就是说生产级别的时候再关闭掉")
@@ -150,8 +136,6 @@ app.on('before-quit', () => {
   // P1-10: 终止 in-flight EAA 子进程 + 清空读缓存 + 清空隐私密码
   // 同步操作, 放在 before-quit 避免阻塞 will-quit 的异步清理链
   eaaBridge.shutdown()
-  stopDshImHost()
-  void webUiService.shutdown()
 })
 
 // H-1 修复: 应用退出前 flush settings/keystore 待写数据,避免数据丢失
@@ -176,8 +160,22 @@ app.on('will-quit', (event) => {
     // P1-10: 优雅关闭 agent 服务(abort 运行中的 agent + 销毁 MCP 连接)
     // 内部含 5 秒超时, 不会阻塞退出
     agentService.shutdown().catch((err) => {
-      log('warn', 'main', `agent service shutdown failed on quit: ${err}`)
+      log('warn', 'main', `agent service shutdown failed: ${errText(err)}`)
     }),
+    internalHostService.stop().catch((err) => {
+      log('warn', 'main', `internal host shutdown failed: ${errText(err)}`)
+    }),
+    stopDshImHost().catch((err) => {
+      log('warn', 'main', `dsh-im shutdown failed: ${errText(err)}`)
+    }),
+    webUiService.shutdown().catch((err) => {
+      log('warn', 'main', `webui shutdown failed: ${errText(err)}`)
+    }),
+    import('./services/print-service')
+      .then(({ printService }) => printService.dispose())
+      .catch((err) => {
+        log('warn', 'main', `print service shutdown failed: ${errText(err)}`)
+      }),
   ]).finally(() => {
     app.exit(0)
   })
@@ -188,7 +186,15 @@ app.on('will-quit', (event) => {
 // 一律拒绝: 应用无此类需求,防渲染内容静默申请高权限 API
 const ALLOWED_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write'])
 app.on('web-contents-created', (_event, contents) => {
-  contents.on('will-navigate', (event) => {
+  contents.on('will-navigate', (event, url) => {
+    const current = contents.getURL()
+    if (current) {
+      try {
+        if (new URL(url).origin === new URL(current).origin) return
+      } catch {
+        // 非 HTTP(S) 导航继续阻止
+      }
+    }
     event.preventDefault()
   })
   contents.session.setPermissionRequestHandler((_wc, permission, callback) => {

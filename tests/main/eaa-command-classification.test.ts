@@ -17,4 +17,9 @@ describe('WRITE_COMMANDS', () => {
   it('replay 仍保持 JSON 输出分类', () => {
     expect(JSON_COMPATIBLE_COMMANDS.has('replay')).toBe(true)
   })
+
+  it('lab 读写都经桥串行，并保持 JSON 输出', () => {
+    expect(WRITE_COMMANDS.has('lab')).toBe(true)
+    expect(JSON_COMPATIBLE_COMMANDS.has('lab')).toBe(true)
+  })
 })

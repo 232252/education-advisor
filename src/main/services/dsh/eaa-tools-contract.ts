@@ -1,7 +1,7 @@
 /**
  * 与 vendor 里各插件的 cordis.patch.yml 约定的名字。改插件时两边一起改。
  *
- * 一个功能一个插件：花名册、成绩、批改各自一条 MCP 连接。
+ * 一个功能一个插件：花名册、成绩、批改、实验室各自一条 MCP 连接。
  * 没被点名的工具（操行查询、加减分、文件、委托）仍走 eaa-tools。
  * 某次运行的工具集里没有某一组，宿主就不注入那组的地址，插件保持关闭。
  */
@@ -51,6 +51,16 @@ export const EAA_GRADING_TOOLS = [
   'eaa_grading_publish',
 ] as const
 
+export const EAA_LAB_TOOLS = [
+  'lab_list_rooms',
+  'lab_get_unit',
+  'lab_search_items',
+  'lab_import_source',
+  'lab_fill_gaps',
+  'lab_check_experiment',
+  'lab_upsert_item',
+] as const
+
 const CONDUCT_PLUGIN: EaaPluginContract = {
   dirName: 'eaa-tools',
   serverName: EAA_TOOLS_SERVER_NAME,
@@ -80,6 +90,13 @@ export const EAA_PLUGINS: readonly EaaPluginContract[] = [
     urlEnv: 'EAA_GRADING_MCP_URL',
     tokenEnv: 'EAA_GRADING_MCP_TOKEN',
     toolNames: EAA_GRADING_TOOLS,
+  },
+  {
+    dirName: 'eaa-lab',
+    serverName: 'lab',
+    urlEnv: 'EAA_LAB_MCP_URL',
+    tokenEnv: 'EAA_LAB_MCP_TOKEN',
+    toolNames: EAA_LAB_TOOLS,
   },
   CONDUCT_PLUGIN,
 ]

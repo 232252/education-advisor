@@ -106,7 +106,7 @@ if (wantsWindows) {
 // dist/main must be the tree the current build wrote. Chunks left by earlier builds are not
 // referenced by any entry, and NSIS would pack them (2026-11-28: 205 stale files, +41 MiB).
 const distOrphans = findOrphanFiles(join(ROOT, 'dist', 'main'))
-const missingEntries = ['index.cjs', 'preload.cjs'].filter((name) => !distOrphans.entriesPresent.includes(name))
+const missingEntries = ['index.cjs'].filter((name) => !distOrphans.entriesPresent.includes(name))
 if (missingEntries.length > 0) {
   fail(`dist/main is missing ${missingEntries.join(', ')}. Run npm run build before electron-builder.`)
 }

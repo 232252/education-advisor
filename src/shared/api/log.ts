@@ -2,6 +2,8 @@
 // 日志系统 API 类型(单一来源: preload 实现按此注解)
 // =============================================================
 
+import type { WebDownloadInfo } from './sys'
+
 /** 日志文件条目(按 stream/date 分割命名) */
 export interface LogFileInfo {
   stream: string
@@ -14,7 +16,10 @@ export interface LogFileInfo {
 export interface LogExportResult {
   canceled: boolean
   bytes: number
-  path: string
+  /** 桌面路径；WebUI 不回传主机路径 */
+  path?: string
+  /** WebUI 一次性受控下载 */
+  download?: WebDownloadInfo
 }
 
 export interface LogAPI {

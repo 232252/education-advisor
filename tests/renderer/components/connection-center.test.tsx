@@ -2,7 +2,7 @@
 // 连接中心(2026-09-13) — 面板渲染/动作矩阵/WebUI 状态机/QrCode/Section 锚点揭示
 // =============================================================
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -10,14 +10,12 @@ vi.mock('../../../src/renderer/stores/toastStore', async () =>
   (await import('../helpers/mock-toast')).mockToastStore,
 )
 
-const dshImShow = vi.fn()
-const dshImHide = vi.fn()
+const dshImOpen = vi.fn()
 
 vi.mock('../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({
     dshIm: {
-      show: (bounds: unknown) => dshImShow(bounds),
-      hide: () => dshImHide(),
+      open: () => dshImOpen(),
       onClosed: () => () => {},
       onProgress: () => () => {},
     },
@@ -139,8 +137,7 @@ describe('computePanelBox', () => {
 
 describe('ConnectionCenterPanel', () => {
   beforeEach(() => {
-    dshImShow.mockReset().mockResolvedValue({ ok: true })
-    dshImHide.mockReset().mockResolvedValue(undefined)
+    dshImOpen.mockReset().mockResolvedValue({ ok: true, url: '/im/' })
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       x: 40,
       y: 80,
@@ -160,45 +157,40 @@ describe('ConnectionCenterPanel', () => {
     vi.restoreAllMocks()
   })
 
-  it('按面板区域让主进程贴上 IM 视图，不把登录地址放进页面', async () => {
+  it('打开固定同源 iframe，不测量坐标也不读取 token', async () => {
     renderPanel()
     expect(await screen.findByText('连接中心')).not.toBeNull()
     expect(screen.getByRole('button', { name: '数据同步' })).not.toBeNull()
     expect(screen.queryByText('左侧选择平台完成登录')).toBeNull()
-    await waitFor(() => expect(dshImShow).toHaveBeenCalled())
-    expect(dshImShow.mock.calls[0][0]).toMatchObject({ x: 40, y: 80, width: 900, height: 640 })
-    expect(screen.queryByTitle('dsh-im')).toBeNull()
+    const frame = await screen.findByTitle('dsh-im')
+    expect(frame.getAttribute('src')).toBe('/im/')
+    expect(frame.getAttribute('src')).not.toContain('token')
+    expect(dshImOpen).toHaveBeenCalledTimes(1)
   })
 
-  it('打开后不再每帧重复贴视图', async () => {
-    let rafCalls = 0
-    const real = window.requestAnimationFrame.bind(window)
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
-      rafCalls += 1
-      return real(cb as FrameRequestCallback)
-    })
+  it('resize 不重复调用 open 或依赖 WebContentsView 坐标', async () => {
     renderPanel()
-    await waitFor(() => expect(dshImShow).toHaveBeenCalled())
-    const afterOpen = rafCalls
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    expect(rafCalls).toBe(afterOpen)
+    await screen.findByTitle('dsh-im')
+    fireEvent(window, new Event('resize'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(dshImOpen).toHaveBeenCalledTimes(1)
   })
 
   it('宿主没起来时显示错误，并可重试', async () => {
-    dshImShow.mockResolvedValueOnce({ ok: false, error: 'dsh 还没装好' })
+    dshImOpen.mockResolvedValueOnce({ ok: false, error: 'dsh 还没装好' })
     renderPanel()
     expect(await screen.findByText('dsh 还没装好')).not.toBeNull()
-    dshImShow.mockResolvedValueOnce({ ok: true })
+    dshImOpen.mockResolvedValueOnce({ ok: true, url: '/im/' })
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
-    await waitFor(() => expect(dshImShow).toHaveBeenCalledTimes(2))
+    await screen.findByTitle('dsh-im')
+    expect(dshImOpen).toHaveBeenCalledTimes(2)
     expect(screen.queryByText('dsh 还没装好')).toBeNull()
   })
 })
 
 describe('ConnectionCenter', () => {
   beforeEach(() => {
-    dshImShow.mockReset().mockResolvedValue({ ok: true })
-    dshImHide.mockReset().mockResolvedValue(undefined)
+    dshImOpen.mockReset().mockResolvedValue({ ok: true, url: '/im/' })
   })
   afterEach(cleanup)
 

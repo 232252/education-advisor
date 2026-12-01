@@ -9,9 +9,29 @@ export interface DshImBounds {
   height: number
 }
 
+export interface DshImOpenResult {
+  ok: boolean
+  /** 固定同源入口；内部带 token 的宿主 URL 不进入 React。 */
+  url?: '/im/'
+  error?: string
+}
+
 export interface DshImShowResult {
   ok: boolean
   error?: string
+}
+
+export type DshImHostPhase = 'idle' | 'opening' | 'ready' | 'backoff' | 'failed' | 'stopped'
+
+export interface DshImHostStatus {
+  phase: DshImHostPhase
+  generation: number
+  attempt: number
+  nextRetryAt?: number
+  lastError?: string
+  ready: boolean
+  url?: '/im/'
+  install?: EducationPluginInstall
 }
 
 /**
@@ -34,19 +54,24 @@ export interface EducationPluginInstall {
   grading: boolean
   /** 操行工具（eaa-tools） */
   conduct: boolean
+  /** 实验室台账（eaa-lab） */
+  lab: boolean
 }
 
 export interface DshImAPI {
-  /**
-   * 在主窗口里按这块区域贴上 dsh web。
-   * 登录令牌留在主进程：dsh 的会话 cookie 是 SameSite=Strict，跨源 iframe 带不走。
-   */
+  /** 启动内部 Host；只返回固定 /im/ 同源入口，绝不返回 token。 */
+  open: () => Promise<DshImOpenResult>
+  status: () => Promise<DshImHostStatus>
+  stop: () => Promise<{ ok: boolean }>
+  /** 桌面可选 WebContentsView 优化，不是正常 Web 流程的前置条件。 */
   show: (bounds: DshImBounds) => Promise<DshImShowResult>
   hide: () => Promise<void>
-  /** 子视图里按下 Esc 时通知面板关闭 */
+  /** 桌面子视图里按下 Esc 时通知面板关闭 */
   onClosed: (callback: () => void) => () => void
   /** 读本机 sdk / web 安装戳，不触发安装 */
   pluginInstall: () => Promise<EducationPluginInstall>
   /** 启动阶段进度（依赖下载/插件安装/web 起动），面板加载态显示用 */
   onProgress: (callback: (progress: DshImBootProgress) => void) => () => void
+  /** 安装状态与 progress/closed 一样从 Host 事件统一扇出。 */
+  onInstall: (callback: (install: EducationPluginInstall) => void) => () => void
 }

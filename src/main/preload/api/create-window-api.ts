@@ -15,6 +15,7 @@ import { dshImApi } from './dsh-im'
 import { eaaApi } from './eaa'
 import { feishuApi } from './feishu'
 import { gradingApi } from './grading'
+import { labApi } from './lab'
 import { logApi } from './log'
 import { mcpApi } from './mcp'
 import { memoryApi } from './memory'
@@ -55,6 +56,7 @@ export function createWindowApi() {
     backup: backupApi,
     reports: reportsApi,
     grading: gradingApi,
+    lab: labApi,
     memory: memoryApi,
     teacherConfirm: teacherConfirmApi,
     agentQuestion: agentQuestionApi,

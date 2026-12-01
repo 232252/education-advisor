@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   requestTeacherConfirm,
+  requireTeacherConfirm,
   resetTeacherConfirmForTests,
   setTeacherConfirmSender,
 } from '../../src/main/services/teacher-confirm'
@@ -33,6 +34,7 @@ describe('requestTeacherConfirm — 超时兜底', () => {
 
   it('教师在超时前回传 → 正常解析(不回归)', async () => {
     let capturedId = ''
+    // sender 只推送,不模拟回传(教师未点击/窗口已销毁)
     setTeacherConfirmSender((req) => {
       capturedId = req.id
     })
@@ -41,5 +43,16 @@ describe('requestTeacherConfirm — 超时兜底', () => {
     const { resolveTeacherConfirm } = await import('../../src/main/services/teacher-confirm')
     resolveTeacherConfirm(capturedId, true)
     await expect(p).resolves.toBe(true)
+  })
+
+  it('教师取消实验室写入 → 明确提示台账未更改', async () => {
+    let capturedId = ''
+    setTeacherConfirmSender((req) => {
+      capturedId = req.id
+    })
+    const pending = requireTeacherConfirm({ kind: 'lab-write', detail: '写入试管' })
+    const { resolveTeacherConfirm } = await import('../../src/main/services/teacher-confirm')
+    resolveTeacherConfirm(capturedId, false)
+    await expect(pending).rejects.toThrow('教师取消了实验室写入，实验室台账未更改')
   })
 })

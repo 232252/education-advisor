@@ -22,10 +22,14 @@ import { settingsService } from '../services/settings-service'
 import { syncNativeTheme } from '../services/theme-service'
 import { updateTray } from '../services/tray-service'
 import { parseHhMm } from '../services/webui/schedule'
-import { LEGACY_CF_TUNNEL_SECRET_KEY, WEBUI_ACCESS_TOKEN_KEY } from '../services/webui/security'
+import {
+  LEGACY_CF_TUNNEL_SECRET_KEY,
+  WEBUI_ACCESS_TOKEN_KEY,
+  WEBUI_OWNER_TOKEN_KEY,
+} from '../services/webui/security'
 import { webUiService } from '../services/webui-service'
 import { log, setLogLevel } from '../utils/logger'
-import { handleIpc } from './handle'
+import { handleIpc, isWebUiNativeDeniedEvent } from './handle'
 import {
   applyManagedSecretPlaceholders,
   clearManagedCredentials,
@@ -138,16 +142,28 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
   app.setLoginItemSettings({ openAtLogin: currentSettings.general.autoStart })
 
   // H-9 修复: 加 try-catch
-  handleIpc(IPC.IPC_SETTINGS_GET, async () => {
+  handleIpc(IPC.IPC_SETTINGS_GET, async (event) => {
     // PERF: 命中缓存直接返回(避免 structuredClone + keystore 查询)
     const cached = settingsGetCache.get('response')
-    if (cached) return cached
+    if (cached) {
+      if (!isWebUiNativeDeniedEvent(event)) return cached
+      const remote = structuredClone(cached)
+      remote.general.dataDir = ''
+      remote.general.webUiTlsCertPath = ''
+      remote.general.webUiTlsKeyPath = ''
+      return remote
+    }
     const settings = settingsService.getSettings()
     // keystore 里有凭据的密文字段用占位符回显(真实密钥不返回)
     applyManagedSecretPlaceholders(settings)
     applyLocalChannelSecretPlaceholders(settings)
     settingsGetCache.set('response', settings)
-    return settings
+    if (!isWebUiNativeDeniedEvent(event)) return settings
+    const remote = structuredClone(settings)
+    remote.general.dataDir = ''
+    remote.general.webUiTlsCertPath = ''
+    remote.general.webUiTlsKeyPath = ''
+    return remote
   })
 
   /** 落盘之后「改了就要联动」的动作,每种路径一处 */
@@ -287,6 +303,7 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
       await channelManager.stop(info.manifest.id, { userInitiated: true }).catch(() => {})
     }
     keystoreService.deleteSecret(WEBUI_ACCESS_TOKEN_KEY)
+    keystoreService.deleteSecret(WEBUI_OWNER_TOKEN_KEY)
     keystoreService.deleteSecret(LEGACY_CF_TUNNEL_SECRET_KEY)
     // batch247:keystore 里的 WebUI 令牌删了,服务内存里那份也要丢——否则本次会话里旧令牌仍有效
     webUiService.forgetAccessToken()
