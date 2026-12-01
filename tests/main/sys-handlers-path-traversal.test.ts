@@ -191,7 +191,11 @@ describe('sys-handlers 信任边界', () => {
 
   it('read-file 允许桌面读取受控上传根目录；WebUI 绝对路径必须改为 opaque fileId', async () => {
     const desktop = await invoke(IPC.IPC_SYS_READ_FILE, desktopEvent, uploadedFile)
-    expect(desktop).toMatchObject({ success: true, content: 'uploaded content', path: uploadedFile })
+    expect(desktop).toMatchObject({
+      success: true,
+      content: 'uploaded content',
+      path: await fsp.realpath(uploadedFile),
+    })
     await expect(invoke(IPC.IPC_SYS_READ_FILE, webEvent(), uploadedFile)).resolves.toMatchObject({
       success: false,
       error: expect.stringContaining('opaque fileId'),

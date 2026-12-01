@@ -34,7 +34,7 @@ describe('WebUI file plane', () => {
     await registerUploadedFile({ fileId, absolutePath: file, ownerClientId: 'client-a', uploadsDir: uploads })
     await expect(
       resolveUploadedFile(fileId, { ownerClientId: 'client-a', uploadsDir: uploads }),
-    ).resolves.toMatchObject({ path: file, name: 'notes.txt', size: 5 })
+    ).resolves.toMatchObject({ path: await fsp.realpath(file), name: 'notes.txt', size: 5 })
     await expect(
       resolveUploadedFile(fileId, { ownerClientId: 'client-b', uploadsDir: uploads }),
     ).rejects.toThrow('access denied')
@@ -54,7 +54,7 @@ describe('WebUI file plane', () => {
     })
     await expect(resolveFileReference(fileId, { ownerClientId: 'client-a' })).resolves.toMatchObject({
       kind: 'session',
-      path: sessionFile,
+      path: await fsp.realpath(sessionFile),
     })
     await expect(resolveFileReference(fileId, { ownerClientId: 'client-b' })).rejects.toThrow(
       'access denied',

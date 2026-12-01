@@ -164,7 +164,7 @@ describe('网关上传收件', () => {
       ).split('.')[0],
       uploadsDir,
     })
-    expect(path.dirname(uploaded.path)).toBe(uploadsDir)
+    expect(path.dirname(uploaded.path)).toBe(await fsp.realpath(uploadsDir))
     expect(await fsp.readFile(uploaded.path, 'utf8')).toBe('hello')
     expect(await namesIn()).toEqual([path.basename(uploaded.path)])
   })

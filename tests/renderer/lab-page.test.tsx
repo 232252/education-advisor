@@ -102,8 +102,8 @@ describe('LabPage M1', () => {
     render(<LabPage />)
     await screen.findByText('烧杯')
     fireEvent.click(screen.getByRole('button', { name: '新增器材' }))
-    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '试管' } })
-    fireEvent.change(screen.getByLabelText('数量'), { target: { value: '24' } })
+    fireEvent.change(await screen.findByLabelText('名称'), { target: { value: '试管' } })
+    fireEvent.change(await screen.findByLabelText('数量'), { target: { value: '24' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(mocks.upsertItem).toHaveBeenCalledTimes(1))
     expect(mocks.upsertItem).toHaveBeenCalledWith({
