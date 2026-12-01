@@ -1,6 +1,6 @@
 # 教育参谋 DSH 三阶段架构适配路线图
 
-- 状态：W1/W2/W3 本地实现与验收已完成；三平台远端门禁已接入，待远端运行
+- 状态：W1/W2/W3 实现、本地验收与 Windows/macOS/Linux 三平台远端 CI 均已完成
 - 日期：2026-12-01
 - 决策：[ADR 0012：Electron 外壳、进程内 Host 与同源 Web 数据面](./decisions/0012-electron-shell-in-process-host-same-origin-web.md)
 - 验收清单：[WebUI 功能矩阵](./WEBUI_FEATURE_MATRIX.md)
@@ -37,7 +37,7 @@ Electron 外壳
 - WebUI 已具备 opaque fileId、受控下载、打印/PDF、备份、dsh-im 代理、心跳、重连快照、事件隔离和幂等重放。
 - 真实 Electron/Chromium 探针通过：HTTP 与独立 HTTPS、390×844 移动视口与 1280×800 桌面视口、`nativeIpcCalls=0`、`registeredNativeChannels=0`，上传回读、备份 ZIP、hello/snapshot、dsh-im、精确证书信任、错误 Host/旧 token 拒绝与端口释放均通过。
 - 最终验收命令：`npm test`、`npm run typecheck`、`npm run lint`、`npm run build`、`npm run check:bundle`、`npm run ipc:contract`、`npm run verify:webui:boot`、`npm run verify:dsh`、`npm run verify:eaa`、`npm run doc:check`。
-- Windows/macOS/Linux 的 Web boot 门禁已接入 CI 与发版矩阵；本机验证不代表三平台远端运行已完成。
+- Windows/macOS/Linux 三平台质量门禁与 Web boot 探针均已通过（CI run 46650467842）；仓库既有的 Dependency Review 检查仍因依赖图 API HTTP 403 失败，与本次代码无关。
 
 ### 旧路线图编号映射
 
@@ -229,16 +229,16 @@ Electron 外壳
 
 **验收：** build、bundle、RPC contract 全绿，旧命名不再暗示业务 IPC。
 
-### W3.7 三平台产物级验收（门禁已接入，远端待运行）
+### W3.7 三平台产物级验收（已完成）
 
 - 真实 Electron Web boot 门禁覆盖首屏、静态资源、`/api`、同源 WS、业务调用、事件、上传下载、备份、dsh-im 与退出清理。
 - Windows、macOS、Linux 都使用随机 loopback 端口，不使用固定端口；Linux 使用 `xvfb-run`。
 
-**W3 退出条件：** 三平台产物均通过；主窗口直接 loopback 同源；零自定义协议、零 WS shim、零业务 IPC；远程 WebUI 与内部 Host 严格隔离。本地条件已通过，三平台远端条件待 CI/发版运行。
+**W3 退出条件：** 三平台产物均通过；主窗口直接 loopback 同源；零自定义协议、零 WS shim、零业务 IPC；远程 WebUI 与内部 Host 严格隔离。全部条件已由本地探针与三平台 CI 共同满足。
 
 ## 7. 已实施边界与回滚原则
 
-代码按以下逻辑边界收口（当前工作区保留未提交改动，不将编号冒充 git 提交）：
+代码按以下逻辑边界收口（已提交到功能分支 `feat/dsh-in-process-host-webui` 并通过 PR #69 验收）：
 
 1. W1-A：功能矩阵、角色/surface/capability、结构化错误。
 2. W1-B：opaque fileId 与统一文件平面。
@@ -294,4 +294,4 @@ Electron 外壳
 | W3 同源 | 一次性 bootstrap → HttpOnly Cookie → 干净 loopback URL；HTTP/HTTPS 页面、API、WSS、上传下载同源；无 preload/contextBridge/`window.api`/`app://` |
 | 浏览器 | 真实 Chromium 生产 Renderer；390×844 与 1280×800 无横向溢出；精确证书信任、错误 Host/旧 token 拒绝、上传回读与前后台通知回退 |
 | 构建 | main + renderer 两套 Vite；`index.cjs` 可达性回收；bundle、逻辑 RPC 契约、dsh、EAA、文档门禁 |
-| 远端状态 | 三平台 Web boot 已接入 CI/发版矩阵；本机通过不等于 Windows/macOS/Linux 远端均已运行 |
+| 远端状态 | Windows/macOS/Linux 质量门禁与 Web boot 全通过（CI run 46650467842）；Dependency Review 为仓库既有 HTTP 403 基础设施问题 |

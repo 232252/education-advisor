@@ -1,6 +1,6 @@
 # WebUI 功能矩阵与 W1 验收清单
 
-- 状态：功能实现、本地自动化验收与真实 Chromium HTTPS/移动视口验收完成
+- 状态：功能实现、本地验收、真实 Chromium HTTPS/移动视口验收与三平台远端 CI 均完成
 - 日期：2026-12-01
 - 相关：[DSH 三阶段适配路线图](./DSH_ADAPTATION_ROADMAP.md)、[ADR 0012：Electron 外壳、进程内 Host 与同源 Web 数据面](./decisions/0012-electron-shell-in-process-host-same-origin-web.md)、[架构总述](./ARCHITECTURE.md)
 
