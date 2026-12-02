@@ -368,9 +368,39 @@ export class RemoteAccessService {
         /\r\n/g,
         '\n',
       )
-      return [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)]
-        .filter((match) => !/<script\b[^>]*\bsrc=/i.test(match[0]))
-        .map((match) => createHash('sha256').update(match[1]).digest('base64'))
+      const lower = html.toLowerCase()
+      const hashes: string[] = []
+      let cursor = 0
+      while (cursor < html.length) {
+        const start = lower.indexOf('<script', cursor)
+        if (start < 0) break
+        const afterOpenName = lower[start + '<script'.length]
+        if (afterOpenName && afterOpenName !== '>' && afterOpenName.trim() !== '') {
+          cursor = start + '<script'.length
+          continue
+        }
+        const openEnd = html.indexOf('>', start)
+        if (openEnd < 0) break
+        let closeStart = lower.indexOf('</script', openEnd + 1)
+        while (closeStart >= 0) {
+          const afterCloseName = lower[closeStart + '</script'.length]
+          if (!afterCloseName || afterCloseName === '>' || afterCloseName.trim() === '') break
+          closeStart = lower.indexOf('</script', closeStart + '</script'.length)
+        }
+        if (closeStart < 0) break
+        const closeEnd = html.indexOf('>', closeStart)
+        if (closeEnd < 0) break
+        const openTag = html.slice(start, openEnd + 1)
+        if (!/\bsrc\s*=/i.test(openTag)) {
+          hashes.push(
+            createHash('sha256')
+              .update(html.slice(openEnd + 1, closeStart))
+              .digest('base64'),
+          )
+        }
+        cursor = closeEnd + 1
+      }
+      return hashes
     } catch {
       return []
     }

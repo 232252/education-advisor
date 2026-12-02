@@ -82,7 +82,7 @@ class FakeChild extends EventEmitter {
   }
 }
 
-const tmp = fileTmpDir('ea-remote-service-')
+const tmp = fileTmpDir()
 const agentPath = path.join(tmp, 'ea-remote-test')
 mkdirSync(tmp, { recursive: true })
 writeFileSync(agentPath, 'test')
