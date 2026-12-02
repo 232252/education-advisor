@@ -12,8 +12,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.15] — 2026-12-02
+
 ### Added
 
+- **安全远程访问与 P2P 中继**：新增默认关闭的远程访问能力。桌面端通过 Go Agent 接入多设备中继，浏览器使用 120 秒单次有效的二维码配对；核心 RPC 优先走 WebRTC DataChannel，并支持 TURN 与加密 WSS 回退。远程 WebUI 使用独立 loopback `remote-web` 网关，固定 `teacher` principal，不暴露 Internal Host、owner token、native 通道或 `host`/`web-admin` 能力。新控制者会提升 epoch 并立即使旧会话失效；页面、上传下载与 `/im/*` 的 TLS 中继隐私边界在授权前明确提示。
 - **dsh 架构统一适配：W1 → W2 → W3 已落地**：新增逻辑通道的集中访问策略，未分类通道默认拒绝；WebUI 区分 host / admin / web-admin / teacher / readonly，并按 internal-host / desktop-shell / remote-web 表面限制原生能力。WebUI 补齐 opaque fileId 上传、受控下载、打印/PDF、备份、dsh-im `/im/*` 同源代理、心跳、重连快照与事件隔离。W3 已完成：主窗口直接加载 `http://127.0.0.1:<port>/`，由主进程内 Host 提供静态资源、`/api/*`、同源 WS、认证和任务；移除 `app://`、认证转发、WS shim、preload/contextBridge、`window.api` 业务回退和业务 Electron IPC，构建收口为 main + renderer。真实 Electron 探针通过，业务 IPC 调用与注册均为 0；三平台门禁已接入 CI。WS 支持退避重连、显式幂等重放和服务端去重，dsh SDK 与 dsh-im 增加进程监督。实验室 M1 新增 Rust `lab` 台账命令、`eaa-lab` bundle、7 个 MCP 工具、`/lab` 宿主页和技能：支持房间/柜体/分层器材、JSON 导入预览/应用、实验缺口核对、确认写入与撤销；真实 Rust 二进制闭环通过。新增 app/dsh/im 最低兼容版本门禁。
 - **dsh 架构文档改为 W1 → W2 → W3**：W1 先把 WebUI 补成完整控制端，W2 再让桌面壳加载同一 Web 模式并证明正常业务零 Electron IPC，W3 把 Host 收口到 Electron 主进程、直接加载 loopback 同源地址并删除 `app://`、认证转发、WS shim 和业务 preload。新增 WebUI 功能矩阵与 ADR 0012；旧 ADR 0009/0004 标记为已被替代，0010 保留并补充表面与能力修订。实验室 DOCX 与原型已整理为 M1–M3 验收标准。
 
@@ -607,7 +610,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.14...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.15...HEAD
+[3.3.7-beta.15]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.14...v3.3.7-beta.15
 [3.3.7-beta.14]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.13...v3.3.7-beta.14
 [3.3.7-beta.13]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.12...v3.3.7-beta.13
 [3.3.7-beta.12]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.11...v3.3.7-beta.12
