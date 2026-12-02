@@ -25,9 +25,9 @@ hand-edit these numbers; run `node scripts/doc-stats.mjs --write`.
 | --- | --- |
 | 页面数 | 15 |
 | 路由数 | 17 |
-| IPC 通道数 | 208 |
-| Service 文件数 | 347 |
-| IPC handler 文件数 | 57 |
+| IPC 通道数 | 213 |
+| Service 文件数 | 351 |
+| IPC handler 文件数 | 58 |
 | Zustand store 模块数 | 7 |
 | Preload API 文件数 | 30 |
 | Shared 类型文件数 | 19 |
@@ -200,7 +200,7 @@ registers no business `ipcMain` handlers.
 
 ### Transport mapping
 
-- **HTTP `/api/*`**: unary RPC and Fetch-style calls.
+- **Same-origin HTTP**: SPA/static resources plus the gateway's explicit `/bootstrap`, `/upload`, `/download`, `/downloads/*` and `/im/*` routes.
 - **WebSocket**: streaming, invoke/send frames, events and reconnect snapshots.
 - **Upload/download endpoints**: binary file transfer, export tickets and tasks.
 - **Electron IPC**: not a production business transport; registration exists only
@@ -209,6 +209,17 @@ registers no business `ipcMain` handlers.
 Every call is checked twice: the Host gateway checks channel/capability policy,
 and the handler validates arguments, resource ownership and run/session scope.
 Unknown or unclassified capabilities fail closed.
+
+### Remote access transport
+
+Remote access is a separate, opt-in transport. A loopback-only `remote-web`
+gateway uses the same RPC and permission policy as the browser WebUI, but never
+uses the Internal Host's launch token or `host` principal. A Go Agent connects
+to a multi-device relay; the relay handles device identity, one-time QR pairing,
+single-controller epochs, WebRTC signalling, TURN and a WSS fallback. Core RPC
+uses WebRTC DataChannel when possible. Pages, files and `/im/*` use a TLS relay
+in v1. See [REMOTE_ACCESS.md](./REMOTE_ACCESS.md) and
+[REMOTE_ACCESS_DEPLOYMENT.md](./REMOTE_ACCESS_DEPLOYMENT.md).
 
 ---
 

@@ -43,6 +43,8 @@ const mocks = vi.hoisted(() => {
     updateTray: vi.fn(),
     webUiSync: vi.fn(async () => {}),
     forgetAccessToken: vi.fn(),
+    remoteSync: vi.fn(async () => {}),
+    remoteReset: vi.fn(async () => {}),
     log: vi.fn(),
     setLogLevel: vi.fn(),
   }
@@ -86,6 +88,22 @@ vi.mock('../../src/main/services/theme-service', () => ({ syncNativeTheme: mocks
 vi.mock('../../src/main/services/tray-service', () => ({ updateTray: mocks.updateTray }))
 vi.mock('../../src/main/services/webui-service', () => ({
   webUiService: { syncFromSettings: mocks.webUiSync, forgetAccessToken: mocks.forgetAccessToken },
+}))
+vi.mock('../../src/main/services/remote-access', () => ({
+  allowsInsecureRemoteRelay: () => false,
+  normalizeRemoteRelayUrl: (value: string) => {
+    try {
+      const url = new URL(value)
+      return url.protocol === 'https:' ? { url: url.toString().replace(/\/+$/, ''), origin: url.origin } : null
+    } catch {
+      return null
+    }
+  },
+  validateRemoteRelayUrl: (value: unknown) =>
+    typeof value === 'string' && value.startsWith('https://')
+      ? null
+      : 'remoteRelayUrl must be an absolute HTTPS URL without credentials, query or fragment',
+  remoteAccessService: { syncFromSettings: mocks.remoteSync, reset: mocks.remoteReset },
 }))
 vi.mock('../../src/main/utils/logger', () => ({ log: mocks.log, setLogLevel: mocks.setLogLevel }))
 
@@ -270,6 +288,14 @@ describe('settings:set — 校验', () => {
     expect(await set('general.webUiIpv6', false)).toEqual({ success: true })
   })
 
+  it('远程访问布尔字段与 HTTPS relay 校验', async () => {
+    expect((await set('general.remoteAccessEnabled', 'yes')).success).toBe(false)
+    expect((await set('general.remoteAccessAllowRelay', 1)).success).toBe(false)
+    expect((await set('general.remoteRelayUrl', 'http://relay.example')).success).toBe(false)
+    expect(await set('general.remoteRelayUrl', ' https://relay.example/ ')).toEqual({ success: true })
+    expect(settingsService.getSettings().general.remoteRelayUrl).toBe('https://relay.example')
+  })
+
   it('不存在的路径:失败信封带原因,日志标签带上路径', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
@@ -301,6 +327,13 @@ describe('settings:set — 改了就要联动的字段', () => {
     mocks.syncNativeTheme.mockClear()
     await set('general.theme', 'dark')
     expect(mocks.syncNativeTheme).toHaveBeenCalledTimes(1)
+  })
+
+  it('远程访问三个设置字段保存后立即同步', async () => {
+    await set('general.remoteAccessEnabled', true)
+    await set('general.remoteRelayUrl', 'https://relay.example')
+    await set('general.remoteAccessAllowRelay', false)
+    expect(mocks.remoteSync).toHaveBeenCalledTimes(3)
   })
 
   it('飞书多维表格同步 / 自动备份 / WebUI:保存即生效', async () => {
@@ -508,6 +541,7 @@ describe('settings:reset', () => {
     mocks.registerAutoBackup.mockClear()
     mocks.webUiSync.mockClear()
     mocks.forgetAccessToken.mockClear()
+    mocks.remoteReset.mockClear()
 
     await reset()
 
@@ -519,6 +553,7 @@ describe('settings:reset', () => {
     expect(mocks.registerAutoBackup).toHaveBeenCalledTimes(1)
     expect(mocks.webUiSync).toHaveBeenCalledTimes(1)
     expect(mocks.forgetAccessToken).toHaveBeenCalledTimes(1)
+    expect(mocks.remoteReset).toHaveBeenCalledTimes(1)
     expect(mocks.feishuStop).toHaveBeenCalledTimes(1)
   })
 })

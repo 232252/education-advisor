@@ -37,6 +37,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
       - name: Show environment
         shell: bash
         run: |
@@ -155,6 +161,15 @@ jobs:
             npm run verify:webui:boot
           fi
 
+      - name: Remote access real-browser gate
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a npm run verify:remote-access
+          else
+            npm run verify:remote-access
+          fi
+
       - name: Upload build artifacts
         if: matrix.os == 'ubuntu-latest' && github.event_name == 'push'
         uses: actions/upload-artifact@v7
@@ -164,6 +179,38 @@ jobs:
             dist/
             !dist/**/*.map
           retention-days: 7
+
+  # ----------------------------------------------------------------
+  # Go relay/agent gates — protocol, pairing, P2P and smux tunnel.
+  # ----------------------------------------------------------------
+  remote-access-go:
+    name: Remote access Go (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Test
+        working-directory: server
+        run: go test ./...
+
+      - name: Vet
+        working-directory: server
+        run: go vet ./...
+
+      - name: Build
+        working-directory: server
+        run: go build -trimpath -ldflags='-s -w' -o ea-remote ./cmd/ea-remote
 
   # ----------------------------------------------------------------
   # Performance baseline — runs only on linux to save CI minutes.

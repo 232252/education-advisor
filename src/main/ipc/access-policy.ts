@@ -263,6 +263,13 @@ export const CHANNEL_ACCESS_POLICY = {
   [IPC.IPC_SYS_WEBUI_OPEN]: 'host-admin',
   [IPC.IPC_SYS_WEBUI_REGEN_TOKEN]: 'host-admin',
 
+  // 远程访问管理仅桌面壳 host；remote-web 即使为 admin/web-admin 也拒绝
+  [IPC.IPC_REMOTE_ACCESS_STATUS]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_START]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_STOP]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_PAIR]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_REVOKE]: 'native-device',
+
   // 教师确认 / Agent 提问
   [IPC.IPC_TEACHER_CONFIRM_REQUEST]: 'business-write',
   [IPC.IPC_TEACHER_CONFIRM_RESPOND]: 'business-write',

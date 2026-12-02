@@ -32,6 +32,7 @@ import { keystoreService } from '../services/keystore-service'
 import { resolveAppDataDir, resolveEaaDataDir } from '../services/paths'
 import { resolveModel } from '../services/pi-ai/model-utils'
 import { listProviders as listPiProviders } from '../services/pi-ai/providers'
+import { remoteAccessService } from '../services/remote-access'
 import { settingsService } from '../services/settings-service'
 import { syncNativeTheme } from '../services/theme-service'
 import { initTray, refreshTrayMenu } from '../services/tray-service'
@@ -199,6 +200,9 @@ export async function startApp(): Promise<void> {
   }
   app.once('before-quit', () => {
     void stopActiveEaaToolBridge()
+    void remoteAccessService.shutdown().catch((err) => {
+      log('warn', 'main', `remote access shutdown failed: ${errText(err)}`)
+    })
   })
   log(
     'info',
@@ -386,6 +390,10 @@ export async function startApp(): Promise<void> {
     }
   })
   void webUiService.init()
+  // 远程访问与局域网 WebUI 完全独立；默认关闭，初始化失败只记状态，不阻塞首屏。
+  void remoteAccessService.init().catch((err) => {
+    log('warn', 'main', `remote access init failed: ${errText(err)}`)
+  })
 
   // 闲时预热：连接中心依赖随包直装，预热通常直接命中标记立即返回（不联网）；
   // office 转 PDF 组件随包是 zip，预热就是这次本地解压（首启 15s 后台完成，

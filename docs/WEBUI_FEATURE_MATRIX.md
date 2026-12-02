@@ -62,6 +62,7 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 | 日志 | 设置/关于 | `log` | 已接通 | web-admin 可搜索、筛选、清空、导出；Web 成功提示不再拼主机路径 |
 | 备份与恢复 | 设置 | `backup` | 已接通 | 创建、下载、上传、恢复、状态、删除；loopback web-admin 恢复后可重启，远程来源仍拒绝 |
 | 连接中心 | 侧栏 | `dsh-im`、`channels` | 已接通 | `/im/*` 同源代理、扫码、频道、状态、外链；原生视图仅 Host |
+| 远程访问 | 设置/远程访问 | `remote:*`、独立 Go Agent | 新增 | 默认关闭；loopback `remote-web` 网关固定 `teacher`；一次性二维码、单控制者 epoch、P2P/TURN/WSS；页面/文件中继需明示隐私边界 |
 | 文件选择与上传 | 全局 | `sys`、`upload` | 已接通 | opaque fileId、归属/TTL/MIME/realpath；不泄露主机路径 |
 | 保存与导出 | 全局 | `sys`、`workspace`、`eaa`、`grading`、`log`、`reports` | 已接通 | CSV/PDF/XLSX/日志/会话文件/仪表盘/报告均走受控下载 |
 | 打印与 PDF | 批改/学业 | `sys`、`grading` | 已接通 | 普通打印与 Host PDF；B5/8K/16K、双面、页序、边距、批注；静默连打仅 Host |
@@ -112,6 +113,14 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 - `window.api === undefined`，无 Electron 全局、无 preload；bootstrap 后最终 URL 无 token。
 - HTTPS 仅信任探针 session 内精确匹配的 leaf 证书；错误 Host、旧 token 无 Cookie 请求均被拒绝。
 - 覆盖前后台切换、断网重连和危险操作确认；后台或不支持系统通知时回退应用内通知。
+
+### F. 远程访问
+
+- 远程访问默认关闭；Internal Host、owner token、`host`/`web-admin` 与 native 通道不可达。
+- 二维码 120 秒单次有效，使用后轮换；新控制者挤掉旧控制者，旧 epoch 帧与重连均被拒绝。
+- P2P 优先，TURN 次之，WSS 回退最后；UI 显示实际连接方式。
+- 页面/上传下载/`/im/*` 的 TLS 中继隐私边界在授权前可见。
+- 两台桌面同时接入中继时路由隔离；停止共享后 Agent、PeerConnection 与本地授权全部清理。
 
 ## 8. W1 退出条件
 

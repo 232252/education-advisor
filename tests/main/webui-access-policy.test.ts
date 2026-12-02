@@ -33,6 +33,11 @@ const samples = [
   ['settings:get', 'public-read'],
   ['settings:set', 'host-admin'],
   ['sys:open-dialog', 'native-device'],
+  ['remote:status', 'native-device'],
+  ['remote:start', 'native-device'],
+  ['remote:stop', 'native-device'],
+  ['remote:pair', 'native-device'],
+  ['remote:revoke', 'native-device'],
 ] as const
 
 describe('WebUI IPC access policy', () => {
@@ -48,6 +53,24 @@ describe('WebUI IPC access policy', () => {
       expect(channelAccessClass(channel)).toBe(accessClass)
       const surface = principal === 'host' || principal === 'admin' ? 'internal-host' : 'remote-web'
       expect(canAccessChannel(principal, channel, surface).allowed).toBe(expected[principal].includes(accessClass))
+    }
+  })
+
+  it('远程管理通道在 remote-web 对所有 principal 拒绝，仅内部宿主 host 可用', () => {
+    for (const channel of [
+      IPC.IPC_REMOTE_ACCESS_STATUS,
+      IPC.IPC_REMOTE_ACCESS_START,
+      IPC.IPC_REMOTE_ACCESS_STOP,
+      IPC.IPC_REMOTE_ACCESS_PAIR,
+      IPC.IPC_REMOTE_ACCESS_REVOKE,
+    ]) {
+      for (const principal of principals) {
+        expect(canAccessChannel(principal, channel, 'remote-web')).toMatchObject({
+          allowed: false,
+          code: 'NATIVE_CAPABILITY_DENIED',
+        })
+      }
+      expect(canAccessChannel('host', channel, 'internal-host').allowed).toBe(true)
     }
   })
 

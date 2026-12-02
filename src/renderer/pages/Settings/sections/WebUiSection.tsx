@@ -19,6 +19,7 @@ import {
   SettingRow,
   ToggleSettingRow,
 } from '../components'
+import { RemoteAccessSection } from './RemoteAccessSection'
 import { webUiPhoneUrl } from './webui-phone-url'
 
 interface WebUiSectionProps {
@@ -508,6 +509,12 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
           )}
         </>
       )}
+      <RemoteAccessSection
+        enabled={settings.general.remoteAccessEnabled === true}
+        relayUrl={settings.general.remoteRelayUrl || ''}
+        allowRelay={settings.general.remoteAccessAllowRelay !== false}
+        onSave={onSave}
+      />
     </Section>
   )
 }

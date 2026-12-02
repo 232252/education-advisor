@@ -18,6 +18,12 @@ import { channelKeystoreKey, channelManager } from '../services/channels/manager
 import { cronService } from '../services/cron-service'
 import { TtlLruCache } from '../services/eaa-cache'
 import { keystoreService } from '../services/keystore-service'
+import {
+  allowsInsecureRemoteRelay,
+  normalizeRemoteRelayUrl,
+  remoteAccessService,
+  validateRemoteRelayUrl,
+} from '../services/remote-access'
 import { settingsService } from '../services/settings-service'
 import { syncNativeTheme } from '../services/theme-service'
 import { updateTray } from '../services/tray-service'
@@ -90,6 +96,16 @@ const WEBUI_SYNC_PATHS: ReadonlySet<string> = new Set([
   'general.webUiTlsKeyPath',
 ])
 
+const REMOTE_SYNC_PATHS: ReadonlySet<string> = new Set([
+  'general.remoteAccessEnabled',
+  'general.remoteRelayUrl',
+  'general.remoteAccessAllowRelay',
+])
+
+function remoteRelayValidationOptions() {
+  return { allowInsecureHttp: allowsInsecureRemoteRelay(process.env, app.isPackaged) }
+}
+
 type Rejection = { success: false; error: string }
 
 /**
@@ -130,6 +146,16 @@ export function validateSettingValue(path: string, value: unknown): Rejection | 
   }
   if (path === 'general.webUiIpv6' && typeof value !== 'boolean') {
     return { success: false, error: 'webUiIpv6 must be boolean' }
+  }
+  if (
+    (path === 'general.remoteAccessEnabled' || path === 'general.remoteAccessAllowRelay') &&
+    typeof value !== 'boolean'
+  ) {
+    return { success: false, error: `${path} must be boolean` }
+  }
+  if (path === 'general.remoteRelayUrl') {
+    const error = validateRemoteRelayUrl(value, remoteRelayValidationOptions())
+    if (error) return { success: false, error }
   }
   return null
 }
@@ -235,6 +261,9 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     if (WEBUI_SYNC_PATHS.has(path)) {
       void webUiService.syncFromSettings()
     }
+    if (REMOTE_SYNC_PATHS.has(path)) {
+      await remoteAccessService.syncFromSettings()
+    }
   }
 
   // H-9 修复: 加顶层 try-catch,确保任何异常都返回结构化错误
@@ -254,6 +283,11 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
       }
 
       // Bug R28-1 修复: 枚举字段与网页服务字段的取值校验,拒绝非法值
+      if (path === 'general.remoteRelayUrl' && typeof value === 'string') {
+        value = value.trim()
+        const normalized = normalizeRemoteRelayUrl(value, remoteRelayValidationOptions())
+        if (normalized) value = normalized.url
+      }
       const rejection = validateSettingValue(path, value)
       if (rejection) return rejection
 
@@ -307,6 +341,8 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     keystoreService.deleteSecret(LEGACY_CF_TUNNEL_SECRET_KEY)
     // batch247:keystore 里的 WebUI 令牌删了,服务内存里那份也要丢——否则本次会话里旧令牌仍有效
     webUiService.forgetAccessToken()
+    // 远程访问先 revoke/关 Agent/网关，再删除 safeStorage 中的设备私钥。
+    await remoteAccessService.reset()
     // 重置后停止受管渠道的长连接
     await stopManagedChannels()
     // 重置后也要同步 autoStart(默认 false)

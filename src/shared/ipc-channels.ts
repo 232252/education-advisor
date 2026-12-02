@@ -301,6 +301,13 @@ export const IPC_SYS_WEBUI_STATUS = 'sys:webui-status'
 export const IPC_SYS_WEBUI_OPEN = 'sys:webui-open'
 export const IPC_SYS_WEBUI_REGEN_TOKEN = 'sys:webui-regen-token'
 
+// ===== 远程访问（仅桌面壳可用，remote-web 默认拒绝） =====
+export const IPC_REMOTE_ACCESS_STATUS = 'remote:status'
+export const IPC_REMOTE_ACCESS_START = 'remote:start'
+export const IPC_REMOTE_ACCESS_STOP = 'remote:stop'
+export const IPC_REMOTE_ACCESS_PAIR = 'remote:pair'
+export const IPC_REMOTE_ACCESS_REVOKE = 'remote:revoke'
+
 /** 对话工具等待教师点击确认（主→渲染） */
 export const IPC_TEACHER_CONFIRM_REQUEST = 'teacher-confirm:request'
 /** 教师点了确认或取消（渲染→主） */

@@ -294,6 +294,33 @@ export function securityHeaders(): Record<string, string> {
   }
 }
 
+/** Remote-only CSP. Inline theme bootstrap scripts are allowlisted by SHA-256. */
+export function remoteWebSecurityHeaders(
+  inlineScriptHashes: readonly string[] = [],
+): Record<string, string> {
+  const scriptSources = ["'self'", ...inlineScriptHashes.map((hash) => `'sha256-${hash}'`)].join(
+    ' ',
+  )
+  return {
+    ...securityHeaders(),
+    'Content-Security-Policy': [
+      "default-src 'self'",
+      `script-src ${scriptSources}`,
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https:",
+      "font-src 'self' data:",
+      "connect-src 'self'",
+      "media-src 'self' blob: https:",
+      "frame-src 'self' blob:",
+      "worker-src 'self' blob:",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+  }
+}
+
 const FAIL_LIMIT = 12
 const LOCK_MS = 30_000
 /**

@@ -25,6 +25,7 @@ import { registerOfficeKitHandlers } from './office-kit-handlers'
 import { registerOllamaHandlers } from './ollama-handlers'
 import { registerPrivacyHandlers } from './privacy-handlers'
 import { registerProfileHandlers } from './profile-handlers'
+import { registerRemoteAccessHandlers } from './remote-access-handlers'
 import { registerReportsHandlers } from './reports-handlers'
 import { registerSettingsHandlers } from './settings-handlers'
 import { registerSkillHandlers } from './skill-handlers'
@@ -38,6 +39,7 @@ export async function registerAllHandlers(win: BrowserWindow) {
   registerAgentHandlers(win)
   registerEAAHandlers(win)
   registerPrivacyHandlers(win)
+  registerRemoteAccessHandlers()
   registerCronHandlers(win)
   registerSkillHandlers(win)
   registerSettingsHandlers(win)

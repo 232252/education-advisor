@@ -22,6 +22,7 @@ import { eaaBridge } from './services/eaa-bridge'
 import { internalHostService } from './services/internal-host-service'
 import { keystoreService } from './services/keystore-service'
 import { ollamaService } from './services/ollama-service'
+import { remoteAccessService } from './services/remote-access'
 import { settingsService } from './services/settings-service'
 import { destroyTray, getTrayStatus } from './services/tray-service'
 import { webUiService } from './services/webui-service'
@@ -170,6 +171,9 @@ app.on('will-quit', (event) => {
     }),
     webUiService.shutdown().catch((err) => {
       log('warn', 'main', `webui shutdown failed: ${errText(err)}`)
+    }),
+    remoteAccessService.shutdown().catch((err) => {
+      log('warn', 'main', `remote access shutdown failed: ${errText(err)}`)
     }),
     import('./services/print-service')
       .then(({ printService }) => printService.dispose())

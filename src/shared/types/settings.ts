@@ -47,6 +47,12 @@ export interface UnifiedSettings {
     webUiTlsCertPath: string
     /** 高级: 局域网 HTTPS 用的私钥路径 */
     webUiTlsKeyPath: string
+    /** 远程访问默认关闭；与局域网 WebUI 完全独立 */
+    remoteAccessEnabled?: boolean
+    /** 远程中继地址，仅允许 HTTPS */
+    remoteRelayUrl?: string
+    /** P2P/TURN 失败时是否允许 WSS 中继回退 */
+    remoteAccessAllowRelay?: boolean
   }
   models: {
     defaultProvider: string

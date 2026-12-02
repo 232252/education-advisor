@@ -145,7 +145,8 @@ This is a desktop app for class teachers. The threat model is:
 
 - `contextIsolation: true`
 - `nodeIntegration: false`
-- `sandbox: false` (we use `preload` for the bridge, which is a known trade-off)
+- `sandbox: true`
+- 业务渲染层不使用 preload/contextBridge；主窗口与浏览器都通过同源 Host 的 HTTP/WebSocket 访问业务能力。
 - `webContents.on('will-navigate')` blocks in-app navigation
 - `setWindowOpenHandler` routes all `window.open` calls to the system browser
 - `app.commandLine.appendSwitch('remote-allow-origins', 'http://localhost:9222')` when CDP is enabled
@@ -168,6 +169,7 @@ This is a desktop app for class teachers. The threat model is:
 - No outbound network calls except: LLM, auto-update, Feishu (opt-in)
 - Optional local WebUI defaults to **HTTPS** (HTTP is an explicit choice), binds LAN by default, and requires a persistent 256-bit token on every request. Default mode is off.
 - LAN bind refuses public internet sources. IPv6 GUA is only accepted when it shares this host's /64. Token comparison is SHA-256 + timing-safe. Failed auth is rate-limited per IP.
+- Remote access is off by default and uses a separate loopback-only `remote-web` gateway with fixed `teacher` principal. It never exposes the Internal Host, owner token, `host`/`web-admin` principal or native channels. Pairing codes are short-lived, single-use and rotated after claim; a new controller increments the session epoch and invalidates the old controller. See [REMOTE_ACCESS.md](./docs/REMOTE_ACCESS.md).
 
 ### Data at rest
 
@@ -187,6 +189,8 @@ This is a desktop app for class teachers. The threat model is:
 - The privacy engine has a `filter(recipient, text)` API for per-recipient
   redaction (e.g. anonymize OTHER students but allow the target student's
   name in a parent message)
+- Remote control uses DTLS for P2P and an additional browser-to-Agent AES-GCM layer for WSS relay fallback. Pairing uses P-256 ECDH/HKDF; device identity uses P-256 signatures. Cloudflare does not accelerate WebRTC data planes.
+- Remote pages, uploads/downloads and `/im/*` still traverse a TLS relay in v1 and are not end-to-end encrypted; the desktop authorization UI states this explicitly.
 
 ### Operational
 

@@ -170,6 +170,12 @@ jobs:
           node-version: 26.13.1
           cache: npm
 
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
       - name: Install dependencies
         shell: bash
         run: npm ci

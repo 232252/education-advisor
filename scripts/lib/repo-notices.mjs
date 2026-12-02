@@ -24,6 +24,14 @@ export const REPO_DERIVED_WORKS = Object.freeze([
     file: 'THIRD-PARTY-LICENSES/QwenPaw/LICENSE',
     sha256: '5906ce05514e804061d128a8b8cfb2c4743b62c934fa580f795fffd1efe96c49',
   }),
+  Object.freeze({
+    id: 'Go remote-access dependencies',
+    license: 'MIT/BSD-3-Clause/Apache-2.0',
+    upstream: 'https://github.com/coder/websocket (full module list in THIRD-PARTY-NOTICES.md)',
+    /** server/go.mod 锁定依赖的上游许可证汇总(行尾空白归一化);依赖变更时重新生成并核对哈希 */
+    file: 'THIRD-PARTY-LICENSES/go/REMOTE_ACCESS_LICENSES.txt',
+    sha256: '938ab1dc078d48fc643ef54c8a2d8718cf29ba212839b0107db5dbdccf3dd854',
+  }),
 ])
 
 /**
@@ -38,7 +46,7 @@ export function collectRepoNotices(root) {
     const path = join(root, work.file)
     let content
     try {
-      content = readFileSync(path, 'utf8')
+      content = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
     } catch (err) {
       throw new Error(`[repo-notices] 缺少 ${work.id} 的许可文本 ${work.file}: ${err.message}`)
     }

@@ -11,5 +11,8 @@ wrangler.toml
 
 # Worker 源码与配置（独立部署为 eea-releases，不作为静态资源上传）
 worker/
+# 主站 Worker 的远程访问代理源码与测试也不作为静态资源上传
+src/
+test/
 # 大视频素材超 Workers 单文件 25MiB 上限；线上资产本就不含这些文件（实测 404）
 assets/media/*.mp4
