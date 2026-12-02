@@ -268,9 +268,13 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo chown root:root node_modules/electron/dist/chrome-sandbox
-            sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
-            xvfb-run -a npm run verify:webui:boot
+            ELECTRON_BIN="release-v11/linux-unpacked/education-advisor"
+            CHROME_SANDBOX="release-v11/linux-unpacked/chrome-sandbox"
+            test -x "$ELECTRON_BIN"
+            test -f "$CHROME_SANDBOX"
+            sudo chown root:root "$CHROME_SANDBOX"
+            sudo chmod 4755 "$CHROME_SANDBOX"
+            xvfb-run -a npm run verify:webui:boot -- --electron="$ELECTRON_BIN"
           else
             npm run verify:webui:boot
           fi
