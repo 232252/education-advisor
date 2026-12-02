@@ -268,13 +268,14 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            ELECTRON_BIN="release-v11/linux-unpacked/education-advisor"
-            CHROME_SANDBOX="release-v11/linux-unpacked/chrome-sandbox"
-            test -x "$ELECTRON_BIN"
+            # electron-builder may consume the npm Electron cache; resolve the
+            # package binary again before setting the sandbox bit.
+            node -e "console.log(require('electron'))"
+            CHROME_SANDBOX="node_modules/electron/dist/chrome-sandbox"
             test -f "$CHROME_SANDBOX"
             sudo chown root:root "$CHROME_SANDBOX"
             sudo chmod 4755 "$CHROME_SANDBOX"
-            xvfb-run -a npm run verify:webui:boot -- --electron="$ELECTRON_BIN"
+            xvfb-run -a npm run verify:webui:boot
           else
             npm run verify:webui:boot
           fi
