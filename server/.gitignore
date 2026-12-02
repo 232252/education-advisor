@@ -1,0 +1,6 @@
+/ea-remote
+/ea-remote.exe
+/bin/
+/dist/
+*.test
+*.out

@@ -31,6 +31,7 @@ import type { StudentsAPI } from '@shared/api/students'
 import type { SysAPI } from '@shared/api/sys'
 import type { TeacherConfirmAPI } from '@shared/api/teacher-confirm'
 import type { WorkspaceAPI } from '@shared/api/workspace'
+import type { RemoteAccessAPI } from './remote-api'
 
 // window.api 的类型声明（与 preload 脚本对应）
 export interface WindowAPI {
@@ -76,6 +77,8 @@ export interface WindowAPI {
   agentQuestion: AgentQuestionAPI
   /** 会话工作目录（产出收集/另存） */
   workspace: WorkspaceAPI
+  /** 远程访问状态与所有者操作(仅桌面 IPC,不经远程页面暴露) */
+  remoteAccess: RemoteAccessAPI
 }
 
 // 全局类型扩展

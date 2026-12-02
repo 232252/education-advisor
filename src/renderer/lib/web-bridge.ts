@@ -6,6 +6,14 @@
 
 import { type IpcEventScope, type IpcInvokeOptions, setIpcRuntime } from '@shared/ipc-runtime'
 import {
+  createRemoteTransport,
+  getRemotePageContext,
+  isControlledDownloadPath,
+  readRemoteBrowserSession,
+  remoteBasePath,
+  type SocketLikeTransport,
+} from './remote-transport'
+import {
   getWebUiClientId,
   setHostGeneration,
   setWebUiCapabilities,
@@ -86,11 +94,12 @@ function triggerDownload(value: unknown): void {
   }
   if (
     target.origin !== window.location.origin ||
-    (target.protocol !== 'http:' && target.protocol !== 'https:') ||
-    (target.pathname !== '/download' && !target.pathname.startsWith('/downloads/'))
+    (target.protocol !== 'http:' && target.protocol !== 'https:')
   ) {
     return
   }
+  if (!isControlledDownloadPath(target.pathname)) return
+  target.pathname = remoteBasePath(target.pathname)
   const anchor = document.createElement('a')
   anchor.href = target.toString()
   anchor.rel = 'noopener'
@@ -120,12 +129,18 @@ export function installWebBridge(): Promise<boolean> {
   // 「确认地址里带有访问令牌」。网关的 WS 升级同样认 Cookie(浏览器握手时自己带上),连就是了;
   // 真没有 Cookie 时握手不过,走下面的 error / 超时照常拒装。
   // 内部 Host 与远程 WebUI 都从当前页面 origin 推导同源 WS；认证由浏览器 Cookie 携带。
-  const wsUrl = `${https ? 'wss' : 'ws'}://${window.location.host}/ws${token ? `?k=${encodeURIComponent(token)}` : ''}`
+  const remote = getRemotePageContext()
+  const remoteSession = remote ? readRemoteBrowserSession() : null
+  // 远程页没有有效 claim 时直接拒装,绝不能降级成本地 /ws 连接。
+  if (remote && !remoteSession) return Promise.resolve(false)
+  const wsUrl = remote
+    ? `${https ? 'wss' : 'ws'}://${window.location.host}${remoteBasePath('/ws')}`
+    : `${https ? 'wss' : 'ws'}://${window.location.host}/ws${token ? `?k=${encodeURIComponent(token)}` : ''}`
 
   return new Promise((resolve) => {
     let settled = false
     let firstConnectionFailed = false
-    let socket: WebSocket | null = null
+    let socket: SocketLikeTransport | null = null
     let everOpened = false
     let reconnectTimer: number | null = null
     let reconnectDelay = INITIAL_RECONNECT_DELAY_MS
@@ -138,13 +153,16 @@ export function installWebBridge(): Promise<boolean> {
     // 防呆: 连接关闭标志 — close 后新 invoke 不得入 pending 永久挂起
     // (ws.send 静默丢弃且不会再有 close 事件),立即 reject。
     let closed = false
-    const timer = window.setTimeout(() => {
-      if (!settled) {
-        settled = true
-        firstConnectionFailed = true
-        resolve(false)
-      }
-    }, 8000)
+    const timer = window.setTimeout(
+      () => {
+        if (!settled) {
+          settled = true
+          firstConnectionFailed = true
+          resolve(false)
+        }
+      },
+      remote ? 15_000 : 8000,
+    )
 
     const rejectPending = (): void => {
       closed = true
@@ -157,6 +175,7 @@ export function installWebBridge(): Promise<boolean> {
 
     const scheduleReconnect = (): void => {
       if (!everOpened || reconnectTimer !== null) return
+      if (remote && !readRemoteBrowserSession()) return
       const delay = reconnectDelay
       reconnectDelay = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
       reconnectTimer = window.setTimeout(() => {
@@ -165,14 +184,18 @@ export function installWebBridge(): Promise<boolean> {
       }, delay)
     }
 
-    const sendSubscription = (ws: WebSocket, channel: string, scope: IpcEventScope): void => {
-      if (ws.readyState !== 1) return
-      ws.send(JSON.stringify({ type: 'subscribe', channel, ...scope }))
+    const sendSubscription = (
+      socket: SocketLikeTransport,
+      channel: string,
+      scope: IpcEventScope,
+    ): void => {
+      if (socket.readyState !== 1) return
+      socket.send(JSON.stringify({ type: 'subscribe', channel, ...scope }))
     }
 
-    const flushSubscriptions = (ws: WebSocket): void => {
+    const flushSubscriptions = (socket: SocketLikeTransport): void => {
       for (const [key, entry] of subscriptionScopes) {
-        if (entry.count > 0) sendSubscription(ws, key.split('\n')[0], entry.scope)
+        if (entry.count > 0) sendSubscription(socket, key.split('\n')[0], entry.scope)
       }
     }
 
@@ -249,8 +272,16 @@ export function installWebBridge(): Promise<boolean> {
     }
 
     const connect = (): void => {
+      const currentSession = remote ? readRemoteBrowserSession() : null
+      // terminal/revoke 后不得复用旧 session 自动重连抢回。
+      if (remote && !currentSession) {
+        closed = true
+        return
+      }
       closed = false
-      const ws = new WebSocket(wsUrl)
+      const ws: SocketLikeTransport = currentSession
+        ? createRemoteTransport(currentSession)
+        : new WebSocket(wsUrl)
       socket = ws
 
       ws.addEventListener('open', () => {

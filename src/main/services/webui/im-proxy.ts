@@ -17,6 +17,8 @@ export interface DshImProxyOptions {
   openExternal?: (url: string) => void
   /** 受信任的桌面载体 Origin；仍拒绝其他跨源请求。 */
   allowedOrigins?: readonly string[]
+  /** 装配层注入的远程面安全头；内部 Host 不设置。 */
+  extraSecurityHeaders?: Record<string, string>
   basePath?: '/im'
 }
 
@@ -178,11 +180,17 @@ function mappedRedirect(raw: string, target: URL, basePath: string): string | nu
   return `${path}${next.search}${next.hash}`
 }
 
-function sendError(res: http.ServerResponse, status: number, message: string): void {
+function sendError(
+  res: http.ServerResponse,
+  status: number,
+  message: string,
+  extraSecurityHeaders?: Record<string, string>,
+): void {
   if (res.headersSent || res.destroyed) return
   res.writeHead(status, {
     'content-type': 'text/plain; charset=utf-8',
     'cache-control': 'no-store',
+    ...extraSecurityHeaders,
   })
   res.end(message)
 }
@@ -248,10 +256,10 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
       const incoming = await requestOnce(method, target, headers, req)
       if (!REDIRECTS.has(incoming.statusCode ?? 0)) {
         const encrypted = Boolean((req.socket as { encrypted?: boolean }).encrypted)
-        res.writeHead(
-          incoming.statusCode ?? 502,
-          responseHeaders(incoming.headers, basePath, !encrypted),
-        )
+        res.writeHead(incoming.statusCode ?? 502, {
+          ...responseHeaders(incoming.headers, basePath, !encrypted),
+          ...options.extraSecurityHeaders,
+        })
         incoming.on('error', () => res.destroy())
         incoming.pipe(res)
         return true
@@ -279,7 +287,10 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
       // 把重定向与 Set-Cookie 返回浏览器，由浏览器维护上游会话；代理不内部跟随，
       // 否则每次都会丢掉中间响应里的登录 Cookie，形成 302 循环。
       const encrypted = Boolean((req.socket as { encrypted?: boolean }).encrypted)
-      const responseHeadersOut = responseHeaders(incoming.headers, basePath, !encrypted)
+      const responseHeadersOut = {
+        ...responseHeaders(incoming.headers, basePath, !encrypted),
+        ...options.extraSecurityHeaders,
+      }
       delete responseHeadersOut.location
       res.writeHead(incoming.statusCode || 302, {
         ...responseHeadersOut,

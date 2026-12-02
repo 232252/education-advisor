@@ -36,6 +36,7 @@ beforeEach(() => {
   openDialog.mockReset()
   saveDialog.mockReset()
   sessionStorage.clear()
+  window.history.replaceState(null, '', '/')
 })
 
 afterEach(() => {
@@ -119,6 +120,32 @@ describe('pickFiles / pickFile WebUI', () => {
     expect(saveDialog).toHaveBeenCalledWith({ defaultPath: 'ranking.csv' })
     expect(openDialog).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledWith('/download?ticket=ticket-1', expect.objectContaining({ method: 'HEAD' }))
+  })
+
+  it('远程模式上传带 /app/<deviceId> 前缀', async () => {
+    window.history.replaceState(null, '', '/app/device-1/#/settings')
+    setWebUiRuntime(true)
+    mockFileInput([new File(['hi'], 'notes.txt')])
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, fileId: 'f_remote' }) })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(pickFile({})).resolves.toBe('f_remote')
+    expect(fetchMock.mock.calls[0][0]).toBe('/app/device-1/upload')
+  })
+
+  it('远程模式下载 HEAD 与点击均带 remote base', async () => {
+    window.history.replaceState(null, '', '/app/device-1/#/settings')
+    setWebUiRuntime(true)
+    saveDialog.mockResolvedValue({
+      canceled: false,
+      filePath: 'download:ticket-remote',
+      download: { ticket: 'ticket-remote', url: '/downloads/file_1', filename: 'a.csv', mimeType: 'text/csv', expiresAt: Date.now() + 60_000 },
+    })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const fetchMock = vi.fn().mockResolvedValue({ status: 200 })
+    vi.stubGlobal('fetch', fetchMock)
+    await saveAs({ defaultPath: 'a.csv' })
+    await vi.waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+    expect(fetchMock.mock.calls[0][0]).toBe('/app/device-1/downloads/file_1')
   })
 
   it('取消选择 → 空数组 / null,不上传', async () => {

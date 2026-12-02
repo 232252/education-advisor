@@ -8,6 +8,7 @@ import { createWindowApi } from '../main/preload/api/create-window-api'
 import { App } from './App'
 import { initHtmlLang, startHealWatcher } from './i18n'
 import { setWebApiOverride } from './lib/ipc-client'
+import { withRemoteAccessApi } from './lib/remote-api'
 import { installWebBridge } from './lib/web-bridge'
 import type { WindowAPI } from './lib/window-api'
 // Inter Variable(西文/数字主字体) — 必须在 globals.css 之前加载，
@@ -30,13 +31,29 @@ import './styles/globals.css'
 initHtmlLang()
 startHealWatcher()
 
-function renderConnecting(message: string): void {
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }
+    return entities[char]
+  })
+}
+
+function renderConnecting(
+  message: string,
+  hint = '请从桌面应用设置或托盘菜单打开带访问令牌的地址。',
+): void {
   const rootEl = document.getElementById('root')
   if (!rootEl) throw new Error('Root element #root not found')
   rootEl.innerHTML = `<div style="font-family:system-ui,sans-serif;max-width:36rem;margin:20vh auto;padding:1.5rem;line-height:1.6">
     <h1 style="font-size:1.25rem;margin:0 0 .75rem">Education Advisor WebUI</h1>
-    <p>${message}</p>
-    <p style="color:#666;font-size:.9rem">请从桌面应用设置或托盘菜单打开带访问令牌的地址。</p>
+    <p>${escapeHtml(message)}</p>
+    <p style="color:#666;font-size:.9rem">${escapeHtml(hint)}</p>
   </div>`
 }
 
@@ -51,11 +68,22 @@ function renderApp(): void {
 }
 
 async function boot(): Promise<void> {
+  let remoteError: string | null = null
+  const onRemoteTransport = (event: Event): void => {
+    const detail = (event as CustomEvent<{ mode?: string; error?: string }>).detail
+    if (detail?.mode === 'offline' && detail.error) remoteError = detail.error
+  }
+  window.addEventListener('ea:remote-transport', onRemoteTransport)
   const ok = await installWebBridge()
+  window.removeEventListener('ea:remote-transport', onRemoteTransport)
   if (ok) {
-    const api = createWindowApi() as WindowAPI
+    const api = withRemoteAccessApi(createWindowApi() as WindowAPI)
     setWebApiOverride(api)
     renderApp()
+    return
+  }
+  if (remoteError) {
+    renderConnecting(remoteError, '请在运行应用的电脑上检查远程访问设置，然后刷新页面或重新扫码。')
     return
   }
   renderConnecting(

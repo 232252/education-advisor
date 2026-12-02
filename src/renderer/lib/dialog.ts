@@ -10,6 +10,7 @@
 import type { WebDownloadInfo } from '@shared/api/sys'
 import { t } from '../i18n'
 import { getAPI } from './ipc-client'
+import { isControlledDownloadPath, remoteBasePath } from './remote-transport'
 import { getWebUiClientId, isWebUiRuntime, readWebUiToken } from './runtime-env'
 
 interface FileDialogFilter {
@@ -84,7 +85,7 @@ async function uploadBrowserFile(file: File): Promise<string> {
   if (token) headers['X-EA-Token'] = token
   for (let attempt = 0; ; attempt++) {
     const retryDelay = UPLOAD_BUSY_RETRY_DELAYS_MS[attempt]
-    const res = await fetch('/upload', {
+    const res = await fetch(remoteBasePath('/upload'), {
       method: 'POST',
       headers,
       body: file,
@@ -164,15 +165,27 @@ export async function pickFiles(opts: OpenFileDialogOptions): Promise<string[]> 
 
 /** 等待 handler 把 pending ticket 对应的文件写出，然后触发浏览器原生下载。 */
 async function downloadWhenReady(download: WebDownloadInfo): Promise<void> {
+  let url: URL
+  try {
+    url = new URL(download.url, window.location.origin)
+  } catch {
+    throw new Error('invalid download URL')
+  }
+  if (url.origin !== window.location.origin || !isControlledDownloadPath(url.pathname)) {
+    throw new Error('untrusted download URL')
+  }
+  const pathname = remoteBasePath(url.pathname)
+  // 本地模式保留 Host 返回的相对 URL,远程模式加 /app/<id> 前缀。
+  const target = pathname === url.pathname ? download.url : `${pathname}${url.search}${url.hash}`
   const deadline = Date.now() + 9 * 60_000
   for (;;) {
     const headers: Record<string, string> = {}
     const token = readWebUiToken()
     if (token) headers['X-EA-Token'] = token
-    const res = await fetch(download.url, { method: 'HEAD', headers, credentials: 'include' })
+    const res = await fetch(target, { method: 'HEAD', headers, credentials: 'include' })
     if (res.status === 200) {
       const anchor = document.createElement('a')
-      anchor.href = download.url
+      anchor.href = target
       anchor.download = download.filename
       anchor.style.display = 'none'
       document.body.appendChild(anchor)

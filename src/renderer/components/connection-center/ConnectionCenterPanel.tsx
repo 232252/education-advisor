@@ -5,12 +5,14 @@
 // 桌面 WebContentsView 是可选优化，正常 Web 流程不依赖坐标测量。
 // =============================================================
 
+import type { RemoteConnectionMode } from '@shared/remote-protocol'
 import { Settings, X } from 'lucide-react'
 import { type RefObject, useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
+import { remoteBasePath } from '../../lib/remote-transport'
 
 const PANEL_GAP = 8
 const PANEL_MIN_WIDTH = 480
@@ -87,6 +89,18 @@ export function ConnectionCenterPanel({
   const [loaded, setLoaded] = useState(false)
   // 首开进度由 Host 事件统一推送，替代静默等待。
   const [progress, setProgress] = useState<string | null>(null)
+  const [remoteMode, setRemoteMode] = useState<RemoteConnectionMode | null>(null)
+  const [remoteError, setRemoteError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onMode = (event: Event): void => {
+      const detail = (event as CustomEvent<{ mode?: RemoteConnectionMode; error?: string }>).detail
+      if (detail?.mode) setRemoteMode(detail.mode)
+      setRemoteError(detail?.error || null)
+    }
+    window.addEventListener('ea:remote-transport', onMode)
+    return () => window.removeEventListener('ea:remote-transport', onMode)
+  }, [])
 
   useEffect(() => {
     return getAPI().dshIm.onProgress((p) => setProgress(p.message))
@@ -147,6 +161,23 @@ export function ConnectionCenterPanel({
     >
       <div className="flex items-center gap-2 px-2 h-9 border-b border-gray-200/70 dark:border-white/[0.07]">
         <span className="sr-only">{t('connectionCenter.title', '连接中心')}</span>
+        {remoteMode && (
+          <span
+            className="text-[10px] text-gray-500 dark:text-gray-400"
+            data-testid="remote-transport-mode"
+          >
+            {t(`remote.mode.${remoteMode}`, remoteMode)}
+          </span>
+        )}
+        {remoteError && (
+          <span
+            className="max-w-[14rem] truncate text-[10px] text-red-500"
+            title={remoteError}
+            data-testid="remote-transport-error"
+          >
+            {remoteError}
+          </span>
+        )}
         <div className="flex-1" />
         <button
           type="button"
@@ -189,7 +220,7 @@ export function ConnectionCenterPanel({
                 <iframe
                   title="dsh-im"
                   data-testid="dsh-im-frame"
-                  src="/im/"
+                  src={remoteBasePath('/im/')}
                   referrerPolicy="same-origin"
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
                   className="absolute inset-0 w-full h-full border-0 bg-white"

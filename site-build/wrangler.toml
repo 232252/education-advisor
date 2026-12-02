@@ -1,6 +1,9 @@
 name = "rapid-sky-9499"
 compatibility_date = "2026-06-09"
+routes = [
+  { pattern = "eea.qdzwwqd.top", custom_domain = true }
+]
 
-# 纯静态资源站点 — 所有文件作为 assets 托管
+# 官网纯静态资源；远程 Relay 由 ea.qdzwwqd.top 独立提供。
 [assets]
 directory = "."

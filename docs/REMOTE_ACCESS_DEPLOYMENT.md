@@ -1,0 +1,105 @@
+# 远程访问部署
+
+本文档面向自托管用户。`ea.qdzwwqd.top` 是 Go Relay 服务域名，`eea.qdzwwqd.top` 是官网，两者相互独立。远程路径为：
+
+- `https://ea.qdzwwqd.top/pair`：扫码落地页。
+- `https://ea.qdzwwqd.top/app/<deviceId>/`：受控 WebUI。
+- `wss://ea.qdzwwqd.top/app/<deviceId>/ws`：信令与 WSS 回退。
+
+官网首页、下载页和 `api.eea.qdzwwqd.top` 不受影响。
+
+## 推荐拓扑
+
+```text
+Browser → Cloudflare → Nginx 443 → 127.0.0.1:8080 (ea-remote serve)
+Browser ↔ Go Agent（WebRTC DataChannel）
+Browser ↔ Go Agent（TURN；UDP 不通时回退 WSS）
+```
+
+Cloudflare 只承载 HTTPS/WSS。WebRTC DataChannel 与 TURN 不经过 Cloudflare，因此不要把
+“Cloudflare 加速”理解为 P2P 数据面加速。VPS 的 Nginx 仅反代 Go Relay，不直接暴露桌面 loopback 网关。
+
+## 构建
+
+```bash
+cd server
+go build -trimpath -ldflags='-s -w' -o ea-remote ./cmd/ea-remote
+```
+
+服务端与桌面 Agent 是同一个二进制的两个子命令：`ea-remote serve`、`ea-remote agent`。
+桌面版由 Electron 安装包携带，用户不需要单独安装 Go。
+
+## VPS 运行 Go Relay
+
+推荐让 Go Relay 只监听 loopback，由 Nginx 提供公网入口：
+
+```bash
+ea-remote serve \
+  -addr 127.0.0.1:8080 \
+  -public-url https://ea.qdzwwqd.top \
+  -data-dir /var/lib/ea-remote \
+  -turn \
+  -turn-listen 0.0.0.0:3478 \
+  -turn-public-ip '<服务器公网 IP>' \
+  -turn-port-min 49160 \
+  -turn-port-max 49200
+```
+
+`-turn-public-ip` 必须是服务器真实公网 IP，不能填 Cloudflare 官网域名。`-turn-secret` 也可通过
+`EA_REMOTE_TURN_SECRET` 环境变量提供，避免出现在进程命令行。TURN 需要放行 UDP 3478 和配置的
+中继端口范围；无法开放 UDP 时去掉 `-turn`，P2P 失败会直接回退 WSS。
+
+不使用 Cloudflare、直接由 Go 提供 HTTPS 时，追加：
+
+```bash
+  -tls-cert /etc/ea-remote/fullchain.pem \
+  -tls-key /etc/ea-remote/privkey.pem
+```
+
+非 loopback 监听必须配置 TLS；明文 HTTP 只允许用于本机开发联调。
+
+systemd 示例：
+
+```ini
+[Unit]
+Description=Education Advisor Remote Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ea-remote
+Group=ea-remote
+EnvironmentFile=-/etc/ea-remote/relay.env
+ExecStart=/usr/local/bin/ea-remote serve -addr 127.0.0.1:8080 -public-url https://ea.qdzwwqd.top -data-dir /var/lib/ea-remote -turn -turn-listen 0.0.0.0:3478 -turn-public-ip ${EA_REMOTE_TURN_PUBLIC_IP} -turn-port-min 49160 -turn-port-max 49200
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ea-remote
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/ea-remote/relay.env` 中设置 `EA_REMOTE_TURN_SECRET=...` 与
+`EA_REMOTE_TURN_PUBLIC_IP=<公网 IP>`，systemd 会把它们展开到启动参数/环境中。
+
+## Nginx 与 Cloudflare
+
+为 `ea.qdzwwqd.top` 增加独立 Nginx 虚拟主机，80 端口反代到 `http://127.0.0.1:8080`；443 端口
+使用覆盖 `*.qdzwwqd.top` 的证书并反代同一地址。配置 WebSocket Upgrade、流式响应和较长超时。
+先执行 `nginx -t`，通过后仅 reload，不重启 Nginx。
+
+Cloudflare 使用代理 A 记录将 `ea.qdzwwqd.top` 指向 VPS 公网 IP。当前区域 SSL 模式为 Full，
+因此 Nginx 443 必须提供证书；不需要修改区域 SSL 设置。官网 `eea.qdzwwqd.top` 继续由
+`rapid-sky-9499` Worker 的静态资源提供，与 Go Relay 分离。
+
+## 安全说明
+
+- 控制通道在 P2P 下由 DTLS 加密；WSS 回退使用浏览器与 Agent 之间的应用层加密。
+- 页面、上传下载和 `/im/*` 仍经过 TLS 中继，服务端理论上可读取这些内容。
+- 二维码 120 秒有效、单次使用，使用后桌面端生成新码；新码会挤掉当前控制者。
+- 服务重启会使活动控制会话失效，需要重新扫码。
+- 不要在日志中输出 pairing code、设备私钥、桥接 token 或业务内容。

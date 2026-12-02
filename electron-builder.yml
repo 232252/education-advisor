@@ -717,6 +717,10 @@ extraResources:
   - from: vendor/eaa-llm-providers/
     to: eaa-llm-providers/
     filter: ["**/*"]
+  # prepackage 构建前会清空 resources/ea-remote，因此这里只会复制当前平台二进制。
+  - from: resources/ea-remote/
+    to: ea-remote/
+    filter: ["ea-remote", "ea-remote.exe"]
   # dsh 0.2.2（rc.1 与 rc.5 相同）仍拒绝 Electron 45 的运行时指纹。打包前由 scripts/stage-dsh-node.mjs 放入。
   - from: vendor/dsh-node/
     to: dsh-node/

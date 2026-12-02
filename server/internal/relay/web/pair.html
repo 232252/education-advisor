@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>连接教学设备</title>
+  <link rel="stylesheet" href="data:text/css,body{font:16px system-ui;max-width:42rem;margin:4rem auto;padding:0 1rem}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}button{font:inherit;padding:.6rem 1rem}#status{min-height:1.5em}">
+</head>
+<body>
+  <h1>连接教学设备</h1>
+  <p>输入或扫描桌面端显示的配对码。配对码仅可使用一次，有效期 120 秒。</p>
+  <label for="code">配对码</label><br>
+  <textarea id="code" rows="4" cols="70" autocomplete="off" spellcheck="false"></textarea><br>
+  <button id="claim" type="button">安全连接</button>
+  <p id="status" role="status" aria-live="polite"></p>
+  <p>页面与文件通过加密 HTTPS 中继；远程服务理论上可读取其内容。核心控制通道另使用端到端加密。</p>
+  <script src="/pair.js" defer></script>
+</body>
+</html>

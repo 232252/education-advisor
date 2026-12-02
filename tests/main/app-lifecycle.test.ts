@@ -6,6 +6,7 @@
 // =============================================================
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { app } from 'electron'
 
 type Handler = (...args: unknown[]) => void
 
@@ -40,6 +41,8 @@ const mocks = vi.hoisted(() => ({
   refreshTrayMenu: vi.fn(),
   setStatusListener: vi.fn(),
   webUiInit: vi.fn(),
+  remoteInit: vi.fn(),
+  remoteShutdown: vi.fn(),
   checkForUpdates: vi.fn(),
   showUpdateDialog: vi.fn(),
   relaunch: vi.fn(),
@@ -159,6 +162,9 @@ vi.mock('../../src/main/services/update-service', () => ({
 vi.mock('../../src/main/services/webui-service', () => ({
   webUiService: { setStatusListener: mocks.setStatusListener, init: mocks.webUiInit },
 }))
+vi.mock('../../src/main/services/remote-access', () => ({
+  remoteAccessService: { init: mocks.remoteInit, shutdown: mocks.remoteShutdown },
+}))
 vi.mock('../../src/main/utils/atomic-write', () => ({ sweepAtomicTmpResidue: mocks.sweep }))
 vi.mock('../../src/main/utils/logger', () => ({
   initLogger: mocks.initLogger,
@@ -197,6 +203,8 @@ describe('app-lifecycle.startApp', () => {
     mocks.internalHostStop.mockResolvedValue(undefined)
     mocks.autoStart.mockResolvedValue(undefined)
     mocks.webUiInit.mockResolvedValue(undefined)
+    mocks.remoteInit.mockResolvedValue(undefined)
+    mocks.remoteShutdown.mockResolvedValue(undefined)
     currentWin = makeWin()
     mocks.createMainWindow.mockReturnValue(currentWin)
     mocks.getSettings.mockReturnValue({
@@ -244,6 +252,11 @@ describe('app-lifecycle.startApp', () => {
     expect(mocks.setWindow).toHaveBeenCalledWith(currentWin)
     expect(mocks.initTray).toHaveBeenCalledWith(currentWin)
     expect(mocks.webUiInit).toHaveBeenCalled()
+    expect(mocks.remoteInit).toHaveBeenCalledTimes(1)
+    const beforeQuit = vi.mocked(app.once).mock.calls.find(([event]) => event === 'before-quit')
+    expect(beforeQuit).toBeDefined()
+    ;(beforeQuit?.[1] as () => void)()
+    expect(mocks.remoteShutdown).toHaveBeenCalledTimes(1)
     expect(mainState.mainWindow).toBe(currentWin)
   })
 

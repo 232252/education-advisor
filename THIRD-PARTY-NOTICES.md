@@ -117,6 +117,24 @@ or its SHA-256 no longer matches the value registered in the script.
 
 ---
 
+## Go remote-access dependencies (statically linked into `ea-remote`)
+
+The optional remote-access Agent bundles the Go modules locked in
+[`server/go.mod`](./server/go.mod). Their upstream license texts are reproduced
+with module/version headings and trailing whitespace normalized in
+[`THIRD-PARTY-LICENSES/go/REMOTE_ACCESS_LICENSES.txt`](./THIRD-PARTY-LICENSES/go/REMOTE_ACCESS_LICENSES.txt).
+The packaging notice gate pins that file's SHA-256.
+
+| License | Modules |
+| --- | --- |
+| MIT | `github.com/coder/websocket`, all `github.com/pion/*` modules, `github.com/xtaci/smux` |
+| BSD-3-Clause | `github.com/google/uuid`, `github.com/wlynxg/anet`, `golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/sys`, `golang.org/x/time` |
+| Apache-2.0 | `github.com/puzpuzpuz/xsync/v4` |
+
+No RustDesk, noVNC or websockify code is included.
+
+---
+
 ## npm dependencies
 
 Installed via npm; license texts are available in each package under

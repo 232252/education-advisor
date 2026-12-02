@@ -28,7 +28,10 @@
     "webUiBind": "lan",
     "webUiIpv6": true,
     "webUiTlsCertPath": "",
-    "webUiTlsKeyPath": ""
+    "webUiTlsKeyPath": "",
+    "remoteAccessEnabled": false,
+    "remoteRelayUrl": "https://ea.qdzwwqd.top",
+    "remoteAccessAllowRelay": true
   },
   "models": {
     "defaultProvider": "",

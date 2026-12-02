@@ -137,6 +137,8 @@ export interface GatewayOptions {
   surfaceForRequest?: (req: IncomingMessage, principal: WebUiPrincipal) => WebUiSurface
   /** 内部宿主额外允许的应用协议 origin;远程 WebUI 默认不允许 */
   allowedOrigins?: string[]
+  /** 仅由装配层注入的额外响应头（例如远程面 CSP），不影响其他网关。 */
+  extraSecurityHeaders?: Record<string, string>
 }
 
 export interface GatewayHandle {
@@ -209,17 +211,19 @@ function createIdempotencyCache() {
 
 export { originAllowed, remoteAllowed } from './security'
 
-function write(
+function writeHttpResponse(
   res: http.ServerResponse,
   status: number,
   body: string,
   type: string,
   extra?: Record<string, string>,
+  extraSecurityHeaders?: Record<string, string>,
 ): void {
   res.writeHead(status, {
     'Content-Type': type,
     'Content-Length': Buffer.byteLength(body),
     ...securityHeaders(),
+    ...extraSecurityHeaders,
     ...extra,
   })
   res.end(body)
@@ -229,6 +233,7 @@ async function proxyDev(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   devProxyUrl: string,
+  extraSecurityHeaders?: Record<string, string>,
 ): Promise<void> {
   // batch97: 畸形请求目标安全拒绝(正常相对路径解析结果与原实现一致)
   let target: URL
@@ -237,7 +242,14 @@ async function proxyDev(
     target = new URL(req.url || '/', base)
     if (target.origin !== base.origin) throw new Error('cross-origin dev proxy target')
   } catch {
-    write(res, 400, 'bad request target', 'text/plain; charset=utf-8')
+    writeHttpResponse(
+      res,
+      400,
+      'bad request target',
+      'text/plain; charset=utf-8',
+      undefined,
+      extraSecurityHeaders,
+    )
     return
   }
   await new Promise<void>((resolve) => {
@@ -250,18 +262,20 @@ async function proxyDev(
         headers: { ...req.headers, host: target.host },
       },
       (up) => {
-        const headers = { ...up.headers, ...securityHeaders() }
+        const headers = { ...up.headers, ...securityHeaders(), ...extraSecurityHeaders }
         res.writeHead(up.statusCode || 502, headers)
         up.pipe(res)
         up.on('end', resolve)
       },
     )
     p.on('error', () => {
-      write(
+      writeHttpResponse(
         res,
         502,
         '<!doctype html><meta charset="utf-8"><title>WebUI</title><p>开发服务器未启动，请先运行 npm run dev。</p>',
         'text/html; charset=utf-8',
+        undefined,
+        extraSecurityHeaders,
       )
       resolve()
     })
@@ -269,18 +283,37 @@ async function proxyDev(
   })
 }
 
-function serveStatic(res: http.ServerResponse, rendererRoot: string, urlPath: string): void {
+function serveStatic(
+  res: http.ServerResponse,
+  rendererRoot: string,
+  urlPath: string,
+  extraSecurityHeaders?: Record<string, string>,
+): void {
   let decoded: string
   try {
     decoded = decodeURIComponent(urlPath.split('?')[0])
   } catch {
-    write(res, 400, 'bad path', 'text/plain; charset=utf-8')
+    writeHttpResponse(
+      res,
+      400,
+      'bad path',
+      'text/plain; charset=utf-8',
+      undefined,
+      extraSecurityHeaders,
+    )
     return
   }
   if (decoded === '/' || decoded === '') decoded = '/index.html'
   const filePath = resolveWithinRoot(rendererRoot, decoded)
   if (!filePath) {
-    write(res, 403, 'forbidden', 'text/plain; charset=utf-8')
+    writeHttpResponse(
+      res,
+      403,
+      'forbidden',
+      'text/plain; charset=utf-8',
+      undefined,
+      extraSecurityHeaders,
+    )
     return
   }
   let resolved = filePath
@@ -296,13 +329,20 @@ function serveStatic(res: http.ServerResponse, rendererRoot: string, urlPath: st
   if (!usable) {
     const fallback = resolveWithinRoot(rendererRoot, '/index.html')
     if (!fallback || !fs.existsSync(fallback)) {
-      write(res, 404, 'not found', 'text/plain; charset=utf-8')
+      writeHttpResponse(
+        res,
+        404,
+        'not found',
+        'text/plain; charset=utf-8',
+        undefined,
+        extraSecurityHeaders,
+      )
       return
     }
     resolved = fallback
   }
   const type = mimeForPath(resolved)
-  res.writeHead(200, { 'Content-Type': type, ...securityHeaders() })
+  res.writeHead(200, { 'Content-Type': type, ...securityHeaders(), ...extraSecurityHeaders })
   // batch62: existsSync 与 open 之间文件可能被删/占用(EACCES/EBUSY) —
   // 读流 error 无监听会成 uncaughtException 崩主进程;响应头已发出,
   // 只能销毁连接(客户端见中断),不得让异常外溢。
@@ -701,6 +741,13 @@ function createAppServer(
 }
 
 export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> {
+  const write = (
+    res: http.ServerResponse,
+    status: number,
+    body: string,
+    type: string,
+    extra?: Record<string, string>,
+  ): void => writeHttpResponse(res, status, body, type, extra, opts.extraSecurityHeaders)
   const tokenCookieName = opts.tokenCookieName ?? 'ea_k'
   const clientCookieName = opts.clientCookieName ?? 'ea_cid'
   let bootstrapTokenConsumed = false
@@ -714,6 +761,7 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
   const imProxy = createDshImProxy({
     getHost: async () => (await import('../../ipc/dsh-im-handlers')).getDshImHost(),
     allowedOrigins: opts.allowedOrigins,
+    extraSecurityHeaders: opts.extraSecurityHeaders,
   })
   // batch252:IPv6 允许段随网络变化刷新(最多每 10 秒重算一次)
   const currentPrefixes = createPrefixCache(PREFIX_CACHE_TTL_MS)
@@ -941,7 +989,7 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
     }
     if (url.pathname === '/bootstrap' && req.method === 'GET') {
       if (opts.bootstrapOnlyToken) bootstrapTokenConsumed = true
-      res.writeHead(303, { Location: '/', ...securityHeaders() })
+      res.writeHead(303, { Location: '/', ...securityHeaders(), ...opts.extraSecurityHeaders })
       res.end()
       return
     }
@@ -964,6 +1012,7 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
           'Content-Disposition': contentDisposition(consumed.fileName),
           'Content-Length': consumed.bytes,
           ...securityHeaders(),
+          ...opts.extraSecurityHeaders,
         })
         await new Promise<void>((resolve, reject) => {
           const stream = createReadStream(consumed?.filePath ?? '')
@@ -1057,10 +1106,10 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
       return
     }
     if (opts.devProxyUrl) {
-      void proxyDev(req, res, opts.devProxyUrl)
+      void proxyDev(req, res, opts.devProxyUrl, opts.extraSecurityHeaders)
       return
     }
-    serveStatic(res, opts.rendererRoot, url.pathname)
+    serveStatic(res, opts.rendererRoot, url.pathname, opts.extraSecurityHeaders)
   }
 
   const servers: Array<http.Server | https.Server> = []
