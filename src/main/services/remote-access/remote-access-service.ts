@@ -85,7 +85,7 @@ function redactSecrets(value: string, secrets: Iterable<string>): string {
   }
   return redacted
     .replace(
-      /("?(?:bridgeToken|devicePrivateKey|privateKey|pairingCode|code|token|authorization)"?\s*[:=]\s*)("(?:\\.|[^"])*"|'[^']*'|[^\s,;]+)/gi,
+      /(["']?(?:bridgeToken|devicePrivateKey|privateKey|pairingCode|code|token|authorization)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
       '$1[redacted]',
     )
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
@@ -368,8 +368,8 @@ export class RemoteAccessService {
         /\r\n/g,
         '\n',
       )
-      return [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
-        .filter((match) => !/<script[^>]*\bsrc=/i.test(match[0]))
+      return [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)]
+        .filter((match) => !/<script\b[^>]*\bsrc=/i.test(match[0]))
         .map((match) => createHash('sha256').update(match[1]).digest('base64'))
     } catch {
       return []

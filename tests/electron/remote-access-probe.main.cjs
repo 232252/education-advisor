@@ -1,12 +1,12 @@
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createHash, generateKeyPairSync } = require('node:crypto')
-const { mkdir, readFile, rm, writeFile } = require('node:fs/promises')
+const { mkdir, readFile, writeFile } = require('node:fs/promises')
 const http = require('node:http')
 const net = require('node:net')
 const path = require('node:path')
 const { app, BrowserWindow, session } = require('electron')
-const { WebSocket, WebSocketServer } = require('ws')
+const { WebSocketServer } = require('ws')
 
 const MARKER = 'EA_REMOTE_ACCESS_PROBE'
 console.error(`${MARKER}: entry loaded pid=${process.pid} electron=${process.versions.electron || 'none'}`)

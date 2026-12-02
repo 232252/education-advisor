@@ -20,10 +20,11 @@ const mocks = vi.hoisted(() => ({
   keystoreFlush: vi.fn(async () => {}),
   log: vi.fn(),
   exitOnRevoke: false,
+  appPath: '',
 }))
 
 vi.mock('electron', () => ({
-  app: { getPath: vi.fn(() => 'C:/userData'), getAppPath: vi.fn(() => process.cwd()), isPackaged: false },
+  app: { getPath: vi.fn(() => 'C:/userData'), getAppPath: vi.fn(() => mocks.appPath), isPackaged: false },
   safeStorage: { isEncryptionAvailable: vi.fn(() => true) },
 }))
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }))
@@ -104,6 +105,13 @@ beforeEach(() => {
   mocks.exitOnRevoke = false
   delete process.env.EA_REMOTE_ALLOW_INSECURE_RELAY
   process.env.EA_REMOTE_AGENT_PATH = agentPath
+  mocks.appPath = tmp
+  const rendererRoot = path.join(tmp, 'dist', 'renderer')
+  mkdirSync(rendererRoot, { recursive: true })
+  writeFileSync(
+    path.join(rendererRoot, 'index.html'),
+    '<html><head><script>window.__theme = "light"</script></head><body></body></html>',
+  )
   settings = {
     general: {
       remoteAccessEnabled: false,

@@ -9,7 +9,6 @@ import { build } from 'vite'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const keepArtifacts = process.env.EA_REMOTE_PROBE_KEEP === '1'
-const marker = 'EA_REMOTE_ACCESS_PROBE'
 const rootDir = await mkdtemp(path.join(repoRoot, 'node_modules', '.ea-remote-probe-'))
 const browserRoot = path.join(rootDir, 'browser')
 const agentBin = process.env.EA_REMOTE_AGENT_BIN || path.join(rootDir, process.platform === 'win32' ? 'ea-remote.exe' : 'ea-remote')
