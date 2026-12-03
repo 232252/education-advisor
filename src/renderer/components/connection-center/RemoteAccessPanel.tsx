@@ -254,7 +254,12 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
               )}
             </>
           )}
-          <button type="button" onClick={openSettings} className={cn(btnStyle('ghost'), 'text-xs')}>
+          <button
+            type="button"
+            onClick={openSettings}
+            data-testid="remote-access-open-settings"
+            className={cn(btnStyle('ghost'), 'text-xs')}
+          >
             {t('remote.control.openSettings', '远程访问设置')}
           </button>
         </div>

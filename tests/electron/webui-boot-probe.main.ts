@@ -1004,6 +1004,86 @@ async function run(): Promise<Record<string, unknown>> {
   // W3 disables legacy native IPC registration by default; successful business
   // RPCs above prove the shared handler registry is populated.
 
+  // 真实渲染层冒烟(只看结构,不依赖界面语言):侧栏底部最左的手机图标 → 弹层能开能关、
+  // 「远程访问设置」深链到远程分区;设置「连接中心」卡里嵌的 dsh-im 面板真的挂出来。
+  const rendererUiSmoke = await withTimeout(
+    win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const until = async (probe, ms) => {
+        for (const end = Date.now() + ms; Date.now() < end; ) {
+          const value = probe();
+          if (value) return value;
+          await sleep(100);
+        }
+        return null;
+      };
+      const out = {};
+      const entry = document.querySelector('aside [data-testid="remote-access-entry"]');
+      out.entryFirstInToolRow = Boolean(entry && entry.parentElement && entry.parentElement.firstElementChild === entry);
+      entry.querySelector('button').click();
+      const panel = await until(() => document.querySelector('[data-testid="remote-access-panel"]'), 8000);
+      out.panelOpened = Boolean(panel);
+      out.panelShowsState = Boolean(panel && panel.querySelector('[data-testid="remote-access-panel-dot"]'));
+      out.panelHasQrActions = Boolean(panel && panel.querySelector('[data-testid="remote-access-open-settings"]'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      out.panelClosedOnEsc = Boolean(await until(() => (document.querySelector('[data-testid="remote-access-panel"]') ? null : true), 8000));
+      entry.querySelector('button').click();
+      const openSettings = await until(() => document.querySelector('[data-testid="remote-access-panel"] [data-testid="remote-access-open-settings"]'), 8000);
+      out.panelReopens = Boolean(openSettings);
+      if (openSettings) openSettings.click();
+      const section = await until(() => (location.hash.indexOf('#/settings#remote') === 0 ? document.querySelector('[data-testid="remote-access-section"]') : null), 20000);
+      out.deepLinkedToRemoteBlock = Boolean(section);
+      out.remoteAnchorRevealed = Boolean(section && document.getElementById('remote'));
+      out.officialRelayShownWhenSwitchOff = Boolean(section && section.querySelector('[data-testid="remote-relay-official"]'));
+      out.remoteSwitchCount = section ? section.querySelectorAll('[role="switch"]').length : -1;
+      const card = document.getElementById('connection');
+      const headerToggle = card ? card.querySelector(':scope > div > button[aria-expanded]') : null;
+      out.cardHasPhoneIconOutsideToggle = Boolean(card && card.querySelector('[data-testid="remote-access-entry"]') && headerToggle && !headerToggle.contains(card.querySelector('[data-testid="remote-access-entry"]')));
+      if (headerToggle) headerToggle.click();
+      const frame = await until(() => (card ? card.querySelector('iframe[title="dsh-im"]') : null), 15000);
+      out.settingsFrameSrc = frame ? frame.getAttribute('src') : null;
+      let rendered = false;
+      for (const end = Date.now() + 30000; Date.now() < end && !rendered; ) {
+        try {
+          const doc = frame ? frame.contentDocument : null;
+          const root = doc ? doc.getElementById('root') : null;
+          rendered = Boolean(doc && doc.readyState === 'complete' && root && root.childElementCount > 0);
+        } catch (error) {
+          rendered = false;
+        }
+        if (!rendered) await sleep(250);
+      }
+      out.settingsPanelRendered = rendered;
+      return out;
+    })()`),
+    'renderer UI smoke',
+    120_000,
+  )
+  assert.deepEqual(
+    { ...rendererUiSmoke, settingsPanelRendered: undefined },
+    {
+      entryFirstInToolRow: true,
+      panelOpened: true,
+      panelShowsState: true,
+      panelHasQrActions: true,
+      panelClosedOnEsc: true,
+      panelReopens: true,
+      deepLinkedToRemoteBlock: true,
+      remoteAnchorRevealed: true,
+      officialRelayShownWhenSwitchOff: true,
+      remoteSwitchCount: 3,
+      cardHasPhoneIconOutsideToggle: true,
+      settingsFrameSrc: '/im/',
+      settingsPanelRendered: undefined,
+    },
+    `renderer UI smoke: ${JSON.stringify(rendererUiSmoke)}`,
+  )
+  // 面板挂出来要 dsh-im 宿主在跑;本机没有随包依赖时宿主那一步是 SKIP,这里同样不断言。
+  if (dshImFeature.status === 'PASS') {
+    assert.equal(rendererUiSmoke.settingsPanelRendered, true, `settings connection center panel did not render: ${JSON.stringify(rendererUiSmoke)}`)
+  }
+  assert.equal(nativeIpcCalls, 0, 'renderer UI smoke must not reach native ipcMain')
+
   const port = host.port
   await cleanup()
   assert.equal(nativeIpcCalls, 0)
@@ -1024,6 +1104,7 @@ async function run(): Promise<Record<string, unknown>> {
       backupZip: { status: 'PASS', httpStatus: 200, contentType: 'application/zip', header: business.zipHeader, bytes: business.backupBytes, files: business.backup.files },
       dshIm: dshImFeature,
       remoteFaceConnectionCenter,
+      rendererUiSmoke,
       rendererHelloSnapshot: { status: 'PASS', helloGeneration: hello.generation, snapshotGeneration: snapshot.generation, snapshotEventReceived: true, capabilities: snapshot.capabilities.length },
     },
     nativeIpcCalls,

@@ -157,10 +157,12 @@ async function main() {
     }
     const remoteFace = result.business.remoteFaceConnectionCenter
     if (remoteFace?.status === 'PASS') {
-      console.log(`[webui-boot-probe] remote-face connection center: PASS (${remoteFace.externalBasePath}/im/ framed same-origin, HTTP ${remoteFace.documentExchange?.status}, sub-resources=${remoteFace.subResources}, cookies-scrubbed=${remoteFace.cookieSeenByRelay ? "yes" : "none-arrived"}, upstream-cookie-leaks=${remoteFace.storedAuthCookies.length})`)
+      console.log(`[webui-boot-probe] remote-face connection center: PASS (${remoteFace.externalBasePath}/im/ framed same-origin, HTTP ${remoteFace.documentExchange?.status}, sub-resources=${remoteFace.subResources}, document request cookie-less=${!remoteFace.documentExchange?.cookie}, phone-sent-cookies=${remoteFace.cookieSeenByRelay ? 'scrubbed by relay stand-in' : 'none'}, upstream-cookie-leaks=${remoteFace.storedAuthCookies.length})`)
     } else {
       console.log(`[webui-boot-probe] remote-face connection center: ${remoteFace?.status ?? 'n/a'} (${remoteFace?.reason ?? ''})`)
     }
+    const ui = result.business.rendererUiSmoke
+    console.log(`[webui-boot-probe] renderer UI smoke: PASS (phone entry first in tool row=${ui?.entryFirstInToolRow}, popover open/Esc/reopen=${ui?.panelOpened && ui?.panelClosedOnEsc && ui?.panelReopens}, deep link to remote block=${ui?.deepLinkedToRemoteBlock}, settings card frames /im/=${ui?.settingsFrameSrc === '/im/'}, settings panel rendered=${ui?.settingsPanelRendered})`)
     if (result.rendererErrors.length) {
       console.log(`[webui-boot-probe] ${result.rendererErrors.length} non-fatal renderer request error(s) recorded in result`)
     }
