@@ -1512,9 +1512,30 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
       }
     })(), 'claim redirect', 30_000)
 
-    // 真应用页面经真隧道挂出来,再走设置「连接中心」卡(只看结构,不依赖界面语言)。
-    const ui = await withTimeout(
-      relayWin.webContents.executeJavaScript(`(async () => {
+    // 真应用页面经真隧道挂出来。挂在主进程这边轮询:一旦出现 429 就不再干等满一分钟——
+    // 被限流截断后页面永远挂不出来,等下去只是白耗时间。
+    const isMounted = () => relayWin!.webContents.executeJavaScript(`(() => {
+      const root = document.getElementById('root');
+      return Boolean(root && root.childElementCount > 0);
+    })()`).catch(() => false)
+    let appMounted = false
+    let lastThrottledAt = 0
+    let seenThrottled = 0
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline; ) {
+      appMounted = await isMounted()
+      if (appMounted) break
+      if ((statusCounts['429'] ?? 0) > seenThrottled) {
+        seenThrottled = statusCounts['429'] ?? 0
+        lastThrottledAt = Date.now()
+      }
+      if (lastThrottledAt && Date.now() - lastThrottledAt > 5_000) break
+      await sleep(200)
+    }
+    const landedPath = new URL(relayWin.webContents.getURL()).pathname
+    // 应用挂出来之后再走设置「连接中心」卡(只看结构,不依赖界面语言)。
+    const ui = appMounted
+      ? await withTimeout(
+          relayWin.webContents.executeJavaScript(`(async () => {
         const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         const until = async (probe, ms) => {
           for (const end = Date.now() + ms; Date.now() < end; ) {
@@ -1524,11 +1545,7 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
           }
           return null;
         };
-        const out = { landedPath: location.pathname };
-        out.appMounted = Boolean(await until(() => {
-          const root = document.getElementById('root');
-          return root && root.childElementCount > 0 ? true : null;
-        }, 60000));
+        const out = { landedPath: location.pathname, appMounted: true };
         await until(() => (document.querySelector('aside') ? true : null), 30000);
         location.hash = '#/settings#connection';
         const card = await until(() => document.getElementById('connection'), 30000);
@@ -1566,9 +1583,10 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
         out.frameError = errorNode ? errorNode.textContent : '';
         return out;
       })()`),
-      'remote face via real relay: app + settings connection center',
-      200_000,
-    )
+          'remote face via real relay: settings connection center',
+          150_000,
+        )
+      : { landedPath, appMounted: false, settingsCard: false }
     await sleep(300)
     const storedCookies = (await phoneSession.cookies.get({})).map((cookie) => `${cookie.name} (Path=${cookie.path})`)
     const result = {
