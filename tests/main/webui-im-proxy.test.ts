@@ -192,6 +192,23 @@ describe('createDshImProxy — 主进程托管上游会话', () => {
     expect(upstream.seen.at(-1)?.cookie).toBe(`${AUTH_COOKIE}=v1.session.1`)
   })
 
+  it('批量加载地址 /plugins/??包a,包b&rev=… 的查询串按字节透传;浏览器自带的 token 参数才被丢弃', async () => {
+    const upstream = await startFakeDshWeb()
+    const f = await serveProxy(proxyFor(upstream))
+
+    // dsh 前端就是这样成批拉插件脚本的。查询串一旦经 searchParams 重排,逗号 / 斜杠 / @ 会被
+    // 编成百分号编码,上游认不出这批插件——面板只剩空壳。
+    const combo = '/im/plugins/??@deepseek-ai/dsh-client-modules/client.js,eaa-dsh-im-panel/client.js&rev=d457a65e3ae6'
+    expect((await fetch(`${f.url}${combo}`)).status).toBe(200)
+    expect(upstream.seen.at(-1)?.url).toBe(
+      '/plugins/??@deepseek-ai/dsh-client-modules/client.js,eaa-dsh-im-panel/client.js&rev=d457a65e3ae6',
+    )
+
+    const mixed = '/im/api/state?token=leaked&x=1&token=again'
+    expect((await fetch(`${f.url}${mixed}`)).status).toBe(200)
+    expect(upstream.seen.at(-1)?.url).toBe('/api/state?x=1')
+  })
+
   it('浏览器带着旧端口的 dsh-auth Cookie 不再触发 401;旧 Cookie 不转给上游', async () => {
     const upstream = await startFakeDshWeb()
     const f = await serveProxy(proxyFor(upstream))
@@ -252,6 +269,40 @@ describe('createDshImProxy — 主进程托管上游会话', () => {
     }
     // 每个请求只试一次换会话,上游持续拒绝时不会打成风暴。
     expect(upstream.seen.filter((entry) => entry.url?.startsWith('/?token='))).toHaveLength(3)
+  })
+
+  it('远程面的安全头套到被代理的 /im/ 上要改三处:去掉 X-Frame-Options、frame-ancestors 放开到同源、script-src 补 unsafe-inline/unsafe-eval;其余指令原样;错误响应同样可嵌', async () => {
+    const upstream = await startFakeDshWeb()
+    const proxy = createDshImProxy({
+      getHost: () => fakeHost(`${upstream.url}/?token=launch-secret`, 'ready'),
+      externalBasePath: '/app/dev_1',
+      extraSecurityHeaders: {
+        'X-Frame-Options': 'DENY',
+        'Content-Security-Policy':
+          "default-src 'self'; script-src 'self' 'sha256-abc='; connect-src 'self'; frame-ancestors 'none'; object-src 'none'",
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+    const f = await serveProxy(proxy)
+
+    // 面板就是被应用页面嵌进 iframe 的这一份文档:带 DENY / 'none' 浏览器会拒绝显示;
+    // dsh 页面有自己的内联脚本且用到 eval,script-src 只认应用的哈希会把它拦成空壳。
+    const page = await fetch(`${f.url}/im/`)
+    expect(page.status).toBe(200)
+    expect(page.headers.get('x-frame-options')).toBeNull()
+    expect(page.headers.get('content-security-policy')).toBe(
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; frame-ancestors 'self'; object-src 'none'",
+    )
+    expect(page.headers.get('x-content-type-options')).toBe('nosniff')
+
+    // 换不到会话时的 502 也要能被嵌:面板靠读 iframe 文档里的报错文本换成中文提示。
+    upstream.invalidateSessions()
+    upstream.rejectToken(true)
+    const failed = await fetch(`${f.url}/im/`)
+    expect(failed.status).toBe(502)
+    expect(await failed.text()).toContain('dsh-im session unavailable')
+    expect(failed.headers.get('x-frame-options')).toBeNull()
+    expect(failed.headers.get('content-security-policy')).toContain("frame-ancestors 'self'")
   })
 
   it('宿主重启换了端口与 token 后自动改用新上游的会话', async () => {

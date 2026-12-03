@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, X509Certificate } from 'node:crypto'
 import { writeSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
@@ -70,6 +71,9 @@ let imExchanges: Array<Record<string, unknown>> = []
 let rendererErrors: string[] = []
 let probePort: number | undefined
 let fixtureDir: string | undefined
+let remoteGateway: { close: () => Promise<void> } | undefined
+let relayStandIn: http.Server | undefined
+let phoneWin: BrowserWindow | undefined
 
 /**
  * Independent HTTPS WebUI surface, loaded in a real no-preload BrowserWindow.
@@ -843,15 +847,15 @@ async function run(): Promise<Record<string, unknown>> {
       let imResponse;
       let imHtml = '';
       // 现网漏掉的场景:浏览器里还留着上一次 dsh web(别的端口)的登录 Cookie。
-      // 它必须既不影响面板打开,也不会让上游会话 Cookie 漏进浏览器。
-      document.cookie = 'dsh-auth-PROBE-STALE=v1.stale.probe; path=/';
-      const cookieNames = () => document.cookie.split(';').map((part) => part.trim().split('=')[0]).filter(Boolean);
-      const staleSeeded = cookieNames().includes('dsh-auth-PROBE-STALE');
+      // 旧代理把它改写后种在 Path=/im/(HttpOnly);这里照同样的路径预埋,必须既不影响面板打开,
+      // 也不会让上游会话 Cookie 漏进浏览器。页面在 / 上,读不到 /im/ 下的 Cookie,
+      // 所以这一步的判定放在主进程:看线上实际带出的 Cookie 名、响应里的 Set-Cookie,以及整个 Cookie 库。
+      document.cookie = 'dsh-auth-PROBE-STALE=v1.stale.probe; path=/im/';
       try {
         imResponse = await fetch('/im/', { signal: controller.signal });
         imHtml = await imResponse.text();
       } catch (error) {
-        return { stage: 'proxy-fetch-error', error: String(error && error.message || error), lastStatus, timeline, progress, staleSeeded };
+        return { stage: 'proxy-fetch-error', error: String(error && error.message || error), lastStatus, timeline, progress };
       } finally {
         clearTimeout(imTimer);
       }
@@ -861,9 +865,6 @@ async function run(): Promise<Record<string, unknown>> {
         lastStatus,
         timeline,
         progress,
-        staleSeeded,
-        staleCleared: !cookieNames().includes('dsh-auth-PROBE-STALE'),
-        visibleAuthCookies: cookieNames().filter((name) => /^dsh-auth-/.test(name)),
         proxyStatus: imResponse.status,
         proxyContentType: imResponse.headers.get('content-type'),
         proxyBytes: imResponse.length,
@@ -900,26 +901,20 @@ async function run(): Promise<Record<string, unknown>> {
   })
 
   const dshStatus = dshIm?.lastStatus
-  // 预埋的旧 Cookie 确实随请求发出去了,面板照样打开;浏览器里没留下任何上游会话 Cookie。
+  // 预埋的旧 Cookie 确实随请求发出去了,面板照样打开;响应里只多了一条让它过期的 Set-Cookie;
+  // 浏览器 Cookie 库里(任何路径,含 HttpOnly)都没留下上游会话 Cookie。
   const imDocumentUrl = `${expectedOrigin}/im/`
-  const staleCookieProbe = {
-    seeded: dshIm?.staleSeeded === true,
-    cleared: dshIm?.staleCleared === true,
-    sentNames: imExchanges.filter((item) => item.kind === 'request' && item.url === imDocumentUrl).flatMap((item) => item.cookieNames as string[]),
-    setCookieNames: imExchanges.filter((item) => item.kind === 'response' && item.url === imDocumentUrl).flatMap((item) => item.setCookieNames as string[]),
-    visibleAuthCookies: Array.isArray(dshIm?.visibleAuthCookies) ? (dshIm.visibleAuthCookies as string[]) : null,
-  }
-  const storedAuthCookies = (await win!.webContents.session.cookies.get({ url: expectedOrigin }))
+  const sentNames = imExchanges.filter((item) => item.kind === 'request' && item.url === imDocumentUrl).flatMap((item) => item.cookieNames as string[])
+  const setCookieNames = imExchanges.filter((item) => item.kind === 'response' && item.url === imDocumentUrl).flatMap((item) => item.setCookieNames as string[])
+  const storedAuthCookies = (await win!.webContents.session.cookies.get({}))
     .filter((cookie) => /^dsh-auth-/.test(cookie.name) && cookie.value !== '')
-    .map((cookie) => cookie.name)
-  const staleCookieValid = staleCookieProbe.seeded
-    && staleCookieProbe.cleared
-    && staleCookieProbe.sentNames.includes('dsh-auth-PROBE-STALE')
-    && staleCookieProbe.visibleAuthCookies?.length === 0
-    && staleCookieProbe.setCookieNames.every((name) => name === 'dsh-auth-PROBE-STALE')
+    .map((cookie) => `${cookie.name} (Path=${cookie.path})`)
+  const staleCookieValid = sentNames.includes('dsh-auth-PROBE-STALE')
+    && setCookieNames.length > 0
+    && setCookieNames.every((name) => name === 'dsh-auth-PROBE-STALE')
     && storedAuthCookies.length === 0
   const dshProxyValid = dshIm?.proxyStatus === 200 && dshIm?.proxyHasHtml && !dshIm?.proxyUnauthorized && !dshIm?.proxyForbidden && new URL(dshIm.proxyUrl).origin === expectedOrigin
-  const staleCookie = { status: staleCookieValid ? 'PASS' : 'FAIL', ...staleCookieProbe, storedAuthCookies }
+  const staleCookie = { status: staleCookieValid ? 'PASS' : 'FAIL', sentNames, setCookieNames, storedAuthCookies }
   const dshImFeature = dshIm?.stage === 'proxy-fetch-error'
     ? {
         status: 'FAIL',
@@ -963,6 +958,14 @@ async function run(): Promise<Record<string, unknown>> {
       }
   if (dshImFeature.status === 'FAIL') {
     throw new Error(`dsh-im /im/ proxy validation failed: ${JSON.stringify(dshImFeature)}`)
+  }
+
+  // 远程面(手机经中继)的连接中心:真远程网关 + 中继替身 + 一台独立 session 的「手机」。
+  const remoteFaceConnectionCenter = dshImFeature.status === 'PASS'
+    ? await withTimeout(probeRemoteFace(rendererRoot), 'remote face connection center', 90_000)
+    : { status: 'SKIP', reason: 'dsh-im Host not ready in this environment' }
+  if (remoteFaceConnectionCenter.status !== 'PASS') {
+    throw new Error(`remote face connection center validation failed: ${JSON.stringify(remoteFaceConnectionCenter)}`)
   }
 
   const eventPayload = { probe: marker, at: Date.now() }
@@ -1020,6 +1023,7 @@ async function run(): Promise<Record<string, unknown>> {
       controlledDownload: { status: 200, replayStatus: 404, bytes: Buffer.byteLength(fixtureText) },
       backupZip: { status: 'PASS', httpStatus: 200, contentType: 'application/zip', header: business.zipHeader, bytes: business.backupBytes, files: business.backup.files },
       dshIm: dshImFeature,
+      remoteFaceConnectionCenter,
       rendererHelloSnapshot: { status: 'PASS', helloGeneration: hello.generation, snapshotGeneration: snapshot.generation, snapshotEventReceived: true, capabilities: snapshot.capabilities.length },
     },
     nativeIpcCalls,
@@ -1038,6 +1042,200 @@ async function run(): Promise<Record<string, unknown>> {
   }
 }
 
+/**
+ * 远程面的连接中心:真远程网关(remote-web / teacher / 外部前缀 / 远程 CSP)前面立一个
+ * 「中继替身」——按 Go Relay 的口径剥掉 /app/<deviceId>/ 前缀、洗掉 Cookie 与 Authorization、
+ * 补上桥接 Bearer——再让一台「手机」(独立 session 的真实浏览器)用与应用相同的 sandbox 属性
+ * 把 /app/<deviceId>/im/ 嵌进 iframe。量的是:文档能被同源嵌入、不被远程 CSP 拦、
+ * 不带 Cookie 也拿得到面板、浏览器里不落上游登录 Cookie。
+ */
+async function probeRemoteFace(rendererRoot: string): Promise<Record<string, unknown>> {
+  const { startWebUiGateway } = await import('../../src/main/services/webui/gateway')
+  const { remoteWebSecurityHeaders } = await import('../../src/main/services/webui/security')
+  const deviceId = randomBytes(32).toString('base64url').slice(0, 43)
+  const externalBasePath = `/app/${deviceId}`
+  const bridgeToken = randomBytes(32).toString('base64url')
+  const security = remoteWebSecurityHeaders([])
+  const exchanges: Array<{ url: string; cookie: boolean; status: number; frameOptions?: string; csp?: string }> = []
+  let gatewayPort = 0
+
+  const stripPrefix = (raw: string | undefined): string | null => {
+    const pathname = raw ?? '/'
+    return pathname.startsWith(`${externalBasePath}/`) ? pathname.slice(externalBasePath.length) : null
+  }
+  const scrubbedHeaders = (raw: string[]): http.OutgoingHttpHeaders => {
+    const headers: http.OutgoingHttpHeaders = {}
+    for (let index = 0; index < raw.length; index += 2) {
+      const lower = raw[index].toLowerCase()
+      if (['cookie', 'authorization', 'host', 'connection'].includes(lower)) continue
+      headers[lower] = raw[index + 1]
+    }
+    headers.host = `127.0.0.1:${gatewayPort}`
+    headers.authorization = `Bearer ${bridgeToken}`
+    if (headers.upgrade) headers.connection = 'Upgrade'
+    return headers
+  }
+
+  relayStandIn = http.createServer((req, res) => {
+    const target = stripPrefix(req.url)
+    if (target === '/__probe-frame') {
+      // 「手机」上打开的应用页面:同源父文档,带与应用相同的远程 CSP(frame-src 'self')。
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...security })
+      res.end(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><iframe id="im" title="dsh-im" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads" style="width:900px;height:600px;border:0" src="${externalBasePath}/im/"></iframe></body></html>`)
+      return
+    }
+    if (target === null) {
+      res.writeHead(404).end('not found')
+      return
+    }
+    const hadCookie = Boolean(req.headers.cookie)
+    const outgoing = http.request(
+      { host: '127.0.0.1', port: gatewayPort, method: req.method, path: target, headers: scrubbedHeaders(req.rawHeaders) },
+      (incoming) => {
+        const headers = { ...incoming.headers }
+        delete headers.connection
+        delete headers['keep-alive']
+        delete headers['transfer-encoding']
+        const row = { url: target, cookie: hadCookie, status: incoming.statusCode ?? 0 }
+        exchanges.push(
+          target === '/im/'
+            ? { ...row, frameOptions: (headers['x-frame-options'] as string | undefined) ?? '', csp: (headers['content-security-policy'] as string | undefined) ?? '' }
+            : row,
+        )
+        res.writeHead(incoming.statusCode ?? 502, headers)
+        incoming.pipe(res)
+      },
+    )
+    outgoing.on('error', () => res.destroy())
+    req.pipe(outgoing)
+  })
+  relayStandIn.on('upgrade', (req, socket, head) => {
+    const target = stripPrefix(req.url)
+    if (target === null) {
+      socket.destroy()
+      return
+    }
+    const headers = scrubbedHeaders(req.rawHeaders)
+    const upstream = net.connect(gatewayPort, '127.0.0.1', () => {
+      const lines = [`${req.method} ${target} HTTP/1.1`]
+      for (const [name, value] of Object.entries(headers)) lines.push(`${name}: ${value}`)
+      upstream.write(`${lines.join('\r\n')}\r\n\r\n`)
+      if (head.length) upstream.write(head)
+    })
+    socket.pipe(upstream).pipe(socket)
+    socket.on('error', () => upstream.destroy())
+    upstream.on('error', () => socket.destroy())
+  })
+  await new Promise<void>((resolve, reject) => {
+    relayStandIn!.once('error', reject)
+    relayStandIn!.listen(0, '127.0.0.1', resolve)
+  })
+  const relayOrigin = `http://127.0.0.1:${(relayStandIn.address() as net.AddressInfo).port}`
+
+  remoteGateway = await startWebUiGateway({
+    port: 0,
+    token: bridgeToken,
+    protocol: 'http',
+    bind: 'loopback',
+    ipv6: false,
+    rendererRoot,
+    uploadsDir: path.join(rootDir, 'remote-web-uploads'),
+    tokenCookieName: 'ea_remote_k',
+    clientCookieName: 'ea_remote_cid',
+    principalForRequest: () => 'teacher',
+    surface: 'remote-web',
+    allowedOrigins: [relayOrigin],
+    extraSecurityHeaders: security,
+    externalBasePath,
+  })
+  gatewayPort = remoteGateway.port
+
+  phoneWin = new BrowserWindow({
+    width: 1000,
+    height: 700,
+    show: false,
+    webPreferences: { preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true, session: session.fromPartition(`ea-webui-probe-remote-${process.pid}`) },
+  })
+  const consoleErrors: string[] = []
+  const consoleAll: string[] = []
+  phoneWin.webContents.on('console-message', (event) => {
+    consoleAll.push(`${event.level}:${String(event.message || '').slice(0, 220)}`)
+    if (event.level === 3) consoleErrors.push(String(event.message || ''))
+  })
+  await phoneWin.loadURL(`${relayOrigin}${externalBasePath}/__probe-frame`)
+
+  const readFrame = () => phoneWin!.webContents.executeJavaScript(`(() => {
+    const frame = document.getElementById('im');
+    const doc = frame && frame.contentDocument;
+    if (!doc) return null;
+    const root = doc.getElementById('root');
+    return {
+      contentType: doc.contentType,
+      readyState: doc.readyState,
+      rootChildren: root ? root.childElementCount : -1,
+      title: doc.title,
+      text: (doc.body && doc.body.textContent || '').slice(0, 200),
+    };
+  })()`).catch(() => null)
+  let doc: Awaited<ReturnType<typeof readFrame>> = null
+  for (const deadline = Date.now() + 45_000; Date.now() < deadline; ) {
+    doc = await readFrame()
+    if (doc && doc.contentType === 'text/html' && doc.readyState === 'complete') break
+    await sleep(100)
+  }
+  // 面板的脚本要经远程 CSP(script-src 'self')放行才跑得起来:等它把界面挂出来,最多再等 15 秒。
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
+    if (doc && doc.rootChildren > 0) break
+    doc = await readFrame()
+    await sleep(250)
+  }
+  const storedAuthCookies = (await phoneWin.webContents.session.cookies.get({}))
+    .filter((cookie) => /^dsh-auth-/.test(cookie.name) && cookie.value !== '')
+    .map((cookie) => `${cookie.name} (Path=${cookie.path})`)
+  const diagnostics = await phoneWin.webContents.executeJavaScript(`(() => {
+    const doc = document.getElementById('im').contentDocument;
+    if (!doc) return null;
+    const view = doc.defaultView;
+    return {
+      scripts: doc.querySelectorAll('script').length,
+      bodyLength: doc.body ? doc.body.innerHTML.length : -1,
+      resources: view.performance.getEntriesByType('resource').map((entry) => entry.name.replace(view.location.origin, '').slice(0, 110) + ' ' + Math.round(entry.duration) + 'ms').slice(0, 40),
+      bodyTail: doc.body ? doc.body.innerHTML.slice(-300) : '',
+    };
+  })()`).catch((error: unknown) => `diagnostics failed: ${String(error)}`)
+  const document_ = exchanges.find((item) => item.url === '/im/')
+  const blocked = consoleErrors.filter((message) => /Content Security Policy|frame-ancestors|X-Frame-Options/i.test(message))
+  const authError = doc ? /authentication required|dsh-im (?:session unavailable|host is not ready|proxy failed)/i.test(doc.text) : true
+  const subResources = exchanges.filter((item) => item.url.startsWith('/im/') && item.url !== '/im/')
+  const result = {
+    status: 'PASS' as const,
+    externalBasePath,
+    document: doc,
+    documentExchange: document_,
+    subResources: subResources.length,
+    subResourceFailures: subResources.filter((item) => item.status >= 400).slice(0, 10),
+    cookieSeenByRelay: exchanges.some((item) => item.cookie),
+    storedAuthCookies,
+    consoleErrors: consoleErrors.slice(0, 10),
+    diagnostics,
+    consoleAll: consoleAll.slice(-25),
+    exchanges: exchanges.map((item) => `${item.url.slice(0, 100)} -> ${item.status}`),
+  }
+  assert.ok(document_, `remote /im/ document was never requested through the relay stand-in: ${JSON.stringify(result)}`)
+  assert.equal(document_.status, 200, `remote /im/ status: ${JSON.stringify(result)}`)
+  assert.equal(document_.cookie, false, 'the relay stand-in must strip cookies; a Cookie header reached the document request')
+  assert.equal(document_.frameOptions, '', `remote /im/ must not carry X-Frame-Options: ${JSON.stringify(result)}`)
+  assert.match(document_.csp, /frame-ancestors 'self'/, `remote /im/ CSP must allow same-origin framing: ${JSON.stringify(result)}`)
+  assert.ok(doc && doc.contentType === 'text/html' && doc.readyState === 'complete', `remote /im/ iframe document did not load (blocked from framing?): ${JSON.stringify({ ...result, consoleErrors })}`)
+  assert.equal(authError, false, `remote /im/ shows an auth/proxy error: ${JSON.stringify(result)}`)
+  assert.ok((doc?.rootChildren ?? 0) > 0, `remote /im/ page scripts did not render the panel: ${JSON.stringify({ ...result, consoleErrors })}`)
+  assert.equal(blocked.length, 0, `browser blocked something in the remote /im/ frame: ${JSON.stringify(blocked)}`)
+  assert.equal(subResources.length > 0, true, 'remote /im/ loaded no sub-resources through the relay stand-in')
+  assert.deepEqual(result.subResourceFailures, [], `remote /im/ sub-resources failed: ${JSON.stringify(result.subResourceFailures)}`)
+  assert.equal(storedAuthCookies.length, 0, `upstream login cookie leaked into the phone browser: ${JSON.stringify(storedAuthCookies)}`)
+  return result
+}
+
 async function assertPortClosed(port: number): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const socket = net.connect({ host: '127.0.0.1', port })
@@ -1054,6 +1252,13 @@ async function assertPortClosed(port: number): Promise<void> {
 async function cleanup(): Promise<void> {
   try { if (win && !win.isDestroyed()) win.destroy() } catch {}
   win = undefined
+  try { if (phoneWin && !phoneWin.isDestroyed()) phoneWin.destroy() } catch {}
+  phoneWin = undefined
+  try { relayStandIn?.closeAllConnections() } catch {}
+  try { if (relayStandIn) await new Promise<void>((resolve) => relayStandIn!.close(() => resolve())) } catch {}
+  relayStandIn = undefined
+  try { await remoteGateway?.close() } catch {}
+  remoteGateway = undefined
   try { await hostService?.stop() } catch {}
   try { stopDshImHost() } catch {}
   host = undefined

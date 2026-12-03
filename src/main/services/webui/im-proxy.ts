@@ -102,6 +102,29 @@ function upstreamPath(pathname: string, basePath: string): string {
   return pathname.slice(basePath.length) || '/'
 }
 
+/**
+ * 去掉原始查询串里的 token 参数，其余部分按字节原样保留。
+ * 不能经 searchParams 重排：dsh 前端的批量加载地址形如 /plugins/??包a,包b&rev=…，
+ * 重新序列化会把逗号、斜杠、@ 编成百分号编码，上游就认不出这批插件了（全部 404）。
+ */
+function stripTokenParam(search: string): string {
+  if (!search) return ''
+  const parts = search
+    .slice(1)
+    .split('&')
+    .filter((part) => {
+      const rawName = part.split('=', 1)[0] ?? ''
+      let name = rawName
+      try {
+        name = decodeURIComponent(rawName.replace(/\+/g, ' '))
+      } catch {
+        // 解不开的名字不是 token，原样保留。
+      }
+      return name !== 'token'
+    })
+  return parts.length ? `?${parts.join('&')}` : ''
+}
+
 function cookiePair(raw: string): string {
   return raw.split(';')[0]?.trim() ?? ''
 }
@@ -294,15 +317,41 @@ function sendError(
   res: http.ServerResponse,
   status: number,
   message: string,
-  extraSecurityHeaders?: Record<string, string>,
+  securityHeaders?: Record<string, string>,
 ): void {
   if (res.headersSent || res.destroyed) return
   res.writeHead(status, {
     'content-type': 'text/plain; charset=utf-8',
     'cache-control': 'no-store',
-    ...extraSecurityHeaders,
+    ...securityHeaders,
   })
   res.end(message)
+}
+
+/**
+ * 远程面的安全头是给应用自己的页面定的，套到被代理的 /im/ 上要改三处——不改的话连接中心面板在
+ * 手机上是空壳（真实浏览器里量出来的，见 verify:webui:boot 的 remote-face 一步）：
+ *   - X-Frame-Options: DENY 与 frame-ancestors 'none' 是防点击劫持的，可面板恰恰是被应用页面嵌进
+ *     iframe 的文档 → 去掉前者，后者放开到同源；
+ *   - script-src 只放行应用自己的内联脚本哈希，而 dsh web 的页面带有十来段自己的内联脚本 → 补 'unsafe-inline'；
+ *   - dsh 客户端启动时用到 eval → 补 'unsafe-eval'。
+ * 这份内容在桌面与局域网 WebUI 里本来就不带 CSP 运行，这里等价；其余指令
+ * （connect-src / img-src / object-src …）原样保留。内部 Host 与局域网 WebUI 不注入安全头，等于原样。
+ */
+function proxiedSecurityHeaders(extra?: Record<string, string>): Record<string, string> {
+  if (!extra) return {}
+  const result: Record<string, string> = {}
+  for (const [name, value] of Object.entries(extra)) {
+    const lower = name.toLowerCase()
+    if (lower === 'x-frame-options') continue
+    result[name] =
+      lower === 'content-security-policy'
+        ? value
+            .replace(/frame-ancestors[^;]*/i, "frame-ancestors 'self'")
+            .replace(/script-src[^;]*/i, "script-src 'self' 'unsafe-inline' 'unsafe-eval'")
+        : value
+  }
+  return result
 }
 
 function requestOnce(
@@ -331,6 +380,8 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
   if (externalBasePath !== '' && !EXTERNAL_BASE_PATH.test(externalBasePath)) {
     throw new Error('dsh-im proxy externalBasePath must look like /app/<deviceId>')
   }
+  // 错误响应也要能被嵌:面板靠读 iframe 文档里的报错文本换成中文提示。
+  const securityHeaders = proxiedSecurityHeaders(options.extraSecurityHeaders)
 
   /** 按上游 origin（端口）记：dsh web 每次启动换端口，旧端口的会话自然作废。 */
   const sessions = new Map<string, UpstreamSession>()
@@ -418,23 +469,22 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
   ) => {
     const target = new URL(resolved.upstream)
     target.pathname = upstreamPath(requestUrl.pathname, basePath)
-    target.search = requestUrl.search
+    // 启动 token 只在主进程用来换会话；浏览器若自己带了 token 参数一律丢弃（其余查询参数按字节保留）。
+    target.search = stripTokenParam(requestUrl.search)
     target.hash = ''
-    // 启动 token 只在主进程用来换会话；浏览器若自己带了 token 参数一律丢弃。
-    target.searchParams.delete('token')
     return target
   }
 
   const handleRequest: DshImProxy['handleRequest'] = async (req, res) => {
     const requestUrl = parseRequestUrl(req)
     if (!requestUrl) {
-      sendError(res, 400, 'bad request target')
+      sendError(res, 400, 'bad request target', securityHeaders)
       return true
     }
     if (!matchesPrefix(requestUrl.pathname, basePath)) return false
     if (req.headers.origin) {
       if (!trustedOrigin(req.headers.origin, requestUrl, options.allowedOrigins)) {
-        sendError(res, 403, 'dsh-im cross-origin request blocked')
+        sendError(res, 403, 'dsh-im cross-origin request blocked', securityHeaders)
         return true
       }
     }
@@ -442,7 +492,7 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
     try {
       const resolved = await resolveTarget()
       if (!resolved) {
-        sendError(res, 503, 'dsh-im host is not ready')
+        sendError(res, 503, 'dsh-im host is not ready', securityHeaders)
         return true
       }
       const method = req.method ?? 'GET'
@@ -489,7 +539,7 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
           !encrypted,
           externalBasePath,
         ),
-        ...options.extraSecurityHeaders,
+        ...securityHeaders,
       }
       const stale = staleDshAuthCookies(req.headers.cookie, basePath, externalBasePath)
       if (stale.length) {
@@ -508,7 +558,7 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
       const location = incoming.headers.location
       incoming.resume()
       if (!location) {
-        sendError(res, 502, 'dsh-im redirect has no location')
+        sendError(res, 502, 'dsh-im redirect has no location', securityHeaders)
         return true
       }
       const mapped = mappedRedirect(location, target, basePath, externalBasePath)
@@ -522,7 +572,7 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
         if (external && ['http:', 'https:'].includes(external.protocol)) {
           options.openExternal?.(external.href)
         }
-        sendError(res, 403, 'dsh-im cross-origin redirect blocked')
+        sendError(res, 403, 'dsh-im cross-origin redirect blocked', securityHeaders)
         return true
       }
       // 把重定向返回浏览器；上游随之种下的登录 Cookie 已经留在主进程，不随响应下发。
@@ -534,7 +584,12 @@ export function createDshImProxy(options: DshImProxyOptions): DshImProxy {
       res.end()
       return true
     } catch (err) {
-      sendError(res, 502, err instanceof Error ? err.message : 'dsh-im proxy failed')
+      sendError(
+        res,
+        502,
+        err instanceof Error ? err.message : 'dsh-im proxy failed',
+        securityHeaders,
+      )
     }
     return true
   }

@@ -155,6 +155,12 @@ async function main() {
     } else {
       console.log(`[webui-boot-probe] dsh-im: SKIP (stage=${result.business.dshIm.stage}, phase=${result.business.dshIm.hostPhase ?? 'unknown'}, networkDependency=${result.business.dshIm.networkDependencyIndicated ?? false}, reason=${result.business.dshIm.reason})`)
     }
+    const remoteFace = result.business.remoteFaceConnectionCenter
+    if (remoteFace?.status === 'PASS') {
+      console.log(`[webui-boot-probe] remote-face connection center: PASS (${remoteFace.externalBasePath}/im/ framed same-origin, HTTP ${remoteFace.documentExchange?.status}, sub-resources=${remoteFace.subResources}, cookies-scrubbed=${remoteFace.cookieSeenByRelay ? "yes" : "none-arrived"}, upstream-cookie-leaks=${remoteFace.storedAuthCookies.length})`)
+    } else {
+      console.log(`[webui-boot-probe] remote-face connection center: ${remoteFace?.status ?? 'n/a'} (${remoteFace?.reason ?? ''})`)
+    }
     if (result.rendererErrors.length) {
       console.log(`[webui-boot-probe] ${result.rendererErrors.length} non-fatal renderer request error(s) recorded in result`)
     }
