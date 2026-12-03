@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  privacy-scan:
+  privacy-gate:
+    name: privacy-gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
