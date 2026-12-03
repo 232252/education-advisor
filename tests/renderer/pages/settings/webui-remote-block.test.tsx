@@ -2,8 +2,8 @@
 // 「本机 WebUI 与远程访问」设置卡的结构 + Section 的子锚点 / 操作区
 // =============================================================
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // jsdom 没有实现 scrollIntoView;Section 的锚点揭示会调它,这里记下滚动目标的 id。
@@ -134,6 +134,27 @@ describe('WebUiSection — 局域网访问 + 远程访问两块', () => {
     )
     expect(await screen.findByTestId('remote-access-section')).not.toBeNull()
     expect(document.getElementById('remote')).not.toBeNull()
+  })
+
+  it('已经在 #remote 的地址上时再深链一次(手机图标弹层的「远程访问设置」)仍会展开', async () => {
+    let navigate!: (to: string) => void
+    const Driver = () => {
+      navigate = useNavigate()
+      return null
+    }
+    render(
+      <MemoryRouter initialEntries={['/settings#remote']}>
+        <Driver />
+        <WebUiSection settings={settings} onSave={() => {}} />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByTestId('remote-access-section')).not.toBeNull()
+    // 手动收起后,地址栏里仍是 #remote。
+    fireEvent.click(screen.getByRole('button', { name: /本机 WebUI/ }))
+    expect(screen.queryByTestId('remote-access-section')).toBeNull()
+    // 同一条深链再走一次:hash 没变,但必须重新展开。
+    act(() => navigate('/settings#remote'))
+    expect(await screen.findByTestId('remote-access-section')).not.toBeNull()
   })
 })
 

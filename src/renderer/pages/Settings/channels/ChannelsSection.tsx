@@ -7,6 +7,7 @@
 import type { UnifiedSettings } from '@shared/types'
 import { useEffect, useReducer, useState } from 'react'
 import { DshImFrame } from '../../../components/connection-center/DshImFrame'
+import { RemoteAccessCenter } from '../../../components/connection-center/RemoteAccessCenter'
 import { useT } from '../../../i18n'
 import { INPUT_SM } from '../../../lib/ui-utils'
 import { Section } from '../components'
@@ -53,7 +54,11 @@ export function ChannelsSection({ settings, onSave }: ChannelsSectionProps) {
   }, [settings.feishu?.appId, settings.feishu?.appSecret, settings.feishu?.userOpenId])
 
   return (
-    <Section id="connection" title={t('settings.section.channels', '连接中心')}>
+    <Section
+      id="connection"
+      title={t('settings.section.channels', '连接中心')}
+      actions={<RemoteAccessCenter compact />}
+    >
       <div className="px-5 py-4 flex flex-col gap-4">
         {/* 整宽嵌 dsh-im 面板;高度给足,官方 IM 页在窄于 860px 时会改成上下堆叠。 */}
         <DshImFrame className="h-[560px] rounded-xl border border-gray-200/70 dark:border-white/[0.06] shadow-sm overflow-hidden" />

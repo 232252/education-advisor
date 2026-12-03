@@ -4,9 +4,11 @@
 import { REMOTE_DEFAULT_RELAY, type RemoteAccessStatus } from '@shared/remote-protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { QrCode } from '../../../components/connection-center/QrCode'
+import { usePairingCountdown } from '../../../hooks/usePairingCountdown'
 import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
-import { pairingQrValue, pairingSecondsLeft } from '../../../lib/remote-pairing'
+import { pairingQrValue } from '../../../lib/remote-pairing'
+import { isRemoteOnline, remoteModeText, remoteStateText } from '../../../lib/remote-status-text'
 import { btnStyle, cn, INPUT_SM } from '../../../lib/ui-utils'
 import { useWebUiCapability } from '../../../lib/use-web-ui-capability'
 import { toast } from '../../../stores/toastStore'
@@ -19,36 +21,6 @@ interface RemoteAccessSectionProps {
   relayUrl: string
   allowRelay: boolean
   onSave: (path: string, value: unknown) => void
-}
-
-const STATE_KEYS: Record<string, string> = {
-  disabled: 'remote.state.disabled',
-  starting: 'remote.state.starting',
-  online: 'remote.state.online',
-  pairing: 'remote.state.pairing',
-  controlled: 'remote.state.controlled',
-  error: 'remote.state.error',
-}
-
-const MODE_KEYS: Record<string, string> = {
-  p2p: 'remote.mode.p2p',
-  turn: 'remote.mode.turn',
-  relay: 'remote.mode.relay',
-  offline: 'remote.mode.offline',
-}
-
-function statusText(status: RemoteAccessStatus | null, t: ReturnType<typeof useT>['t']): string {
-  const key =
-    status?.state && Object.hasOwn(STATE_KEYS, status.state) ? STATE_KEYS[status.state] : undefined
-  return key ? t(key, key) : '—'
-}
-
-function modeText(
-  mode: RemoteAccessStatus['connectionMode'],
-  t: ReturnType<typeof useT>['t'],
-): string {
-  const key = mode && Object.hasOwn(MODE_KEYS, mode) ? MODE_KEYS[mode] : undefined
-  return key ? t(key, key) : '—'
 }
 
 function isRelayValid(relay: string): boolean {
@@ -71,8 +43,6 @@ export function RemoteAccessSection({
   const [status, setStatus] = useState<RemoteAccessStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [relayDraft, setRelayDraft] = useState(relayUrl || REMOTE_DEFAULT_RELAY)
-  // 二维码倒计时用的时钟:拉到新状态或每过一秒走一步。
-  const [now, setNow] = useState(() => Date.now())
   // remote:* 属于 native-device:桌面主窗口持有,手机 / 局域网浏览器没有。
   const nativeDevice = useWebUiCapability('native-device')
 
@@ -82,7 +52,6 @@ export function RemoteAccessSection({
     } catch {
       setStatus(null)
     }
-    setNow(Date.now())
   }, [])
 
   useEffect(() => {
@@ -94,20 +63,13 @@ export function RemoteAccessSection({
 
   useEffect(() => setRelayDraft(relayUrl || REMOTE_DEFAULT_RELAY), [relayUrl])
 
-  const secondsLeft = pairingSecondsLeft(status, now)
-  const counting = secondsLeft !== null
-  useEffect(() => {
-    if (!counting) return
-    const id = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(id)
-  }, [counting])
+  // 二维码倒计时用的时钟:有未过期的配对载荷时每秒走一步。
+  const { now, secondsLeft } = usePairingCountdown(status)
 
   const run = async (action: () => Promise<RemoteAccessStatus>) => {
     setBusy(true)
     try {
-      const next = await action()
-      setStatus(next)
-      setNow(Date.now())
+      setStatus(await action())
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
     } finally {
@@ -119,8 +81,7 @@ export function RemoteAccessSection({
 
   const relay = relayDraft.trim() || REMOTE_DEFAULT_RELAY
   const relayValid = isRelayValid(relay)
-  const online =
-    status?.state === 'online' || status?.state === 'pairing' || status?.state === 'controlled'
+  const online = isRemoteOnline(status)
   const pairingQr = pairingQrValue(status, now)
   const relayInvalid = t('remote.relayInvalid', '请输入有效的 HTTPS 中继地址')
 
@@ -199,14 +160,18 @@ export function RemoteAccessSection({
         label={t('remote.status', '远程状态')}
         description={
           status?.error ||
-          (online ? modeText(status.connectionMode, t) : t('remote.notStarted', '尚未开始远程访问'))
+          (online
+            ? remoteModeText(status.connectionMode, t)
+            : t('remote.notStarted', '尚未开始远程访问'))
         }
       >
         <div className="flex flex-col items-end gap-2 max-w-md" data-testid="remote-status">
-          <span className="text-xs text-gray-600 dark:text-gray-300">{statusText(status, t)}</span>
+          <span className="text-xs text-gray-600 dark:text-gray-300">
+            {remoteStateText(status, t)}
+          </span>
           {online && (
             <span className="text-[11px] text-gray-500 dark:text-gray-400">
-              {t('remote.mode', '连接方式')}: {modeText(status.connectionMode, t)}
+              {t('remote.mode', '连接方式')}: {remoteModeText(status.connectionMode, t)}
             </span>
           )}
           {status?.controllerEpoch != null && (

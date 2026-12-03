@@ -302,3 +302,32 @@ describe('SettingsPage', () => {
   })
 
 })
+
+describe('SettingsPage — 「连接中心」卡标题栏的远程控制手机图标', () => {
+  afterEach(() => {
+    setWebUiCapabilities([])
+  })
+
+  it('桌面持有 native-device:手机图标在标题栏、折叠按钮外面;卡片没展开时不启动 dsh-im 宿主', async () => {
+    setWebUiCapabilities(['public-read', 'business-write', 'host-admin', 'native-device'])
+    renderPage()
+    await screen.findByText('连接中心')
+    const phone = screen.getByRole('button', { name: '远程控制' })
+    const collapse = screen.getByRole('button', { name: /连接中心/ })
+    expect(collapse.contains(phone)).toBe(false)
+    expect(collapse.getAttribute('aria-expanded')).toBe('false')
+    expect(api.dshIm.open).not.toHaveBeenCalled()
+    // 点手机图标只开远程控制弹层,不展开卡片。
+    fireEvent.click(phone)
+    await screen.findByTestId('remote-access-panel')
+    expect(collapse.getAttribute('aria-expanded')).toBe('false')
+    expect(api.dshIm.open).not.toHaveBeenCalled()
+  })
+
+  it('局域网浏览器(没有 native-device):标题栏不放手机图标', async () => {
+    setWebUiCapabilities(['public-read', 'business-write', 'host-admin'])
+    renderPage()
+    await screen.findByText('连接中心')
+    expect(screen.queryByRole('button', { name: '远程控制' })).toBeNull()
+  })
+})

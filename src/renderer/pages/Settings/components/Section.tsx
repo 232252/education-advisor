@@ -40,7 +40,9 @@ export function Section({
   const location = useLocation()
   // 调用方多半传内联数组;按内容拼成字符串当依赖,免得每次渲染都重新滚一遍。
   const anchorKey = anchorIds?.join('\n') ?? ''
-
+  // location.key 也算依赖:人已经在 #<锚点> 的地址上时再点一次「带我去」,
+  // hash 没变但路由 key 变了——这次导航同样要把卡片展开(哪怕他刚手动收起)。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 触发器式 effect，路由 key 变化即重新揭示
   useEffect(() => {
     if (!id || location.hash !== `#${id}`) return
     setOpen(true)
@@ -57,8 +59,9 @@ export function Section({
       cancelAnimationFrame(raf)
       window.clearTimeout(timer)
     }
-  }, [id, location.hash])
+  }, [id, location.hash, location.key])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 同上，路由 key 变化即重新揭示子块
   useEffect(() => {
     const target = location.hash.slice(1)
     if (!target || target === id || !anchorKey.split('\n').includes(target)) return
@@ -75,7 +78,7 @@ export function Section({
       cancelAnimationFrame(raf)
       window.clearTimeout(timer)
     }
-  }, [id, location.hash, anchorKey])
+  }, [id, location.hash, location.key, anchorKey])
 
   return (
     <div ref={containerRef} id={id} className={`${CARD_BASE} overflow-hidden scroll-mt-3`}>

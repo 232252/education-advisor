@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useT } from '../../i18n'
 import { DshImFrame } from './DshImFrame'
+import { RemoteAccessCenter } from './RemoteAccessCenter'
 
 const PANEL_GAP = 8
 const PANEL_MIN_WIDTH = 480
@@ -143,6 +144,8 @@ export function ConnectionCenterPanel({
           </span>
         )}
         <div className="flex-1" />
+        {/* 手机图标:远程控制的二维码与授权情况;没有 native-device 能力时自己不渲染 */}
+        <RemoteAccessCenter />
         <button
           type="button"
           onClick={openSettings}
