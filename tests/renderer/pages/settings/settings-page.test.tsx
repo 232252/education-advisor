@@ -64,6 +64,11 @@ api.backup.listAuto = vi.fn(async () => ({ success: true, data: [] }))
 // 会让 ChannelsSection 的 instances.map 崩掉),给精确 override
 api.channels.list = vi.fn(async () => [])
 api.channels.onStatusUpdate = vi.fn(() => () => {})
+// 连接中心在设置页里直接嵌入 dsh-im 面板:宿主就绪、iframe 正常加载
+api.dshIm.open = vi.fn(async () => ({ ok: true, url: '/im/' }))
+api.dshIm.stop = vi.fn(async () => ({ ok: true }))
+api.dshIm.onProgress = vi.fn(() => () => {})
+api.dshIm.onClosed = vi.fn(() => () => {})
 void overrides
 
 const mocks = vi.hoisted(() => ({ setLang: vi.fn(() => Promise.resolve()) }))
@@ -201,9 +206,14 @@ describe('SettingsPage', () => {
     expect(screen.getByText('访问令牌')).toBeTruthy()
     expect(screen.queryByText('Cloudflare 隧道')).toBeNull()
     // 阶段 2: 数据源集成并入连接中心(展开后可见,替代原「飞书集成」区)
+    // 连接中心卡折叠时不启动 dsh-im 宿主;展开后直接嵌入面板,不再靠「打开 IM 插件」按钮转跳到侧栏弹窗
+    expect(api.dshIm.open).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText('连接中心'))
     await waitFor(() => expect(screen.getByText('数据源集成')).toBeTruthy())
-    expect(screen.getByRole('button', { name: '打开 IM 插件' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '打开 IM 插件' })).toBeNull()
+    expect(screen.getByTestId('dsh-im-viewport')).toBeTruthy()
+    expect(screen.getByTitle('dsh-im').getAttribute('src')).toBe('/im/')
+    expect(api.dshIm.open).toHaveBeenCalledTimes(1)
     expect(screen.getByText('飞书多维表格同步')).toBeTruthy()
     expect(screen.getByText('App ID')).toBeTruthy()
     expect(screen.getByText('教师 open_id')).toBeTruthy()
