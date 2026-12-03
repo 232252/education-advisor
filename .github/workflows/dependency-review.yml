@@ -16,7 +16,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Check dependency manifest changes
+        id: deps
+        shell: bash
+        run: |
+          if git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" \
+            | grep -Eq '(^|/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.toml|Cargo\.lock|go\.mod|go\.sum|requirements\.txt|pyproject\.toml|Pipfile\.lock|Gemfile\.lock|pom\.xml|build\.gradle|gradle\.lockfile|packages\.lock\.json)$'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Dependency Review
+        if: steps.deps.outputs.changed == 'true'
         uses: actions/dependency-review-action@v5
         with:
           fail-on-severity: high

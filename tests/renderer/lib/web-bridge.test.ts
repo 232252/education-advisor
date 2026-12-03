@@ -126,6 +126,35 @@ describe('installWebBridge', () => {
     await expect(r1).resolves.toEqual({ ok: 1 })
   })
 
+  it('invoke/send: 保留顶层 undefined 可选参数，避免 JSON 转成 null', async () => {
+    sessionStorage.setItem('ea-webui-k', 'T')
+    const p = installWebBridge()
+    const ws = mocks.instances[0]
+    ws.trigger('open', undefined)
+    await p
+    const rt = lastRuntime()
+
+    const result = rt.invoke('eaa:summary', undefined, undefined)
+    expect(JSON.parse(ws.sent[0])).toMatchObject({
+      id: '1',
+      type: 'invoke',
+      channel: 'eaa:summary',
+      args: [null, null],
+      undefinedArgs: [0, 1],
+    })
+
+    rt.send('log:write-renderer', undefined, 'message')
+    expect(JSON.parse(ws.sent[1])).toMatchObject({
+      type: 'send',
+      channel: 'log:write-renderer',
+      args: [null, 'message'],
+      undefinedArgs: [0],
+    })
+
+    ws.trigger('message', { data: JSON.stringify({ id: '1', type: 'result', data: { ok: true } }) })
+    await expect(result).resolves.toEqual({ ok: true })
+  })
+
   it('on: 事件按频道派发、退订生效;send 直发无 id', async () => {
     sessionStorage.setItem('ea-webui-k', 'T')
     const p = installWebBridge()

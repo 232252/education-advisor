@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { parseJsonStdout } from './lib/eaa-gate-output.mjs'
 
 const REPO = process.cwd()
 // 默认验仓库内的随包二进制；--packed <dir> 指到 win-unpacked/resources 验安装态。
@@ -69,22 +70,21 @@ function provision() {
   return Object.keys(nested.codes ?? {}).length
 }
 
-function run(args, label) {
+function execute(args, label) {
   const r = spawnSync(BIN, args, { encoding: 'utf8', env, cwd: DATA, timeout: 30000 })
-  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
+  const stdout = `${r.stdout ?? ''}`.trim()
+  const stderr = `${r.stderr ?? ''}`.trim()
+  const out = `${stdout}${stderr}`.trim()
   if (r.status !== 0) results.push({ ok: false, name: `退出码 ${label}`, detail: out.replace(/\s+/g, ' ').slice(0, 140) })
-  return out
+  return { stdout, stderr, out }
+}
+
+function run(args, label) {
+  return execute(args, label).stdout
 }
 
 function jsonOf(args, label) {
-  const out = run(args, label)
-  const i = out.search(/[[{]/)
-  if (i < 0) return { raw: out }
-  try {
-    return { data: JSON.parse(out.slice(i)) }
-  } catch {
-    return { raw: out }
-  }
+  return parseJsonStdout(execute(args, label))
 }
 
 function expect(name, ok, detail = '') {
@@ -110,8 +110,12 @@ expect('分数反映写入的增量', Number.isFinite(score?.delta) && score.del
 const ranking = JSON.stringify(jsonOf(['ranking', '-O', 'json'], 'ranking').data ?? '')
 expect('排行榜按分数排序', ranking.indexOf('甲同学') >= 0 && ranking.indexOf('甲同学') < ranking.indexOf('乙同学'))
 
-const validateOut = run(['validate', '-O', 'json'], 'validate')
-expect('事件链校验全通过', /All 2 events valid|"valid"\s*:\s*true/i.test(validateOut), validateOut.replace(/\s+/g, ' ').slice(0, 90))
+const validate = jsonOf(['validate', '-O', 'json'], 'validate').data
+expect(
+  '事件链校验全通过',
+  validate?.valid === true && Array.isArray(validate?.errors) && validate.errors.length === 0,
+  JSON.stringify(validate)?.slice(0, 90),
+)
 run(['replay'], 'replay')
 run(['history', '甲同学'], 'history')
 run(['search', '迟到'], 'search')
@@ -124,9 +128,36 @@ const doctor = run(['doctor'], 'doctor')
 expect('doctor 无异常', !/[1-9]\s*异常/.test(doctor), (doctor.match(/\d+ 通过[^\n]*/) ?? [''])[0])
 
 /* 隐私脱敏引擎（PII Shield）*/
-run(['privacy', 'init', PW, '--auto-scan'], 'privacy init')
+run(['privacy', 'init', PW], 'privacy init')
+const emptyPrivacy = jsonOf(['privacy', 'list', '--output', 'json'], 'privacy list json empty').data
+expect(
+  '隐私列表 JSON 空映射契约',
+  Array.isArray(emptyPrivacy?.mappings) && emptyPrivacy.mappings.length === 0,
+  JSON.stringify(emptyPrivacy)?.slice(0, 100),
+)
 run(['privacy', 'enable'], 'privacy enable')
+run(['privacy', 'add', '--entity', 'student', '--text', '甲同学'], 'privacy add student A')
+run(['privacy', 'add', '--entity', 'student', '--text', '乙同学'], 'privacy add student B')
 run(['privacy', 'add', '--entity', 'stu-1', '--text', '甲同学'], 'privacy add')
+const privacyJson = jsonOf(['privacy', 'list', '--output', 'json'], 'privacy list json').data
+const customMapping = Array.isArray(privacyJson?.mappings)
+  ? privacyJson.mappings.find((entry) => entry?.entityType === 'stu-1')
+  : undefined
+expect(
+  '隐私列表 JSON 字段契约',
+  customMapping?.pseudonym === 'stu-1_001' && customMapping?.realName === '甲同学',
+  JSON.stringify(customMapping)?.slice(0, 120),
+)
+const wrongPrivacy = spawnSync(BIN, ['privacy', 'list', '--output', 'json'], {
+  encoding: 'utf8',
+  env: { ...env, EAA_PRIVACY_PASSWORD: 'wrong-password' },
+  cwd: DATA,
+  timeout: 30000,
+})
+expect(
+  '隐私列表 JSON 错误密码非零退出',
+  wrongPrivacy.status !== 0 && /密码错误或文件损坏/.test(`${wrongPrivacy.stdout ?? ''}${wrongPrivacy.stderr ?? ''}`),
+)
 const anon = run(['privacy', 'anonymize', '甲同学今天课堂表现很好'], 'privacy anonymize').split('\n').pop().trim()
 expect('脱敏后看不到真名', !!anon && !anon.includes('甲同学'), anon)
 const back = run(['privacy', 'deanonymize', anon], 'privacy deanonymize').split('\n').pop().trim()

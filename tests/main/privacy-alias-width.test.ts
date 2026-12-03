@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const bridgeMock = vi.hoisted(() => ({
   execute: vi.fn(),
   hasPrivacyPassword: vi.fn(),
+  getPrivacyPasswordEpoch: vi.fn(() => 0),
 }))
 const settingsMock = vi.hoisted(() => ({
   getSettings: vi.fn(() => ({ privacy: { enabled: false, autoAnonymize: false } })),
@@ -26,12 +27,13 @@ beforeEach(() => {
   invalidatePrivacyGuardCache()
 })
 
-const LIST_OUTPUT = [
-  '类型           化名         真名',
-  '学生           S_001       王小明',
-  '学生           S_1000      第一千名学生',
-  '家长           P_012       李女士',
-].join('\n')
+const LIST_OUTPUT = {
+  mappings: [
+    { entityType: 'S', pseudonym: 'S_001', realName: '王小明' },
+    { entityType: 'S', pseudonym: 'S_1000', realName: '第一千名学生' },
+    { entityType: 'P', pseudonym: 'P_012', realName: '李女士' },
+  ],
+}
 
 describe('PrivacyGuard — ≥3 位化名解析', () => {
   it('S_1000(4 位)正常解析,双向替换不遗漏', async () => {

@@ -191,7 +191,7 @@ fn main() {
 
     let result = match &cli.command {
         Commands::Lab { command } => lab::run(command.clone(), output),
-        Commands::Privacy { sub } => handle_privacy(sub),
+        Commands::Privacy { sub } => handle_privacy(sub, output),
         Commands::Info => cmd_info(output),
         Commands::Score { name } => cmd_score(name, output),
         Commands::Validate => cmd_validate(output),
@@ -237,7 +237,7 @@ fn load_engine(data_dir: &std::path::PathBuf, password: &str) -> Result<PrivacyE
     Ok(engine)
 }
 
-fn handle_privacy(cmd: &PrivacyCmd) -> Result<(), AppError> {
+fn handle_privacy(cmd: &PrivacyCmd, output: types::OutputMode) -> Result<(), AppError> {
     let data_dir = get_data_dir();
     match cmd {
         PrivacyCmd::Init { password, auto_scan } => {
@@ -284,19 +284,43 @@ fn handle_privacy(cmd: &PrivacyCmd) -> Result<(), AppError> {
         }
         PrivacyCmd::List => {
             let pwd = std::env::var("EAA_PRIVACY_PASSWORD").unwrap_or_default();
-            if pwd.is_empty() { println!("（需要 EAA_PRIVACY_PASSWORD）"); return Ok(()); }
+            if pwd.is_empty() {
+                if output == types::OutputMode::Json {
+                    return Err(AppError::Validation("需要 EAA_PRIVACY_PASSWORD".into()));
+                }
+                println!("（需要 EAA_PRIVACY_PASSWORD）");
+                return Ok(());
+            }
             match load_engine(&data_dir, &pwd) {
                 Ok(engine) => {
                     let entries = engine.list_mappings();
-                    if entries.is_empty() { println!("（无映射）"); }
-                    else {
-                        println!("{:<6} {:<12} {}", "类型", "化名", "真名");
-                        println!("{}", "-".repeat(40));
-                        for e in &entries { println!("{:<6} {:<12} {}", e.entity_type, e.alias, e.real_name); }
-                        println!("共 {} 个", entries.len());
+                    match output {
+                        types::OutputMode::Json => {
+                            let mappings: Vec<serde_json::Value> = entries.iter().map(|e| serde_json::json!({
+                                "entityType": e.entity_type,
+                                "pseudonym": e.alias,
+                                "realName": e.real_name,
+                            })).collect();
+                            let value = serde_json::json!({ "mappings": mappings });
+                            println!("{}", serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()));
+                        }
+                        types::OutputMode::Text => {
+                            if entries.is_empty() { println!("（无映射）"); }
+                            else {
+                                println!("{:<6} {:<12} {}", "类型", "化名", "真名");
+                                println!("{}", "-".repeat(40));
+                                for e in &entries { println!("{:<6} {:<12} {}", e.entity_type, e.alias, e.real_name); }
+                                println!("共 {} 个", entries.len());
+                            }
+                        }
                     }
                 }
-                Err(e) => println!("❌ {}", e),
+                Err(e) => {
+                    if output == types::OutputMode::Json {
+                        return Err(AppError::Validation(e));
+                    }
+                    println!("❌ {}", e);
+                }
             }
             Ok(())
         }

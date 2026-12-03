@@ -100,8 +100,9 @@ export function executeProcess<T = unknown>(
       ...(process.env as Record<string, string>),
       EAA_DATA_DIR: ctx.dataDir,
     }
-    if (ctx.privacyPassword) {
-      env.EAA_PRIVACY_PASSWORD = ctx.privacyPassword
+    const privacyPassword = cmd.privacyPassword ?? ctx.privacyPassword
+    if (privacyPassword) {
+      env.EAA_PRIVACY_PASSWORD = privacyPassword
     }
 
     const proc = spawn(ctx.binaryPath, args, {

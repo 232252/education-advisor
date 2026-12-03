@@ -207,6 +207,22 @@ describe('installWebBridge 重连', () => {
     expect(third.sent).toEqual([])
   })
 
+  it('隐私通道即使显式带 idempotencyKey 也不跨重连重放', async () => {
+    const p = installWebBridge()
+    const first = mocks.instances[0]
+    first.trigger('open', undefined)
+    await p
+    const rt = lastRuntime()
+    const call = rt.invoke('privacy:load', { idempotencyKey: 'privacy-once' }, 'password')
+    first.trigger('close', undefined)
+    await expect(call).rejects.toThrow('WebUI connection closed')
+
+    await vi.advanceTimersByTimeAsync(500)
+    const second = mocks.instances[1]
+    second.trigger('open', undefined)
+    expect(second.sent).toEqual([])
+  })
+
   it('普通写 invoke 与 send 在断线后绝不重放', async () => {
     const p = installWebBridge()
     const first = mocks.instances[0]

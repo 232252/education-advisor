@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest'
 const bridgeMock = vi.hoisted(() => ({
   execute: vi.fn(),
   hasPrivacyPassword: vi.fn(),
+  getPrivacyPasswordEpoch: vi.fn(() => 0),
 }))
 vi.mock('../../src/main/services/eaa-bridge', () => ({ eaaBridge: bridgeMock }))
 vi.mock('electron', () => ({
@@ -25,9 +26,9 @@ import {
   PrivacyGuard,
 } from '../../src/main/services/agent/privacy-guard'
 
-const LIST_OUTPUT = ['类型           化名         真名', '学生           S_001       王小明'].join(
-  '\n',
-)
+const LIST_OUTPUT = {
+  mappings: [{ entityType: 'S', pseudonym: 'S_001', realName: '王小明' }],
+}
 
 async function makeGuard(): Promise<PrivacyGuard> {
   invalidatePrivacyGuardCache()

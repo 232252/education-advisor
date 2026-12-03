@@ -128,6 +128,18 @@ jobs:
         shell: bash
         run: npm run verify:dsh
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build EAA binary from source
+        shell: bash
+        run: EAA_FORCE=1 npm run build:eaa
+
+      - name: Rust EAA contract tests
+        working-directory: core/eaa-cli
+        shell: bash
+        run: cargo test --workspace
+
       # Rust 数据引擎 + 隐私脱敏引擎走的是独立子进程链路，TS 单测一行盖不到；
       # 这条 gate 用随包真二进制跑事件溯源与脱敏往返（darwin 无随包构建，显式 SKIP）
       - name: eaa engine functional check (Rust 数据/脱敏引擎)

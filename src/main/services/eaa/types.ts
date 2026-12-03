@@ -11,6 +11,8 @@ export interface EAACommand {
   jsonOutput?: boolean
   /** 强制跳过读缓存、重新 spawn 拉取（用于「刷新」按钮） */
   forceRefresh?: boolean
+  /** 单次命令的隐私密码覆盖；不写入进程级密码缓存。 */
+  privacyPassword?: string
 }
 
 /**
