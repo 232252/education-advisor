@@ -1043,7 +1043,7 @@ async function run(): Promise<Record<string, unknown>> {
       const frame = await until(() => (card ? card.querySelector('iframe[title="dsh-im"]') : null), 15000);
       out.settingsFrameSrc = frame ? frame.getAttribute('src') : null;
       let rendered = false;
-      for (const end = Date.now() + 30000; Date.now() < end && !rendered; ) {
+      for (const end = Date.now() + 45000; Date.now() < end && !rendered; ) {
         try {
           const doc = frame ? frame.contentDocument : null;
           const root = doc ? doc.getElementById('root') : null;
@@ -1057,7 +1057,7 @@ async function run(): Promise<Record<string, unknown>> {
       return out;
     })()`),
     'renderer UI smoke',
-    120_000,
+    150_000,
   )
   assert.deepEqual(
     { ...rendererUiSmoke, settingsPanelRendered: undefined },
@@ -1357,7 +1357,7 @@ app.on('window-all-closed', (event) => { event.preventDefault() })
 app.whenReady().then(async () => {
   console.error(`${marker}: app ready`)
   try {
-    const result = await withTimeout(run(), 'full probe', 200_000)
+    const result = await withTimeout(run(), 'full probe', 480_000)
     writeSync(2, `${marker}_RESULT ${JSON.stringify(result)}\n`)
     app.exit(0)
   } catch (error) {

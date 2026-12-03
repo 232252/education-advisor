@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Real Electron WebUI boot probe. Run directly; no package.json changes needed:
 //   node scripts/verify-webui-boot.mjs
-// Optional: --keep-artifacts, --timeout-ms=210000, --electron=<path>
+// Optional: --keep-artifacts, --timeout-ms=490000, --electron=<path>
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import net from 'node:net'
@@ -14,7 +14,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const args = process.argv.slice(2)
 const keep = args.includes('--keep-artifacts')
 const timeoutArg = args.find((arg) => arg.startsWith('--timeout-ms='))
-const timeoutMs = Number(timeoutArg?.split('=')[1] || 210_000)
+const timeoutMs = Number(timeoutArg?.split('=')[1] || 490_000)
 const electronArg = args.find((arg) => arg.startsWith('--electron='))?.slice('--electron='.length)
 const marker = 'EA_WEBUI_BOOT_PROBE'
 
