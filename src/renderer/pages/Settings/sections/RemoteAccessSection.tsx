@@ -1,10 +1,12 @@
 // 远程访问设置:所有者显式开启、生成一次性二维码、查看并断开当前控制者。
+// 是「本机 WebUI 与远程访问」卡里的下半块(上半块是局域网访问)。
 
 import { REMOTE_DEFAULT_RELAY, type RemoteAccessStatus } from '@shared/remote-protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { QrCode } from '../../../components/connection-center/QrCode'
 import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
+import { pairingQrValue, pairingSecondsLeft } from '../../../lib/remote-pairing'
 import { btnStyle, cn, INPUT_SM } from '../../../lib/ui-utils'
 import { useWebUiCapability } from '../../../lib/use-web-ui-capability'
 import { toast } from '../../../stores/toastStore'
@@ -12,16 +14,11 @@ import { SettingRow, ToggleSettingRow } from '../components'
 
 interface RemoteAccessSectionProps {
   enabled: boolean
+  /** 自部署中继:关着一律用官方中继;开着才使用下面自填的地址 */
+  selfHosted: boolean
   relayUrl: string
   allowRelay: boolean
   onSave: (path: string, value: unknown) => void
-}
-
-function base64UrlJson(value: unknown): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(value))
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 const STATE_KEYS: Record<string, string> = {
@@ -54,8 +51,18 @@ function modeText(
   return key ? t(key, key) : '—'
 }
 
+function isRelayValid(relay: string): boolean {
+  try {
+    const url = new URL(relay)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
+  } catch {
+    return false
+  }
+}
+
 export function RemoteAccessSection({
   enabled,
+  selfHosted,
   relayUrl,
   allowRelay,
   onSave,
@@ -64,6 +71,8 @@ export function RemoteAccessSection({
   const [status, setStatus] = useState<RemoteAccessStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [relayDraft, setRelayDraft] = useState(relayUrl || REMOTE_DEFAULT_RELAY)
+  // 二维码倒计时用的时钟:拉到新状态或每过一秒走一步。
+  const [now, setNow] = useState(() => Date.now())
   // remote:* 属于 native-device:桌面主窗口持有,手机 / 局域网浏览器没有。
   const nativeDevice = useWebUiCapability('native-device')
 
@@ -73,6 +82,7 @@ export function RemoteAccessSection({
     } catch {
       setStatus(null)
     }
+    setNow(Date.now())
   }, [])
 
   useEffect(() => {
@@ -84,11 +94,20 @@ export function RemoteAccessSection({
 
   useEffect(() => setRelayDraft(relayUrl || REMOTE_DEFAULT_RELAY), [relayUrl])
 
+  const secondsLeft = pairingSecondsLeft(status, now)
+  const counting = secondsLeft !== null
+  useEffect(() => {
+    if (!counting) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [counting])
+
   const run = async (action: () => Promise<RemoteAccessStatus>) => {
     setBusy(true)
     try {
       const next = await action()
       setStatus(next)
+      setNow(Date.now())
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
     } finally {
@@ -99,24 +118,16 @@ export function RemoteAccessSection({
   if (!nativeDevice) return null
 
   const relay = relayDraft.trim() || REMOTE_DEFAULT_RELAY
-  const relayValid = (() => {
-    try {
-      const url = new URL(relay)
-      return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
-    } catch {
-      return false
-    }
-  })()
+  const relayValid = isRelayValid(relay)
   const online =
     status?.state === 'online' || status?.state === 'pairing' || status?.state === 'controlled'
-  const pairingValid =
-    status?.pairing && (!status.pairingExpiresAt || status.pairingExpiresAt > Date.now())
-  const pairingQr = pairingValid ? base64UrlJson(status.pairing) : null
+  const pairingQr = pairingQrValue(status, now)
+  const relayInvalid = t('remote.relayInvalid', '请输入有效的 HTTPS 中继地址')
 
   return (
     <div
       data-testid="remote-access-section"
-      className="border-t border-gray-200/70 dark:border-white/[0.07] pt-2"
+      className="divide-y divide-gray-200 dark:divide-gray-700/60"
     >
       <ToggleSettingRow
         path="general.remoteAccessEnabled"
@@ -125,31 +136,54 @@ export function RemoteAccessSection({
         value={enabled}
         onSave={onSave}
       />
-      <SettingRow
-        path="general.remoteRelayUrl"
-        label={t('remote.relay', '中继服务地址')}
-        description={t('remote.relayDesc', '仅允许 HTTPS。默认 https://ea.qdzwwqd.top。')}
-      >
-        <div className="flex flex-col items-end gap-1">
-          <input
-            className={cn(INPUT_SM, 'w-72 max-w-full')}
-            aria-label={t('remote.relay', '中继服务地址')}
-            value={relayDraft}
-            onChange={(event) => setRelayDraft(event.target.value)}
-            onBlur={() => {
-              if (relayValid && relay !== relayUrl)
-                onSave('general.remoteRelayUrl', relay.replace(/\/$/, ''))
-              else if (!relayValid)
-                toast.error(t('remote.relayInvalid', '请输入有效的 HTTPS 中继地址'))
-            }}
-          />
-          {!relayValid && (
-            <span className="text-[11px] text-red-500">
-              {t('remote.relayInvalid', '请输入有效的 HTTPS 中继地址')}
-            </span>
+      <ToggleSettingRow
+        path="general.remoteRelaySelfHosted"
+        label={t('remote.selfHosted', '自部署中继')}
+        description={t(
+          'remote.selfHostedDesc',
+          '默认关闭，使用官方中继。自己部署了中继服务再打开，并填写它的地址。',
+        )}
+        value={selfHosted}
+        onSave={onSave}
+      />
+      {selfHosted ? (
+        <SettingRow
+          path="general.remoteRelayUrl"
+          label={t('remote.relay', '中继服务地址')}
+          description={t('remote.relayDesc', '仅允许 HTTPS。默认 https://ea.qdzwwqd.top。')}
+        >
+          <div className="flex flex-col items-end gap-1">
+            <input
+              className={cn(INPUT_SM, 'w-72 max-w-full')}
+              aria-label={t('remote.relay', '中继服务地址')}
+              value={relayDraft}
+              onChange={(event) => setRelayDraft(event.target.value)}
+              onBlur={() => {
+                if (relayValid && relay !== relayUrl)
+                  onSave('general.remoteRelayUrl', relay.replace(/\/$/, ''))
+                else if (!relayValid) toast.error(relayInvalid)
+              }}
+            />
+            {!relayValid && <span className="text-[11px] text-red-500">{relayInvalid}</span>}
+          </div>
+        </SettingRow>
+      ) : (
+        <SettingRow
+          path="general.remoteRelayUrl"
+          label={t('remote.relay', '中继服务地址')}
+          description={t(
+            'remote.officialRelayDesc',
+            '当前使用官方中继。要用自己的中继服务，请打开上面的「自部署中继」。',
           )}
-        </div>
-      </SettingRow>
+        >
+          <code
+            className="text-[11px] font-mono break-all text-right text-gray-500 dark:text-gray-400"
+            data-testid="remote-relay-official"
+          >
+            {REMOTE_DEFAULT_RELAY}
+          </code>
+        </SettingRow>
+      )}
       <ToggleSettingRow
         path="general.remoteAccessAllowRelay"
         label={t('remote.allowRelay', '允许 WSS 中继回退')}
@@ -219,9 +253,17 @@ export function RemoteAccessSection({
           </div>
           {pairingQr && (
             <div className="flex flex-col items-center gap-2" data-testid="remote-pairing-qr">
-              <QrCode value={pairingQr} size={176} />
-              <span className="text-[11px] text-gray-500 dark:text-gray-400">
-                {t('remote.qrHint', '用手机相机扫码，2 分钟内有效，仅可使用一次。')}
+              <QrCode value={pairingQr} size={208} />
+              <span
+                className="text-[11px] text-gray-500 dark:text-gray-400"
+                data-testid="remote-pairing-countdown"
+              >
+                {secondsLeft !== null
+                  ? t('remote.qrCountdown', '二维码 {seconds} 秒后失效，仅可使用一次。').replace(
+                      '{seconds}',
+                      String(secondsLeft),
+                    )
+                  : t('remote.qrHint', '用手机相机扫码，2 分钟内有效，仅可使用一次。')}
               </span>
             </div>
           )}

@@ -93,7 +93,7 @@ describe('WebUiSection — 复制失败提示', () => {
         <WebUiSection settings={settings} onSave={() => {}} />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByText('本机 WebUI'))
+    fireEvent.click(screen.getByText("本机 WebUI 与远程访问"))
     expect(copyTokenButton().disabled).toBe(true)
     fireEvent.click(copyTokenButton())
     expect(mocks.writeText).not.toHaveBeenCalled()
@@ -113,7 +113,7 @@ describe('WebUiSection — 复制失败提示', () => {
       </MemoryRouter>,
     )
     // Section 默认折叠,先点开标题
-    fireEvent.click(screen.getByText('本机 WebUI'))
+    fireEvent.click(screen.getByText("本机 WebUI 与远程访问"))
     fireEvent.click(await screen.findByText('复制地址'))
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled())
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
@@ -126,7 +126,7 @@ describe('WebUiSection — 复制失败提示', () => {
         <WebUiSection settings={settings} onSave={() => {}} />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByText('本机 WebUI'))
+    fireEvent.click(screen.getByText("本机 WebUI 与远程访问"))
     // 等令牌加载完(按钮可点)再点:按钮出现 ≠ 令牌已到
     await waitFor(() => expect(copyTokenButton().disabled).toBe(false))
     fireEvent.click(copyTokenButton())

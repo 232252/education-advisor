@@ -30,6 +30,7 @@
     "webUiTlsCertPath": "",
     "webUiTlsKeyPath": "",
     "remoteAccessEnabled": false,
+    "remoteRelaySelfHosted": false,
     "remoteRelayUrl": "https://ea.qdzwwqd.top",
     "remoteAccessAllowRelay": true
   },

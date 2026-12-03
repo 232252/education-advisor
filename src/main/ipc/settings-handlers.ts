@@ -98,6 +98,7 @@ const WEBUI_SYNC_PATHS: ReadonlySet<string> = new Set([
 
 const REMOTE_SYNC_PATHS: ReadonlySet<string> = new Set([
   'general.remoteAccessEnabled',
+  'general.remoteRelaySelfHosted',
   'general.remoteRelayUrl',
   'general.remoteAccessAllowRelay',
 ])
@@ -148,7 +149,9 @@ export function validateSettingValue(path: string, value: unknown): Rejection | 
     return { success: false, error: 'webUiIpv6 must be boolean' }
   }
   if (
-    (path === 'general.remoteAccessEnabled' || path === 'general.remoteAccessAllowRelay') &&
+    (path === 'general.remoteAccessEnabled' ||
+      path === 'general.remoteRelaySelfHosted' ||
+      path === 'general.remoteAccessAllowRelay') &&
     typeof value !== 'boolean'
   ) {
     return { success: false, error: `${path} must be boolean` }

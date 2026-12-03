@@ -49,7 +49,9 @@ export interface UnifiedSettings {
     webUiTlsKeyPath: string
     /** 远程访问默认关闭；与局域网 WebUI 完全独立 */
     remoteAccessEnabled?: boolean
-    /** 远程中继地址，仅允许 HTTPS */
+    /** 自部署中继：关闭时一律用官方中继；打开后才采用下面自填的地址 */
+    remoteRelaySelfHosted?: boolean
+    /** 远程中继地址，仅允许 HTTPS（仅在 remoteRelaySelfHosted 打开时生效） */
     remoteRelayUrl?: string
     /** P2P/TURN 失败时是否允许 WSS 中继回退 */
     remoteAccessAllowRelay?: boolean

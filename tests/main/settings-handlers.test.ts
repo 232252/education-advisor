@@ -291,6 +291,10 @@ describe('settings:set — 校验', () => {
   it('远程访问布尔字段与 HTTPS relay 校验', async () => {
     expect((await set('general.remoteAccessEnabled', 'yes')).success).toBe(false)
     expect((await set('general.remoteAccessAllowRelay', 1)).success).toBe(false)
+    // 「自部署中继」开关同样是布尔
+    expect((await set('general.remoteRelaySelfHosted', 'yes')).success).toBe(false)
+    expect(await set('general.remoteRelaySelfHosted', true)).toEqual({ success: true })
+    expect(settingsService.getSettings().general.remoteRelaySelfHosted).toBe(true)
     expect((await set('general.remoteRelayUrl', 'http://relay.example')).success).toBe(false)
     expect(await set('general.remoteRelayUrl', ' https://relay.example/ ')).toEqual({ success: true })
     expect(settingsService.getSettings().general.remoteRelayUrl).toBe('https://relay.example')
@@ -329,11 +333,12 @@ describe('settings:set — 改了就要联动的字段', () => {
     expect(mocks.syncNativeTheme).toHaveBeenCalledTimes(1)
   })
 
-  it('远程访问三个设置字段保存后立即同步', async () => {
+  it('远程访问四个设置字段(含自部署中继开关)保存后立即同步', async () => {
     await set('general.remoteAccessEnabled', true)
+    await set('general.remoteRelaySelfHosted', true)
     await set('general.remoteRelayUrl', 'https://relay.example')
     await set('general.remoteAccessAllowRelay', false)
-    expect(mocks.remoteSync).toHaveBeenCalledTimes(3)
+    expect(mocks.remoteSync).toHaveBeenCalledTimes(4)
   })
 
   it('飞书多维表格同步 / 自动备份 / WebUI:保存即生效', async () => {

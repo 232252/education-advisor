@@ -115,6 +115,8 @@ beforeEach(() => {
   settings = {
     general: {
       remoteAccessEnabled: false,
+      // 默认夹具走「自部署」:下面多数用例断言的是自填地址;开关本身另有两例专门覆盖。
+      remoteRelaySelfHosted: true,
       remoteRelayUrl: 'https://relay.example/',
       remoteAccessAllowRelay: true,
     },
@@ -298,6 +300,65 @@ describe('RemoteAccessService', () => {
     await service.start()
     expect(service.getStatus().state).toBe('online')
     expect(gatewayOptions().allowedOrigins).toEqual(['http://relay.example'])
+  })
+
+  /** Agent 最近一次收到的启动配置里的中继地址(重启后 spawn 会给出新的子进程)。 */
+  function agentRelay(): string | undefined {
+    for (let index = child.stdinWrites.length - 1; index >= 0; index -= 1) {
+      const parsed = JSON.parse(child.stdinWrites[index]) as Record<string, unknown>
+      if (typeof parsed.relayUrl === 'string') return parsed.relayUrl
+    }
+    return undefined
+  }
+
+  it('「自部署中继」关着一律走官方中继，设置里残留的自填地址不生效', async () => {
+    settings.general.remoteAccessEnabled = true
+    settings.general.remoteRelaySelfHosted = false
+    await service.start()
+    expect(service.getStatus()).toMatchObject({
+      state: 'online',
+      relayUrl: 'https://ea.qdzwwqd.top',
+    })
+    expect(agentRelay()).toBe('https://ea.qdzwwqd.top')
+    expect(gatewayOptions().allowedOrigins).toEqual(['https://ea.qdzwwqd.top'])
+  })
+
+  it('设置里没有 remoteRelaySelfHosted 这个键(旧版设置)时同样走官方中继', async () => {
+    settings.general.remoteAccessEnabled = true
+    delete settings.general.remoteRelaySelfHosted
+    await service.start()
+    expect(agentRelay()).toBe('https://ea.qdzwwqd.top')
+  })
+
+  it('拨动开关即换中继：开 → 用自填地址；地址非法时报错，不偷偷回落到官方中继', async () => {
+    settings.general.remoteAccessEnabled = true
+    settings.general.remoteRelaySelfHosted = false
+    mocks.exitOnRevoke = true
+    // 真实进程停止后 stdio 会被销毁,重启拿到的是新进程;夹具照此每次 spawn 新建。
+    mocks.spawn.mockImplementation(() => {
+      child = new FakeChild()
+      return child
+    })
+    await service.start()
+    expect(agentRelay()).toBe('https://ea.qdzwwqd.top')
+
+    settings.general.remoteRelaySelfHosted = true
+    await service.syncFromSettings()
+    expect(mocks.spawn).toHaveBeenCalledTimes(2)
+    expect(agentRelay()).toBe('https://relay.example')
+    expect(gatewayOptions().allowedOrigins).toEqual(['https://relay.example'])
+    expect(service.getStatus()).toMatchObject({ state: 'online', relayUrl: 'https://relay.example' })
+
+    settings.general.remoteRelayUrl = 'not-a-url'
+    await service.syncFromSettings()
+    expect(service.getStatus()).toMatchObject({
+      state: 'error',
+      enabled: true,
+      relayUrl: '',
+      error: 'remoteRelayUrl must be an absolute HTTPS URL',
+    })
+    expect(mocks.spawn).toHaveBeenCalledTimes(2)
+    expect(mocks.closeGateway).toHaveBeenCalledTimes(2)
   })
 
   it('Agent 崩溃可观测且同配置 sync 不自动重启', async () => {
