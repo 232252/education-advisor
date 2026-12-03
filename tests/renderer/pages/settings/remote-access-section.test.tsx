@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteAccessStatus } from '@shared/remote-protocol'
 
 const api = vi.hoisted(() => ({
@@ -11,13 +11,20 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('../../../../src/renderer/lib/ipc-client', () => ({ getAPI: () => ({ remoteAccess: api }) }))
-vi.mock('../../../../src/renderer/lib/runtime-env', () => ({ isWebUiRuntime: () => false }))
 vi.mock('../../../../src/renderer/stores/toastStore', () => ({ toast: { error: vi.fn() } }))
 vi.mock('../../../../src/renderer/components/connection-center/QrCode', () => ({
   QrCode: ({ value }: { value: string }) => <div role="img" aria-label="QR code" data-qr-value={value} />,
 }))
 
+import { setWebUiCapabilities, setWebUiRuntime } from '../../../../src/renderer/lib/runtime-env'
 import { RemoteAccessSection } from '../../../../src/renderer/pages/Settings/sections/RemoteAccessSection'
+
+/** 桌面主窗口连上内部 Host 后 hello 里宣告的能力(Host 策略:remote:* 是 native-device)。 */
+const HOST_CAPABILITIES = ['public-read', 'business-write', 'host-admin', 'native-device']
+
+function grant(...capabilities: string[]): void {
+  act(() => setWebUiCapabilities(capabilities))
+}
 
 const status: RemoteAccessStatus = {
   enabled: true,
@@ -34,9 +41,40 @@ const status: RemoteAccessStatus = {
 }
 
 describe('RemoteAccessSection', () => {
+  beforeEach(() => {
+    // W3 之后桌面主窗口也走同一条 Web 桥:isWebUiRuntime() 在桌面里同样为真。
+    act(() => setWebUiRuntime(true))
+    grant(...HOST_CAPABILITIES)
+  })
   afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+    grant()
+  })
+
+  it('桌面(isWebUiRuntime 为真但持有 native-device 能力)渲染远程访问分区并轮询状态', async () => {
+    api.status.mockResolvedValue({ ...status, state: 'disabled', pairing: null, controllerEpoch: null, connectionMode: 'offline' })
+    render(<RemoteAccessSection enabled={false} relayUrl="https://ea.qdzwwqd.top" allowRelay onSave={() => {}} />)
+    expect(screen.getByTestId('remote-access-section')).not.toBeNull()
+    await waitFor(() => expect(api.status).toHaveBeenCalled())
+  })
+
+  it('手机 / 局域网浏览器没有 native-device 能力时不渲染,也不轮询', async () => {
+    grant('public-read', 'business-write', 'host-admin')
+    api.status.mockResolvedValue(status)
+    render(<RemoteAccessSection enabled relayUrl="" allowRelay onSave={() => {}} />)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(screen.queryByTestId('remote-access-section')).toBeNull()
+    expect(api.status).not.toHaveBeenCalled()
+  })
+
+  it('能力位晚于首屏到达(hello 在挂载之后)时分区也会出现', async () => {
+    grant()
+    api.status.mockResolvedValue({ ...status, state: 'disabled', pairing: null, controllerEpoch: null, connectionMode: 'offline' })
+    render(<RemoteAccessSection enabled={false} relayUrl="" allowRelay onSave={() => {}} />)
+    expect(screen.queryByTestId('remote-access-section')).toBeNull()
+    grant(...HOST_CAPABILITIES)
+    expect(await screen.findByTestId('remote-access-section')).not.toBeNull()
   })
 
   it('二维码直接编码 status.pairing 的 base64url JSON,并展示 epoch 与连接方式', async () => {

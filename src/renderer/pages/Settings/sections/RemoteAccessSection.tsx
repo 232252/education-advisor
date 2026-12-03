@@ -5,8 +5,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { QrCode } from '../../../components/connection-center/QrCode'
 import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
-import { isWebUiRuntime } from '../../../lib/runtime-env'
 import { btnStyle, cn, INPUT_SM } from '../../../lib/ui-utils'
+import { useWebUiCapability } from '../../../lib/use-web-ui-capability'
 import { toast } from '../../../stores/toastStore'
 import { SettingRow, ToggleSettingRow } from '../components'
 
@@ -64,6 +64,8 @@ export function RemoteAccessSection({
   const [status, setStatus] = useState<RemoteAccessStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [relayDraft, setRelayDraft] = useState(relayUrl || REMOTE_DEFAULT_RELAY)
+  // remote:* 属于 native-device:桌面主窗口持有,手机 / 局域网浏览器没有。
+  const nativeDevice = useWebUiCapability('native-device')
 
   const refresh = useCallback(async () => {
     try {
@@ -74,11 +76,11 @@ export function RemoteAccessSection({
   }, [])
 
   useEffect(() => {
-    if (isWebUiRuntime()) return
+    if (!nativeDevice) return
     void refresh()
     const id = window.setInterval(() => void refresh(), 3000)
     return () => window.clearInterval(id)
-  }, [refresh])
+  }, [refresh, nativeDevice])
 
   useEffect(() => setRelayDraft(relayUrl || REMOTE_DEFAULT_RELAY), [relayUrl])
 
@@ -94,7 +96,7 @@ export function RemoteAccessSection({
     }
   }
 
-  if (isWebUiRuntime()) return null
+  if (!nativeDevice) return null
 
   const relay = relayDraft.trim() || REMOTE_DEFAULT_RELAY
   const relayValid = (() => {

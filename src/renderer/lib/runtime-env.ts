@@ -7,6 +7,7 @@
 
 let webUi = false
 let capabilities = new Set<string>()
+const capabilityListeners = new Set<() => void>()
 let generation = 0
 
 export function setHostGeneration(value: number): void {
@@ -25,8 +26,25 @@ export function isWebUiRuntime(): boolean {
   return webUi
 }
 
+/**
+ * 能力位以集合内容比较：hello 与随后的 snapshot 会连着宣告同一份，
+ * 内容没变就不通知，常驻组件不会白渲染一轮。
+ */
 export function setWebUiCapabilities(next: string[]): void {
-  capabilities = new Set(next)
+  const merged = new Set(next)
+  if (merged.size === capabilities.size && [...merged].every((item) => capabilities.has(item))) {
+    return
+  }
+  capabilities = merged
+  for (const listener of capabilityListeners) listener()
+}
+
+/** 能力位变化时回调；返回取消订阅函数。供 useSyncExternalStore 订阅。 */
+export function subscribeWebUiCapabilities(listener: () => void): () => void {
+  capabilityListeners.add(listener)
+  return () => {
+    capabilityListeners.delete(listener)
+  }
 }
 
 export function hasWebUiCapability(capability: string): boolean {
