@@ -9,6 +9,7 @@
 // =============================================================
 
 import * as IPC from '@shared/ipc-channels'
+import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -46,13 +47,14 @@ import { registerPrivacySessionHandlers } from '../../src/main/ipc/privacy/sessi
 import { normalizeCliResult, cliFailureMessage } from '../../src/main/utils/cli-result'
 
 const event = {} as never
+const backupPath = path.resolve('backup/privacy.bak')
 type Envelope = { success: boolean; data?: unknown; error?: string }
 
 const CLI_FAILURE = { success: true, data: '❌ 密码错误或隐私库损坏', stderr: '', exitCode: 0 }
 const CLI_SUCCESS = { success: true, data: '✅ 已加载', stderr: '', exitCode: 0 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   mocks.epoch = 0
   mocks.getEpoch.mockImplementation(() => mocks.epoch)
   mocks.hasPw.mockReturnValue(false)
@@ -204,7 +206,7 @@ describe('privacy:list / add / dryrun / backup — CLI 报失败', () => {
 
     mocks.execute.mockResolvedValueOnce(CLI_FAILURE)
     const bak = (await invokeRegisteredHandler(IPC.IPC_PRIVACY_BACKUP, event, [
-      'D:\\backup\\privacy.bak',
+      backupPath,
     ])) as Envelope
     expect(bak.success).toBe(false)
   })
@@ -226,7 +228,7 @@ describe('privacy:list / add / dryrun / backup — CLI 报失败', () => {
       return { success: true, data: 'partial-sensitive-output', stderr: '', exitCode: 0 }
     })
     const result = (await invokeRegisteredHandler(IPC.IPC_PRIVACY_BACKUP, event, [
-      'D:\\backup\\privacy.bak',
+      backupPath,
     ])) as Envelope
     expect(result.success).toBe(false)
     expect(String(result.data)).toContain('隐私引擎状态已变化')
