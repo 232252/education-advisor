@@ -209,10 +209,14 @@ describe('SettingsPage', () => {
     // 连接中心卡折叠时不启动 dsh-im 宿主;展开后直接嵌入面板,不再靠「打开 IM 插件」按钮转跳到侧栏弹窗
     expect(api.dshIm.open).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText('连接中心'))
-    await waitFor(() => expect(screen.getByText('数据源集成')).toBeTruthy())
+    // 宿主 open() 是异步的:卡片展开时面板先是「正在打开」,拿到结果后才挂 iframe。
+    // 两者相差一次调度,慢调度器下会拉开——要断言的并进同一个 waitFor 里等。
+    await waitFor(() => {
+      expect(screen.getByText('数据源集成')).toBeTruthy()
+      expect(screen.getByTitle('dsh-im').getAttribute('src')).toBe('/im/')
+    })
     expect(screen.queryByRole('button', { name: '打开 IM 插件' })).toBeNull()
     expect(screen.getByTestId('dsh-im-viewport')).toBeTruthy()
-    expect(screen.getByTitle('dsh-im').getAttribute('src')).toBe('/im/')
     expect(api.dshIm.open).toHaveBeenCalledTimes(1)
     expect(screen.getByText('飞书多维表格同步')).toBeTruthy()
     expect(screen.getByText('App ID')).toBeTruthy()
