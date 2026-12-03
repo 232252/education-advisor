@@ -29,6 +29,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **手机经中继打开时连接中心同样打不开**（共四处，均在真实浏览器 + 真实 dsh web 上复现并验证）：中继会洗掉请求里的整个 Cookie 头；代理把重定向映到 `/im/`、丢了 `/app/<deviceId>/` 前缀；远程网关注入的 `X-Frame-Options: DENY` 与 CSP `frame-ancestors 'none'` 原样套在被应用嵌进 iframe 的面板文档上，浏览器拒绝显示；远程 CSP 的 `script-src` 只放行应用自己的内联脚本哈希，把 dsh 页面自带的内联脚本与 eval 全拦掉，面板只剩空壳。现在远程面把外部前缀交给代理（`GatewayOptions.externalBasePath`），重定向与 Cookie Path 按前缀映射；代理给 `/im/` 去掉 X-Frame-Options、`frame-ancestors` 放开到同源、`script-src` 补 `'unsafe-inline' 'unsafe-eval'`（与桌面、局域网里不带 CSP 的同一份内容等价），其余 CSP 指令原样保留。不需要改中继。
 - **桌面应用的设置里看不到「远程访问」**：分区用 `isWebUiRuntime()` 当门禁，而 W3 之后桌面主窗口也走同一条 Web 桥，这个标记在桌面里恒为真，分区永远不渲染。改为按 `native-device` 能力位渲染（新增 `useWebUiCapability()` 订阅能力位）。
 
+### Known issues
+
+- **手机经中继打开应用，页面可能挂不出来（中继限流，需改中继并重新部署）**：中继（`server/internal/relay/http.go`）对除 `/health`、`/pair`、`/pair.js` 以外的每个请求按来源地址限流——令牌桶 40 个、满一分钟才重置，已配对的 `/app/<deviceId>/…` 流量也计入；应用首屏一次加载就要 46 个以上的请求，第 41 个起全部 429。线上 Nginx 反代到只绑 loopback 的中继，所有手机与 Agent 在中继看来是同一个地址。应用侧无法规避：要让带有效会话 Cookie 的 `/app/` 请求不受该限流（未配对入口照旧），改完中继需重新部署。在那之前，`verify:webui:boot` 的「真实 Go 中继」一步会报 `LIMITED`；修好后自动变为完整断言。同一处还有第二个上限：中继对每台设备同时最多放行 8 个在途请求（超出的回 429），连接中心的事件流、WebSocket 还会长期占名额；本机浏览器最多 6 个并发碰不到，线上经 Cloudflare / Nginx 并发更高时会零星失败，补丁一并把它提到每设备 128。
+
 ## [3.3.7-beta.15] — 2026-12-02
 
 ### Added

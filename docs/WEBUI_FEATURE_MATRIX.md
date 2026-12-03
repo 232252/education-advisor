@@ -122,6 +122,7 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 - 页面/上传下载/`/im/*` 的 TLS 中继隐私边界在授权前可见。
 - 二维码内容是 `<中继>/pair#<base64url(JSON)>`：手机相机扫了直接落到配对页（配对页校验 `location.origin === payload.relay`）。
 - 远程面的连接中心 `/app/<deviceId>/im/` 可加载：中继会洗掉请求里的 Cookie 头，上游登录会话由桌面主进程注入；重定向与 Cookie Path 按外部前缀映射；`/im/*` 可被应用同源嵌入、dsh 自己的内联脚本与 eval 经远程 CSP 放行（`verify:webui:boot` 的 remote-face 一步在真实浏览器里验证）。
+- 已知问题：中继按来源地址限流（每分钟 40 个请求，已配对流量也计入），一次页面加载就会被 429 截断；要改中继并重新部署，应用侧无法规避。`verify:webui:boot` 的 real-relay 一步（真实 Go 中继 + Agent，扫码到设置里的连接中心）在修复前报 `LIMITED`。中继对每台设备还有「同时最多 8 个在途请求」的上限，线上并发更高时会零星 429，补丁一并提到 128。
 - 远程访问区块与手机图标只在持有 `native-device` 能力的窗口出现；局域网 WebUI 与手机端的设置页不显示、不轮询。
 - 两台桌面同时接入中继时路由隔离；停止共享后 Agent、PeerConnection 与本地授权全部清理。
 

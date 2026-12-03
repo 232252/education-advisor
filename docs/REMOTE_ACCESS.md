@@ -117,6 +117,16 @@ info = "ea-remote-control-v1"
   `script-src` 补 `'unsafe-inline' 'unsafe-eval'`（dsh 页面带有自己的内联脚本、客户端启动用到 eval；
   这份内容在桌面与局域网 WebUI 里本来就不带 CSP 运行）。`connect-src`、`img-src` 等其余指令原样保留。
   查询串按字节透传：dsh 前端成批拉插件脚本的地址形如 `/plugins/??包a,包b&rev=…`，经 `searchParams` 重排会全部 404。
+- **已知问题——中继限流挡住页面加载（待中继侧修复并重新部署）**：`server/internal/relay/http.go` 对除 `/health`、`/pair`、`/pair.js`
+  以外的每个请求按来源地址限流，令牌桶初始 40 个、满一分钟才重置，已配对的 `/app/<deviceId>/…` 流量也计入。应用首屏一次加载就要
+  46 个以上的请求（连接中心一次再加 20 多个子资源），第 41 个起全部 429，页面挂不出来；线上 Nginx 反代到只绑 loopback 的中继，
+  所有手机与 Agent 在中继看来都是同一个地址，等于全站每分钟 40 个请求。应用侧无法规避。修法：带有效 `ea-remote-session` 的
+  `/app/` 请求不受该限流（会话绑定 `deviceId + epoch`，本身就是授权），配对声明、隧道升级等未配对入口照旧限流。
+  修好之前，`verify:webui:boot` 的「真实 Go 中继」一步报 `LIMITED`（不判失败，但会打印）；修好之后同一步自动变成完整断言。
+- **同一处的第二个上限（一并修）**：中继对每台设备同时最多放行 8 个在途请求（`AcquireVisitor`），超出的回 429「device busy」，
+  而连接中心的事件流、WebSocket 这类长连接会一直占着名额。本机浏览器对同一主机最多 6 个连接，碰不到它；线上经
+  Cloudflare / Nginx 时并发更高，页面会零星加载失败（探针从主进程发 32 个并发：5 个成功、27 个 429）。
+  修法：每设备上限提到 128、全站 1024（控制者唯一性另由 epoch 保证，这里只限资源）。
 - HTML、API、上传下载禁止共享缓存；静态哈希资源是否缓存需显式配置。
 
 ## 安全与隐私
@@ -143,3 +153,6 @@ TURN 使用 Go 内嵌 Pion TURN，需要公网 UDP 3478 与中继端口；无法
 5. 官网、下载页、Releases API 与现有局域网 WebUI 无回归。
 6. 连接中心：桌面带着上一个端口的旧登录 Cookie 也能打开（`verify:webui:boot` 的 stale-cookie 一步）；
    手机经中继打开 `/app/<deviceId>/im/`，面板可嵌入、脚本与接口全通、浏览器不落上游登录 Cookie（同一条探针的 remote-face 一步：真实浏览器 + 真实远程网关 + 按 Relay 口径洗头的中继替身 + 真实 dsh web）。
+7. 接上**真实** Go 中继 + Agent 的同一条路径（同一条探针的 real-relay 一步，中继由 `server/` 源码临时构建）：扫码配对 → 落到
+   `/app/<deviceId>/`、写入中继会话 Cookie → 应用经隧道挂出来 → 设置「连接中心」卡里的 iframe 指向 `/app/<deviceId>/im/` 且面板
+   渲染出来，全程无 4xx/5xx、不落上游登录 Cookie。在「中继限流」已知问题修复并进入 `server/` 之前，这一步报 `LIMITED`。

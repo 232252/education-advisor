@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Real Electron WebUI boot probe. Run directly; no package.json changes needed:
 //   node scripts/verify-webui-boot.mjs
-// Optional: --keep-artifacts, --timeout-ms=490000, --electron=<path>
-import { spawn } from 'node:child_process'
+// Optional: --keep-artifacts, --timeout-ms=610000, --electron=<path>
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
@@ -14,7 +14,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const args = process.argv.slice(2)
 const keep = args.includes('--keep-artifacts')
 const timeoutArg = args.find((arg) => arg.startsWith('--timeout-ms='))
-const timeoutMs = Number(timeoutArg?.split('=')[1] || 490_000)
+const timeoutMs = Number(timeoutArg?.split('=')[1] || 610_000)
 const electronArg = args.find((arg) => arg.startsWith('--electron='))?.slice('--electron='.length)
 const marker = 'EA_WEBUI_BOOT_PROBE'
 
@@ -63,6 +63,18 @@ async function main() {
   let child
   let output = ''
   try {
+    // 远程面第二段(真实 Go 中继 + Agent)用 server/ 源码临时构建的二进制,放进本次探针的临时目录;
+    // 不碰仓库里随包的 resources/ea-remote/(那是发版流水线管的)。CI 里构建不出来就算失败,本机没有 go 则那一段 SKIP。
+    // EA_REMOTE_RELAY_BIN 指向现成的二进制时跳过构建(验证中继侧的改动用)。
+    const relayBin = process.env.EA_REMOTE_RELAY_BIN
+      ? path.resolve(process.env.EA_REMOTE_RELAY_BIN)
+      : path.join(rootDir, process.platform === 'win32' ? 'ea-remote.exe' : 'ea-remote')
+    const relayBuilt = process.env.EA_REMOTE_RELAY_BIN
+      ? { status: 0, error: undefined }
+      : spawnSync('go', ['-C', path.join(repoRoot, 'server'), 'build', '-trimpath', '-ldflags=-s -w', '-o', relayBin, './cmd/ea-remote'], { stdio: 'inherit' })
+    const relayReady = relayBuilt.status === 0 && await exists(relayBin)
+    if (!relayReady && process.env.CI) throw new Error(`Go relay build for the real-relay probe step failed (status=${relayBuilt.status}, error=${relayBuilt.error?.message ?? 'none'})`)
+    if (!relayReady) console.log(`[webui-boot-probe] go unavailable or relay build failed (status=${relayBuilt.status}, error=${relayBuilt.error?.message ?? 'none'}); remote face via real relay will be SKIP`)
     await build({
       configFile: false,
       root: repoRoot,
@@ -91,6 +103,7 @@ async function main() {
     })
 
     const env = { ...process.env, EA_PROBE_ROOT: rootDir, EA_PROBE_RENDERER_ROOT: rendererRoot, EA_PROBE_REPO_ROOT: repoRoot }
+    if (relayReady) env.EA_PROBE_RELAY_BIN = relayBin
     delete env.ELECTRON_RUN_AS_NODE
     delete env.NODE_OPTIONS
     delete env.VITE_DEV_SERVER_URL
@@ -161,6 +174,20 @@ async function main() {
     } else {
       console.log(`[webui-boot-probe] remote-face connection center: ${remoteFace?.status ?? 'n/a'} (${remoteFace?.reason ?? ''})`)
     }
+    const realRelay = result.business.remoteFaceViaRealRelay
+    const relayUi = realRelay?.ui ?? {}
+    const realRelayOk = ['PASS', 'LIMITED'].includes(realRelay?.status)
+    assert(['PASS', 'LIMITED', 'SKIP'].includes(realRelay?.status), `remote face via real relay reported ${realRelay?.status}`)
+    if (realRelay?.status === 'LIMITED') {
+      console.log(`[webui-boot-probe] remote-face via real Go relay: LIMITED — KNOWN RELAY ISSUE: ${realRelay.reason}. Pairing and the relay session are fine; the page load is cut short by the relay's per-address rate limit (docs/REMOTE_ACCESS.md).`)
+    } else if (realRelay?.status === 'PASS') {
+      console.log(`[webui-boot-probe] remote-face via real Go relay: PASS (paired → app under /app/<deviceId>/, app mounted=${relayUi.appMounted}, settings frame src=<base>/im/=${relayUi.frameSrc === `${realRelay.externalBasePath}/im/`}, panel rendered=${relayUi.panelRendered}, relay session cookie=${realRelay.relaySessionCookie}, upstream-cookie-leaks=${realRelay.storedAuthCookies.length}, relay requests=${realRelay.requestCount} ${JSON.stringify(realRelay.statusCounts)})`)
+    } else {
+      console.log(`[webui-boot-probe] remote-face via real Go relay: ${realRelay?.status ?? 'n/a'} (${realRelay?.reason ?? ''})`)
+    }
+    if (realRelayOk && realRelay.failedRequests?.length) console.log(`[webui-boot-probe] remote-face via real Go relay: failed requests ${JSON.stringify(realRelay.failedRequests)}`)
+    if (realRelayOk && realRelay.requestErrors?.length) console.log(`[webui-boot-probe] remote-face via real Go relay: browser-side request errors (not HTTP failures) ${JSON.stringify(realRelay.requestErrors)}`)
+    if (realRelay?.integrity) console.log(`[webui-boot-probe] remote-face via real Go relay: static assets ${realRelay.integrity.checked}/${realRelay.integrity.total} fetched byte-exact (mismatches=${realRelay.integrity.mismatches.length}, errors=${realRelay.integrity.errors.length}); 24-parallel burst from browser=${JSON.stringify(realRelay.integrity.burst)}, 32-parallel burst from main process=${JSON.stringify(realRelay.integrity.burstFromNode)}`)
     const ui = result.business.rendererUiSmoke
     console.log(`[webui-boot-probe] renderer UI smoke: PASS (phone entry first in tool row=${ui?.entryFirstInToolRow}, popover open/Esc/reopen=${ui?.panelOpened && ui?.panelClosedOnEsc && ui?.panelReopens}, deep link to remote block=${ui?.deepLinkedToRemoteBlock}, settings card frames /im/=${ui?.settingsFrameSrc === '/im/'}, settings panel rendered=${ui?.settingsPanelRendered})`)
     if (result.rendererErrors.length) {
