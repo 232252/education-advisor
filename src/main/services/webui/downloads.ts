@@ -38,6 +38,8 @@ interface DownloadEntry {
   /** non-staged ready ticket 创建时 realpath 后的允许根；HEAD/GET 必须重新校验。 */
   allowedRoot?: string
   staged: boolean
+  /** pending 文件存在时是否允许 HEAD/GET 自动就绪；敏感导出应关闭。 */
+  autoReady: boolean
 }
 
 export interface DownloadServiceOptions {
@@ -127,7 +129,12 @@ export class DownloadService {
   }
 
   /** 先创建 pending ticket；返回 opaque reference，绝不返回 rootDir/filePath。 */
-  async create(input: { filename: string; ownerClientId: string; mimeType?: string }): Promise<{
+  async create(input: {
+    filename: string
+    ownerClientId: string
+    mimeType?: string
+    autoReady?: boolean
+  }): Promise<{
     reference: string
     download: DownloadInfo
   }> {
@@ -146,6 +153,7 @@ export class DownloadService {
       state: 'pending',
       filePath,
       staged: true,
+      autoReady: input.autoReady !== false,
     }
     this.entries.set(ticket, entry)
     return { reference: DOWNLOAD_REFERENCE_PREFIX + ticket, download: this.info(entry) }
@@ -182,6 +190,7 @@ export class DownloadService {
       filePath: realPath,
       allowedRoot: realRoot,
       staged: false,
+      autoReady: true,
     }
     this.entries.set(ticket, entry)
     return this.info(entry)
@@ -200,19 +209,38 @@ export class DownloadService {
     return resolved
   }
 
-  /** 内容写入后标记 ready；允许 saveAs 的通用调用方在首次 GET 时自动完成。 */
-  async finalize(reference: string, ownerClientId: string): Promise<DownloadInfo> {
+  /** 敏感导出在写文件前调用：禁止 pending 文件被 HEAD/GET 提前消费。 */
+  requireFinalize(reference: string, ownerClientId: string): void {
     const ticket = downloadTicketOf(reference)
     const entry = this.entries.get(ticket)
     if (!entry || entry.expiresAt <= this.now())
       throw new Error('download ticket not found or expired')
     if (entry.ownerClientId !== ownerClientId) throw new Error('download ticket access denied')
-    if (entry.state === 'ready') return this.info(entry)
+    if (entry.state !== 'pending') throw new Error('download ticket is not writable')
+    entry.autoReady = false
+  }
+
+  /** 内容写入后标记 ready；允许 saveAs 的通用调用方在首次 GET 时自动完成。 */
+  async finalize(
+    reference: string,
+    ownerClientId: string,
+    authorize?: () => boolean,
+  ): Promise<DownloadInfo> {
+    const ticket = downloadTicketOf(reference)
+    const entry = this.entries.get(ticket)
+    if (!entry || entry.expiresAt <= this.now())
+      throw new Error('download ticket not found or expired')
+    if (entry.ownerClientId !== ownerClientId) throw new Error('download ticket access denied')
+    if (entry.state === 'ready') {
+      if (authorize && !authorize()) throw new Error('download authorization changed')
+      return this.info(entry)
+    }
     const realRoot = await fsp.realpath(this.rootDir)
     const realPath = await fsp.realpath(entry.filePath)
     if (!isPathWithin(realRoot, realPath)) throw new Error('download path boundary denied')
     const stat = await fsp.stat(realPath)
     if (!stat.isFile()) throw new Error('not a regular file')
+    if (authorize && !authorize()) throw new Error('download authorization changed')
     entry.filePath = realPath
     entry.state = 'ready'
     return this.info(entry)
@@ -275,8 +303,18 @@ export class DownloadService {
       return 403
     }
     if (entry.state === 'pending') {
+      if (!entry.autoReady) {
+        res.writeHead(409, { 'Cache-Control': 'no-store', 'Retry-After': '1' })
+        res.end('download is not ready')
+        return 409
+      }
       try {
         await fsp.stat(entry.filePath)
+        if (entry.state !== 'pending' || !entry.autoReady) {
+          res.writeHead(409, { 'Cache-Control': 'no-store', 'Retry-After': '1' })
+          res.end('download is not ready')
+          return 409
+        }
         entry.state = 'ready'
       } catch {
         res.writeHead(409, { 'Cache-Control': 'no-store', 'Retry-After': '1' })

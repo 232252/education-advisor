@@ -76,6 +76,73 @@ describe('WebUI controlled downloads', () => {
     expect(await (await fetch(`${baseUrl}${created.download.url}`)).text()).toBe('ok')
   })
 
+  it('敏感 pending ticket 在 finalize 前即使文件存在也不可下载', async () => {
+    const created = await service.create({
+      filename: 'privacy-backup.json',
+      ownerClientId: 'client-a',
+      autoReady: false,
+    })
+    await fsp.writeFile(service.resolveDestination(created.reference, 'client-a'), 'secret')
+    expect((await fetch(`${baseUrl}${created.download.url}`, { method: 'HEAD' })).status).toBe(409)
+    expect((await fetch(`${baseUrl}${created.download.url}`)).status).toBe(409)
+
+    await service.finalize(created.reference, 'client-a', () => true)
+    expect((await fetch(`${baseUrl}${created.download.url}`, { method: 'HEAD' })).status).toBe(200)
+    expect(await (await fetch(`${baseUrl}${created.download.url}`)).text()).toBe('secret')
+  })
+
+  it('finalize 授权回调失败时保持 pending，不暴露已写文件', async () => {
+    const created = await service.create({ filename: 'private.json', ownerClientId: 'client-a' })
+    await fsp.writeFile(service.resolveDestination(created.reference, 'client-a'), 'secret')
+    service.requireFinalize(created.reference, 'client-a')
+    await expect(service.finalize(created.reference, 'client-a', () => false)).rejects.toThrow(
+      'authorization changed',
+    )
+    expect((await fetch(`${baseUrl}${created.download.url}`, { method: 'HEAD' })).status).toBe(409)
+    service.cancel(created.reference, 'client-a')
+  })
+
+  it('HEAD 的 stat 等待期间切换为仅 finalize 后，不再自动就绪', async () => {
+    const created = await service.create({ filename: 'race.json', ownerClientId: 'client-a' })
+    const destination = service.resolveDestination(created.reference, 'client-a')
+    let releaseStat!: () => void
+    let signalStatStarted!: () => void
+    const statGate = new Promise<void>((resolve) => { releaseStat = resolve })
+    const statStarted = new Promise<void>((resolve) => { signalStatStarted = resolve })
+    const statSpy = vi.spyOn(fsp, 'stat').mockImplementationOnce(async () => {
+      signalStatStarted()
+      await statGate
+      return {} as Awaited<ReturnType<typeof fsp.stat>>
+    })
+    try {
+      const head = fetch(`${baseUrl}${created.download.url}`, { method: 'HEAD' })
+      await statStarted
+      service.requireFinalize(created.reference, 'client-a')
+      await fsp.writeFile(destination, 'secret')
+      releaseStat()
+      expect((await head).status).toBe(409)
+      expect((await fetch(`${baseUrl}${created.download.url}`)).status).toBe(409)
+    } finally {
+      releaseStat()
+      statSpy.mockRestore()
+      service.cancel(created.reference, 'client-a')
+    }
+  })
+
+  it('ready ticket 重复 finalize 仍执行授权回调', async () => {
+    const created = await service.create({
+      filename: 'ready-private.json',
+      ownerClientId: 'client-a',
+      autoReady: false,
+    })
+    await fsp.writeFile(service.resolveDestination(created.reference, 'client-a'), 'secret')
+    await service.finalize(created.reference, 'client-a', () => true)
+    await expect(service.finalize(created.reference, 'client-a', () => false)).rejects.toThrow(
+      'authorization changed',
+    )
+    service.cancel(created.reference, 'client-a')
+  })
+
   it('已有文件 ticket 不删除源文件，并拒绝根外路径', async () => {
     const source = path.join(root, 'source.log')
     await fsp.writeFile(source, 'log')

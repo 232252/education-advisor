@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const bridgeMock = vi.hoisted(() => ({
   execute: vi.fn(),
   hasPrivacyPassword: vi.fn(),
+  getPrivacyPasswordEpoch: vi.fn(() => 0),
 }))
 const settingsMock = vi.hoisted(() => ({
   getSettings: vi.fn(() => ({ privacy: { enabled: false, autoAnonymize: false } })),
@@ -27,11 +28,12 @@ beforeEach(() => {
 })
 
 // S_100 排在 S_1000 之前(插入序),触发短名先命中
-const LIST_OUTPUT = [
-  '类型           化名         真名',
-  '学生           S_100       王小明',
-  '学生           S_1000      第一千名学生',
-].join('\n')
+const LIST_OUTPUT = {
+  mappings: [
+    { entityType: 'S', pseudonym: 'S_100', realName: '王小明' },
+    { entityType: 'S', pseudonym: 'S_1000', realName: '第一千名学生' },
+  ],
+}
 
 async function makeGuard(): Promise<PrivacyGuard> {
   bridgeMock.execute.mockResolvedValue({ success: true, data: LIST_OUTPUT, stderr: '', exitCode: 0 })

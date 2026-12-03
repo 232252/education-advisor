@@ -19,7 +19,17 @@ const token = 'access-test-token'
 const ownerToken = 'access-owner-token'
 let gw: Awaited<ReturnType<typeof startWebUiGateway>>
 
-type Frame = { id?: string; type: string; channel?: string; data?: unknown; clientId?: string; message?: string }
+type Frame = {
+  id?: string
+  type: string
+  channel?: string
+  data?: unknown
+  clientId?: string
+  message?: string
+  code?: string
+  capability?: string
+  recoverAction?: string
+}
 class Client {
   ws: WebSocket
   frames: Frame[] = []
@@ -136,6 +146,66 @@ describe('WebUI gateway principal authorization', () => {
       client.send('log:write-renderer', ['remote log'])
       expect(await client.waitFor((f) => f.type === 'error')).toMatchObject({ type: 'error' })
       expect(sendHandler).not.toHaveBeenCalled()
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('按 undefinedArgs 元数据恢复顶层 undefined 可选参数', async () => {
+    const client = new Client(gw.port)
+    await client.open()
+    try {
+      const id = 'undefined-args'
+      client.ws.send(
+        JSON.stringify({
+          id,
+          type: 'invoke',
+          channel: 'agent:list',
+          args: [null, 'kept'],
+          undefinedArgs: [0],
+        }),
+      )
+      expect(await client.waitFor((frame) => frame.id === id)).toMatchObject({ type: 'result' })
+      expect(readHandler.mock.calls.at(-1)?.slice(1)).toEqual([undefined, 'kept'])
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('畸形 undefinedArgs 在授权和执行 handler 前返回 INVALID_REQUEST', async () => {
+    const client = new Client(gw.port)
+    await client.open()
+    try {
+      const before = readHandler.mock.calls.length
+      const cases: Array<{ args: unknown[]; undefinedArgs: unknown }> = [
+        { args: [null], undefinedArgs: {} },
+        { args: [null], undefinedArgs: [0, 0] },
+        { args: [null], undefinedArgs: [-1] },
+        { args: [null], undefinedArgs: [1] },
+        { args: [null], undefinedArgs: [1.5] },
+        { args: [null], undefinedArgs: ['0'] },
+        { args: [null], undefinedArgs: Array.from({ length: 1025 }, (_, index) => index) },
+        { args: ['keep'], undefinedArgs: [0] },
+      ]
+      for (const [index, testCase] of cases.entries()) {
+        const id = `invalid-undefined-args-${index}`
+        client.ws.send(
+          JSON.stringify({
+            id,
+            type: 'invoke',
+            channel: 'agent:list',
+            ...testCase,
+          }),
+        )
+        expect(await client.waitFor((frame) => frame.id === id)).toMatchObject({
+          type: 'error',
+          message: 'invalid request',
+          code: 'INVALID_REQUEST',
+          capability: 'transport',
+          recoverAction: 'retry',
+        })
+      }
+      expect(readHandler).toHaveBeenCalledTimes(before)
     } finally {
       await client.close()
     }

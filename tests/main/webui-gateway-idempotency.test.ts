@@ -61,6 +61,7 @@ function invoke(
   idempotencyKey?: string,
   channel = IPC_SETTINGS_GET,
   clientId?: string,
+  undefinedArgs?: number[],
 ) {
   return new Promise<Record<string, unknown>>((resolve, reject) => {
     const onMessage = (raw: { toString(): string }) => {
@@ -79,6 +80,7 @@ function invoke(
         args,
         ...(idempotencyKey ? { idempotencyKey } : {}),
         ...(clientId ? { clientId } : {}),
+        ...(undefinedArgs ? { undefinedArgs } : {}),
       }),
     )
   })
@@ -109,6 +111,25 @@ describe('WebUI invoke idempotency', () => {
     expect(otherChannel.type).toBe('error')
     expect(otherChannel.message).toContain('conflict')
     expect(mocks.invoke).toHaveBeenCalledTimes(1)
+    ws.close()
+  })
+
+  it('同 key 的 undefined 与显式 null 视为不同参数并返回冲突', async () => {
+    const ws = await connect()
+    await invoke(ws, '1', [null], 'undefined-key', IPC_SETTINGS_GET, undefined, [0])
+    expect(mocks.invoke.mock.calls[0]?.[2]).toEqual([undefined])
+    const conflict = await invoke(ws, '2', [null], 'undefined-key')
+    expect(conflict.type).toBe('error')
+    expect(conflict.message).toContain('conflict')
+    expect(mocks.invoke).toHaveBeenCalledTimes(1)
+    ws.close()
+  })
+
+  it('隐私通道禁用幂等重放，锁定后同 key 仍会重新执行 handler', async () => {
+    const ws = await connect()
+    await invoke(ws, '1', [], 'privacy-key', 'privacy:list')
+    await invoke(ws, '2', [], 'privacy-key', 'privacy:list')
+    expect(mocks.invoke).toHaveBeenCalledTimes(2)
     ws.close()
   })
 

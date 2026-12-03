@@ -9,6 +9,7 @@ import { eaaBridge } from '../../services/eaa-bridge'
 import { normalizeCliResult } from '../../utils/cli-result'
 import { handleIpc } from '../handle'
 import { validatePassword } from './params'
+import { privacyPasswordStateChanged } from './password-state'
 
 export function registerPrivacySessionHandlers(): void {
   // ----- init: 初始化隐私引擎（Rust CLI 要求 password 作为位置参数） -----
@@ -26,10 +27,14 @@ export function registerPrivacySessionHandlers(): void {
       const pwd = validatePassword(password)
       const args: string[] = [pwd]
       if (autoScan) args.push('--auto-scan')
+      const passwordEpoch = eaaBridge.getPrivacyPasswordEpoch()
       const result = normalizeCliResult(
         await eaaBridge.execute({ command: 'privacy', args: ['init', ...args] }),
       )
       if (result.success) {
+        if (privacyPasswordStateChanged(passwordEpoch, pwd)) {
+          return { success: false, data: '隐私引擎状态已变化，请重试' }
+        }
         eaaBridge.setPrivacyPassword(pwd)
         invalidatePrivacyGuardCache() // 映射可能已变,守卫缓存作废
       }
@@ -45,10 +50,14 @@ export function registerPrivacySessionHandlers(): void {
     IPC.IPC_PRIVACY_LOAD,
     async (_e: IpcMainInvokeEvent, password: string) => {
       const pwd = validatePassword(password)
+      const passwordEpoch = eaaBridge.getPrivacyPasswordEpoch()
       const result = normalizeCliResult(
         await eaaBridge.execute({ command: 'privacy', args: ['load', pwd] }),
       )
       if (result.success) {
+        if (privacyPasswordStateChanged(passwordEpoch, pwd)) {
+          return { success: false, data: '隐私引擎状态已变化，请重试' }
+        }
         eaaBridge.setPrivacyPassword(pwd)
         invalidatePrivacyGuardCache() // 映射可能已变,守卫缓存作废
       }

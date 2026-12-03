@@ -42,6 +42,7 @@ export class EAABridge {
   private binaryPath: string | null = null
   private dataDir: string
   private privacyPassword?: string
+  private privacyPasswordEpoch = 0
   private initialized = false
   /** 缓存动态探测到的导出格式（避免每次调用都 spawn 子进程） */
   private cachedExportFormats: readonly string[] | null = null
@@ -145,17 +146,26 @@ export class EAABridge {
 
   /** 设置隐私引擎密码（通过环境变量传递） */
   setPrivacyPassword(password: string) {
+    if (this.privacyPassword === password) return
     this.privacyPassword = password
+    this.privacyPasswordEpoch += 1
   }
 
-  /** 清空内存中的隐私密码（锁定隐私引擎） */
+  /** 清空内存中的隐私密码（锁定隐私引擎）；每次锁定都使在途请求失效。 */
   clearPrivacyPassword() {
     this.privacyPassword = undefined
+    this.privacyPasswordEpoch += 1
   }
 
-  /** 查询隐私引擎是否已加载密码（不解密/不返回密码本身） */
-  hasPrivacyPassword(): boolean {
-    return typeof this.privacyPassword === 'string' && this.privacyPassword.length >= 4
+  /** 密码状态版本号；用于避免在途 list(password) 覆盖后续 lock。 */
+  getPrivacyPasswordEpoch(): number {
+    return this.privacyPasswordEpoch
+  }
+
+  /** 查询隐私引擎是否已加载密码；传入密码时仅比较是否一致，不返回密码本身。 */
+  hasPrivacyPassword(password?: string): boolean {
+    if (typeof this.privacyPassword !== 'string' || this.privacyPassword.length < 4) return false
+    return password === undefined || this.privacyPassword === password
   }
 
   /**

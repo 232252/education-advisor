@@ -119,6 +119,49 @@ describe('EAA Bridge — 隐私密码 API', () => {
     expect(bridge.hasPrivacyPassword()).toBe(false)
   })
 
+  it('set/clear 递增密码版本号', async () => {
+    vi.resetModules()
+    const mod = await import('../../src/main/services/eaa-bridge')
+    const bridge = new mod.EAABridge()
+    expect(bridge.getPrivacyPasswordEpoch()).toBe(0)
+    bridge.setPrivacyPassword('password')
+    expect(bridge.getPrivacyPasswordEpoch()).toBe(1)
+    bridge.clearPrivacyPassword()
+    expect(bridge.getPrivacyPasswordEpoch()).toBe(2)
+  })
+
+  it('重复设置同密码不递增版本号，但每次锁定都使在途请求失效', async () => {
+    vi.resetModules()
+    const mod = await import('../../src/main/services/eaa-bridge')
+    const bridge = new mod.EAABridge()
+    bridge.setPrivacyPassword('password')
+    bridge.setPrivacyPassword('password')
+    expect(bridge.getPrivacyPasswordEpoch()).toBe(1)
+    bridge.clearPrivacyPassword()
+    bridge.clearPrivacyPassword()
+    expect(bridge.getPrivacyPasswordEpoch()).toBe(3)
+  })
+
+  it('可按传入密码比较当前缓存，但不返回密码本身', async () => {
+    vi.resetModules()
+    const mod = await import('../../src/main/services/eaa-bridge')
+    const bridge = new mod.EAABridge()
+    bridge.setPrivacyPassword('password')
+    expect(bridge.hasPrivacyPassword('password')).toBe(true)
+    expect(bridge.hasPrivacyPassword('different')).toBe(false)
+    expect(bridge.hasPrivacyPassword()).toBe(true)
+  })
+
+  it('已锁定状态下再次 lock 仍递增版本号，以取消在途解锁请求', async () => {
+    vi.resetModules()
+    const mod = await import('../../src/main/services/eaa-bridge')
+    const bridge = new mod.EAABridge()
+    expect(bridge.getPrivacyPasswordEpoch()).toBe(0)
+    bridge.clearPrivacyPassword()
+    expect(bridge.getPrivacyPasswordEpoch()).toBe(1)
+    expect(bridge.hasPrivacyPassword()).toBe(false)
+  })
+
   it('空字符串密码 hasPrivacyPassword 为 false', async () => {
     vi.resetModules()
     const mod = await import('../../src/main/services/eaa-bridge')
@@ -151,6 +194,66 @@ describe('EAA Bridge — 密码通过环境变量传递', () => {
     const env = (capturedOptions as { env?: Record<string, string> })?.env
     expect(env).toBeDefined()
     expect(env?.EAA_PRIVACY_PASSWORD).toBe('secret-pwd-999')
+  })
+
+  it('单次 privacyPassword 覆盖传入环境且不写入进程级缓存', async () => {
+    vi.resetModules()
+    const mod = await import('../../src/main/services/eaa-bridge')
+    const bridge = new mod.EAABridge()
+
+    let capturedOptions: Record<string, unknown> | undefined
+    mocks.spawnImpl.mockImplementationOnce((_cmd: string, _args: string[], options?: unknown) => {
+      capturedOptions = options as Record<string, unknown>
+      const proc = new MockChildProcess()
+      setImmediate(() => {
+        proc.stdout.emit('data', Buffer.from('ok'))
+        proc.emit('close', 0)
+      })
+      return proc
+    })
+
+    await bridge.execute({
+      command: 'privacy',
+      args: ['list'],
+      jsonOutput: false,
+      privacyPassword: 'one-shot-password',
+    })
+
+    const env = (capturedOptions as { env?: Record<string, string> })?.env
+    expect(env?.EAA_PRIVACY_PASSWORD).toBe('one-shot-password')
+    expect(bridge.hasPrivacyPassword()).toBe(false)
+  })
+
+  it('已有缓存 A 时，单次覆盖 B 只影响该命令，缓存仍为 A', async () => {
+    vi.resetModules()
+    const mod = await import('../../src/main/services/eaa-bridge')
+    const bridge = new mod.EAABridge()
+    bridge.setPrivacyPassword('cached-a')
+
+    const envs: Array<Record<string, string> | undefined> = []
+    for (let i = 0; i < 2; i += 1) {
+      mocks.spawnImpl.mockImplementationOnce((_cmd: string, _args: string[], options?: unknown) => {
+        envs.push((options as { env?: Record<string, string> })?.env)
+        const proc = new MockChildProcess()
+        setImmediate(() => {
+          proc.stdout.emit('data', Buffer.from('ok'))
+          proc.emit('close', 0)
+        })
+        return proc
+      })
+    }
+
+    await bridge.execute({
+      command: 'privacy',
+      args: ['list'],
+      jsonOutput: true,
+      privacyPassword: 'one-shot-b',
+    })
+    await bridge.execute({ command: 'info', args: [] })
+
+    expect(envs[0]?.EAA_PRIVACY_PASSWORD).toBe('one-shot-b')
+    expect(envs[1]?.EAA_PRIVACY_PASSWORD).toBe('cached-a')
+    expect(bridge.hasPrivacyPassword()).toBe(true)
   })
 
   it('未设置密码时环境变量不含 EAA_PRIVACY_PASSWORD', async () => {

@@ -1,5 +1,8 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import * as IPC from '../../src/shared/ipc-channels'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { tempDir } from './helpers/temp-dir'
 
 const handlers = new Map<string, (e: unknown, ...args: unknown[]) => Promise<unknown>>()
 const mocks = vi.hoisted(() => ({
@@ -10,7 +13,8 @@ const mocks = vi.hoisted(() => ({
     download: { ticket: 'created-ticket', url: '/download?ticket=created-ticket' },
   })),
   resolveDestination: vi.fn(() => 'C:/app-data/webui-downloads/.pending-1'),
-  finalizeDownload: vi.fn(async () => ({
+  requireFinalize: vi.fn(),
+  finalizeDownload: vi.fn(async (_reference?: string, _owner?: string, _authorize?: () => boolean) => ({
     ticket: 'ticket-1',
     url: '/download?ticket=ticket-1',
     filename: 'privacy-backup.json',
@@ -18,6 +22,8 @@ const mocks = vi.hoisted(() => ({
     expiresAt: 123,
   })),
   cancelDownload: vi.fn(),
+  epoch: 0,
+  getEpoch: vi.fn(() => 0),
 }))
 
 vi.mock('../../src/main/ipc/handle', () => ({
@@ -27,7 +33,11 @@ vi.mock('../../src/main/ipc/handle', () => ({
     Boolean(event && typeof event === 'object' && (event as { webUi?: boolean }).webUi),
 }))
 vi.mock('../../src/main/services/eaa-bridge', () => ({
-  eaaBridge: { execute: mocks.execute, hasPrivacyPassword: mocks.hasPw },
+  eaaBridge: {
+    execute: mocks.execute,
+    hasPrivacyPassword: mocks.hasPw,
+    getPrivacyPasswordEpoch: mocks.getEpoch,
+  },
 }))
 vi.mock('../../src/main/services/agent/privacy-guard', () => ({
   invalidatePrivacyGuardCache: vi.fn(),
@@ -36,6 +46,7 @@ vi.mock('../../src/main/services/webui/downloads', () => ({
   getDownloadService: () => ({
     create: mocks.createDownload,
     resolveDestination: mocks.resolveDestination,
+    requireFinalize: mocks.requireFinalize,
     finalize: mocks.finalizeDownload,
     cancel: mocks.cancelDownload,
   }),
@@ -62,6 +73,8 @@ function backup(event: unknown, ...args: unknown[]): Promise<unknown> {
 describe('privacy:backup WebUI 受控下载', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.epoch = 0
+    mocks.getEpoch.mockImplementation(() => mocks.epoch)
     mocks.hasPw.mockReturnValue(true)
     mocks.execute.mockResolvedValue(sensitiveCliResult)
     mocks.resolveDestination.mockReturnValue('C:/app-data/webui-downloads/.pending-1')
@@ -89,11 +102,12 @@ describe('privacy:backup WebUI 受控下载', () => {
     })
     expect(mocks.createDownload).not.toHaveBeenCalled()
     expect(mocks.resolveDestination).toHaveBeenCalledWith('download:ticket-1', 'client-a')
+    expect(mocks.requireFinalize).toHaveBeenCalledWith('download:ticket-1', 'client-a')
     expect(mocks.execute).toHaveBeenCalledWith({
       command: 'privacy',
       args: ['backup', 'C:/app-data/webui-downloads/.pending-1'],
     })
-    expect(mocks.finalizeDownload).toHaveBeenCalledWith('download:ticket-1', 'client-a')
+    expect(mocks.finalizeDownload).toHaveBeenCalledWith('download:ticket-1', 'client-a', expect.any(Function))
     expect(mocks.cancelDownload).not.toHaveBeenCalled()
   })
 
@@ -103,9 +117,11 @@ describe('privacy:backup WebUI 受控下载', () => {
     expect(mocks.createDownload).toHaveBeenCalledWith({
       filename: 'privacy-backup.json',
       ownerClientId: 'client-a',
+      autoReady: false,
     })
+    expect(mocks.requireFinalize).toHaveBeenCalledWith('download:created-ticket', 'client-a')
     expect(mocks.resolveDestination).toHaveBeenCalledWith('download:created-ticket', 'client-a')
-    expect(mocks.finalizeDownload).toHaveBeenCalledWith('download:created-ticket', 'client-a')
+    expect(mocks.finalizeDownload).toHaveBeenCalledWith('download:created-ticket', 'client-a', expect.any(Function))
   })
 
   it('CLI 失败时取消并清理暂存，不泄露 CLI data/stderr/主机路径', async () => {
@@ -156,6 +172,38 @@ describe('privacy:backup WebUI 受控下载', () => {
     expect(mocks.finalizeDownload).not.toHaveBeenCalled()
   })
 
+  it('CLI 执行期间锁定后取消暂存，不返回下载或敏感结果', async () => {
+    mocks.execute.mockImplementationOnce(async () => {
+      mocks.epoch += 1
+      return sensitiveCliResult
+    })
+    await expect(backup(webEvent, 'download:ticket-1')).resolves.toEqual({
+      success: false,
+      data: '隐私引擎状态已变化，请重试',
+    })
+    expect(mocks.cancelDownload).toHaveBeenCalledWith('download:ticket-1', 'client-a')
+    expect(mocks.finalizeDownload).not.toHaveBeenCalled()
+  })
+
+  it('finalize 期间锁定后取消已完成的下载', async () => {
+    mocks.finalizeDownload.mockImplementationOnce(async (_reference, _owner, authorize) => {
+      mocks.epoch += 1
+      if (authorize && !authorize()) throw new Error('download authorization changed')
+      return {
+        ticket: 'ticket-1',
+        url: '/download?ticket=ticket-1',
+        filename: 'privacy-backup.json',
+        mimeType: 'application/json; charset=utf-8',
+        expiresAt: 123,
+      }
+    })
+    await expect(backup(webEvent, 'download:ticket-1')).resolves.toEqual({
+      success: false,
+      data: '隐私引擎状态已变化，请重试',
+    })
+    expect(mocks.cancelDownload).toHaveBeenCalledWith('download:ticket-1', 'client-a')
+  })
+
   it('finalize 失败时取消暂存，不返回半成品下载', async () => {
     mocks.finalizeDownload.mockRejectedValueOnce(new Error('download file unavailable'))
     await expect(backup(webEvent, 'download:ticket-1')).resolves.toEqual({
@@ -195,14 +243,78 @@ describe('privacy:backup WebUI 受控下载', () => {
     expect(mocks.execute).not.toHaveBeenCalled()
   })
 
-  it('桌面绝对路径行为不变，直接传给 CLI 并保留原结果', async () => {
-    await expect(backup({}, 'D:\\backup\\privacy-backup.json')).resolves.toBe(sensitiveCliResult)
+  it('桌面备份先写同目录临时文件，状态未变才提交到目标路径', async () => {
+    const dir = tempDir('privacy-desktop-backup-')
+    const destination = path.join(dir, 'privacy-backup.json')
+    mocks.execute.mockImplementationOnce(async (_command: { args: string[] }) => {
+      const tempPath = _command.args[1]
+      fs.writeFileSync(tempPath, 'encrypted-backup')
+      return {
+        success: true,
+        data: `✅ 备份完成: ${tempPath}`,
+        stderr: `secret-token ${tempPath}`,
+        exitCode: 0,
+      }
+    })
+    const result = (await backup({}, destination)) as {
+      success: boolean
+      data: string
+      stderr: string
+    }
+    expect(result.success).toBe(true)
+    expect(fs.readFileSync(destination, 'utf8')).toBe('encrypted-backup')
+    expect(result.data).toContain(destination)
+    expect(result.stderr).toContain(destination)
+    expect(result.data).not.toContain('.tmp')
     expect(mocks.execute).toHaveBeenCalledWith({
       command: 'privacy',
-      args: ['backup', 'D:\\backup\\privacy-backup.json'],
+      args: ['backup', expect.stringMatching(/\.tmp$/)],
     })
     expect(mocks.createDownload).not.toHaveBeenCalled()
     expect(mocks.resolveDestination).not.toHaveBeenCalled()
     expect(mocks.finalizeDownload).not.toHaveBeenCalled()
+  })
+
+  it('桌面备份锁定后删除临时文件且不提交目标路径', async () => {
+    const dir = tempDir('privacy-desktop-backup-lock-')
+    const destination = path.join(dir, 'privacy-backup.json')
+    let tempPath = ''
+    mocks.execute.mockImplementationOnce(async (_command: { args: string[] }) => {
+      tempPath = _command.args[1]
+      fs.writeFileSync(tempPath, 'encrypted-backup')
+      mocks.epoch += 1
+      return { success: true, data: '✅ 备份完成', stderr: '', exitCode: 0 }
+    })
+    await expect(backup({}, destination)).resolves.toMatchObject({
+      success: false,
+      data: '隐私引擎状态已变化，请重试',
+    })
+    expect(tempPath).not.toBe('')
+    expect(fs.existsSync(tempPath)).toBe(false)
+    expect(fs.existsSync(destination)).toBe(false)
+  })
+
+  it('桌面备份 CLI 失败或提交失败时清理临时文件', async () => {
+    const dir = tempDir('privacy-desktop-backup-failure-')
+    const destination = path.join(dir, 'privacy-backup.json')
+    let tempPath = ''
+    mocks.execute.mockImplementationOnce(async (_command: { args: string[] }) => {
+      tempPath = _command.args[1]
+      fs.writeFileSync(tempPath, 'encrypted-backup')
+      return { success: false, data: '❌ 备份失败', stderr: '', exitCode: 0 }
+    })
+    await expect(backup({}, destination)).resolves.toMatchObject({ success: false })
+    expect(fs.existsSync(tempPath)).toBe(false)
+    expect(fs.existsSync(destination)).toBe(false)
+
+    const directoryDestination = path.join(dir, 'target-dir')
+    fs.mkdirSync(directoryDestination)
+    mocks.execute.mockImplementationOnce(async (_command: { args: string[] }) => {
+      tempPath = _command.args[1]
+      fs.writeFileSync(tempPath, 'encrypted-backup')
+      return { success: true, data: '✅ 备份完成', stderr: '', exitCode: 0 }
+    })
+    await expect(backup({}, directoryDestination)).rejects.toThrow()
+    expect(fs.existsSync(tempPath)).toBe(false)
   })
 })

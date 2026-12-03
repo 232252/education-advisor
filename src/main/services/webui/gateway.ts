@@ -10,6 +10,7 @@ import type { IncomingMessage } from 'node:http'
 import http from 'node:http'
 import https from 'node:https'
 import { createRequire } from 'node:module'
+import { decodeIpcArgs, encodeIpcArgs } from '@shared/ipc-args'
 import {
   canAccessChannel,
   capabilitiesFor,
@@ -151,6 +152,8 @@ interface RpcRequest {
   type?: string
   channel?: string
   args?: unknown[]
+  /** 客户端声明的顶层 undefined 参数位置；JSON 本身无法表达 undefined。 */
+  undefinedArgs?: unknown
   idempotencyKey?: string
   /** 浏览器标签页跨重连保留的稳定 ID；仅用于幂等去重，不参与事件授权。 */
   clientId?: string
@@ -504,7 +507,20 @@ async function handleWsMessage(
     return
   }
   const channel = typeof msg.channel === 'string' ? msg.channel : ''
-  const args = Array.isArray(msg.args) ? msg.args : []
+  let args: unknown[]
+  try {
+    args = decodeIpcArgs(Array.isArray(msg.args) ? msg.args : [], msg.undefinedArgs)
+  } catch {
+    reply({
+      id: msg.id,
+      type: 'error',
+      message: 'invalid request',
+      code: 'INVALID_REQUEST',
+      capability: 'transport',
+      recoverAction: 'retry',
+    })
+    return
+  }
   const requesterId = ws.stableClientId ?? ws.clientId
   const callScope = scopesFromArgs(channel, args)
   const send = (ch: string, payload: unknown) => {
@@ -604,16 +620,19 @@ async function handleWsMessage(
       return
     }
   }
-  const idempotencyKey = typeof msg.idempotencyKey === 'string' ? msg.idempotencyKey : ''
-  if (idempotencyKey.length > 128) {
+  const requestedIdempotencyKey = typeof msg.idempotencyKey === 'string' ? msg.idempotencyKey : ''
+  if (requestedIdempotencyKey.length > 128) {
     deny('invalid idempotency key')
     return
   }
+  // 隐私读写不得重放：锁定后同 key 仍可能取得此前缓存的真名列表或重复写入。
+  const idempotencyKey = channel.startsWith('privacy:') ? '' : requestedIdempotencyKey
   inFlight.add(ws)
   const cacheKey = idempotencyKey
     ? `${ws.principal}\u0000${requesterId}\u0000${idempotencyKey}`
     : ''
-  const fingerprint = JSON.stringify([channel, args])
+  const encodedArgs = encodeIpcArgs(args)
+  const fingerprint = JSON.stringify([channel, encodedArgs.args, encodedArgs.undefinedArgs ?? []])
   const cached = cacheKey ? idempotency.get(cacheKey) : undefined
   if (cached && cached.fingerprint !== fingerprint) {
     inFlight.delete(ws)

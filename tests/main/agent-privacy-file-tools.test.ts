@@ -13,6 +13,7 @@ import { tempDir } from './helpers/temp-dir'
 const bridgeMock = vi.hoisted(() => ({
   execute: vi.fn(),
   hasPrivacyPassword: vi.fn(),
+  getPrivacyPasswordEpoch: vi.fn(() => 0),
 }))
 
 vi.mock('../../src/main/services/eaa-bridge', () => ({ eaaBridge: bridgeMock }))
@@ -46,10 +47,9 @@ import { PrivacyGuard, invalidatePrivacyGuardCache } from '../../src/main/servic
 import { buildAgentTools } from '../../src/main/services/agent/tools'
 import { createMemoryTool } from '../../src/main/services/agent/memory-tool'
 
-const LIST_OUTPUT = [
-  '类型           化名         真名',
-  '学生           S_001       王小明',
-].join('\n')
+const LIST_OUTPUT = {
+  mappings: [{ entityType: 'S', pseudonym: 'S_001', realName: '王小明' }],
+}
 
 async function makeGuard(): Promise<PrivacyGuard> {
   invalidatePrivacyGuardCache() // 映射缓存是进程级的,场景切换先失效

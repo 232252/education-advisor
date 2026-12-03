@@ -4,6 +4,7 @@
 // 首次连接保持原语义;成功连接后断线自动指数退避重连。
 // =============================================================
 
+import { encodeIpcArgs } from '@shared/ipc-args'
 import { type IpcEventScope, type IpcInvokeOptions, setIpcRuntime } from '@shared/ipc-runtime'
 import {
   createRemoteTransport,
@@ -209,7 +210,7 @@ export function installWebBridge(): Promise<boolean> {
           type: 'invoke',
           channel,
           clientId,
-          args: rpcArgs,
+          ...encodeIpcArgs(rpcArgs),
           ...(options ? { idempotencyKey: options.idempotencyKey } : {}),
         })
         return new Promise((res, rej) => {
@@ -221,7 +222,7 @@ export function installWebBridge(): Promise<boolean> {
           pending.set(id, {
             resolve: res,
             reject: rej,
-            replay: options ? { frame } : undefined,
+            replay: options && !channel.startsWith('privacy:') ? { frame } : undefined,
           })
           try {
             socket.send(frame)
@@ -267,7 +268,7 @@ export function installWebBridge(): Promise<boolean> {
       send(channel: string, ...args: unknown[]): void {
         // 普通发送永不跨连接重放;断线期间直接丢弃,与旧 WebSocket.send 行为一致。
         if (closed || !socket || socket.readyState !== 1) return
-        socket.send(JSON.stringify({ type: 'send', channel, clientId, args }))
+        socket.send(JSON.stringify({ type: 'send', channel, clientId, ...encodeIpcArgs(args) }))
       },
     }
 

@@ -17,13 +17,10 @@
 // 用户已明确表达脱敏意图,静默发送明文违背该意图。
 // =============================================================
 
+import type { PrivacyMapping } from '@shared/types'
+import { parsePrivacyListJson, parsePrivacyListOutput } from '../../ipc/privacy/list-parser'
 import { eaaBridge } from '../eaa-bridge'
 import { settingsService } from '../settings-service'
-
-/** 化名格式: 前缀_≥三位数字(如 S_001 / S_1000 / P_012),Rust {:03} 是最小宽度 */
-const ALIAS_RE = /^[A-Za-z]+_\d{3,}$/
-/** privacy list 表格行的列分隔(两列间由 Rust {:<6}/{:<12} 填充产生 ≥2 空格) */
-const LIST_ROW_RE = /^(\S+(?:\s\S+)*)\s{2,}([A-Za-z]+_\d{3,})\s{2,}(.+)$/
 
 /** 自动脱敏是否在设置中开启(还需隐私引擎已解锁才真正生效) */
 export function isAutoAnonymizeEnabled(): boolean {
@@ -32,10 +29,16 @@ export function isAutoAnonymizeEnabled(): boolean {
 }
 
 /** 已拉取的映射(进程级);null = 需要重新 spawn `privacy list` */
-let cachedMapping: Array<{ alias: string; plain: string }> | null = null
+let cachedMapping: {
+  mapping: Array<{ alias: string; plain: string }>
+  generation: number
+  passwordEpoch: number
+} | null = null
+let cacheGeneration = 0
 
 /** 隐私映射发生变更(init/load/lock/添加或删除别名)后调用 — 下次 create() 重新拉取 */
 export function invalidatePrivacyGuardCache(): void {
+  cacheGeneration += 1
   cachedMapping = null
 }
 
@@ -78,25 +81,46 @@ export class PrivacyGuard {
    * invalidatePrivacyGuardCache(),此处命中缓存即免一次 spawn。
    */
   static async create(): Promise<PrivacyGuard> {
-    if (cachedMapping) {
-      return new PrivacyGuard(cachedMapping)
+    assertPrivacyReadyForRun()
+    const generation = cacheGeneration
+    const passwordEpoch = eaaBridge.getPrivacyPasswordEpoch()
+    const isCurrent = () =>
+      cacheGeneration === generation && eaaBridge.getPrivacyPasswordEpoch() === passwordEpoch
+    if (
+      cachedMapping &&
+      cachedMapping.generation === generation &&
+      cachedMapping.passwordEpoch === passwordEpoch
+    ) {
+      return new PrivacyGuard(cachedMapping.mapping)
     }
-    const result = await eaaBridge.execute({
+    let result = await eaaBridge.execute({
       command: 'privacy',
       args: ['list'],
+      jsonOutput: true,
     })
-    const text = typeof result.data === 'string' ? result.data : String(result.data ?? '')
-    if (!result.success || text.startsWith('❌') || text.includes('EAA_PRIVACY_PASSWORD')) {
-      throw new Error(`隐私映射加载失败: ${text.slice(0, 200)}`)
+    if (!isCurrent()) throw new Error('隐私引擎状态已变化，请重试')
+    // 旧二进制忽略 --output json；仅在退出码 0 的格式不兼容时回退。
+    if (!result.success && result.exitCode === 0 && result.stderr?.includes('EAA_BAD_JSON')) {
+      result = await eaaBridge.execute({
+        command: 'privacy',
+        args: ['list'],
+        jsonOutput: false,
+      })
     }
-    const mapping: Array<{ alias: string; plain: string }> = []
-    for (const line of text.split('\n')) {
-      const m = LIST_ROW_RE.exec(line.trim())
-      if (m && ALIAS_RE.test(m[2])) {
-        mapping.push({ alias: m[2], plain: m[3].trim() })
-      }
+    if (!isCurrent()) throw new Error('隐私引擎状态已变化，请重试')
+    if (!result.success) throw new Error('隐私映射加载失败')
+    let mappings: PrivacyMapping[]
+    try {
+      mappings =
+        typeof result.data === 'string'
+          ? parsePrivacyListOutput(result.data)
+          : parsePrivacyListJson(result.data)
+    } catch {
+      throw new Error('隐私映射加载失败')
     }
-    cachedMapping = mapping
+    if (!isCurrent()) throw new Error('隐私引擎状态已变化，请重试')
+    const mapping = mappings.map((item) => ({ alias: item.pseudonym, plain: item.realName }))
+    cachedMapping = { mapping, generation, passwordEpoch }
     return new PrivacyGuard(mapping)
   }
 

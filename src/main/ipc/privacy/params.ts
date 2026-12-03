@@ -63,7 +63,15 @@ export function sanitize(input: unknown, field: string, max = 4096): string {
   return cleaned
 }
 
-/** 限定枚举 sanitize */
+/** 隐私实体名必须是单行，避免 CLI 文本表无法无损回读。 */
+export function sanitizeEntityName(input: unknown): string {
+  const lineBreaks = ['\r', '\n', '\u0085', '\u000B', '\u000C', '\u2028', '\u2029']
+  if (typeof input === 'string' && lineBreaks.some((char) => input.includes(char))) {
+    throw new Error('text must be a single line')
+  }
+  return sanitize(input, 'text')
+}
+
 export function sanitizeEnum<T extends string>(
   input: unknown,
   allowed: readonly T[],

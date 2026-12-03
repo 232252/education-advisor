@@ -3,6 +3,9 @@
 // (密码走内存缓存/环境变量)
 // =============================================================
 
+import { randomBytes } from 'node:crypto'
+import { copyFileSync, rmSync } from 'node:fs'
+import path from 'node:path'
 import * as IPC from '@shared/ipc-channels'
 import type { IpcMainInvokeEvent } from 'electron'
 import { invalidatePrivacyGuardCache } from '../../services/agent/privacy-guard'
@@ -11,7 +14,15 @@ import { getDownloadService, isDownloadReference } from '../../services/webui/do
 import { normalizeCliResult } from '../../utils/cli-result'
 import { validatePathSafety } from '../../utils/sanitize'
 import { handleIpc, isWebUiInvokeEvent } from '../handle'
-import { ENTITY_TYPES, sanitize, sanitizeEnum, validatePassword } from './params'
+import { parsePrivacyListJson, parsePrivacyListOutput } from './list-parser'
+import {
+  ENTITY_TYPES,
+  sanitize,
+  sanitizeEntityName,
+  sanitizeEnum,
+  validatePassword,
+} from './params'
+import { privacyPasswordStateChanged } from './password-state'
 
 /** R37-1 解锁守卫的单一文案来源(此前逐字 4 份,仅动作名不同) */
 function lockedResult(action: string): { success: false; data: string } {
@@ -20,6 +31,14 @@ function lockedResult(action: string): { success: false; data: string } {
 
 /** handleIpc onError 形状单一来源(此前逐字 4 份) */
 const privacyOnError = (msg: string) => ({ success: false, data: msg })
+
+function changedStateResult(): { success: false; data: string } {
+  return { success: false, data: '隐私引擎状态已变化，请重试' }
+}
+
+function privacyListFailure(): { success: false; data: string } {
+  return { success: false, data: '隐私映射加载失败' }
+}
 
 export function registerPrivacyMaskingHandlers(): void {
   // ----- list: 列出已注册实体（密码走 EAA_PRIVACY_PASSWORD 环境变量,内存中已缓存） -----
@@ -30,27 +49,48 @@ export function registerPrivacyMaskingHandlers(): void {
   handleIpc(
     IPC.IPC_PRIVACY_LIST,
     async (_e: IpcMainInvokeEvent, password?: string) => {
-      const hadPassword = eaaBridge.hasPrivacyPassword()
-      if (password !== undefined && password !== null) {
-        const pwd = validatePassword(password)
-        eaaBridge.setPrivacyPassword(pwd)
-      }
-      if (!eaaBridge.hasPrivacyPassword()) return lockedResult('列出实体')
+      const suppliedPassword =
+        password !== undefined && password !== null ? validatePassword(password) : undefined
+      if (!suppliedPassword && !eaaBridge.hasPrivacyPassword()) return lockedResult('列出实体')
+      const passwordEpoch = eaaBridge.getPrivacyPasswordEpoch()
+      const passwordOverride = suppliedPassword ? { privacyPassword: suppliedPassword } : {}
       // batch254:CLI 报了失败(❌ 开头)的结果先归一成失败信封,下面与渲染层都只看 success
-      const result = normalizeCliResult(
+      let result = normalizeCliResult(
         await eaaBridge.execute({
           command: 'privacy',
           args: ['list'],
           jsonOutput: true,
+          ...passwordOverride,
         }),
       )
-      // v3.2.9: 如果传了新密码但 CLI 失败,且之前没有缓存密码,则清空避免误报 unlocked
-      if (password !== undefined && password !== null) {
-        if (!result.success && !hadPassword) {
-          eaaBridge.clearPrivacyPassword()
-        }
+      // lock/load/init 可能在 CLI 执行期间改变密码状态；版本不一致时不返回隐私数据，也不重新缓存。
+      if (privacyPasswordStateChanged(passwordEpoch, suppliedPassword)) {
+        return changedStateResult()
       }
-      return result
+      // 兼容尚未升级的 EAA：旧二进制忽略 --output json，仍输出文本表。
+      if (!result.success && result.exitCode === 0 && result.stderr?.includes('EAA_BAD_JSON')) {
+        result = normalizeCliResult(
+          await eaaBridge.execute({
+            command: 'privacy',
+            args: ['list'],
+            jsonOutput: false,
+            ...passwordOverride,
+          }),
+        )
+      }
+      if (privacyPasswordStateChanged(passwordEpoch, suppliedPassword)) {
+        return changedStateResult()
+      }
+      if (!result.success) return privacyListFailure()
+      const mappings =
+        typeof result.data === 'string'
+          ? parsePrivacyListOutput(result.data)
+          : parsePrivacyListJson(result.data)
+      if (suppliedPassword) {
+        eaaBridge.setPrivacyPassword(suppliedPassword)
+        invalidatePrivacyGuardCache()
+      }
+      return { ...result, data: mappings }
     },
     { onError: privacyOnError },
   )
@@ -64,13 +104,15 @@ export function registerPrivacyMaskingHandlers(): void {
     async (_e: IpcMainInvokeEvent, entityType: string, text: string) => {
       if (!eaaBridge.hasPrivacyPassword()) return lockedResult('添加实体')
       const safeType = sanitizeEnum(entityType, ENTITY_TYPES, 'entityType')
-      const safeText = sanitize(text, 'text')
+      const safeText = sanitizeEntityName(text)
+      const passwordEpoch = eaaBridge.getPrivacyPasswordEpoch()
       const result = normalizeCliResult(
         await eaaBridge.execute({
           command: 'privacy',
           args: ['add', '--entity', safeType, '--text', safeText],
         }),
       )
+      if (privacyPasswordStateChanged(passwordEpoch)) return changedStateResult()
       // 别名表已变 — 脱敏守卫的映射缓存作废
       if (result.success) invalidatePrivacyGuardCache()
       return result
@@ -86,9 +128,13 @@ export function registerPrivacyMaskingHandlers(): void {
     async (_e: IpcMainInvokeEvent, text: string) => {
       if (!eaaBridge.hasPrivacyPassword()) return lockedResult('预览')
       const safeText = sanitize(text, 'text')
-      return normalizeCliResult(
+      const passwordEpoch = eaaBridge.getPrivacyPasswordEpoch()
+      const result = normalizeCliResult(
         await eaaBridge.execute({ command: 'privacy', args: ['dry-run', safeText] }),
       )
+      if (privacyPasswordStateChanged(passwordEpoch)) return changedStateResult()
+      if (!result.success) return { success: false, data: '隐私预览失败' }
+      return result
     },
     { onError: privacyOnError },
   )
@@ -111,36 +157,86 @@ export function registerPrivacyMaskingHandlers(): void {
         }
         const downloads = getDownloadService()
         let reference = destPath ?? ''
+        const passwordEpoch = eaaBridge.getPrivacyPasswordEpoch()
         try {
           if (!reference) {
             const created = await downloads.create({
               filename: 'privacy-backup.json',
               ownerClientId,
+              autoReady: false,
             })
             reference = created.reference
           }
+          downloads.requireFinalize(reference, ownerClientId)
           const destination = downloads.resolveDestination(reference, ownerClientId)
           const result = normalizeCliResult(
             await eaaBridge.execute({ command: 'privacy', args: ['backup', destination] }),
           )
+          if (eaaBridge.getPrivacyPasswordEpoch() !== passwordEpoch) {
+            downloads.cancel(reference, ownerClientId)
+            return changedStateResult()
+          }
           if (!result.success) {
             downloads.cancel(reference, ownerClientId)
             return { success: false, error: '隐私备份失败' }
           }
-          const download = await downloads.finalize(reference, ownerClientId)
+          const download = await downloads.finalize(
+            reference,
+            ownerClientId,
+            () => !privacyPasswordStateChanged(passwordEpoch),
+          )
           return { success: true, download }
         } catch {
           downloads.cancel(reference, ownerClientId)
-          return { success: false, error: '隐私备份失败' }
+          return privacyPasswordStateChanged(passwordEpoch)
+            ? changedStateResult()
+            : { success: false, error: '隐私备份失败' }
         }
       }
       const safePath = sanitize(destPath, 'destPath', 1024)
       // NUL/遍历统一守卫: 防止备份文件写入系统目录
       const pathErr = validatePathSafety(safePath, { field: 'destPath' })
       if (pathErr) return { success: false, data: pathErr }
-      return normalizeCliResult(
-        await eaaBridge.execute({ command: 'privacy', args: ['backup', safePath] }),
+      const passwordEpoch = eaaBridge.getPrivacyPasswordEpoch()
+      const destinationPath = path.isAbsolute(safePath)
+        ? safePath
+        : path.resolve(eaaBridge.getDataDir(), safePath)
+      const tempPath = path.join(
+        path.dirname(destinationPath),
+        `.${path.basename(destinationPath)}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`,
       )
+      try {
+        const result = normalizeCliResult(
+          await eaaBridge.execute({ command: 'privacy', args: ['backup', tempPath] }),
+        )
+        if (privacyPasswordStateChanged(passwordEpoch)) {
+          rmSync(tempPath, { force: true })
+          return changedStateResult()
+        }
+        if (!result.success) {
+          rmSync(tempPath, { force: true })
+          return result
+        }
+        try {
+          copyFileSync(tempPath, destinationPath)
+        } finally {
+          rmSync(tempPath, { force: true })
+        }
+        return {
+          ...result,
+          data:
+            typeof result.data === 'string'
+              ? result.data.split(tempPath).join(safePath)
+              : result.data,
+          stderr:
+            typeof result.stderr === 'string'
+              ? result.stderr.split(tempPath).join(safePath)
+              : result.stderr,
+        }
+      } catch (error) {
+        rmSync(tempPath, { force: true })
+        throw error
+      }
     },
     { onError: privacyOnError },
   )

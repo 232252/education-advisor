@@ -17,7 +17,7 @@ use aes_gcm::{
 };
 use aho_corasick::AhoCorasick;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -45,6 +45,19 @@ impl EntityType {
             EntityType::Address => "ADDR".to_string(),
             EntityType::Phone => "PH".to_string(),
             EntityType::Custom(ref s) => s.clone(),
+        }
+    }
+
+    pub fn validate_prefix(&self) -> Result<(), PrivacyError> {
+        let prefix = self.prefix();
+        let valid = !prefix.trim().is_empty()
+            && !prefix
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
+        if valid {
+            Ok(())
+        } else {
+            Err(PrivacyError::InvalidEntityType)
         }
     }
 
@@ -155,6 +168,7 @@ impl PrivacyEngine {
             .map_err(|_| PrivacyError::Decrypt("密码错误或文件损坏".to_string()))?;
         let table: MappingTable = serde_json::from_slice(&decrypted)
             .map_err(|e| PrivacyError::Deserialize(e.to_string()))?;
+        validate_mapping_table(&table)?;
 
         // 重建双向映射
         let mut forward = HashMap::new();
@@ -214,6 +228,10 @@ impl PrivacyEngine {
 
     /// 添加实体映射
     pub fn add_entity(&mut self, entity_type: &EntityType, plain: &str) -> Result<String, PrivacyError> {
+        entity_type.validate_prefix()?;
+        if plain.trim().is_empty() {
+            return Err(PrivacyError::InvalidEntityName);
+        }
         let key = entity_type.prefix().to_string();
         // 已存在 → 返回已有化名
         if let Some(rev) = self.reverse.get(&key) {
@@ -222,7 +240,18 @@ impl PrivacyEngine {
             }
         }
         let count = self.forward.get(&key).map(|m| m.len()).unwrap_or(0);
-        let alias = format!("{}_{:03}", entity_type.prefix(), count + 1);
+        let mut number = count + 1;
+        let alias = loop {
+            let candidate = format!("{}_{:03}", entity_type.prefix(), number);
+            if !self
+                .forward
+                .get(&key)
+                .is_some_and(|entries| entries.contains_key(&candidate))
+            {
+                break candidate;
+            }
+            number += 1;
+        };
         self.forward
             .entry(key.clone())
             .or_default()
@@ -251,7 +280,7 @@ impl PrivacyEngine {
         if let Some(obj) = root.get("entities").and_then(|e| e.as_object()) {
             for (_, v) in obj {
                 if let Some(name) = v.get("name").and_then(|n| n.as_str()) {
-                    if !name.is_empty() {
+                    if !name.trim().is_empty() {
                         self.add_entity(&EntityType::Student, name)?;
                         count += 1;
                     }
@@ -382,6 +411,47 @@ fn generate_nonce() -> [u8; 12] {
     nonce
 }
 
+fn alias_number(prefix: &str, alias: &str) -> Option<u64> {
+    let suffix = alias.strip_prefix(prefix)?.strip_prefix('_')?;
+    if suffix.len() < 3 || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok()
+}
+
+fn validate_mapping_table(table: &MappingTable) -> Result<(), PrivacyError> {
+    for (prefix, entries) in &table.forward {
+        if prefix.trim().is_empty()
+            || prefix
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            return Err(PrivacyError::InvalidMapping);
+        }
+        let mut plains = HashSet::new();
+        let mut numbers = Vec::with_capacity(entries.len());
+        for (alias, plain) in entries {
+            if plain.trim().is_empty() || !plains.insert(plain.as_str()) {
+                return Err(PrivacyError::InvalidMapping);
+            }
+            let Some(number) = alias_number(prefix, alias) else {
+                return Err(PrivacyError::InvalidMapping);
+            };
+            if number == 0 || *alias != format!("{}_{:03}", prefix, number) {
+                return Err(PrivacyError::InvalidMapping);
+            }
+            numbers.push(number);
+        }
+        numbers.sort_unstable();
+        for (index, number) in numbers.iter().enumerate() {
+            if *number != index as u64 + 1 {
+                return Err(PrivacyError::InvalidMapping);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 错误类型
 #[derive(Error, Debug)]
 pub enum PrivacyError {
@@ -403,10 +473,88 @@ pub enum PrivacyError {
     /// 调用方需显式 reset() 才能清空已有映射
     #[error("隐私引擎已初始化: {0}")]
     AlreadyInitialized(String),
+    #[error("实体名不能为空")]
+    InvalidEntityName,
+    #[error("实体类型前缀无效")]
+    InvalidEntityType,
+    #[error("隐私映射表包含无效条目，请恢复有效备份后重试")]
+    InvalidMapping,
 }
 
 impl From<std::io::Error> for PrivacyError {
     fn from(e: std::io::Error) -> Self {
         PrivacyError::Io(e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(entries: &[(&str, &str, &str)]) -> MappingTable {
+        let mut forward: HashMap<String, HashMap<String, String>> = HashMap::new();
+        for (prefix, alias, plain) in entries {
+            forward
+                .entry((*prefix).to_string())
+                .or_default()
+                .insert((*alias).to_string(), (*plain).to_string());
+        }
+        MappingTable {
+            forward,
+            version: "1.0.0".to_string(),
+            last_updated: "test".to_string(),
+        }
+    }
+
+    #[test]
+    fn mapping_validation_rejects_sparse_or_duplicate_entries() {
+        assert!(matches!(
+            validate_mapping_table(&table(&[("S", "S_002", "原名")])),
+            Err(PrivacyError::InvalidMapping)
+        ));
+        assert!(matches!(
+            validate_mapping_table(&table(&[
+                ("S", "S_001", "同名"),
+                ("S", "S_002", "同名"),
+            ])),
+            Err(PrivacyError::InvalidMapping)
+        ));
+        assert!(matches!(
+            validate_mapping_table(&table(&[("S", "S_000", "原名")])),
+            Err(PrivacyError::InvalidMapping)
+        ));
+        assert!(matches!(
+            validate_mapping_table(&table(&[("S", "S_0001", "原名")])),
+            Err(PrivacyError::InvalidMapping)
+        ));
+    }
+
+    #[test]
+    fn mapping_validation_accepts_contiguous_unique_entries() {
+        assert!(validate_mapping_table(&table(&[
+            ("S", "S_001", "张三"),
+            ("S", "S_002", "李四"),
+            ("P", "P_001", "王女士"),
+        ]))
+        .is_ok());
+    }
+
+    #[test]
+    fn load_rejects_corrupted_mapping_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_path_buf();
+        let mut engine = PrivacyEngine::default();
+        engine.init(&data_dir, "test-password").unwrap();
+        engine.forward.insert(
+            "S".to_string(),
+            HashMap::from([("S_002".to_string(), "原名".to_string())]),
+        );
+        engine.save().unwrap();
+
+        let mut loaded = PrivacyEngine::default();
+        assert!(matches!(
+            loaded.load(&data_dir, "test-password"),
+            Err(PrivacyError::InvalidMapping)
+        ));
     }
 }
