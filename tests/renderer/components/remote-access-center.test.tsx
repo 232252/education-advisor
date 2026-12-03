@@ -136,6 +136,12 @@ describe('RemoteAccessCenter', () => {
     expect(screen.getAllByText(/TURN 加密中继/).length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: '一键断开当前控制者' }))
     await waitFor(() => expect(api.revoke).toHaveBeenCalledTimes(1))
+    // 动作在途时按钮是禁用的;等界面提交完(按钮解禁)再点,慢调度器下才不靠运气。
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: '停止远程访问' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    )
     fireEvent.click(screen.getByRole('button', { name: '停止远程访问' }))
     await waitFor(() => expect(api.stop).toHaveBeenCalledTimes(1))
   })
