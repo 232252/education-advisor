@@ -140,6 +140,7 @@
           <a href="#scheduler">定时任务</a>
           <a href="#privacy">隐私引擎</a>
           <a href="#feishu">飞书集成</a>
+          <a href="#remote">远程访问</a>
           <a href="#update">自动更新</a>
           <a href="#shortcuts">快捷键</a>
         </nav>
@@ -627,6 +628,60 @@
               <div class="scenario-card">
                 <h4>手机上查数据</h4>
                 <p>课间在飞书群里 @机器人 问「本周扣分前五名」，通勤路上也能处理班级事务。</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 远程访问 -->
+        <section class="doc-section" id="remote">
+          <div class="doc-section-header">
+            <div class="doc-section-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12" y2="18"/></svg>
+            </div>
+            <h2 class="doc-section-title">远程访问（手机扫码）</h2>
+          </div>
+          <p class="doc-section-desc">不在同一局域网时，用手机扫码远程打开这台电脑上的 Education Advisor。默认关闭，需要时一键开启。</p>
+
+          <div class="doc-block">
+            <h3>使用步骤 <span class="block-tag">步骤</span></h3>
+            <ol>
+              <li>点侧栏左下角的手机图标「远程控制」（也可以从「设置」→「本机 WebUI 与远程访问」→「远程访问」进入）。</li>
+              <li>点「开启并生成二维码」。二维码 2 分钟内有效、只能用一次，过期了点「再生成」。</li>
+              <li>用手机相机扫码，在打开的配对页点「安全连接」，手机浏览器里就是完整的应用。</li>
+              <li>手机图标右上角的状态点表示当前状态：灰色 = 已关闭，琥珀色闪烁 = 等待扫码，绿色 = 在线，蓝色 = 正在被控制，红色 = 出错。</li>
+              <li>需要时点「一键断开当前控制者」踢掉当前的连接；不用了点「停止远程访问」关闭入口。</li>
+            </ol>
+          </div>
+
+          <div class="doc-block">
+            <h3>自部署中继 <span class="block-tag">进阶</span></h3>
+            <ol>
+              <li>默认使用官方中继服务，不需要任何配置。</li>
+              <li>学校或个人有自己的服务器时，在远程访问设置里打开「自部署中继」，填写自己部署的中继地址（必须是 HTTPS）。</li>
+              <li>开关关着时一律使用官方中继；打开后才会使用自填的地址。中继服务的部署步骤见项目仓库的 <code>docs/REMOTE_ACCESS_DEPLOYMENT.md</code>。</li>
+            </ol>
+          </div>
+
+          <div class="doc-block">
+            <h3>安全须知 <span class="block-tag">必读</span></h3>
+            <ul>
+              <li>控制通道是端到端加密的；但页面、文件和消息要经过中继服务转发，服务端理论上可以读取。</li>
+              <li>每台电脑同一时间只有一个控制者：新扫码会挤掉旧控制者。</li>
+              <li>二维码相当于一次性钥匙，不要截图发给别人；用完或过期自动作废。</li>
+            </ul>
+          </div>
+
+          <div class="doc-block">
+            <h3>使用场景 <span class="block-tag">场景</span></h3>
+            <div class="scenario-grid">
+              <div class="scenario-card">
+                <h4>回家看数据</h4>
+                <p>电脑留在办公室开着，回家用手机扫码就能查看今天的录分、批改进度与风险预警。</p>
+              </div>
+              <div class="scenario-card">
+                <h4>出差带一部手机</h4>
+                <p>不在学校也能连回自己的电脑处理班级事务，结束后一键断开，不留后门。</p>
               </div>
             </div>
           </div>

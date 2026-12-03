@@ -12,6 +12,23 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- **「远程控制」手机图标**：侧栏左下角、设置「连接中心」卡标题右侧、连接中心弹窗标题栏各有一个入口；状态点表示已关闭 / 等待扫码 / 在线 / 正在被控制 / 出错。点开的弹层可以一步「开启并生成二维码」、再生成、一键断开当前控制者、停止远程访问，并直达远程访问设置。只在桌面应用里出现，手机和局域网浏览器里不显示、也不轮询。
+- **自部署中继开关**（`general.remoteRelaySelfHosted`，默认关）：默认使用官方中继；打开后才使用自填的中继地址，地址非法时报错、不会悄悄回落到官方中继。部署步骤见 `docs/REMOTE_ACCESS_DEPLOYMENT.md`。
+
+### Changed
+
+- **设置卡「本机 WebUI」改为「本机 WebUI 与远程访问」**：上半块「局域网访问」是原有字段，行为不变；下半块「远程访问（手机 / 外网）」带自部署中继开关、状态、二维码、断开与停止，手机图标里的「远程访问设置」直接落到这一块。
+- **设置里的「连接中心」直接嵌入 dsh-im 面板**：去掉「说明文字 + 打开 IM 插件按钮」的转跳；dsh-im 没有的功能（本机渠道、飞书多维表格同步与教师推送）原样留在下方。
+- **远程配对二维码改为链接**：内容由裸的 base64url JSON 改为 `<中继>/pair#<base64url(JSON)>`，手机相机扫了直接打开配对页；二维码放大并显示剩余有效秒数。
+
+### Fixed
+
+- **连接中心打不开，显示 `dsh web authentication required; reopen the URL printed by dsh web.`，重试无效**：dsh web 每次启动换端口、登录 Cookie 名按 `host:port` 计算；旧代理见到浏览器里任意一枚旧登录 Cookie 就不再补启动 token，应用重开后带着上一个端口的旧 Cookie 被上游拒绝，而宿主就绪时「重试」只是重新加载同一个地址。现在登录会话由主进程托管并随每个上游请求（含 WebSocket）注入，不再下发浏览器；上游 401 自动重新引导一次，仍失败给可读的 502；面板里出现上游的报错文本时改显中文提示，重试会先停宿主再开。
+- **手机经中继打开时连接中心同样打不开**（共四处，均在真实浏览器 + 真实 dsh web 上复现并验证）：中继会洗掉请求里的整个 Cookie 头；代理把重定向映到 `/im/`、丢了 `/app/<deviceId>/` 前缀；远程网关注入的 `X-Frame-Options: DENY` 与 CSP `frame-ancestors 'none'` 原样套在被应用嵌进 iframe 的面板文档上，浏览器拒绝显示；远程 CSP 的 `script-src` 只放行应用自己的内联脚本哈希，把 dsh 页面自带的内联脚本与 eval 全拦掉，面板只剩空壳。现在远程面把外部前缀交给代理（`GatewayOptions.externalBasePath`），重定向与 Cookie Path 按前缀映射；代理给 `/im/` 去掉 X-Frame-Options、`frame-ancestors` 放开到同源、`script-src` 补 `'unsafe-inline' 'unsafe-eval'`（与桌面、局域网里不带 CSP 的同一份内容等价），其余 CSP 指令原样保留。不需要改中继。
+- **桌面应用的设置里看不到「远程访问」**：分区用 `isWebUiRuntime()` 当门禁，而 W3 之后桌面主窗口也走同一条 Web 桥，这个标记在桌面里恒为真，分区永远不渲染。改为按 `native-device` 能力位渲染（新增 `useWebUiCapability()` 订阅能力位）。
+
 ## [3.3.7-beta.15] — 2026-12-02
 
 ### Added

@@ -94,12 +94,37 @@ WantedBy=multi-user.target
 
 Cloudflare 使用代理 A 记录将 `ea.qdzwwqd.top` 指向 VPS 公网 IP。当前区域 SSL 模式为 Full，
 因此 Nginx 443 必须提供证书；不需要修改区域 SSL 设置。官网 `eea.qdzwwqd.top` 继续由
-`rapid-sky-9499` Worker 的静态资源提供，与 Go Relay 分离。
+`rapid-sky-9499` Worker 的静态资源提供，与 Go Relay 分离。这条链路不需要 cloudflared 隧道：
+`ea.qdzwwqd.top` 直接解析到 VPS，由 Nginx 反代 Go Relay。
+
+Go Relay 没有根路径路由，`https://<中继域名>/` 返回 404 属正常，配对页在 `/pair`（桌面端二维码直接指向它）。
+想让根路径也跳到配对页，在 Nginx 虚拟主机里加一条即可，不必改 Go 服务：
+
+```nginx
+location = / {
+    return 302 /pair;
+}
+```
+
+## 桌面端切换到自部署中继
+
+1. 按上文在自己的服务器上运行 `ea-remote serve`，`-public-url` 填准备给教师扫码的 HTTPS 域名。
+2. 桌面端打开「设置 → 本机 WebUI 与远程访问 → 远程访问（手机 / 外网）」，打开「自部署中继」。
+3. 填写中继地址（例如 `https://relay.example.com`）后失焦保存，改动立即生效，Agent 自动重启。
+4. 点侧栏底部的手机图标「远程控制」→「开启并生成二维码」，用手机相机扫码。
+
+约束：
+
+- 地址必须是 HTTPS，且不带凭据、查询串和 fragment；仅开发态可用环境变量 `EA_REMOTE_ALLOW_INSECURE_RELAY=1` 放行本机 HTTP。
+- 「自部署中继」关着一律使用官方中继 `https://ea.qdzwwqd.top`，即使地址栏里留着自填地址也不生效。
+- 开关打开但地址非法时，远程状态显示错误并停止，不会回落到官方中继。
+- 自部署中继与桌面 Agent 的协议版本需一致（同一个 `ea-remote` 二进制构建）；协议字段见 `docs/REMOTE_ACCESS.md`。
 
 ## 安全说明
 
 - 控制通道在 P2P 下由 DTLS 加密；WSS 回退使用浏览器与 Agent 之间的应用层加密。
 - 页面、上传下载和 `/im/*` 仍经过 TLS 中继，服务端理论上可读取这些内容。
-- 二维码 120 秒有效、单次使用，使用后桌面端生成新码；新码会挤掉当前控制者。
+- 二维码 120 秒有效、单次使用，使用后桌面端生成新码；新码会挤掉当前控制者。二维码内容是
+  `<中继>/pair#<base64url(JSON)>` 链接，手机相机可直接打开配对页。
 - 服务重启会使活动控制会话失效，需要重新扫码。
 - 不要在日志中输出 pairing code、设备私钥、桥接 token 或业务内容。
