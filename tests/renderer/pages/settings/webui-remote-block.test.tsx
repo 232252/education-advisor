@@ -50,10 +50,7 @@ vi.mock('../../../../src/renderer/stores/toastStore', () => ({
 }))
 
 import { setWebUiCapabilities } from '../../../../src/renderer/lib/runtime-env'
-import {
-  Section,
-  SubBlock,
-} from '../../../../src/renderer/pages/Settings/components'
+import { Section, SubHeading } from '../../../../src/renderer/pages/Settings/components'
 import { WebUiSection } from '../../../../src/renderer/pages/Settings/sections/WebUiSection'
 
 const HOST_CAPABILITIES = ['public-read', 'business-write', 'host-admin', 'native-device']
@@ -175,9 +172,8 @@ describe('Section — 子锚点与操作区', () => {
             </button>
           }
         >
-          <SubBlock id="remote" title="远程">
-            <div>内容</div>
-          </SubBlock>
+          <SubHeading id="remote" title="远程" />
+          <div>内容</div>
         </Section>
       </MemoryRouter>,
     )
