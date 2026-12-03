@@ -842,11 +842,16 @@ async function run(): Promise<Record<string, unknown>> {
       const imTimer = setTimeout(() => controller.abort(), 15000);
       let imResponse;
       let imHtml = '';
+      // 现网漏掉的场景:浏览器里还留着上一次 dsh web(别的端口)的登录 Cookie。
+      // 它必须既不影响面板打开,也不会让上游会话 Cookie 漏进浏览器。
+      document.cookie = 'dsh-auth-PROBE-STALE=v1.stale.probe; path=/';
+      const cookieNames = () => document.cookie.split(';').map((part) => part.trim().split('=')[0]).filter(Boolean);
+      const staleSeeded = cookieNames().includes('dsh-auth-PROBE-STALE');
       try {
         imResponse = await fetch('/im/', { signal: controller.signal });
         imHtml = await imResponse.text();
       } catch (error) {
-        return { stage: 'proxy-fetch-error', error: String(error && error.message || error), lastStatus, timeline, progress };
+        return { stage: 'proxy-fetch-error', error: String(error && error.message || error), lastStatus, timeline, progress, staleSeeded };
       } finally {
         clearTimeout(imTimer);
       }
@@ -856,6 +861,9 @@ async function run(): Promise<Record<string, unknown>> {
         lastStatus,
         timeline,
         progress,
+        staleSeeded,
+        staleCleared: !cookieNames().includes('dsh-auth-PROBE-STALE'),
+        visibleAuthCookies: cookieNames().filter((name) => /^dsh-auth-/.test(name)),
         proxyStatus: imResponse.status,
         proxyContentType: imResponse.headers.get('content-type'),
         proxyBytes: imResponse.length,
@@ -892,7 +900,26 @@ async function run(): Promise<Record<string, unknown>> {
   })
 
   const dshStatus = dshIm?.lastStatus
+  // 预埋的旧 Cookie 确实随请求发出去了,面板照样打开;浏览器里没留下任何上游会话 Cookie。
+  const imDocumentUrl = `${expectedOrigin}/im/`
+  const staleCookieProbe = {
+    seeded: dshIm?.staleSeeded === true,
+    cleared: dshIm?.staleCleared === true,
+    sentNames: imExchanges.filter((item) => item.kind === 'request' && item.url === imDocumentUrl).flatMap((item) => item.cookieNames as string[]),
+    setCookieNames: imExchanges.filter((item) => item.kind === 'response' && item.url === imDocumentUrl).flatMap((item) => item.setCookieNames as string[]),
+    visibleAuthCookies: Array.isArray(dshIm?.visibleAuthCookies) ? (dshIm.visibleAuthCookies as string[]) : null,
+  }
+  const storedAuthCookies = (await win!.webContents.session.cookies.get({ url: expectedOrigin }))
+    .filter((cookie) => /^dsh-auth-/.test(cookie.name) && cookie.value !== '')
+    .map((cookie) => cookie.name)
+  const staleCookieValid = staleCookieProbe.seeded
+    && staleCookieProbe.cleared
+    && staleCookieProbe.sentNames.includes('dsh-auth-PROBE-STALE')
+    && staleCookieProbe.visibleAuthCookies?.length === 0
+    && staleCookieProbe.setCookieNames.every((name) => name === 'dsh-auth-PROBE-STALE')
+    && storedAuthCookies.length === 0
   const dshProxyValid = dshIm?.proxyStatus === 200 && dshIm?.proxyHasHtml && !dshIm?.proxyUnauthorized && !dshIm?.proxyForbidden && new URL(dshIm.proxyUrl).origin === expectedOrigin
+  const staleCookie = { status: staleCookieValid ? 'PASS' : 'FAIL', ...staleCookieProbe, storedAuthCookies }
   const dshImFeature = dshIm?.stage === 'proxy-fetch-error'
     ? {
         status: 'FAIL',
@@ -907,7 +934,7 @@ async function run(): Promise<Record<string, unknown>> {
       }
     : dshIm?.stage === 'proxy-check'
     ? {
-        status: dshProxyValid ? 'PASS' : 'FAIL',
+        status: dshProxyValid && staleCookieValid ? 'PASS' : 'FAIL',
         stage: dshIm.stage,
         hostPhase: dshStatus?.phase,
         generation: dshStatus?.generation,
@@ -918,6 +945,7 @@ async function run(): Promise<Record<string, unknown>> {
         proxyBodySnippet: dshIm.proxyBodySnippet,
         proxyUnauthorized: dshIm.proxyUnauthorized,
         proxyForbidden: dshIm.proxyForbidden,
+        staleCookie,
         timeline: dshIm.timeline,
         progress: dshIm.progress,
       }

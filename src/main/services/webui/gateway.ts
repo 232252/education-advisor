@@ -140,6 +140,11 @@ export interface GatewayOptions {
   allowedOrigins?: string[]
   /** 仅由装配层注入的额外响应头（例如远程面 CSP），不影响其他网关。 */
   extraSecurityHeaders?: Record<string, string>
+  /**
+   * 远程面经中继以 /app/<deviceId>/ 前缀对外暴露；dsh-im 代理据此映射重定向与 Cookie Path。
+   * 内部宿主与局域网网关不传（同根部署）。
+   */
+  externalBasePath?: string
 }
 
 export interface GatewayHandle {
@@ -781,6 +786,7 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
     getHost: async () => (await import('../../ipc/dsh-im-handlers')).getDshImHost(),
     allowedOrigins: opts.allowedOrigins,
     extraSecurityHeaders: opts.extraSecurityHeaders,
+    externalBasePath: opts.externalBasePath,
   })
   // batch252:IPv6 允许段随网络变化刷新(最多每 10 秒重算一次)
   const currentPrefixes = createPrefixCache(PREFIX_CACHE_TTL_MS)

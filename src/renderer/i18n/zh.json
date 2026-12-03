@@ -427,6 +427,7 @@
   "connectionCenter.title": "连接中心",
   "connectionCenter.im.openFailed": "IM 面板没有打开",
   "connectionCenter.im.loading": "正在打开 IM 插件…",
+  "connectionCenter.im.sessionLost": "连接中心的登录状态已失效，请重试。",
   "connectionCenter.entryAria": "连接中心",
   "connectionCenter.openDataSync": "数据同步",
   "connectionCenter.webui.listening": "监听中",

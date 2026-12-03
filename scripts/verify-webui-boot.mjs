@@ -151,7 +151,7 @@ async function main() {
     console.log('[webui-boot-probe] default internal-host-uploads + sys:read-file: PASS (opaque path, content matched, no host path)')
     console.log(`[webui-boot-probe] renderer hello+snapshot: PASS (generation=${result.business.rendererHelloSnapshot.snapshotGeneration})`)
     if (result.business.dshIm.status === 'PASS') {
-      console.log(`[webui-boot-probe] dsh-im: PASS (stage=${result.business.dshIm.stage}, phase=${result.business.dshIm.hostPhase}, /im/ HTTP ${result.business.dshIm.proxyStatus}, HTML=${result.business.dshIm.proxyHasHtml})`)
+      console.log(`[webui-boot-probe] dsh-im: PASS (stage=${result.business.dshIm.stage}, phase=${result.business.dshIm.hostPhase}, /im/ HTTP ${result.business.dshIm.proxyStatus}, HTML=${result.business.dshIm.proxyHasHtml}, stale-cookie=${result.business.dshIm.staleCookie?.status ?? 'n/a'})`)
     } else {
       console.log(`[webui-boot-probe] dsh-im: SKIP (stage=${result.business.dshIm.stage}, phase=${result.business.dshIm.hostPhase ?? 'unknown'}, networkDependency=${result.business.dshIm.networkDependencyIndicated ?? false}, reason=${result.business.dshIm.reason})`)
     }

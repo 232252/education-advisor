@@ -164,6 +164,10 @@ describe('RemoteAccessService', () => {
     })
     expect(options).not.toHaveProperty('ownerToken')
     expect(options.uploadsDir).toBe(path.join('C:/app-data', 'remote-web-uploads'))
+    // 远程面的页面挂在中继的 /app/<deviceId>/ 下；连接中心代理据此映射重定向与 Cookie Path，
+    // 否则浏览器会被带到中继的 404（中继只按 /app/<id>/… 路由）。
+    expect(options.externalBasePath).toBe(`/app/${service.getStatus().deviceId}`)
+    expect(options.externalBasePath).toMatch(/^\/app\/[A-Za-z0-9_-]{43}$/)
     expect((options.principalForRequest as () => string)()).toBe('teacher')
     const csp = (options.extraSecurityHeaders as Record<string, string>)['Content-Security-Policy']
     expect(csp).toContain("frame-ancestors 'none'")

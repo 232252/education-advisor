@@ -2,7 +2,7 @@
 // 连接中心(2026-09-13) — 面板渲染/动作矩阵/WebUI 状态机/QrCode/Section 锚点揭示
 // =============================================================
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -11,11 +11,13 @@ vi.mock('../../../src/renderer/stores/toastStore', async () =>
 )
 
 const dshImOpen = vi.fn()
+const dshImStop = vi.fn()
 
 vi.mock('../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({
     dshIm: {
       open: () => dshImOpen(),
+      stop: () => dshImStop(),
       onClosed: () => () => {},
       onProgress: () => () => {},
     },
@@ -135,9 +137,21 @@ describe('computePanelBox', () => {
   })
 })
 
+/** 模拟 iframe 导航到一份纯文本文档(上游 401 / 代理 502 在 Chromium 里就是这样呈现的)。 */
+function loadPlainText(frame: HTMLIFrameElement, text: string): void {
+  const doc = document.implementation.createHTMLDocument('')
+  const pre = doc.createElement('pre')
+  pre.textContent = text
+  doc.body.appendChild(pre)
+  Object.defineProperty(doc, 'contentType', { value: 'text/plain', configurable: true })
+  Object.defineProperty(frame, 'contentDocument', { value: doc, configurable: true })
+  fireEvent.load(frame)
+}
+
 describe('ConnectionCenterPanel', () => {
   beforeEach(() => {
     dshImOpen.mockReset().mockResolvedValue({ ok: true, url: '/im/' })
+    dshImStop.mockReset().mockResolvedValue({ ok: true })
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       x: 40,
       y: 80,
@@ -185,6 +199,35 @@ describe('ConnectionCenterPanel', () => {
     await screen.findByTitle('dsh-im')
     expect(dshImOpen).toHaveBeenCalledTimes(2)
     expect(screen.queryByText('dsh 还没装好')).toBeNull()
+    // 宿主就绪时 open() 会直接返回同一个地址，换不出新的会话；重试必须先停再开。
+    expect(dshImStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('iframe 里是上游的鉴权失败文本时，改显中文提示并可重试，不把英文原文留在面板里', async () => {
+    renderPanel()
+    const frame = await screen.findByTitle('dsh-im')
+    loadPlainText(frame, 'dsh web authentication required; reopen the URL printed by dsh web.\n')
+    expect(await screen.findByText(/登录状态已失效/)).not.toBeNull()
+    expect(screen.queryByTitle('dsh-im')).toBeNull()
+    expect(screen.getByTestId('dsh-im-frame-error').textContent).toContain('authentication required')
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(dshImStop).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(dshImOpen).toHaveBeenCalledTimes(2))
+    await screen.findByTitle('dsh-im')
+    expect(screen.queryByText(/登录状态已失效/)).toBeNull()
+  })
+
+  it('正常加载出页面时不误报', async () => {
+    renderPanel()
+    const frame = await screen.findByTitle('dsh-im')
+    const doc = document.implementation.createHTMLDocument('')
+    doc.body.appendChild(doc.createElement('div'))
+    Object.defineProperty(frame, 'contentDocument', { value: doc, configurable: true })
+    fireEvent.load(frame)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByText(/登录状态已失效/)).toBeNull()
+    expect(screen.queryByTestId('dsh-im-frame-error')).toBeNull()
   })
 })
 

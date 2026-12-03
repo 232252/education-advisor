@@ -428,6 +428,7 @@
   "connectionCenter.title": "Connection Center",
   "connectionCenter.im.openFailed": "The IM panel did not open",
   "connectionCenter.im.loading": "Opening the IM plugin…",
+  "connectionCenter.im.sessionLost": "The Connection Center sign-in has expired. Please retry.",
   "connectionCenter.entryAria": "Connection Center",
   "connectionCenter.openDataSync": "Data sync",
   "connectionCenter.webui.listening": "Listening",

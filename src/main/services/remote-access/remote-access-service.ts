@@ -320,6 +320,8 @@ export class RemoteAccessService {
       surface: 'remote-web',
       allowedOrigins: [relay.origin],
       extraSecurityHeaders: remoteWebSecurityHeaders(this.inlineScriptHashes(rendererRoot)),
+      // 中继以 /app/<deviceId>/ 前缀暴露远程面;dsh-im 代理据此映射重定向与 Cookie Path。
+      externalBasePath: `/app/${identity.deviceId}`,
     })
     this.gateway = gateway
 
