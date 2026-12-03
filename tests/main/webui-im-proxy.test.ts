@@ -339,7 +339,10 @@ describe('createDshImProxy — 主进程托管上游会话', () => {
           }
           res.end('next-ok')
         } else {
-          res.end(req.url)
+          // 这条用例只会打到 /start 与 /next。别的路径不回显请求地址:不带 content-type 的回显
+          // 会被当成可嗅探的 HTML,CodeQL 判成反射型 XSS;打到了什么路径去看 upstream.seen。
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+          res.end('unexpected path')
         }
       },
     })
