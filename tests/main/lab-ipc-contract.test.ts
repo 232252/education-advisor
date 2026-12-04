@@ -40,6 +40,9 @@ describe('eaa-lab IPC contract', () => {
     expect(IPC.IPC_LAB_CHECK_EXPERIMENT).toBe('lab:check-experiment')
     expect(IPC.IPC_LAB_IMPORT_PREVIEW).toBe('lab:import-preview')
     expect(IPC.IPC_LAB_IMPORT_APPLY).toBe('lab:import-apply')
+    expect(IPC.IPC_LAB_CHANGES).toBe('lab:changes')
+    expect(IPC.IPC_LAB_UNDO).toBe('lab:undo')
+    expect(IPC.IPC_LAB_EXPORT).toBe('lab:export')
 
     void labApi.init(true)
     expect(ipcMocks.invoke).toHaveBeenLastCalledWith(IPC.IPC_LAB_INIT, true)
@@ -71,6 +74,15 @@ describe('eaa-lab IPC contract', () => {
     const apply = { plan, confirmed: true as const }
     void labApi.importApply(apply)
     expect(ipcMocks.invoke).toHaveBeenLastCalledWith(IPC.IPC_LAB_IMPORT_APPLY, apply)
+
+    void labApi.changes({ limit: 20 })
+    expect(ipcMocks.invoke).toHaveBeenLastCalledWith(IPC.IPC_LAB_CHANGES, { limit: 20 })
+    const undo = { changeId: 'chg_1', confirmed: true as const }
+    void labApi.undo(undo)
+    expect(ipcMocks.invoke).toHaveBeenLastCalledWith(IPC.IPC_LAB_UNDO, undo)
+    const exported = { targetPath: 'C:\\out\\lab.json', confirmed: true as const }
+    void labApi.exportLedger(exported)
+    expect(ipcMocks.invoke).toHaveBeenLastCalledWith(IPC.IPC_LAB_EXPORT, exported)
   })
 
   it('createWindowApi 聚合 api.lab，桌面与 WebUI 共用', () => {
@@ -78,7 +90,11 @@ describe('eaa-lab IPC contract', () => {
   })
 
   it('teacher 可业务读写，readonly 只能读取与核对', () => {
-    for (const channel of [IPC.IPC_LAB_GET, IPC.IPC_LAB_CHECK_EXPERIMENT]) {
+    for (const channel of [
+      IPC.IPC_LAB_GET,
+      IPC.IPC_LAB_CHECK_EXPERIMENT,
+      IPC.IPC_LAB_CHANGES,
+    ]) {
       expect(canAccessChannel('teacher', channel).allowed).toBe(true)
       expect(canAccessChannel('readonly', channel).allowed).toBe(true)
     }
@@ -88,6 +104,8 @@ describe('eaa-lab IPC contract', () => {
       IPC.IPC_LAB_ITEM_DELETE,
       IPC.IPC_LAB_IMPORT_PREVIEW,
       IPC.IPC_LAB_IMPORT_APPLY,
+      IPC.IPC_LAB_UNDO,
+      IPC.IPC_LAB_EXPORT,
     ]) {
       expect(canAccessChannel('teacher', channel).allowed).toBe(true)
       expect(canAccessChannel('readonly', channel).allowed).toBe(false)

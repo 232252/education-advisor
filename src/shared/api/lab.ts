@@ -93,6 +93,23 @@ export interface LabStandardRef {
   locator: string
 }
 
+/**
+ * 变更记录元信息。
+ *
+ * 台账里的每条 change 还带 `before`/`after` 两份**完整台账快照**（撤销与导出才需要）。
+ * 宿主在 `lab:get` 返回前会裁掉快照，只留本结构；需要完整快照请用 `lab:export`。
+ */
+export interface LabChangeSummary {
+  id: string
+  kind: string
+  operator: string
+  timestamp: string
+  baseRevision: number
+  resultRevision: number
+  /** 指向撤销它的那条 undo 记录；未撤销为 null */
+  undoneBy: string | null
+}
+
 export interface LabData {
   schemaVersion: number
   revision: number
@@ -103,7 +120,8 @@ export interface LabData {
   experiments: LabExperiment[]
   sources: LabSource[]
   standardRefs: LabStandardRef[]
-  changes: unknown[]
+  /** 仅元信息：宿主已裁掉 before/after 快照（见 LabChangeSummary） */
+  changes: LabChangeSummary[]
 }
 
 export interface LabGetParams {
@@ -186,6 +204,53 @@ export interface LabInitResult {
   revision: number
 }
 
+export interface LabChangesParams {
+  /** 返回条数上限；缺省 50（Rust 侧默认） */
+  limit?: number
+}
+
+export interface LabChangesResult {
+  status: 'listed'
+  revision: number
+  /** 台账里的变更总数（不受 limit 影响） */
+  total: number
+  /** 时间倒序：最新在前 */
+  changes: LabChangeSummary[]
+}
+
+export interface LabUndoParams {
+  changeId: string
+  /** 必须由用户在二次确认框中点击确认。 */
+  confirmed: true
+}
+
+export interface LabUndoResult {
+  status: 'undone'
+  /** 本次 undo 自身产生的新变更 id */
+  changeId: string
+  /** 被撤销的那条变更 id */
+  undoneChangeId: string
+  revision: number
+}
+
+export interface LabExportParams {
+  /**
+   * 桌面：用户通过保存对话框选定的绝对路径。
+   * WebUI：`saveAs()` 返回的受控下载引用（`download:<ticket>`）。
+   */
+  targetPath: string
+  /** 必须由用户点击“导出”按钮。 */
+  confirmed: true
+}
+
+export interface LabExportResult {
+  status: 'exported'
+  path: string
+  revision: number
+  /** WebUI 受控下载票据；桌面为 undefined */
+  download?: unknown
+}
+
 export interface LabResult<T> {
   success: boolean
   data?: T
@@ -200,4 +265,7 @@ export interface LabAPI {
   checkExperiment: (experimentId: string) => Promise<LabResult<LabExperimentCheck>>
   importPreview: (filePath: string) => Promise<LabResult<LabImportPreview>>
   importApply: (params: LabImportApplyParams) => Promise<LabResult<LabImportApplyResult>>
+  changes: (params?: LabChangesParams) => Promise<LabResult<LabChangesResult>>
+  undo: (params: LabUndoParams) => Promise<LabResult<LabUndoResult>>
+  exportLedger: (params: LabExportParams) => Promise<LabResult<LabExportResult>>
 }

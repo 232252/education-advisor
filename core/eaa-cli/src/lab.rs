@@ -195,7 +195,16 @@ pub enum LabSubcommand {
         #[arg(long, default_value = "teacher")]
         operator: String,
     },
+    /// List change metadata (newest first) without the before/after snapshots
+    Changes {
+        /// Maximum number of entries to return (default 50)
+        #[arg(long)]
+        limit: Option<usize>,
+    },
 }
+
+/// `lab changes` 的默认条数上限。
+pub const DEFAULT_CHANGES_LIMIT: usize = 50;
 
 pub fn lab_path() -> PathBuf {
     crate::storage::get_data_dir().join(LAB_DIR).join(LAB_FILE)
@@ -976,6 +985,41 @@ fn undo(path: &Path, change_id: &str, operator: &str) -> Result<Value, AppError>
     )
 }
 
+/// 变更元信息（不含 before/after 快照）。
+///
+/// `lab get --kind all` 会把整条 `changes` 链连同每条记录的两份完整台账快照一起返回，
+/// 返回体随历史线性膨胀（2 × 变更次数 × 台账体积）。历史列表只需要元信息，
+/// 故单独提供本子命令。
+fn changes(data: &LabData, limit: Option<usize>) -> Result<Value, AppError> {
+    let limit = limit.unwrap_or(DEFAULT_CHANGES_LIMIT);
+    if limit == 0 {
+        return Err(validation("limit 必须大于 0"));
+    }
+    let rows: Vec<Value> = data
+        .changes
+        .iter()
+        .rev()
+        .take(limit)
+        .map(|change| {
+            json!({
+                "id": change.id,
+                "kind": change.kind,
+                "operator": change.operator,
+                "timestamp": change.timestamp,
+                "baseRevision": change.base_revision,
+                "resultRevision": change.result_revision,
+                "undoneBy": change.undone_by,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "listed",
+        "revision": data.revision,
+        "total": data.changes.len(),
+        "changes": rows,
+    }))
+}
+
 fn get(data: &LabData, kind: Option<&str>, id: Option<&str>) -> Result<Value, AppError> {
     let kind = kind.unwrap_or("all");
     match (kind, id) {
@@ -1098,6 +1142,7 @@ pub fn run(command: LabSubcommand, _output: OutputMode) -> Result<(), AppError> 
             change_id,
             operator,
         } => undo(&path, &change_id, &operator),
+        LabSubcommand::Changes { limit } => read().and_then(|data| changes(&data, limit)),
     }?;
     // Stable compact JSON, one object per invocation, regardless of global text/json mode.
     println!(

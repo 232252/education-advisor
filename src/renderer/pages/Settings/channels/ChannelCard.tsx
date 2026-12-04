@@ -6,13 +6,15 @@
 // =============================================================
 
 import type { ChannelInstanceInfo, ChannelStatusInfo } from '@shared/types'
-import { ChevronDown } from 'lucide-react'
-import { useEffect, useReducer } from 'react'
+import { ChevronDown, Loader2, Plug, PlugZap, RefreshCw } from 'lucide-react'
+import { useEffect, useReducer, useState } from 'react'
 import { ChannelBrandIcon } from '../../../components/channel/ChannelBrandIcon'
 import { ChannelStatusBadge } from '../../../components/channel/ChannelStatusBadge'
 import { ChannelLimitationBanner } from '../../../components/connection-center/ChannelLimitationBanner'
 import { tr, useT } from '../../../i18n'
+import { getAPI } from '../../../lib/ipc-client'
 import { cn, formatDateTime } from '../../../lib/ui-utils'
+import { toast } from '../../../stores/toastStore'
 import { ToggleSwitch } from '../components'
 
 interface ChannelCardProps {
@@ -24,6 +26,10 @@ interface ChannelCardProps {
   onSave: (path: string, value: unknown) => void
   /** 展开态内容(配置面板)由父组件渲染,卡片只负责收起态 + 展开容器 */
   children?: React.ReactNode
+  /** channels:start/stop 是 host-admin;无权限时不渲染手动连接动作 */
+  canManageHost?: boolean
+  /** 连接/断开成功后重拉列表 */
+  onRefresh?: () => void
 }
 
 /** 连接时长短格式(§10.6): 刚刚 / N 分钟 / H 小时 M 分 / N 天 */
@@ -45,10 +51,13 @@ export function ChannelCard({
   onToggleExpand,
   onSave,
   children,
+  canManageHost = true,
+  onRefresh,
 }: ChannelCardProps) {
   const { t } = useT()
   const status = liveStatus ?? info.status
   const comingSoon = info.manifest.comingSoon === true
+  const [acting, setActing] = useState<'start' | 'stop' | null>(null)
 
   // 已连接时长随时间自增(60s 重算;§10.6)
   const [, tickUptime] = useReducer((x: number) => x + 1, 0)
@@ -57,8 +66,37 @@ export function ChannelCard({
     return () => window.clearInterval(id)
   }, [])
 
+  const connected = status.status === 'connected'
+  // 只有「已配置且开关打开」才有可连接的前提;否则按钮没有意义。
+  const canConnect = info.configured && info.enabled && status.status !== 'connecting'
+  const run = async (action: 'start' | 'stop') => {
+    if (acting) return
+    setActing(action)
+    try {
+      if (action === 'start') await getAPI().channels.start(info.manifest.id)
+      else await getAPI().channels.stop(info.manifest.id)
+      // 成功也要给反馈：start/stop 是异步建连/断连，没有 toast 用户不知道点没点中。
+      toast.success(
+        action === 'start'
+          ? t('settings.channels.connectRequested', '已请求连接')
+          : t('settings.channels.disconnectRequested', '已请求断开'),
+      )
+      onRefresh?.()
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : action === 'start'
+            ? t('settings.channels.connectFailed', '连接失败')
+            : t('settings.channels.disconnectFailed', '断开失败'),
+      )
+    } finally {
+      setActing(null)
+    }
+  }
+
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col" data-channel-card={info.manifest.id}>
       <div
         className={cn(
           'group p-4 flex flex-col gap-2.5 rounded-xl transition-all duration-200',
@@ -152,6 +190,42 @@ export function ChannelCard({
             </span>
           )}
           <div className="flex-1" />
+          {!comingSoon && canManageHost && connected && (
+            <button
+              type="button"
+              onClick={() => void run('stop')}
+              disabled={acting !== null}
+              data-testid="channel-stop"
+              className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg border border-gray-300 dark:border-white/[0.08] text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/[0.04] transition-colors disabled:opacity-50"
+            >
+              {acting === 'stop' ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : (
+                <Plug size={12} />
+              )}
+              {t('settings.channels.disconnect', '断开')}
+            </button>
+          )}
+          {!comingSoon && canManageHost && !connected && canConnect && (
+            <button
+              type="button"
+              onClick={() => void run('start')}
+              disabled={acting !== null}
+              data-testid="channel-start"
+              className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg border border-gray-300 dark:border-white/[0.08] text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/[0.04] transition-colors disabled:opacity-50"
+            >
+              {acting === 'start' ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : status.status === 'error' ? (
+                <RefreshCw size={12} />
+              ) : (
+                <PlugZap size={12} />
+              )}
+              {status.status === 'error'
+                ? t('settings.channels.retry', '重试')
+                : t('settings.channels.connect', '连接')}
+            </button>
+          )}
           {!comingSoon && (
             <button
               type="button"

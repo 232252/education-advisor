@@ -7,9 +7,14 @@ import { randomUUID } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type {
+  LabChangeSummary,
+  LabChangesParams,
+  LabChangesResult,
   LabData,
   LabDeleteItemParams,
   LabExperimentCheck,
+  LabExportParams,
+  LabExportResult,
   LabGetParams,
   LabImportApplyParams,
   LabImportApplyResult,
@@ -18,15 +23,30 @@ import type {
   LabInitResult,
   LabItem,
   LabMutationResult,
+  LabUndoParams,
+  LabUndoResult,
   LabUpsertItemParams,
 } from '@shared/api/lab'
 import * as IPC from '@shared/ipc-channels'
 import type { IpcMainInvokeEvent } from 'electron'
 import { eaaBridge, getErrorMessage } from '../services/eaa-bridge'
+import { getDownloadService, isDownloadReference } from '../services/webui/downloads'
 import { isOpaqueFileId, resolveUploadedFile } from '../services/webui/file-plane'
+import { validatePathSafety } from '../utils/sanitize'
 import { getWebUploadsDir, handleIpc, isWebUiInvokeEvent } from './handle'
 
-const MAX_IMPORT_BYTES = 20 * 1024 * 1024
+/**
+ * 导入体量上限。
+ *
+ * 与 WebUI 上传上限（`MAX_UPLOAD_BYTES` = 200MB）同口径：导出的台账含整条 changes 链的
+ * before/after 快照，体积 = 2 × 变更次数 × 台账体积。原先 20MB 的上限会让「导出 → 再导入」
+ * 在历史稍长时直接断裂（导出成功、导入被拒）。
+ */
+const MAX_IMPORT_BYTES = 200 * 1024 * 1024
+/** `lab changes` 的条数上限：与 Rust 侧 DEFAULT_CHANGES_LIMIT 对齐 */
+const MAX_CHANGES_LIMIT = 500
+/** 导出目标路径长度上限（与 privacy 导出同口径） */
+const MAX_EXPORT_PATH_CHARS = 1024
 
 function requiredString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -120,8 +140,36 @@ async function resolveImportSource(event: IpcMainInvokeEvent, filePath: unknown)
   }
   const stat = await fsp.stat(realSource)
   if (!stat.isFile()) throw new Error('filePath must point to a regular file')
-  if (stat.size > MAX_IMPORT_BYTES) throw new Error('JSON import file must be at most 20 MB')
+  if (stat.size > MAX_IMPORT_BYTES) {
+    throw new Error(`JSON import file must be at most ${MAX_IMPORT_BYTES / 1024 / 1024} MB`)
+  }
   return realSource
+}
+
+/**
+ * 把一条带 before/after 全量快照的 change 收成元信息。
+ *
+ * 不裁剪的话 `lab get` 的返回体 = 2 × 变更次数 × 完整台账体积，随使用历史线性
+ * 膨胀，而渲染层只需要 id/kind/operator/时间/版本区间/是否已撤销。
+ */
+function toChangeSummary(value: unknown): LabChangeSummary {
+  const row = requireObject(value, 'change')
+  return {
+    id: typeof row.id === 'string' ? row.id : '',
+    kind: typeof row.kind === 'string' ? row.kind : '',
+    operator: typeof row.operator === 'string' ? row.operator : '',
+    timestamp: typeof row.timestamp === 'string' ? row.timestamp : '',
+    baseRevision: typeof row.baseRevision === 'number' ? row.baseRevision : 0,
+    resultRevision: typeof row.resultRevision === 'number' ? row.resultRevision : 0,
+    undoneBy: typeof row.undoneBy === 'string' ? row.undoneBy : null,
+  }
+}
+
+function trimChanges(data: LabData): LabData {
+  return {
+    ...data,
+    changes: Array.isArray(data.changes) ? data.changes.map(toChangeSummary) : [],
+  }
 }
 
 function validatePlan(value: unknown): LabImportPlan {
@@ -169,7 +217,8 @@ export function registerLabHandlers(): void {
     const args = ['get']
     if (kind !== 'all') args.push('--kind', kind, '--id', validateId(query.id, 'params.id'))
     const data = await runLab<LabData>(args, query.forceRefresh === true)
-    return { success: true, data }
+    // 全量读取才带整条 changes 链；裁掉快照后再交给渲染层。
+    return { success: true, data: kind === 'all' ? trimChanges(data) : data }
   })
 
   handleIpc(
@@ -253,6 +302,112 @@ export function registerLabHandlers(): void {
       return { success: true, data }
     },
   )
+
+  handleIpc(IPC.IPC_LAB_CHANGES, async (_event: IpcMainInvokeEvent, params?: LabChangesParams) => {
+    const query = params === undefined ? {} : requireObject(params, 'params')
+    if (query.limit !== undefined) {
+      if (!Number.isSafeInteger(query.limit) || (query.limit as number) < 1) {
+        throw new Error('params.limit must be a positive integer')
+      }
+      if ((query.limit as number) > MAX_CHANGES_LIMIT) {
+        throw new Error(`params.limit must be at most ${MAX_CHANGES_LIMIT}`)
+      }
+    }
+    const args = ['changes']
+    if (query.limit !== undefined) args.push('--limit', String(query.limit))
+    const data = await runLab<LabChangesResult>(args, true)
+    return { success: true, data }
+  })
+
+  handleIpc(IPC.IPC_LAB_UNDO, async (_event: IpcMainInvokeEvent, params: LabUndoParams) => {
+    const input = requireObject(params, 'params')
+    requireConfirmed(input.confirmed)
+    const changeId = validateId(input.changeId, 'changeId')
+    // Rust 只允许撤销「最近一次未撤销」的变更，且拒绝撤销 undo 记录本身；
+    // 语义由 Rust 判定，这里只透传错误，不做第二套判断。
+    const data = await runLab<LabUndoResult>([
+      'undo',
+      '--change-id',
+      changeId,
+      '--operator',
+      'teacher',
+    ])
+    return { success: true, data }
+  })
+
+  handleIpc(IPC.IPC_LAB_EXPORT, async (event: IpcMainInvokeEvent, params: LabExportParams) => {
+    const input = requireObject(params, 'params')
+    requireConfirmed(input.confirmed)
+    const target = requiredString(input.targetPath, 'targetPath')
+
+    // Rust `lab export --file` 只接受 EAA_DATA_DIR 下的相对路径（绝对路径与 `..` 都被拒），
+    // 所以先在 dataDir 里暂存一份，再复制到调用方要的位置。
+    const dataDir = eaaBridge.getDataDir()
+    const exportDir = path.join(dataDir, 'lab-exports')
+    const stagedPath = path.join(exportDir, `${randomUUID()}.json`)
+    await fsp.mkdir(exportDir, { recursive: true })
+
+    let destination: string
+    let downloadReference = ''
+    let ownerClientId = ''
+    if (isWebUiInvokeEvent(event)) {
+      // WebUI 不能弹主机对话框：saveAs() 已建好 pending ticket，这里写进它的隔离目录。
+      if (!isDownloadReference(target)) {
+        throw new Error('WebUI export requires a controlled download reference')
+      }
+      ownerClientId = (event as IpcMainInvokeEvent & { clientId?: string }).clientId ?? ''
+      if (!ownerClientId) throw new Error('WebUI export requires a client owner')
+      downloadReference = target
+      // 台账是敏感数据：save-dialog 建 ticket 时 autoReady 默认 true，文件一落盘就能被
+      // 任意 GET 消费，绕过 finalize。这里先锁成「必须 finalize」，与 privacy 导出一致。
+      getDownloadService().requireFinalize(target, ownerClientId)
+      destination = getDownloadService().resolveDestination(target, ownerClientId)
+    } else {
+      if (!path.isAbsolute(target)) throw new Error('targetPath must be an absolute path')
+      if (target.length > MAX_EXPORT_PATH_CHARS) {
+        throw new Error(`targetPath too long (max ${MAX_EXPORT_PATH_CHARS} chars)`)
+      }
+      // dialog 选出的规范化绝对路径：只拒独立 `..` 段与 NUL，允许 a..b.json 这类文件名。
+      const pathError = validatePathSafety(target, {
+        field: 'targetPath',
+        segmentTraversal: true,
+      })
+      if (pathError) throw new Error(pathError)
+      destination = target
+    }
+
+    try {
+      const exported = await runLab<{ path: string; revision: number }>([
+        'export',
+        '--file',
+        path.relative(dataDir, stagedPath),
+      ])
+      // 导出体含整条 changes 链的快照：超过导入上限就产出一个无法再导入的文件，
+      // 与其静默产出坏备份，不如在这里失败并说明原因。
+      const stagedStat = await fsp.stat(stagedPath)
+      if (stagedStat.size > MAX_IMPORT_BYTES) {
+        throw new Error(
+          `导出的台账为 ${Math.ceil(stagedStat.size / 1024 / 1024)} MB，超过导入上限 ${MAX_IMPORT_BYTES / 1024 / 1024} MB，无法再导入`,
+        )
+      }
+      await fsp.mkdir(path.dirname(destination), { recursive: true })
+      await fsp.copyFile(stagedPath, destination)
+      const data: LabExportResult = {
+        status: 'exported',
+        path: destination,
+        revision: exported.revision,
+      }
+      if (downloadReference) {
+        data.download = await getDownloadService().finalize(downloadReference, ownerClientId)
+      }
+      return { success: true, data }
+    } catch (cause) {
+      if (downloadReference) getDownloadService().cancel(downloadReference, ownerClientId)
+      throw cause
+    } finally {
+      await fsp.rm(stagedPath, { force: true }).catch(() => {})
+    }
+  })
 
   console.log('[IPC] Lab handlers registered')
 }

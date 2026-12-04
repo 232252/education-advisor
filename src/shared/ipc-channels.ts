@@ -73,6 +73,9 @@ export const IPC_LAB_ITEM_DELETE = 'lab:item-delete'
 export const IPC_LAB_CHECK_EXPERIMENT = 'lab:check-experiment'
 export const IPC_LAB_IMPORT_PREVIEW = 'lab:import-preview'
 export const IPC_LAB_IMPORT_APPLY = 'lab:import-apply'
+export const IPC_LAB_CHANGES = 'lab:changes'
+export const IPC_LAB_UNDO = 'lab:undo'
+export const IPC_LAB_EXPORT = 'lab:export'
 
 // ===== 隐私引擎 =====
 export const IPC_PRIVACY_INIT = 'privacy:init'

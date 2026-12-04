@@ -20,11 +20,22 @@ interface ChannelConfigPanelProps {
   onSave: (path: string, value: unknown) => void
   /** 渠道专属附加块(如飞书网络诊断) — 由 ChannelsSection 按渠道注入 */
   extra?: React.ReactNode
+  /** 凭证写入/设置保存后重拉渠道列表,让 configured 跟上真实状态 */
+  onRefresh?: () => void
+  /** channels:test 是 host-admin;远程角色无权限时按钮不出现 */
+  canManageHost?: boolean
 }
 
 type TestState = { phase: 'idle' | 'testing' | 'ok' | 'error'; message: string }
 
-export function ChannelConfigPanel({ info, settings, onSave, extra }: ChannelConfigPanelProps) {
+export function ChannelConfigPanel({
+  info,
+  settings,
+  onSave,
+  extra,
+  onRefresh,
+  canManageHost = true,
+}: ChannelConfigPanelProps) {
   const { t } = useT()
   const [test, setTest] = useState<TestState>({ phase: 'idle', message: '' })
   const channelId = info.manifest.id
@@ -62,7 +73,9 @@ export function ChannelConfigPanel({ info, settings, onSave, extra }: ChannelCon
           <ChannelQrLogin
             channelId={channelId}
             onConfirmed={() => {
-              // 凭证已写入;提示用户可测试/启用
+              // 凭证已写入 keystore:重拉列表,否则 configured 仍是 false,
+              // 「测试连接」会一直禁用。
+              onRefresh?.()
             }}
           />
         </div>
@@ -78,31 +91,37 @@ export function ChannelConfigPanel({ info, settings, onSave, extra }: ChannelCon
 
       {/* ② 测试连接 + 渠道专属附加块(如飞书网络诊断) */}
       <div className="px-5 py-4 flex flex-col items-start gap-2">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleTest}
-            disabled={!info.configured || test.phase === 'testing'}
-            className={BTN_SM_BLUE}
-          >
-            {test.phase === 'testing'
-              ? t('settings.channels.testing', '测试中…')
-              : t('settings.channels.testConnection', '测试连接')}
-          </button>
-          {test.phase !== 'idle' && test.phase !== 'testing' && (
-            <span
-              className={`text-[11px] ${
-                test.phase === 'ok'
-                  ? 'text-emerald-500 dark:text-emerald-400'
-                  : 'text-red-500 dark:text-red-400'
-              }`}
+        {canManageHost ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleTest}
+              disabled={!info.configured || test.phase === 'testing'}
+              className={BTN_SM_BLUE}
             >
-              {test.phase === 'ok' ? '✅ ' : '❌ '}
-              {test.message}
-            </span>
-          )}
-        </div>
-        {!info.configured && (
+              {test.phase === 'testing'
+                ? t('settings.channels.testing', '测试中…')
+                : t('settings.channels.testConnection', '测试连接')}
+            </button>
+            {test.phase !== 'idle' && test.phase !== 'testing' && (
+              <span
+                className={`text-[11px] ${
+                  test.phase === 'ok'
+                    ? 'text-emerald-500 dark:text-emerald-400'
+                    : 'text-red-500 dark:text-red-400'
+                }`}
+              >
+                {test.phase === 'ok' ? '✅ ' : '❌ '}
+                {test.message}
+              </span>
+            )}
+          </div>
+        ) : (
+          <p className="text-[10px] text-gray-400 dark:text-gray-500">
+            {t('settings.channels.hostOnly', '连接测试只能在电脑本机由管理员操作')}
+          </p>
+        )}
+        {canManageHost && !info.configured && (
           <p className="text-[10px] text-gray-400 dark:text-gray-500">
             {t('settings.channels.fillRequiredFirst', '填写并保存必填项后可测试连接')}
           </p>

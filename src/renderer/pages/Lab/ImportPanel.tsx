@@ -7,17 +7,25 @@ import { pickFile } from '../../lib/dialog'
 
 interface ImportPanelProps {
   preview: LabImportPreview | null
+  /** 当前预览对应的文件名（由父组件持有，清除预览时一并清空） */
+  fileName: string
   busy: boolean
-  onPreview: (filePath: string) => Promise<LabImportPreview>
+  onPreview: (filePath: string, fileName: string) => Promise<LabImportPreview>
   onApply: () => Promise<void>
   onClear: () => void
 }
 
-export function ImportPanel({ preview, busy, onPreview, onApply, onClear }: ImportPanelProps) {
+export function ImportPanel({
+  preview,
+  fileName,
+  busy,
+  onPreview,
+  onApply,
+  onClear,
+}: ImportPanelProps) {
   const { t } = useT()
   const [previewing, setPreviewing] = useState(false)
   const [error, setError] = useState('')
-  const [fileName, setFileName] = useState('')
 
   return (
     <section className="rounded-2xl border border-gray-200/80 dark:border-white/[0.07] bg-white dark:bg-surface-tertiary p-4 space-y-3">
@@ -47,9 +55,8 @@ export function ImportPanel({ preview, busy, onPreview, onApply, onClear }: Impo
               filters: [{ name: 'JSON', extensions: ['json'] }],
             })
             if (!selected) return
-            setFileName(selected.split(/[\\/]/).pop() || selected)
             onClear()
-            const next = await onPreview(selected)
+            const next = await onPreview(selected, selected.split(/[\\/]/).pop() || selected)
             // onPreview 的返回值由父组件保存；这里仅使用它维持明确的调用闭环。
             if (!next.plan?.planId) throw new Error(t('page.lab.import.invalid', '导入预览无效'))
           } catch (cause) {

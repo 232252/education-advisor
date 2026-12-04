@@ -16,6 +16,7 @@
 | [connection-center-more-channels](./2026-09-14-connection-center-more-channels.md) | 2026-09-14 | 设计 + 实现进度（对齐全量频道目录） | **已落地** | `channels/adapters/` 下 feishu / dingtalk / wecom / weixin / qq / yuanbao / xiaoyi 等 14 个适配器均在仓库中；尚未实现的目录项按 `channels/catalog.ts` 的占位 manifest 呈现为“敬请期待”。Sprint 4（元宝 / 小艺完整客户端、共享 ACL·防抖·退避层）于 2026-11-28 由 `feat/connection-center-more-channels` 合入主线，随后在 batch 198–202 完成加固（新行为默认关闭、访问控制 fail-closed、长连接关停语义） |
 | [plan-sprint4-qwenpaw-parity](./plan-sprint4-qwenpaw-parity.md) | 2026-09-15 | 实现进度矩阵（统一层 + 元宝 / 小艺） | **已落地（加固后口径有调整）** | 正文是合并前的实现进度；合并后默认值有变的项见该文档顶部状态横幅（表情提示、小艺备份链路改为显式开启；ACL 模式改下拉且非法值 fail-closed）。配套矩阵：[feishu-parity-matrix](./feishu-parity-matrix.md)、[weixin-qq-parity-matrix](./weixin-qq-parity-matrix.md) |
 | [domestic-connection-center](./2026-09-14-domestic-connection-center.md) | 2026-09-14 | 设计与分阶段计划（QQ / 微信扫码） | **已落地** | `channels/adapters/qq/`、`channels/adapters/weixin/`（含扫码登录 `channels/login/` 与媒体 AES 链路） |
+| [connectors-lab-hardening](./2026-12-04-connectors-lab-hardening.md) | 2026-12-04 | 实施计划（连接器 6 项 + 实验室 7 项缺陷修复与能力接线） | **待实施** | 基线 `origin/main`（#72 + 3.3.7-beta.16）；见该文档 §6 待确认决策点 |
 
 ## 复核约定
 

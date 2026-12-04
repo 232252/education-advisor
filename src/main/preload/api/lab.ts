@@ -14,4 +14,7 @@ export const labApi: LabAPI = {
   checkExperiment: (experimentId) => ipcInvoke(IPC.IPC_LAB_CHECK_EXPERIMENT, experimentId),
   importPreview: (filePath) => ipcInvoke(IPC.IPC_LAB_IMPORT_PREVIEW, filePath),
   importApply: (params) => ipcInvoke(IPC.IPC_LAB_IMPORT_APPLY, params),
+  changes: (params) => ipcInvoke(IPC.IPC_LAB_CHANGES, params),
+  undo: (params) => ipcInvoke(IPC.IPC_LAB_UNDO, params),
+  exportLedger: (params) => ipcInvoke(IPC.IPC_LAB_EXPORT, params),
 }

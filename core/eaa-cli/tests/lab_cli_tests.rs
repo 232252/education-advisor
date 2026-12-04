@@ -444,3 +444,80 @@ fn concurrent_writers_serialize_revisions_and_json_is_stable() {
     let second = output(&dir, &["lab", "export"]);
     assert_eq!(first, second);
 }
+
+#[test]
+fn changes_lists_metadata_newest_first_without_snapshots() {
+    let dir = env();
+    seed(&dir);
+    let first = output(
+        &dir,
+        &["lab", "unit-upsert", "--unit", &unit("unit-1").to_string()],
+    );
+    let second = output(
+        &dir,
+        &["lab", "unit-upsert", "--unit", &unit("unit-2").to_string()],
+    );
+    let undone = output(
+        &dir,
+        &["lab", "undo", "--change-id", second["changeId"].as_str().unwrap()],
+    );
+
+    let listed = output(&dir, &["lab", "changes"]);
+    assert_eq!(listed["status"], "listed");
+    assert_eq!(listed["revision"], undone["revision"]);
+    assert_eq!(listed["total"], 4);
+
+    let rows = listed["changes"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    // 倒序：最新（undo）在最前
+    assert_eq!(rows[0]["id"], undone["changeId"]);
+    assert_eq!(rows[0]["kind"], "undo");
+    assert_eq!(rows[0]["undoneBy"], Value::Null);
+    // 被撤销的那条带上 undoneBy 指向 undo 记录
+    assert_eq!(rows[1]["id"], second["changeId"]);
+    assert_eq!(rows[1]["undoneBy"], undone["changeId"]);
+    // 更早的两条：unit-1 的变更、seed 的导入应用
+    assert_eq!(rows[2]["id"], first["changeId"]);
+    assert_eq!(rows[2]["undoneBy"], Value::Null);
+
+    // 元信息之外不得带 before/after 全量快照（get 才带）
+    for row in rows {
+        assert!(row.get("before").is_none());
+        assert!(row.get("after").is_none());
+        assert!(row["timestamp"].is_string());
+        assert!(row["operator"].is_string());
+        assert!(row["baseRevision"].is_number());
+        assert!(row["resultRevision"].is_number());
+    }
+}
+
+#[test]
+fn changes_respects_limit_and_rejects_zero() {
+    let dir = env();
+    seed(&dir);
+    for id in ["u-1", "u-2", "u-3"] {
+        output(&dir, &["lab", "unit-upsert", "--unit", &unit(id).to_string()]);
+    }
+
+    let limited = output(&dir, &["lab", "changes", "--limit", "2"]);
+    assert_eq!(limited["total"], 4);
+    assert_eq!(limited["changes"].as_array().unwrap().len(), 2);
+
+    // 缺省上限 50：4 条全在
+    let all = output(&dir, &["lab", "changes"]);
+    assert_eq!(all["changes"].as_array().unwrap().len(), 4);
+
+    eaa(&dir, &["lab", "changes", "--limit", "0"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("limit"));
+}
+
+#[test]
+fn changes_on_empty_ledger_returns_no_rows() {
+    let dir = env();
+    let listed = output(&dir, &["lab", "changes"]);
+    assert_eq!(listed["status"], "listed");
+    assert_eq!(listed["total"], 0);
+    assert_eq!(listed["changes"].as_array().unwrap().len(), 0);
+}
