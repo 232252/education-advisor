@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.16] — 2026-12-04
+
+> **给教师的一页导读**：这一版修好了「连接中心打不开、提示 `dsh web authentication required`」的问题——登录状态失效后不用再重开应用。设置里的「本机 WebUI 与远程访问」可以直接开关远程访问、切换自部署中继、生成手机二维码；侧栏左下角多了一个「远程控制」手机图标，随时能看远程状态、生成或断开连接；设置里的「连接中心」卡片展开后就是面板本身。**请注意：手机扫码配对能成功，但要打开应用还差中继服务的一处更新**——当前线上中继的限流会让手机页面加载不出来（见下方 Known issues）。中继更新之前，请继续用桌面端或局域网访问。
+
 ### Added
 
 - **「远程控制」手机图标**：侧栏左下角、设置「连接中心」卡标题右侧、连接中心弹窗标题栏各有一个入口；状态点表示已关闭 / 等待扫码 / 在线 / 正在被控制 / 出错。点开的弹层可以一步「开启并生成二维码」、再生成、一键断开当前控制者、停止远程访问，并直达远程访问设置。只在桌面应用里出现，手机和局域网浏览器里不显示、也不轮询。
@@ -631,7 +635,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.15...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.16...HEAD
+[3.3.7-beta.16]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.15...v3.3.7-beta.16
 [3.3.7-beta.15]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.14...v3.3.7-beta.15
 [3.3.7-beta.14]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.13...v3.3.7-beta.14
 [3.3.7-beta.13]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.12...v3.3.7-beta.13
