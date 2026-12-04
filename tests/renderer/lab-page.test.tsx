@@ -32,13 +32,20 @@ const mocks = vi.hoisted(() => ({
   checkExperiment: vi.fn(),
   importPreview: vi.fn(),
   importApply: vi.fn(),
+  changes: vi.fn(),
+  undo: vi.fn(),
+  exportLedger: vi.fn(),
   pickFile: vi.fn(),
+  saveAs: vi.fn(),
 }))
 
 vi.mock('../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({ lab: mocks }),
 }))
-vi.mock('../../src/renderer/lib/dialog', () => ({ pickFile: mocks.pickFile }))
+vi.mock('../../src/renderer/lib/dialog', () => ({
+  pickFile: mocks.pickFile,
+  saveAs: mocks.saveAs,
+}))
 vi.mock('../../src/renderer/stores/toastStore', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
@@ -62,7 +69,35 @@ describe('LabPage M1', () => {
     })
     mocks.importPreview.mockResolvedValue({ success: true, data: preview })
     mocks.importApply.mockResolvedValue({ success: true, data: { status: 'applied', operations: 1, revision: 5 } })
+    mocks.changes.mockResolvedValue({
+      success: true,
+      data: {
+        status: 'listed',
+        revision: 4,
+        total: 1,
+        changes: [
+          {
+            id: 'chg_1',
+            kind: 'item-upsert',
+            operator: 'teacher',
+            timestamp: '2026-12-04T00:00:00Z',
+            baseRevision: 3,
+            resultRevision: 4,
+            undoneBy: null,
+          },
+        ],
+      },
+    })
+    mocks.undo.mockResolvedValue({
+      success: true,
+      data: { status: 'undone', changeId: 'chg_2', undoneChangeId: 'chg_1', revision: 5 },
+    })
+    mocks.exportLedger.mockResolvedValue({
+      success: true,
+      data: { status: 'exported', path: 'C:\\out\\lab.json', revision: 4 },
+    })
     mocks.pickFile.mockResolvedValue('C:\\eaa-data\\lab-imports\\source.json')
+    mocks.saveAs.mockResolvedValue('C:\\out\\lab.json')
   })
 
   it('空台账显示初始化按钮，点击后显式确认并刷新', async () => {
@@ -92,10 +127,13 @@ describe('LabPage M1', () => {
     render(<LabPage />)
     await screen.findByText('烧杯')
     fireEvent.change(screen.getByLabelText('搜索房间、器材或规格'), { target: { value: '铁架' } })
-    expect(screen.getByText('铁架台')).toBeTruthy()
+    // 命中同时出现在「全台账命中」列表与当前柜体面板里
+    expect(screen.getAllByText('铁架台')).toHaveLength(2)
+    expect(screen.getByText('全台账命中 1 条')).toBeTruthy()
     expect(screen.queryByText('烧杯')).toBeNull()
     fireEvent.change(screen.getByLabelText('搜索房间、器材或规格'), { target: { value: '不存在的器材' } })
     expect(screen.getByText('当前柜体没有匹配的器材')).toBeTruthy()
+    expect(screen.getByText('全台账没有匹配的器材')).toBeTruthy()
   })
 
   it('新增器材提交带 confirmed:true，保存后刷新持久化数据', async () => {
@@ -177,5 +215,40 @@ describe('LabPage M1', () => {
     fireEvent.click(save)
     expect(mocks.upsertItem).toHaveBeenCalledTimes(1)
     await act(async () => resolve({ success: true, data: {} }))
+  })
+
+  it('历史列表走 lab:changes，撤销需二次确认并带 confirmed:true', async () => {
+    render(<LabPage />)
+    await screen.findByText('烧杯')
+    expect(mocks.changes).toHaveBeenCalledWith({ limit: 50 })
+    expect(screen.getByTestId('lab-change-chg_1')).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('lab-undo'))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText(/确定撤销/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '撤销' }))
+    await waitFor(() =>
+      expect(mocks.undo).toHaveBeenCalledWith({ changeId: 'chg_1', confirmed: true }),
+    )
+  })
+
+  it('导出先弹保存对话框，再以选定路径调用 exportLedger', async () => {
+    render(<LabPage />)
+    await screen.findByText('烧杯')
+    fireEvent.click(screen.getByTestId('lab-export'))
+    await waitFor(() => expect(mocks.saveAs).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(mocks.exportLedger).toHaveBeenCalledWith({
+        targetPath: 'C:\\out\\lab.json',
+        confirmed: true,
+      }),
+    )
+  })
+
+  it('历史拉取失败不影响主数据', async () => {
+    mocks.changes.mockRejectedValueOnce(new Error('changes 不可用'))
+    render(<LabPage />)
+    expect(await screen.findByText('烧杯')).toBeTruthy()
+    expect(screen.getByText('还没有任何变更')).toBeTruthy()
   })
 })

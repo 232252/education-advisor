@@ -236,6 +236,11 @@ class ChannelManager extends EventEmitter {
 
   /** 测试连接 = validateConfig + 不建长连接 */
   async test(id: string): Promise<{ ok: boolean; message: string; field?: string }> {
+    // 与 start()/autoStart() 同口径:聊天渠道由 dsh-im 插件接管,
+    // 本进程不该再拿本机适配器去校验它们的凭证。
+    if (isDshImChannel(id)) {
+      return { ok: false, message: '聊天接入由 dsh-im 插件负责,请在 IM 插件里登录' }
+    }
     const adapter = this.adapters.get(id)
     if (!adapter) return { ok: false, message: `未知渠道: ${id}` }
     const result = await adapter.validateConfig(this.buildContext(id))

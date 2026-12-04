@@ -5,6 +5,7 @@
 // =============================================================
 
 import type {
+  LabChangeSummary,
   LabData,
   LabExperimentCheck,
   LabImportApplyResult,
@@ -18,9 +19,12 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { PageHeader } from '../../components/PageHeader'
 import { PageSkeleton } from '../../components/Skeleton'
 import { useT } from '../../i18n'
+import { saveAs } from '../../lib/dialog'
 import { getAPI } from '../../lib/ipc-client'
 import { toast } from '../../stores/toastStore'
 import { ExperimentPanel } from './ExperimentPanel'
+import { GlobalSearchResults } from './GlobalSearchResults'
+import { HistoryPanel } from './HistoryPanel'
 import { ImportPanel } from './ImportPanel'
 import { LabNavigator } from './LabNavigator'
 import { UnitPanel } from './UnitPanel'
@@ -38,9 +42,13 @@ const EMPTY_DATA: LabData = {
   changes: [],
 }
 
+/** 历史列表条数上限：整条 changes 链会随使用增长，列表不需要全量 */
+const HISTORY_LIMIT = 50
+
 export function LabPage() {
   const { t } = useT()
   const [data, setData] = useState<LabData>(EMPTY_DATA)
+  const [changes, setChanges] = useState<LabChangeSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [buildingId, setBuildingId] = useState('')
@@ -50,8 +58,10 @@ export function LabPage() {
   const [search, setSearch] = useState('')
   const [editor, setEditor] = useState<LabItem | 'new' | null>(null)
   const [deletingItem, setDeletingItem] = useState<LabItem | null>(null)
+  const [undoTarget, setUndoTarget] = useState<LabChangeSummary | null>(null)
   const [busy, setBusy] = useState(false)
   const [importPreview, setImportPreview] = useState<LabImportPreview | null>(null)
+  const [importFileName, setImportFileName] = useState('')
   const requestSeq = useRef(0)
   const selectedUnitRef = useRef('')
 
@@ -60,10 +70,23 @@ export function LabPage() {
     setLoading(true)
     setError('')
     try {
+      // 历史走 lab:changes（只有元信息）；lab:get 的 changes 链在宿主侧已裁掉快照。
+      // 历史拉取失败不影响主数据：包一层 async 兜住同步抛错（能力位缺失等）也算失败。
+      const history = (async () => {
+        try {
+          return await getAPI().lab.changes({ limit: HISTORY_LIMIT })
+        } catch {
+          return null
+        }
+      })()
       const result = await getAPI().lab.get({ forceRefresh: true })
       if (!result.success)
         throw new Error(result.error || t('page.lab.loadFailed', '实验室台账加载失败'))
-      if (seq === requestSeq.current) setData(result.data ?? EMPTY_DATA)
+      const historyResult = await history
+      if (seq === requestSeq.current) {
+        setData(result.data ?? EMPTY_DATA)
+        setChanges(historyResult?.success ? (historyResult.data?.changes ?? []) : [])
+      }
     } catch (cause) {
       if (seq === requestSeq.current) {
         setError(cause instanceof Error ? cause.message : String(cause))
@@ -203,8 +226,8 @@ export function LabPage() {
   )
 
   const previewImport = useCallback(
-    async (filePath: string): Promise<LabImportPreview> => {
-      if (busy) throw new Error(t('common.loading', '加载中...'))
+    async (filePath: string, fileName: string): Promise<LabImportPreview> => {
+      if (busy) throw new Error(t('page.lab.busy', '正在处理，请稍候'))
       setBusy(true)
       try {
         const result = await getAPI().lab.importPreview(filePath)
@@ -212,6 +235,7 @@ export function LabPage() {
           throw new Error(result.error || t('page.lab.import.failed', '导入预览失败'))
         }
         setImportPreview(result.data)
+        setImportFileName(fileName)
         return result.data
       } finally {
         setBusy(false)
@@ -235,11 +259,62 @@ export function LabPage() {
           .replace('{revision}', String(applied.revision)),
       )
       setImportPreview(null)
+      setImportFileName('')
       await reload()
+    } catch (cause) {
+      // 失败必须让用户看见原因（原来只有 finally，错误被吞掉）
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+      throw cause
     } finally {
       setBusy(false)
     }
   }, [importPreview, busy, reload, t])
+
+  const clearImport = useCallback(() => {
+    setImportPreview(null)
+    setImportFileName('')
+  }, [])
+
+  const undoChange = useCallback(async () => {
+    if (!undoTarget || busy) return
+    setBusy(true)
+    try {
+      const result = await getAPI().lab.undo({ changeId: undoTarget.id, confirmed: true })
+      if (!result.success) {
+        throw new Error(result.error || t('page.lab.history.undoFailed', '撤销失败'))
+      }
+      toast.success(t('page.lab.history.undoDone', '已撤销该变更'))
+      setUndoTarget(null)
+      await reload()
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
+    }
+  }, [undoTarget, busy, reload, t])
+
+  const exportLedger = useCallback(async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      // 桌面返回绝对路径；WebUI 返回受控下载引用（download:<ticket>），由 handler 写入并 finalize。
+      const target = await saveAs({
+        title: t('page.lab.history.exportTitle', '导出实验室台账'),
+        defaultPath: 'lab-ledger.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      })
+      if (!target) return
+      const result = await getAPI().lab.exportLedger({ targetPath: target, confirmed: true })
+      if (!result.success) {
+        throw new Error(result.error || t('page.lab.history.exportFailed', '导出失败'))
+      }
+      toast.success(t('page.lab.history.exportDone', '台账已导出'))
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
+    }
+  }, [busy, t])
 
   if (loading && data.rooms.length === 0 && !error) return <PageSkeleton />
 
@@ -334,22 +409,38 @@ export function LabPage() {
             </section>
           )}
           {selectedRoom ? (
-            <UnitPanel
-              units={roomUnits}
-              selectedUnitId={selectedUnitId}
-              editor={editor}
-              search={search}
-              busy={busy}
-              onSelect={(id) => {
-                setUnitId(id)
-                setEditor(null)
-              }}
-              onAdd={() => setEditor('new')}
-              onEdit={setEditor}
-              onCancelEdit={() => setEditor(null)}
-              onSave={saveItem}
-              onDelete={setDeletingItem}
-            />
+            <div className="min-w-0 space-y-4">
+              <GlobalSearchResults
+                query={search}
+                rooms={data.rooms}
+                units={data.units}
+                onJump={(roomId, unitId) => {
+                  const room = data.rooms.find((candidate) => candidate.id === roomId)
+                  const floor = data.floors.find((candidate) => candidate.id === room?.floorId)
+                  if (floor) setBuildingId(floor.buildingId)
+                  if (room) setFloorId(room.floorId)
+                  setRoomId(roomId)
+                  setUnitId(unitId)
+                  setEditor(null)
+                }}
+              />
+              <UnitPanel
+                units={roomUnits}
+                selectedUnitId={selectedUnitId}
+                editor={editor}
+                search={search}
+                busy={busy}
+                onSelect={(id) => {
+                  setUnitId(id)
+                  setEditor(null)
+                }}
+                onAdd={() => setEditor('new')}
+                onEdit={setEditor}
+                onCancelEdit={() => setEditor(null)}
+                onSave={saveItem}
+                onDelete={setDeletingItem}
+              />
+            </div>
           ) : (
             !error && (
               <section className="rounded-2xl border border-gray-200/80 dark:border-white/[0.07] bg-white dark:bg-surface-tertiary p-8 text-center text-sm text-gray-400">
@@ -359,12 +450,19 @@ export function LabPage() {
           )}
           <div className="space-y-4">
             <ExperimentPanel experiments={data.experiments} busy={busy} onCheck={checkExperiment} />
+            <HistoryPanel
+              changes={changes}
+              busy={busy}
+              onUndo={setUndoTarget}
+              onExport={() => void exportLedger()}
+            />
             <ImportPanel
               preview={importPreview}
+              fileName={importFileName}
               busy={busy}
               onPreview={previewImport}
               onApply={applyImport}
-              onClear={() => setImportPreview(null)}
+              onClear={clearImport}
             />
           </div>
         </div>
@@ -381,6 +479,20 @@ export function LabPage() {
         onConfirm={deleteItem}
         onCancel={() => {
           if (!busy) setDeletingItem(null)
+        }}
+      />
+      <ConfirmDialog
+        open={undoTarget !== null}
+        title={t('page.lab.history.undo', '撤销')}
+        message={t(
+          'page.lab.history.undoConfirm',
+          '确定撤销这次变更吗？台账会恢复到变更之前的状态，变更记录仍会保留。',
+        )}
+        confirmText={t('page.lab.history.undo', '撤销')}
+        variant="danger"
+        onConfirm={undoChange}
+        onCancel={() => {
+          if (!busy) setUndoTarget(null)
         }}
       />
     </div>

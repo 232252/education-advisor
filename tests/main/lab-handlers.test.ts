@@ -7,6 +7,17 @@ const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
   getDataDir: vi.fn(() => 'C:\\eaa-data'),
   resolveUploadedFile: vi.fn(async () => ({ path: 'C:\\app-data\\webui-uploads\\lab.json', name: 'lab.json', size: 100 })),
+  downloads: {
+    resolveDestination: vi.fn(() => 'C:\\app-data\\webui-downloads\\lab.json'),
+    finalize: vi.fn(async () => ({
+      ticket: 't1',
+      url: '/download/t1',
+      filename: 'lab.json',
+      mimeType: 'application/json',
+      expiresAt: 1,
+    })),
+    cancel: vi.fn(),
+  },
   fsp: {
     realpath: vi.fn(async (value: string) => value),
     stat: vi.fn(async () => ({ isFile: () => true, size: 100 })),
@@ -33,6 +44,11 @@ vi.mock('../../src/main/services/paths', () => ({ resolveAppDataDir: () => 'C:\\
 vi.mock('../../src/main/services/webui/file-plane', () => ({
   isOpaqueFileId: (value: unknown) => typeof value === 'string' && value.startsWith('f_'),
   resolveUploadedFile: mocks.resolveUploadedFile,
+}))
+vi.mock('../../src/main/services/webui/downloads', () => ({
+  getDownloadService: () => mocks.downloads,
+  isDownloadReference: (value: unknown) =>
+    typeof value === 'string' && value.startsWith('download:'),
 }))
 vi.mock('node:fs/promises', () => ({ default: mocks.fsp }))
 
@@ -245,5 +261,157 @@ describe('lab-handlers IPC boundary', () => {
       success: true,
     })
     expect(mocks.execute.mock.calls[0][0].args).toEqual(['apply', '--plan', JSON.stringify(plan)])
+  })
+
+  it('get 裁掉 changes 的 before/after 全量快照，只留元信息', async () => {
+    mocks.execute.mockResolvedValueOnce({
+      success: true,
+      data: {
+        schemaVersion: 1,
+        revision: 7,
+        buildings: [],
+        floors: [],
+        rooms: [],
+        units: [],
+        experiments: [],
+        sources: [],
+        standardRefs: [],
+        changes: [
+          {
+            id: 'chg_1',
+            kind: 'item-upsert',
+            operator: 'teacher',
+            timestamp: '2026-12-04T00:00:00Z',
+            baseRevision: 6,
+            resultRevision: 7,
+            undoneBy: null,
+            before: { units: [{ id: 'u1' }] },
+            after: { units: [{ id: 'u1' }] },
+          },
+        ],
+      },
+      stderr: '',
+      exitCode: 0,
+    })
+    const result = await call<{ data: { changes: Array<Record<string, unknown>> } }>(
+      IPC.IPC_LAB_GET,
+    )
+    expect(result.success).toBe(true)
+    const change = result.data.changes[0]
+    expect(change).toEqual({
+      id: 'chg_1',
+      kind: 'item-upsert',
+      operator: 'teacher',
+      timestamp: '2026-12-04T00:00:00Z',
+      baseRevision: 6,
+      resultRevision: 7,
+      undoneBy: null,
+    })
+    expect(change.before).toBeUndefined()
+    expect(change.after).toBeUndefined()
+  })
+
+  it('changes 只读，构造 lab changes 并校验 limit', async () => {
+    expect(await call(IPC.IPC_LAB_CHANGES)).toMatchObject({ success: true })
+    expect(mocks.execute).toHaveBeenLastCalledWith({
+      command: 'lab',
+      args: ['changes'],
+      timeout: 30_000,
+      forceRefresh: true,
+    })
+
+    await call(IPC.IPC_LAB_CHANGES, { limit: 20 })
+    expect(mocks.execute.mock.calls.at(-1)?.[0].args).toEqual(['changes', '--limit', '20'])
+
+    for (const bad of [{ limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: 100_000 }]) {
+      expect(await call(IPC.IPC_LAB_CHANGES, bad)).toMatchObject({ success: false })
+    }
+  })
+
+  it('undo 必须显式确认，并校验 changeId', async () => {
+    expect(await call(IPC.IPC_LAB_UNDO, { changeId: 'chg_1' })).toMatchObject({ success: false })
+    expect(mocks.execute).not.toHaveBeenCalled()
+
+    expect(await call(IPC.IPC_LAB_UNDO, { changeId: '../x', confirmed: true })).toMatchObject({
+      success: false,
+    })
+    expect(mocks.execute).not.toHaveBeenCalled()
+
+    expect(await call(IPC.IPC_LAB_UNDO, { changeId: 'chg_1', confirmed: true })).toMatchObject({
+      success: true,
+    })
+    expect(mocks.execute.mock.calls[0][0].args).toEqual([
+      'undo',
+      '--change-id',
+      'chg_1',
+      '--operator',
+      'teacher',
+    ])
+  })
+
+  it('desktop export 先在 dataDir 暂存，再用相对路径导出并复制到目标后清理', async () => {
+    const target = path.resolve('C:\\out', 'lab.json')
+    expect(await call(IPC.IPC_LAB_EXPORT, { targetPath: target })).toMatchObject({
+      success: false,
+    })
+    expect(mocks.execute).not.toHaveBeenCalled()
+
+    // 相对路径必须被拒（Rust 也只接受 dataDir 下的相对路径，宿主这里先挡住）
+    expect(
+      await call(IPC.IPC_LAB_EXPORT, { targetPath: 'out/lab.json', confirmed: true }),
+    ).toMatchObject({ success: false })
+    expect(mocks.execute).not.toHaveBeenCalled()
+
+    expect(
+      await call(IPC.IPC_LAB_EXPORT, { targetPath: target, confirmed: true }),
+    ).toMatchObject({ success: true })
+    const staged = mocks.fsp.copyFile.mock.calls[0][0] as string
+    expect(path.dirname(staged)).toBe(path.join('C:\\eaa-data', 'lab-exports'))
+    expect(mocks.execute.mock.calls[0][0].args).toEqual([
+      'export',
+      '--file',
+      path.join('lab-exports', path.basename(staged)),
+    ])
+    expect(mocks.fsp.copyFile).toHaveBeenLastCalledWith(staged, target)
+    expect(mocks.fsp.rm).toHaveBeenCalledWith(staged, { force: true })
+    expect(mocks.downloads.finalize).not.toHaveBeenCalled()
+  })
+
+  it('WebUI export 只接受受控下载引用，成功 finalize、失败 cancel', async () => {
+    expect(
+      await callEvent(
+        IPC.IPC_LAB_EXPORT,
+        { webUi: true, clientId: 'client-a' },
+        { targetPath: 'C:\\out\\lab.json', confirmed: true },
+      ),
+    ).toMatchObject({
+      success: false,
+      error: expect.stringContaining('controlled download reference'),
+    })
+    expect(mocks.execute).not.toHaveBeenCalled()
+
+    const ok = await callEvent<{ data: { download?: unknown } }>(
+      IPC.IPC_LAB_EXPORT,
+      { webUi: true, clientId: 'client-a' },
+      { targetPath: 'download:t1', confirmed: true },
+    )
+    expect(ok.success).toBe(true)
+    expect(mocks.downloads.resolveDestination).toHaveBeenCalledWith('download:t1', 'client-a')
+    expect(mocks.downloads.finalize).toHaveBeenCalledWith('download:t1', 'client-a')
+    expect(ok.data.download).toBeTruthy()
+
+    mocks.execute.mockResolvedValueOnce({
+      success: false,
+      data: null,
+      stderr: '导出失败',
+      exitCode: 1,
+    })
+    const failed = await callEvent(
+      IPC.IPC_LAB_EXPORT,
+      { webUi: true, clientId: 'client-a' },
+      { targetPath: 'download:t2', confirmed: true },
+    )
+    expect(failed).toMatchObject({ success: false })
+    expect(mocks.downloads.cancel).toHaveBeenCalledWith('download:t2', 'client-a')
   })
 })

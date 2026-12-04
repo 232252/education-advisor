@@ -1,5 +1,6 @@
 import type { LabItem, LabUnit } from '@shared/api/lab'
-import { Archive, Box, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { Archive, Box, ChevronDown, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { useState } from 'react'
 import { Button } from '../../components/Button'
 import { useT } from '../../i18n'
 import { cn } from '../../lib/ui-utils'
@@ -35,6 +36,9 @@ export function UnitPanel({
   const { t } = useT()
   const selected = units.find((unit) => unit.id === selectedUnitId) ?? units[0]
   const query = search.trim().toLocaleLowerCase()
+  const [showMissing, setShowMissing] = useState(false)
+  // Rust 的 item_mutation 在柜体没有 layer 时直接报错；提前禁用并说明原因。
+  const hasLayers = (selected?.layers.length ?? 0) > 0
 
   return (
     <section className="min-w-0 rounded-2xl border border-gray-200/80 dark:border-white/[0.07] bg-white dark:bg-surface-tertiary overflow-hidden">
@@ -51,7 +55,12 @@ export function UnitPanel({
           size="sm"
           icon={<Plus className="h-4 w-4" />}
           onClick={onAdd}
-          disabled={!selected || busy}
+          disabled={!selected || busy || !hasLayers}
+          title={
+            hasLayers
+              ? undefined
+              : t('page.lab.layers.needLayers', '这个柜体还没有分层，请先通过 JSON 导入完整结构')
+          }
         >
           {t('page.lab.item.add', '新增器材')}
         </Button>
@@ -96,12 +105,33 @@ export function UnitPanel({
                   </p>
                 </div>
                 {!!selected.missingFields.length && (
-                  <span className="rounded-full bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-600 dark:text-amber-400">
-                    {t('page.lab.missingFields', '待补 {n} 项').replace(
-                      '{n}',
-                      String(selected.missingFields.length),
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowMissing((value) => !value)}
+                      aria-expanded={showMissing}
+                      data-testid="lab-missing-toggle"
+                      className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-600 dark:text-amber-400"
+                    >
+                      {t('page.lab.missingFields', '待补 {n} 项').replace(
+                        '{n}',
+                        String(selected.missingFields.length),
+                      )}
+                      <ChevronDown
+                        className={cn('h-3 w-3 transition-transform', showMissing && 'rotate-180')}
+                      />
+                    </button>
+                    {showMissing && (
+                      <ul
+                        className="max-w-[16rem] space-y-0.5 text-right text-[11px] text-amber-600 dark:text-amber-400"
+                        data-testid="lab-missing-list"
+                      >
+                        {selected.missingFields.map((field) => (
+                          <li key={field}>{field}</li>
+                        ))}
+                      </ul>
                     )}
-                  </span>
+                  </div>
                 )}
               </div>
               {editor && (

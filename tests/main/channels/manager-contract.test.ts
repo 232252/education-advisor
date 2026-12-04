@@ -157,6 +157,22 @@ describe('ChannelManager 契约', () => {
     expect(adapter.connectCalls).toBe(0)
   })
 
+  it('dsh-im 已接管的频道不再由本进程 test()', async () => {
+    class WeixinFake extends FakeAdapter {
+      override readonly id = 'weixin'
+      override readonly manifest = { ...DEMO_MANIFEST, id: 'weixin', label: '微信' }
+    }
+    const adapter = new WeixinFake()
+    channelManager.register(() => adapter)
+    mocks.settings.channels.weixin = { enabled: true, mode: 'ws' }
+    mocks.secrets['weixin-token'] = 'placeholder-not-real'
+    const result = await channelManager.test('weixin')
+    expect(result.ok).toBe(false)
+    expect(result.message).toMatch(/dsh-im/)
+    // 本机适配器的凭证校验一次都不该跑
+    expect(adapter.validateConfig).not.toHaveBeenCalled()
+  })
+
   it('未配置时 start() 抛错;配置后 start() 注入 ctx(config + getSecret)', async () => {
     mocks.settings.channels.demo = { enabled: true, mode: '' }
     await expect(channelManager.start('demo')).rejects.toThrow(/未配置/)

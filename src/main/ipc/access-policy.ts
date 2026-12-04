@@ -90,6 +90,9 @@ export const CHANNEL_ACCESS_POLICY = {
   [IPC.IPC_LAB_CHECK_EXPERIMENT]: 'public-read',
   [IPC.IPC_LAB_IMPORT_PREVIEW]: 'business-write',
   [IPC.IPC_LAB_IMPORT_APPLY]: 'business-write',
+  [IPC.IPC_LAB_CHANGES]: 'public-read',
+  [IPC.IPC_LAB_UNDO]: 'business-write',
+  [IPC.IPC_LAB_EXPORT]: 'business-write',
 
   // 隐私引擎
   [IPC.IPC_PRIVACY_INIT]: 'host-admin',
