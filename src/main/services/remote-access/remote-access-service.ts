@@ -36,6 +36,10 @@ const STDOUT_LINE_LIMIT_BYTES = 64 * 1024
 
 type RemoteState = RemoteAccessStatus['state']
 
+function officialRelay(): NormalizedRemoteRelay {
+  return { url: REMOTE_DEFAULT_RELAY, origin: new URL(REMOTE_DEFAULT_RELAY).origin }
+}
+
 interface ActiveAgent {
   process: ChildProcessWithoutNullStreams
   intentionalExit: boolean
@@ -116,23 +120,23 @@ export class RemoteAccessService {
     return run
   }
 
-  private relayInput(): NormalizedRemoteRelay {
+  /**
+   * 「自部署中继」关着一律走官方中继(设置里残留的自填地址不生效);
+   * 打开后才采用自填地址,非法时返回 null,由调用方报错——不偷偷回落到官方中继。
+   */
+  private relayInput(): NormalizedRemoteRelay | null {
     const general = settingsService.getSettings().general
-    return (
-      normalizeRemoteRelayUrl(general.remoteRelayUrl, {
-        allowInsecureHttp: allowsInsecureRemoteRelay(process.env, app.isPackaged),
-      }) ?? {
-        url: REMOTE_DEFAULT_RELAY,
-        origin: new URL(REMOTE_DEFAULT_RELAY).origin,
-      }
-    )
+    if (general.remoteRelaySelfHosted !== true) return officialRelay()
+    return normalizeRemoteRelayUrl(general.remoteRelayUrl, {
+      allowInsecureHttp: allowsInsecureRemoteRelay(process.env, app.isPackaged),
+    })
   }
 
   private configKey(): string {
     const general = settingsService.getSettings().general
     return [
       general.remoteAccessEnabled === true ? '1' : '0',
-      this.relayInput().url,
+      this.relayInput()?.url ?? '',
       general.remoteAccessAllowRelay === false ? '0' : '1',
     ].join('|')
   }
@@ -145,7 +149,7 @@ export class RemoteAccessService {
     return {
       enabled: general.remoteAccessEnabled === true,
       state: pairingExpired ? 'online' : this.state,
-      relayUrl: this.relayInput().url,
+      relayUrl: this.relayInput()?.url ?? '',
       deviceId: this.identity?.deviceId ?? null,
       pairing: pairingExpired ? null : this.pairing,
       pairingExpiresAt: pairingExpired ? null : this.pairingExpiresAt,
@@ -203,9 +207,7 @@ export class RemoteAccessService {
       return
     }
 
-    const relay = normalizeRemoteRelayUrl(general.remoteRelayUrl, {
-      allowInsecureHttp: allowsInsecureRemoteRelay(process.env, app.isPackaged),
-    })
+    const relay = this.relayInput()
     if (!relay) {
       await this.stopInner()
       this.state = 'error'
@@ -320,6 +322,8 @@ export class RemoteAccessService {
       surface: 'remote-web',
       allowedOrigins: [relay.origin],
       extraSecurityHeaders: remoteWebSecurityHeaders(this.inlineScriptHashes(rendererRoot)),
+      // 中继以 /app/<deviceId>/ 前缀暴露远程面;dsh-im 代理据此映射重定向与 Cookie Path。
+      externalBasePath: `/app/${identity.deviceId}`,
     })
     this.gateway = gateway
 

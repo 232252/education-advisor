@@ -9,6 +9,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useT } from '../../i18n'
 import { cn } from '../../lib/ui-utils'
 import { OPEN_CONNECTION_CENTER } from './open-connection-center'
+import { REMOTE_POPOVER_SELECTOR } from './RemoteAccessCenter'
 
 const ConnectionCenterPanel = lazy(() =>
   import('./ConnectionCenterPanel').then((m) => ({ default: m.ConnectionCenterPanel })),
@@ -26,6 +27,8 @@ export function ConnectionCenter() {
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node
       if (rootRef.current?.contains(target) || panelRef.current?.contains(target)) return
+      // 面板标题栏里的手机图标有自己的弹层(portal 到 body):在它里面点不算「点外面」。
+      if (target instanceof Element && target.closest(REMOTE_POPOVER_SELECTOR)) return
       setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {

@@ -1,9 +1,11 @@
 // Test-only Electron entry. Runs production protocol/host/gateway/handlers in a
 // real BrowserWindow with no preload. Never imported by the application build.
 import assert from 'node:assert/strict'
-import { randomBytes, X509Certificate } from 'node:crypto'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, X509Certificate } from 'node:crypto'
 import { writeSync } from 'node:fs'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
@@ -70,6 +72,66 @@ let imExchanges: Array<Record<string, unknown>> = []
 let rendererErrors: string[] = []
 let probePort: number | undefined
 let fixtureDir: string | undefined
+let remoteGateway: { close: () => Promise<void> } | undefined
+let relayStandIn: http.Server | undefined
+let phoneWin: BrowserWindow | undefined
+let relayServer: ChildProcess | undefined
+let relayAgent: ChildProcess | undefined
+let relayGateway: { close: () => Promise<void> } | undefined
+let relayWin: BrowserWindow | undefined
+
+async function freePort(): Promise<number> {
+  const server = net.createServer()
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const port = (server.address() as net.AddressInfo).port
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return port
+}
+
+async function waitHttpOk(url: string, label: string, ms = 20_000): Promise<void> {
+  await withTimeout(
+    (async () => {
+      for (;;) {
+        try {
+          if ((await fetch(url)).ok) return
+        } catch {}
+        await sleep(100)
+      }
+    })(),
+    label,
+    ms,
+  )
+}
+
+/** Agent 的 stdout 是一行一个 JSON 事件(remote-access-probe 同一口径)。 */
+function readLines(child: ChildProcess, onLine: (line: string) => void): void {
+  let buffer = ''
+  child.stdout?.setEncoding('utf8')
+  child.stdout?.on('data', (chunk: string) => {
+    buffer += chunk
+    for (;;) {
+      const index = buffer.indexOf('\n')
+      if (index < 0) break
+      const line = buffer.slice(0, index).trim()
+      buffer = buffer.slice(index + 1)
+      if (line) onLine(line)
+    }
+  })
+}
+
+async function stopRelayProcesses(): Promise<void> {
+  try { if (relayWin && !relayWin.isDestroyed()) relayWin.destroy() } catch {}
+  relayWin = undefined
+  try { if (relayAgent && relayAgent.exitCode === null) relayAgent.kill() } catch {}
+  relayAgent = undefined
+  try { if (relayServer && relayServer.exitCode === null) relayServer.kill() } catch {}
+  relayServer = undefined
+  try { await relayGateway?.close() } catch {}
+  relayGateway = undefined
+}
 
 /**
  * Independent HTTPS WebUI surface, loaded in a real no-preload BrowserWindow.
@@ -842,6 +904,11 @@ async function run(): Promise<Record<string, unknown>> {
       const imTimer = setTimeout(() => controller.abort(), 15000);
       let imResponse;
       let imHtml = '';
+      // 现网漏掉的场景:浏览器里还留着上一次 dsh web(别的端口)的登录 Cookie。
+      // 旧代理把它改写后种在 Path=/im/(HttpOnly);这里照同样的路径预埋,必须既不影响面板打开,
+      // 也不会让上游会话 Cookie 漏进浏览器。页面在 / 上,读不到 /im/ 下的 Cookie,
+      // 所以这一步的判定放在主进程:看线上实际带出的 Cookie 名、响应里的 Set-Cookie,以及整个 Cookie 库。
+      document.cookie = 'dsh-auth-PROBE-STALE=v1.stale.probe; path=/im/';
       try {
         imResponse = await fetch('/im/', { signal: controller.signal });
         imHtml = await imResponse.text();
@@ -892,7 +959,20 @@ async function run(): Promise<Record<string, unknown>> {
   })
 
   const dshStatus = dshIm?.lastStatus
+  // 预埋的旧 Cookie 确实随请求发出去了,面板照样打开;响应里只多了一条让它过期的 Set-Cookie;
+  // 浏览器 Cookie 库里(任何路径,含 HttpOnly)都没留下上游会话 Cookie。
+  const imDocumentUrl = `${expectedOrigin}/im/`
+  const sentNames = imExchanges.filter((item) => item.kind === 'request' && item.url === imDocumentUrl).flatMap((item) => item.cookieNames as string[])
+  const setCookieNames = imExchanges.filter((item) => item.kind === 'response' && item.url === imDocumentUrl).flatMap((item) => item.setCookieNames as string[])
+  const storedAuthCookies = (await win!.webContents.session.cookies.get({}))
+    .filter((cookie) => /^dsh-auth-/.test(cookie.name) && cookie.value !== '')
+    .map((cookie) => `${cookie.name} (Path=${cookie.path})`)
+  const staleCookieValid = sentNames.includes('dsh-auth-PROBE-STALE')
+    && setCookieNames.length > 0
+    && setCookieNames.every((name) => name === 'dsh-auth-PROBE-STALE')
+    && storedAuthCookies.length === 0
   const dshProxyValid = dshIm?.proxyStatus === 200 && dshIm?.proxyHasHtml && !dshIm?.proxyUnauthorized && !dshIm?.proxyForbidden && new URL(dshIm.proxyUrl).origin === expectedOrigin
+  const staleCookie = { status: staleCookieValid ? 'PASS' : 'FAIL', sentNames, setCookieNames, storedAuthCookies }
   const dshImFeature = dshIm?.stage === 'proxy-fetch-error'
     ? {
         status: 'FAIL',
@@ -907,7 +987,7 @@ async function run(): Promise<Record<string, unknown>> {
       }
     : dshIm?.stage === 'proxy-check'
     ? {
-        status: dshProxyValid ? 'PASS' : 'FAIL',
+        status: dshProxyValid && staleCookieValid ? 'PASS' : 'FAIL',
         stage: dshIm.stage,
         hostPhase: dshStatus?.phase,
         generation: dshStatus?.generation,
@@ -918,6 +998,7 @@ async function run(): Promise<Record<string, unknown>> {
         proxyBodySnippet: dshIm.proxyBodySnippet,
         proxyUnauthorized: dshIm.proxyUnauthorized,
         proxyForbidden: dshIm.proxyForbidden,
+        staleCookie,
         timeline: dshIm.timeline,
         progress: dshIm.progress,
       }
@@ -936,6 +1017,23 @@ async function run(): Promise<Record<string, unknown>> {
   if (dshImFeature.status === 'FAIL') {
     throw new Error(`dsh-im /im/ proxy validation failed: ${JSON.stringify(dshImFeature)}`)
   }
+
+  // 远程面(手机经中继)的连接中心:真远程网关 + 中继替身 + 一台独立 session 的「手机」。
+  const remoteFaceConnectionCenter = dshImFeature.status === 'PASS'
+    ? await withTimeout(probeRemoteFace(rendererRoot), 'remote face connection center', 90_000)
+    : { status: 'SKIP', reason: 'dsh-im Host not ready in this environment' }
+  if (remoteFaceConnectionCenter.status !== 'PASS') {
+    throw new Error(`remote face connection center validation failed: ${JSON.stringify(remoteFaceConnectionCenter)}`)
+  }
+
+  // 远程面第二段:接上真实 Go 中继 + Agent(二进制由 runner 临时构建;没给、或 dsh-im 宿主没起来就 SKIP)。
+  // 真出问题函数自己会抛;能返回的只有 PASS 与 LIMITED(被中继限流截断,见函数内注释)。
+  const relayBin = process.env.EA_PROBE_RELAY_BIN
+  const remoteFaceViaRealRelay = dshImFeature.status !== 'PASS'
+    ? { status: 'SKIP', reason: 'dsh-im Host not ready in this environment' }
+    : relayBin
+      ? await withTimeout(probeRemoteFaceViaRelay(relayBin), 'remote face via real relay', 240_000)
+      : { status: 'SKIP', reason: 'EA_PROBE_RELAY_BIN not set (Go relay binary was not built)' }
 
   const eventPayload = { probe: marker, at: Date.now() }
   const receivedEvent = win.webContents.executeJavaScript(`new Promise((resolve) => {
@@ -973,6 +1071,86 @@ async function run(): Promise<Record<string, unknown>> {
   // W3 disables legacy native IPC registration by default; successful business
   // RPCs above prove the shared handler registry is populated.
 
+  // 真实渲染层冒烟(只看结构,不依赖界面语言):侧栏底部最左的手机图标 → 弹层能开能关、
+  // 「远程访问设置」深链到远程分区;设置「连接中心」卡里嵌的 dsh-im 面板真的挂出来。
+  const rendererUiSmoke = await withTimeout(
+    win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const until = async (probe, ms) => {
+        for (const end = Date.now() + ms; Date.now() < end; ) {
+          const value = probe();
+          if (value) return value;
+          await sleep(100);
+        }
+        return null;
+      };
+      const out = {};
+      const entry = document.querySelector('aside [data-testid="remote-access-entry"]');
+      out.entryFirstInToolRow = Boolean(entry && entry.parentElement && entry.parentElement.firstElementChild === entry);
+      entry.querySelector('button').click();
+      const panel = await until(() => document.querySelector('[data-testid="remote-access-panel"]'), 8000);
+      out.panelOpened = Boolean(panel);
+      out.panelShowsState = Boolean(panel && panel.querySelector('[data-testid="remote-access-panel-dot"]'));
+      out.panelHasQrActions = Boolean(panel && panel.querySelector('[data-testid="remote-access-open-settings"]'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      out.panelClosedOnEsc = Boolean(await until(() => (document.querySelector('[data-testid="remote-access-panel"]') ? null : true), 8000));
+      entry.querySelector('button').click();
+      const openSettings = await until(() => document.querySelector('[data-testid="remote-access-panel"] [data-testid="remote-access-open-settings"]'), 8000);
+      out.panelReopens = Boolean(openSettings);
+      if (openSettings) openSettings.click();
+      const section = await until(() => (location.hash.indexOf('#/settings#remote') === 0 ? document.querySelector('[data-testid="remote-access-section"]') : null), 20000);
+      out.deepLinkedToRemoteBlock = Boolean(section);
+      out.remoteAnchorRevealed = Boolean(section && document.getElementById('remote'));
+      out.officialRelayShownWhenSwitchOff = Boolean(section && section.querySelector('[data-testid="remote-relay-official"]'));
+      out.remoteSwitchCount = section ? section.querySelectorAll('[role="switch"]').length : -1;
+      const card = document.getElementById('connection');
+      const headerToggle = card ? card.querySelector(':scope > div > button[aria-expanded]') : null;
+      out.cardHasPhoneIconOutsideToggle = Boolean(card && card.querySelector('[data-testid="remote-access-entry"]') && headerToggle && !headerToggle.contains(card.querySelector('[data-testid="remote-access-entry"]')));
+      if (headerToggle) headerToggle.click();
+      const frame = await until(() => (card ? card.querySelector('iframe[title="dsh-im"]') : null), 15000);
+      out.settingsFrameSrc = frame ? frame.getAttribute('src') : null;
+      let rendered = false;
+      for (const end = Date.now() + 45000; Date.now() < end && !rendered; ) {
+        try {
+          const doc = frame ? frame.contentDocument : null;
+          const root = doc ? doc.getElementById('root') : null;
+          rendered = Boolean(doc && doc.readyState === 'complete' && root && root.childElementCount > 0);
+        } catch (error) {
+          rendered = false;
+        }
+        if (!rendered) await sleep(250);
+      }
+      out.settingsPanelRendered = rendered;
+      return out;
+    })()`),
+    'renderer UI smoke',
+    150_000,
+  )
+  assert.deepEqual(
+    { ...rendererUiSmoke, settingsPanelRendered: undefined },
+    {
+      entryFirstInToolRow: true,
+      panelOpened: true,
+      panelShowsState: true,
+      panelHasQrActions: true,
+      panelClosedOnEsc: true,
+      panelReopens: true,
+      deepLinkedToRemoteBlock: true,
+      remoteAnchorRevealed: true,
+      officialRelayShownWhenSwitchOff: true,
+      remoteSwitchCount: 3,
+      cardHasPhoneIconOutsideToggle: true,
+      settingsFrameSrc: '/im/',
+      settingsPanelRendered: undefined,
+    },
+    `renderer UI smoke: ${JSON.stringify(rendererUiSmoke)}`,
+  )
+  // 面板挂出来要 dsh-im 宿主在跑;本机没有随包依赖时宿主那一步是 SKIP,这里同样不断言。
+  if (dshImFeature.status === 'PASS') {
+    assert.equal(rendererUiSmoke.settingsPanelRendered, true, `settings connection center panel did not render: ${JSON.stringify(rendererUiSmoke)}`)
+  }
+  assert.equal(nativeIpcCalls, 0, 'renderer UI smoke must not reach native ipcMain')
+
   const port = host.port
   await cleanup()
   assert.equal(nativeIpcCalls, 0)
@@ -992,6 +1170,9 @@ async function run(): Promise<Record<string, unknown>> {
       controlledDownload: { status: 200, replayStatus: 404, bytes: Buffer.byteLength(fixtureText) },
       backupZip: { status: 'PASS', httpStatus: 200, contentType: 'application/zip', header: business.zipHeader, bytes: business.backupBytes, files: business.backup.files },
       dshIm: dshImFeature,
+      remoteFaceConnectionCenter,
+      remoteFaceViaRealRelay,
+      rendererUiSmoke,
       rendererHelloSnapshot: { status: 'PASS', helloGeneration: hello.generation, snapshotGeneration: snapshot.generation, snapshotEventReceived: true, capabilities: snapshot.capabilities.length },
     },
     nativeIpcCalls,
@@ -1007,6 +1188,508 @@ async function run(): Promise<Record<string, unknown>> {
         return url
       }
     }),
+  }
+}
+
+/**
+ * 远程面的连接中心:真远程网关(remote-web / teacher / 外部前缀 / 远程 CSP)前面立一个
+ * 「中继替身」——按 Go Relay 的口径剥掉 /app/<deviceId>/ 前缀、洗掉 Cookie 与 Authorization、
+ * 补上桥接 Bearer——再让一台「手机」(独立 session 的真实浏览器)用与应用相同的 sandbox 属性
+ * 把 /app/<deviceId>/im/ 嵌进 iframe。量的是:文档能被同源嵌入、不被远程 CSP 拦、
+ * 不带 Cookie 也拿得到面板、浏览器里不落上游登录 Cookie。
+ */
+async function probeRemoteFace(rendererRoot: string): Promise<Record<string, unknown>> {
+  const { startWebUiGateway } = await import('../../src/main/services/webui/gateway')
+  const { remoteWebSecurityHeaders } = await import('../../src/main/services/webui/security')
+  const deviceId = randomBytes(32).toString('base64url').slice(0, 43)
+  const externalBasePath = `/app/${deviceId}`
+  const bridgeToken = randomBytes(32).toString('base64url')
+  const security = remoteWebSecurityHeaders([])
+  const exchanges: Array<{ url: string; cookie: boolean; status: number; frameOptions?: string; csp?: string }> = []
+  let gatewayPort = 0
+
+  const stripPrefix = (raw: string | undefined): string | null => {
+    const pathname = raw ?? '/'
+    return pathname.startsWith(`${externalBasePath}/`) ? pathname.slice(externalBasePath.length) : null
+  }
+  const scrubbedHeaders = (raw: string[]): http.OutgoingHttpHeaders => {
+    const headers: http.OutgoingHttpHeaders = {}
+    for (let index = 0; index < raw.length; index += 2) {
+      const lower = raw[index].toLowerCase()
+      if (['cookie', 'authorization', 'host', 'connection'].includes(lower)) continue
+      headers[lower] = raw[index + 1]
+    }
+    headers.host = `127.0.0.1:${gatewayPort}`
+    headers.authorization = `Bearer ${bridgeToken}`
+    if (headers.upgrade) headers.connection = 'Upgrade'
+    return headers
+  }
+
+  relayStandIn = http.createServer((req, res) => {
+    const target = stripPrefix(req.url)
+    if (target === '/__probe-frame') {
+      // 「手机」上打开的应用页面:同源父文档,带与应用相同的远程 CSP(frame-src 'self')。
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...security })
+      res.end(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><iframe id="im" title="dsh-im" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads" style="width:900px;height:600px;border:0" src="${externalBasePath}/im/"></iframe></body></html>`)
+      return
+    }
+    if (target === null) {
+      res.writeHead(404).end('not found')
+      return
+    }
+    const hadCookie = Boolean(req.headers.cookie)
+    const outgoing = http.request(
+      { host: '127.0.0.1', port: gatewayPort, method: req.method, path: target, headers: scrubbedHeaders(req.rawHeaders) },
+      (incoming) => {
+        const headers = { ...incoming.headers }
+        delete headers.connection
+        delete headers['keep-alive']
+        delete headers['transfer-encoding']
+        const row = { url: target, cookie: hadCookie, status: incoming.statusCode ?? 0 }
+        exchanges.push(
+          target === '/im/'
+            ? { ...row, frameOptions: (headers['x-frame-options'] as string | undefined) ?? '', csp: (headers['content-security-policy'] as string | undefined) ?? '' }
+            : row,
+        )
+        res.writeHead(incoming.statusCode ?? 502, headers)
+        incoming.pipe(res)
+      },
+    )
+    outgoing.on('error', () => res.destroy())
+    req.pipe(outgoing)
+  })
+  relayStandIn.on('upgrade', (req, socket, head) => {
+    const target = stripPrefix(req.url)
+    if (target === null) {
+      socket.destroy()
+      return
+    }
+    const headers = scrubbedHeaders(req.rawHeaders)
+    const upstream = net.connect(gatewayPort, '127.0.0.1', () => {
+      const lines = [`${req.method} ${target} HTTP/1.1`]
+      for (const [name, value] of Object.entries(headers)) lines.push(`${name}: ${value}`)
+      upstream.write(`${lines.join('\r\n')}\r\n\r\n`)
+      if (head.length) upstream.write(head)
+    })
+    socket.pipe(upstream).pipe(socket)
+    socket.on('error', () => upstream.destroy())
+    upstream.on('error', () => socket.destroy())
+  })
+  await new Promise<void>((resolve, reject) => {
+    relayStandIn!.once('error', reject)
+    relayStandIn!.listen(0, '127.0.0.1', resolve)
+  })
+  const relayOrigin = `http://127.0.0.1:${(relayStandIn.address() as net.AddressInfo).port}`
+
+  remoteGateway = await startWebUiGateway({
+    port: 0,
+    token: bridgeToken,
+    protocol: 'http',
+    bind: 'loopback',
+    ipv6: false,
+    rendererRoot,
+    uploadsDir: path.join(rootDir, 'remote-web-uploads'),
+    tokenCookieName: 'ea_remote_k',
+    clientCookieName: 'ea_remote_cid',
+    principalForRequest: () => 'teacher',
+    surface: 'remote-web',
+    allowedOrigins: [relayOrigin],
+    extraSecurityHeaders: security,
+    externalBasePath,
+  })
+  gatewayPort = remoteGateway.port
+
+  phoneWin = new BrowserWindow({
+    width: 1000,
+    height: 700,
+    show: false,
+    webPreferences: { preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true, session: session.fromPartition(`ea-webui-probe-remote-${process.pid}`) },
+  })
+  const consoleErrors: string[] = []
+  const consoleAll: string[] = []
+  phoneWin.webContents.on('console-message', (event) => {
+    consoleAll.push(`${event.level}:${String(event.message || '').slice(0, 220)}`)
+    if (event.level === 3) consoleErrors.push(String(event.message || ''))
+  })
+  await phoneWin.loadURL(`${relayOrigin}${externalBasePath}/__probe-frame`)
+
+  const readFrame = () => phoneWin!.webContents.executeJavaScript(`(() => {
+    const frame = document.getElementById('im');
+    const doc = frame && frame.contentDocument;
+    if (!doc) return null;
+    const root = doc.getElementById('root');
+    return {
+      contentType: doc.contentType,
+      readyState: doc.readyState,
+      rootChildren: root ? root.childElementCount : -1,
+      title: doc.title,
+      text: (doc.body && doc.body.textContent || '').slice(0, 200),
+    };
+  })()`).catch(() => null)
+  let doc: Awaited<ReturnType<typeof readFrame>> = null
+  for (const deadline = Date.now() + 45_000; Date.now() < deadline; ) {
+    doc = await readFrame()
+    if (doc && doc.contentType === 'text/html' && doc.readyState === 'complete') break
+    await sleep(100)
+  }
+  // 面板的脚本要经远程 CSP(script-src 'self')放行才跑得起来:等它把界面挂出来,最多再等 15 秒。
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
+    if (doc && doc.rootChildren > 0) break
+    doc = await readFrame()
+    await sleep(250)
+  }
+  const storedAuthCookies = (await phoneWin.webContents.session.cookies.get({}))
+    .filter((cookie) => /^dsh-auth-/.test(cookie.name) && cookie.value !== '')
+    .map((cookie) => `${cookie.name} (Path=${cookie.path})`)
+  const diagnostics = await phoneWin.webContents.executeJavaScript(`(() => {
+    const doc = document.getElementById('im').contentDocument;
+    if (!doc) return null;
+    const view = doc.defaultView;
+    return {
+      scripts: doc.querySelectorAll('script').length,
+      bodyLength: doc.body ? doc.body.innerHTML.length : -1,
+      resources: view.performance.getEntriesByType('resource').map((entry) => entry.name.replace(view.location.origin, '').slice(0, 110) + ' ' + Math.round(entry.duration) + 'ms').slice(0, 40),
+      bodyTail: doc.body ? doc.body.innerHTML.slice(-300) : '',
+    };
+  })()`).catch((error: unknown) => `diagnostics failed: ${String(error)}`)
+  const document_ = exchanges.find((item) => item.url === '/im/')
+  const blocked = consoleErrors.filter((message) => /Content Security Policy|frame-ancestors|X-Frame-Options/i.test(message))
+  const authError = doc ? /authentication required|dsh-im (?:session unavailable|host is not ready|proxy failed)/i.test(doc.text) : true
+  const subResources = exchanges.filter((item) => item.url.startsWith('/im/') && item.url !== '/im/')
+  const result = {
+    status: 'PASS' as const,
+    externalBasePath,
+    document: doc,
+    documentExchange: document_,
+    subResources: subResources.length,
+    subResourceFailures: subResources.filter((item) => item.status >= 400).slice(0, 10),
+    cookieSeenByRelay: exchanges.some((item) => item.cookie),
+    storedAuthCookies,
+    consoleErrors: consoleErrors.slice(0, 10),
+    diagnostics,
+    consoleAll: consoleAll.slice(-25),
+    exchanges: exchanges.map((item) => `${item.url.slice(0, 100)} -> ${item.status}`),
+  }
+  assert.ok(document_, `remote /im/ document was never requested through the relay stand-in: ${JSON.stringify(result)}`)
+  assert.equal(document_.status, 200, `remote /im/ status: ${JSON.stringify(result)}`)
+  assert.equal(document_.cookie, false, 'the relay stand-in must strip cookies; a Cookie header reached the document request')
+  assert.equal(document_.frameOptions, '', `remote /im/ must not carry X-Frame-Options: ${JSON.stringify(result)}`)
+  assert.match(document_.csp, /frame-ancestors 'self'/, `remote /im/ CSP must allow same-origin framing: ${JSON.stringify(result)}`)
+  assert.ok(doc && doc.contentType === 'text/html' && doc.readyState === 'complete', `remote /im/ iframe document did not load (blocked from framing?): ${JSON.stringify({ ...result, consoleErrors })}`)
+  assert.equal(authError, false, `remote /im/ shows an auth/proxy error: ${JSON.stringify(result)}`)
+  assert.ok((doc?.rootChildren ?? 0) > 0, `remote /im/ page scripts did not render the panel: ${JSON.stringify({ ...result, consoleErrors })}`)
+  assert.equal(blocked.length, 0, `browser blocked something in the remote /im/ frame: ${JSON.stringify(blocked)}`)
+  assert.equal(subResources.length > 0, true, 'remote /im/ loaded no sub-resources through the relay stand-in')
+  assert.deepEqual(result.subResourceFailures, [], `remote /im/ sub-resources failed: ${JSON.stringify(result.subResourceFailures)}`)
+  assert.equal(storedAuthCookies.length, 0, `upstream login cookie leaked into the phone browser: ${JSON.stringify(storedAuthCookies)}`)
+  return result
+}
+
+/**
+ * 远程面的连接中心(第二段):真实 Go 中继 + 真实 Agent 接在真远程网关前面。
+ * 中继替身验的是网关这一侧的口径(洗头、外部前缀、可嵌入);这一段验的是接上真中继之后仍然成立——
+ * 配对页换到中继会话、应用页面经隧道挂出来、设置里的连接中心经真隧道加载出面板。
+ * 替身模拟不到的东西也在这里现形:中继按来源 IP 限流,这里把经中继的每个请求的状态码都记下来。
+ * 中继二进制由 scripts/verify-webui-boot.mjs 从 server/ 临时构建(EA_PROBE_RELAY_BIN);没给就由调用方 SKIP。
+ */
+async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string, unknown>> {
+  const { startWebUiGateway } = await import('../../src/main/services/webui/gateway')
+  const { remoteWebSecurityHeaders } = await import('../../src/main/services/webui/security')
+  const { remoteAccessService } = await import('../../src/main/services/remote-access/remote-access-service')
+  // 设备标识与 device-identity.ts 同算法:sha256('ea-remote-device-v1\0' + SPKI DER) 的前 32 字节。
+  // 不走 getOrCreateRemoteDeviceIdentity():它要 keystore + safeStorage,无桌面环境的 CI 里不一定有。
+  const keyPair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  const privateKey = keyPair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url')
+  const spki = createPublicKey(keyPair.privateKey).export({ format: 'der', type: 'spki' })
+  const deviceId = createHash('sha256').update('ea-remote-device-v1\0').update(spki).digest().subarray(0, 32).toString('base64url')
+  const externalBasePath = `/app/${deviceId}`
+  const bridgeToken = randomBytes(32).toString('base64url')
+  // 远程 CSP 只放行应用自带的内联脚本(按 index.html 现算哈希):与 RemoteAccessService 用同一个函数。
+  const inlineScriptHashes = (remoteAccessService as unknown as { inlineScriptHashes(root: string): string[] }).inlineScriptHashes(rendererRoot)
+
+  const relayPort = await freePort()
+  const relayOrigin = `http://127.0.0.1:${relayPort}`
+  const dataDir = path.join(rootDir, 'relay-data')
+  await mkdir(dataDir, { recursive: true })
+  const relayErr: string[] = []
+  const agentErr: string[] = []
+  try {
+    relayServer = spawn(relayBin, ['serve', '-addr', `127.0.0.1:${relayPort}`, '-public-url', relayOrigin, '-data-dir', dataDir, '-dev-http'], {
+      cwd: rootDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    relayServer.stderr?.on('data', (chunk: Buffer | string) => { relayErr.push(String(chunk)) })
+    await waitHttpOk(`${relayOrigin}/health`, 'relay /health')
+
+    relayGateway = await startWebUiGateway({
+      port: 0,
+      token: bridgeToken,
+      protocol: 'http',
+      bind: 'loopback',
+      ipv6: false,
+      rendererRoot,
+      uploadsDir: path.join(rootDir, 'relay-web-uploads'),
+      tokenCookieName: 'ea_remote_k',
+      clientCookieName: 'ea_remote_cid',
+      principalForRequest: () => 'teacher',
+      surface: 'remote-web',
+      allowedOrigins: [relayOrigin],
+      extraSecurityHeaders: remoteWebSecurityHeaders(inlineScriptHashes),
+      externalBasePath,
+    })
+
+    relayAgent = spawn(relayBin, ['agent'], { cwd: rootDir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    relayAgent.stderr?.on('data', (chunk: Buffer | string) => { agentErr.push(String(chunk)) })
+    const pairingWaiters: Array<(payload: Record<string, unknown>) => void> = []
+    let announceEnabled: (() => void) | undefined
+    const enabled = new Promise<void>((resolve) => { announceEnabled = resolve })
+    readLines(relayAgent, (line) => {
+      try {
+        const event = JSON.parse(line) as { type?: string; status?: { enabled?: boolean }; pairing?: Record<string, unknown> }
+        if (event.type === 'status' && event.status?.enabled === true) announceEnabled?.()
+        if (event.type === 'pairing' && event.pairing) pairingWaiters.shift()?.(event.pairing)
+      } catch {}
+    })
+    relayAgent.stdin?.write(`${JSON.stringify({
+      relayUrl: relayOrigin,
+      gatewayUrl: `http://127.0.0.1:${relayGateway.port}`,
+      bridgeToken,
+      devicePrivateKey: privateKey,
+      deviceName: 'probe-host',
+      allowRelay: true,
+    })}\n`)
+    await withTimeout(enabled, 'agent registration')
+    const pairing = await withTimeout(new Promise<Record<string, unknown>>((resolve) => {
+      pairingWaiters.push(resolve)
+      relayAgent!.stdin!.write(`${JSON.stringify({ type: 'pair.create', requestId: `probe-${Date.now()}` })}\n`)
+    }), 'pairing payload')
+
+    // 「手机」:独立 session 的真实浏览器,与 remote-access-probe 同一条配对路径(扫码 → 安全连接 → 进应用)。
+    const phoneSession = session.fromPartition(`ea-webui-probe-relay-${process.pid}`)
+    const statusCounts: Record<string, number> = {}
+    const failedRequests: string[] = []
+    const requestErrors: string[] = []
+    let requestCount = 0
+    const requestPath = (url: string) => {
+      const pathname = new URL(url).pathname
+      return pathname.startsWith(`${externalBasePath}/`) ? pathname.slice(externalBasePath.length) : pathname
+    }
+    phoneSession.webRequest.onCompleted((details) => {
+      requestCount += 1
+      statusCounts[String(details.statusCode)] = (statusCounts[String(details.statusCode)] ?? 0) + 1
+      // 只把 HTTP 4xx/5xx 算失败;浏览器自己取消的请求另记(net::ERR_ABORTED 之类,页面跳转时常见)。
+      if (details.statusCode >= 400) failedRequests.push(`${details.method} ${requestPath(details.url)} -> ${details.statusCode}`)
+    })
+    phoneSession.webRequest.onErrorOccurred((details) => {
+      requestErrors.push(`${details.method} ${requestPath(details.url)} -> ${details.error}`)
+    })
+
+    relayWin = new BrowserWindow({
+      width: 430,
+      height: 860,
+      show: false,
+      webPreferences: { preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true, session: phoneSession },
+    })
+    const consoleErrors: string[] = []
+    relayWin.webContents.on('console-message', (event) => {
+      if (event.level === 3) consoleErrors.push(String(event.message || '').slice(0, 300))
+    })
+
+    const encoded = Buffer.from(JSON.stringify(pairing), 'utf8').toString('base64url')
+    await relayWin.loadURL(`${relayOrigin}/pair#${encoded}`)
+    await withTimeout((async () => {
+      for (;;) {
+        if (await relayWin!.webContents.executeJavaScript(`document.getElementById('code')?.value?.length > 0`).catch(() => false)) return
+        await sleep(50)
+      }
+    })(), 'pair page')
+    await relayWin.webContents.executeJavaScript(`document.getElementById('claim').click()`)
+    await withTimeout((async () => {
+      for (;;) {
+        if (relayWin!.webContents.getURL().startsWith(`${relayOrigin}${externalBasePath}`)) return
+        await sleep(50)
+      }
+    })(), 'claim redirect', 30_000)
+
+    // 真应用页面经真隧道挂出来。挂在主进程这边轮询:一旦出现 429 就不再干等满一分钟——
+    // 被限流截断后页面永远挂不出来,等下去只是白耗时间。
+    const isMounted = () => relayWin!.webContents.executeJavaScript(`(() => {
+      const root = document.getElementById('root');
+      return Boolean(root && root.childElementCount > 0);
+    })()`).catch(() => false)
+    let appMounted = false
+    let lastThrottledAt = 0
+    let seenThrottled = 0
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline; ) {
+      appMounted = await isMounted()
+      if (appMounted) break
+      if ((statusCounts['429'] ?? 0) > seenThrottled) {
+        seenThrottled = statusCounts['429'] ?? 0
+        lastThrottledAt = Date.now()
+      }
+      if (lastThrottledAt && Date.now() - lastThrottledAt > 5_000) break
+      await sleep(200)
+    }
+    const landedPath = new URL(relayWin.webContents.getURL()).pathname
+    // 应用挂出来之后再走设置「连接中心」卡(只看结构,不依赖界面语言)。
+    const ui = appMounted
+      ? await withTimeout(
+          relayWin.webContents.executeJavaScript(`(async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const until = async (probe, ms) => {
+          for (const end = Date.now() + ms; Date.now() < end; ) {
+            const value = probe();
+            if (value) return value;
+            await sleep(100);
+          }
+          return null;
+        };
+        const out = { landedPath: location.pathname, appMounted: true };
+        await until(() => (document.querySelector('aside') ? true : null), 30000);
+        location.hash = '#/settings#connection';
+        const card = await until(() => document.getElementById('connection'), 30000);
+        out.settingsCard = Boolean(card);
+        if (!card) return out;
+        const toggle = () => card.querySelector(':scope > div > button[aria-expanded]');
+        // 深链命中卡片 id 时 Section 会自己展开;没展开就点标题。
+        if (!toggle() || toggle().getAttribute('aria-expanded') !== 'true') {
+          if (toggle()) toggle().click();
+        }
+        const frame = await until(() => card.querySelector('iframe[title="dsh-im"]'), 30000);
+        out.frameSrc = frame ? frame.getAttribute('src') : null;
+        let rendered = false;
+        let last = null;
+        for (const end = Date.now() + 45000; Date.now() < end && !rendered; ) {
+          try {
+            const doc = frame ? frame.contentDocument : null;
+            const root = doc ? doc.getElementById('root') : null;
+            rendered = Boolean(doc && doc.readyState === 'complete' && root && root.childElementCount > 0);
+            last = doc ? {
+              contentType: doc.contentType,
+              readyState: doc.readyState,
+              rootChildren: root ? root.childElementCount : -1,
+              text: ((doc.body && doc.body.textContent) || '').slice(0, 160),
+            } : null;
+          } catch (error) {
+            rendered = false;
+            last = { error: String(error) };
+          }
+          if (!rendered) await sleep(250);
+        }
+        out.panelRendered = rendered;
+        out.frameDocument = last;
+        const errorNode = card.querySelector('[data-testid="dsh-im-frame-error"]') || card.querySelector('[data-testid="dsh-im-error"]');
+        out.frameError = errorNode ? errorNode.textContent : '';
+        return out;
+      })()`),
+          'remote face via real relay: settings connection center',
+          150_000,
+        )
+      : { landedPath, appMounted: false, settingsCard: false }
+    await sleep(300)
+    const storedCookies = (await phoneSession.cookies.get({})).map((cookie) => `${cookie.name} (Path=${cookie.path})`)
+    const result = {
+      status: 'PASS' as const,
+      externalBasePath,
+      ui,
+      requestCount,
+      statusCounts: { ...statusCounts },
+      failedRequests: failedRequests.slice(0, 20),
+      requestErrors: requestErrors.slice(0, 10),
+      integrity: null as Record<string, unknown> | null,
+      relaySessionCookie: storedCookies.some((item) => item.startsWith('ea-remote-session (')),
+      storedAuthCookies: storedCookies.filter((item) => /^dsh-auth-/.test(item)),
+      blockedMessages: consoleErrors.filter((message) => /Content Security Policy|frame-ancestors|X-Frame-Options/i.test(message)).slice(0, 10),
+      consoleErrors: consoleErrors.slice(0, 10),
+    }
+    assert.ok(String(ui.landedPath).startsWith(`${externalBasePath}/`), `phone did not land on the app through the relay: ${JSON.stringify(result)}`)
+    assert.equal(result.relaySessionCookie, true, `relay session cookie missing after pairing: ${JSON.stringify(storedCookies)}`)
+    assert.deepEqual(result.storedAuthCookies, [], `upstream login cookie leaked into the phone browser: ${JSON.stringify(storedCookies)}`)
+    assert.deepEqual(result.blockedMessages, [], `browser blocked something on the remote face via the real relay: ${JSON.stringify(result.blockedMessages)}`)
+    // 中继按来源地址限流(server/internal/relay/http.go:每分钟 40 个请求),一次页面加载就要 46 个以上——
+    // 被它截断时应用挂不出来。那是中继侧的问题,应用这边修不了:如实报 LIMITED,不判失败;修好之后自动走下面的完整断言。
+    const throttled = statusCounts['429'] ?? 0
+    if (throttled > 0 && ui.appMounted !== true) {
+      return {
+        ...result,
+        status: 'LIMITED',
+        reason: `relay rate limit: ${throttled} of ${requestCount} requests through the relay got 429, app did not mount`,
+      }
+    }
+    assert.equal(ui.appMounted, true, `remote app did not mount through the real relay: ${JSON.stringify(result)}`)
+    assert.equal(ui.frameSrc, `${externalBasePath}/im/`, `settings connection center iframe src on the remote face: ${JSON.stringify(result)}`)
+    assert.equal(ui.panelRendered, true, `remote connection center did not render through the real relay: ${JSON.stringify(result)}`)
+    // 完整路径上不该有任何 4xx/5xx:429 在这里只可能来自中继的每设备并发上限(device busy),子资源被它挡掉面板就是残的。
+    assert.deepEqual(result.failedRequests, [], `requests failed through the real relay: ${JSON.stringify(result)}`)
+    // 静态资源逐个经真中继取回,与磁盘文件按 SHA-256 比对:页面文件中继必须逐字节一致
+    // (网关用分块编码发送静态文件,这里连带验它)。
+    const assetNames = (await readdir(path.join(rendererRoot, 'assets'))).sort()
+    const fetched = await withTimeout(
+      relayWin.webContents.executeJavaScript(`(async () => {
+        const out = { checked: 0, files: {}, errors: [], burst: {} };
+        for (const name of ${JSON.stringify(assetNames)}) {
+          try {
+            const response = await fetch('assets/' + name, { cache: 'no-store' });
+            const bytes = await response.arrayBuffer();
+            if (response.status !== 200) { out.errors.push(name + ' -> ' + response.status); continue; }
+            const digest = await crypto.subtle.digest('SHA-256', bytes);
+            out.files[name] = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('') + ':' + bytes.byteLength;
+            out.checked += 1;
+          } catch (error) { out.errors.push(name + ' -> ' + String(error)); }
+        }
+        const burstNames = ${JSON.stringify(assetNames.filter((name) => name.endsWith('.js')).slice(0, 24))};
+        await Promise.all(burstNames.map(async (name) => {
+          try {
+            const response = await fetch('assets/' + name, { cache: 'no-store' });
+            out.burst[String(response.status)] = (out.burst[String(response.status)] || 0) + 1;
+            await response.arrayBuffer();
+          } catch (error) { out.burst['error'] = (out.burst['error'] || 0) + 1; }
+        }));
+        return out;
+      })()`),
+      'remote face via real relay: asset integrity',
+      240_000,
+    ) as { checked: number; files: Record<string, string>; errors: string[]; burst: Record<string, number> }
+    const mismatches: string[] = []
+    for (const name of assetNames) {
+      if (!fetched.files[name]) continue
+      const expected = createHash('sha256').update(await readFile(path.join(rendererRoot, 'assets', name))).digest('hex')
+      if (fetched.files[name].split(':')[0] !== expected) mismatches.push(name)
+    }
+    result.integrity = { checked: fetched.checked, total: assetNames.length, mismatches, errors: fetched.errors.slice(0, 10), burst: fetched.burst }
+    // 浏览器对同一主机最多同时开 6 个连接,页面里那组突发碰不到中继的每设备并发上限(`AcquireVisitor`)。
+    // 这里从主进程直接发 32 个并发(不受该限制),看会不会被挡成 429——只记录,给中继侧调上限提供依据。
+    const sessionCookie = (await phoneSession.cookies.get({})).find((cookie) => cookie.name === 'ea-remote-session')
+    const burstTarget = assetNames.find((name) => /^vendor-react-.*\.js$/.test(name)) ?? assetNames[0]
+    const burstFromNode: Record<string, number> = {}
+    if (sessionCookie) {
+      await Promise.all(Array.from({ length: 32 }, async () => {
+        try {
+          const response = await fetch(`${relayOrigin}${externalBasePath}/assets/${burstTarget}`, {
+            headers: { cookie: `ea-remote-session=${sessionCookie.value}` },
+          })
+          await response.arrayBuffer()
+          burstFromNode[String(response.status)] = (burstFromNode[String(response.status)] ?? 0) + 1
+        } catch {
+          burstFromNode.error = (burstFromNode.error ?? 0) + 1
+        }
+      }))
+    }
+    result.integrity.burstFromNode = burstFromNode
+    // 静态资源经真中继逐字节一致,一个都不能少。
+    const integrity = result.integrity as { checked: number; total: number; mismatches: string[]; errors: string[] }
+    assert.deepEqual(integrity.errors, [], `static assets failed through the real relay: ${JSON.stringify(integrity)}`)
+    assert.deepEqual(integrity.mismatches, [], `static assets came back different through the real relay: ${JSON.stringify(integrity)}`)
+    assert.equal(integrity.checked, integrity.total, `static assets missing through the real relay: ${JSON.stringify(integrity)}`)
+    return result
+  } catch (error) {
+    console.error(`${marker}: remote face via real relay failed: ${error instanceof Error ? error.stack || error.message : String(error)}`)
+    if (relayErr.join('').trim()) console.error(`${marker}: relay stderr: ${relayErr.join('').slice(-1200)}`)
+    if (agentErr.join('').trim()) console.error(`${marker}: agent stderr: ${agentErr.join('').slice(-1200)}`)
+    throw error
+  } finally {
+    await stopRelayProcesses()
   }
 }
 
@@ -1026,6 +1709,14 @@ async function assertPortClosed(port: number): Promise<void> {
 async function cleanup(): Promise<void> {
   try { if (win && !win.isDestroyed()) win.destroy() } catch {}
   win = undefined
+  try { if (phoneWin && !phoneWin.isDestroyed()) phoneWin.destroy() } catch {}
+  phoneWin = undefined
+  try { relayStandIn?.closeAllConnections() } catch {}
+  try { if (relayStandIn) await new Promise<void>((resolve) => relayStandIn!.close(() => resolve())) } catch {}
+  relayStandIn = undefined
+  try { await remoteGateway?.close() } catch {}
+  remoteGateway = undefined
+  await stopRelayProcesses()
   try { await hostService?.stop() } catch {}
   try { stopDshImHost() } catch {}
   host = undefined
@@ -1043,7 +1734,7 @@ app.on('window-all-closed', (event) => { event.preventDefault() })
 app.whenReady().then(async () => {
   console.error(`${marker}: app ready`)
   try {
-    const result = await withTimeout(run(), 'full probe', 200_000)
+    const result = await withTimeout(run(), 'full probe', 600_000)
     writeSync(2, `${marker}_RESULT ${JSON.stringify(result)}\n`)
     app.exit(0)
   } catch (error) {

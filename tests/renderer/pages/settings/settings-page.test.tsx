@@ -64,6 +64,11 @@ api.backup.listAuto = vi.fn(async () => ({ success: true, data: [] }))
 // 会让 ChannelsSection 的 instances.map 崩掉),给精确 override
 api.channels.list = vi.fn(async () => [])
 api.channels.onStatusUpdate = vi.fn(() => () => {})
+// 连接中心在设置页里直接嵌入 dsh-im 面板:宿主就绪、iframe 正常加载
+api.dshIm.open = vi.fn(async () => ({ ok: true, url: '/im/' }))
+api.dshIm.stop = vi.fn(async () => ({ ok: true }))
+api.dshIm.onProgress = vi.fn(() => () => {})
+api.dshIm.onClosed = vi.fn(() => () => {})
 void overrides
 
 const mocks = vi.hoisted(() => ({ setLang: vi.fn(() => Promise.resolve()) }))
@@ -201,9 +206,18 @@ describe('SettingsPage', () => {
     expect(screen.getByText('访问令牌')).toBeTruthy()
     expect(screen.queryByText('Cloudflare 隧道')).toBeNull()
     // 阶段 2: 数据源集成并入连接中心(展开后可见,替代原「飞书集成」区)
+    // 连接中心卡折叠时不启动 dsh-im 宿主;展开后直接嵌入面板,不再靠「打开 IM 插件」按钮转跳到侧栏弹窗
+    expect(api.dshIm.open).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText('连接中心'))
-    await waitFor(() => expect(screen.getByText('数据源集成')).toBeTruthy())
-    expect(screen.getByRole('button', { name: '打开 IM 插件' })).toBeTruthy()
+    // 宿主 open() 是异步的:卡片展开时面板先是「正在打开」,拿到结果后才挂 iframe。
+    // 两者相差一次调度,慢调度器下会拉开——要断言的并进同一个 waitFor 里等。
+    await waitFor(() => {
+      expect(screen.getByText('数据源集成')).toBeTruthy()
+      expect(screen.getByTitle('dsh-im').getAttribute('src')).toBe('/im/')
+    })
+    expect(screen.queryByRole('button', { name: '打开 IM 插件' })).toBeNull()
+    expect(screen.getByTestId('dsh-im-viewport')).toBeTruthy()
+    expect(api.dshIm.open).toHaveBeenCalledTimes(1)
     expect(screen.getByText('飞书多维表格同步')).toBeTruthy()
     expect(screen.getByText('App ID')).toBeTruthy()
     expect(screen.getByText('教师 open_id')).toBeTruthy()
@@ -291,4 +305,33 @@ describe('SettingsPage', () => {
     expect(en['page.settings.about.core.piAgent']).toBeUndefined()
   })
 
+})
+
+describe('SettingsPage — 「连接中心」卡标题栏的远程控制手机图标', () => {
+  afterEach(() => {
+    setWebUiCapabilities([])
+  })
+
+  it('桌面持有 native-device:手机图标在标题栏、折叠按钮外面;卡片没展开时不启动 dsh-im 宿主', async () => {
+    setWebUiCapabilities(['public-read', 'business-write', 'host-admin', 'native-device'])
+    renderPage()
+    await screen.findByText('连接中心')
+    const phone = screen.getByRole('button', { name: '远程控制' })
+    const collapse = screen.getByRole('button', { name: /连接中心/ })
+    expect(collapse.contains(phone)).toBe(false)
+    expect(collapse.getAttribute('aria-expanded')).toBe('false')
+    expect(api.dshIm.open).not.toHaveBeenCalled()
+    // 点手机图标只开远程控制弹层,不展开卡片。
+    fireEvent.click(phone)
+    await screen.findByTestId('remote-access-panel')
+    expect(collapse.getAttribute('aria-expanded')).toBe('false')
+    expect(api.dshIm.open).not.toHaveBeenCalled()
+  })
+
+  it('局域网浏览器(没有 native-device):标题栏不放手机图标', async () => {
+    setWebUiCapabilities(['public-read', 'business-write', 'host-admin'])
+    renderPage()
+    await screen.findByText('连接中心')
+    expect(screen.queryByRole('button', { name: '远程控制' })).toBeNull()
+  })
 })

@@ -1,7 +1,7 @@
 # WebUI 功能矩阵与 W1 验收清单
 
 - 状态：功能实现、本地验收、真实 Chromium HTTPS/移动视口验收与三平台远端 CI 均完成
-- 日期：2026-12-01
+- 日期：2026-12-01（2026-12-03 更新：连接中心登录会话改由主进程托管、设置卡改造、远程控制手机图标、自部署中继）
 - 相关：[DSH 三阶段适配路线图](./DSH_ADAPTATION_ROADMAP.md)、[ADR 0012：Electron 外壳、进程内 Host 与同源 Web 数据面](./decisions/0012-electron-shell-in-process-host-same-origin-web.md)、[架构总述](./ARCHITECTURE.md)
 
 ## 1. 目标口径
@@ -61,8 +61,8 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 | 设置 | `/settings` | `settings`、`sys` | 已接通 | web-admin 可写普通设置、查看 WebUI 状态、打开管理与更换令牌；敏感路径脱敏 |
 | 日志 | 设置/关于 | `log` | 已接通 | web-admin 可搜索、筛选、清空、导出；Web 成功提示不再拼主机路径 |
 | 备份与恢复 | 设置 | `backup` | 已接通 | 创建、下载、上传、恢复、状态、删除；loopback web-admin 恢复后可重启，远程来源仍拒绝 |
-| 连接中心 | 侧栏 | `dsh-im`、`channels` | 已接通 | `/im/*` 同源代理、扫码、频道、状态、外链；原生视图仅 Host |
-| 远程访问 | 设置/远程访问 | `remote:*`、独立 Go Agent | 新增 | 默认关闭；loopback `remote-web` 网关固定 `teacher`；一次性二维码、单控制者 epoch、P2P/TURN/WSS；页面/文件中继需明示隐私边界 |
+| 连接中心 | 侧栏弹窗 / 设置「连接中心」卡 | `dsh-im`、`channels` | 已接通 | `/im/*` 同源代理、扫码、频道、状态、外链；dsh web 的登录会话由主进程托管并注入每个上游请求，不依赖浏览器里的 Cookie——桌面、局域网浏览器、手机经中继（`/app/<deviceId>/im/`）打开的都是同一块面板；远程面给 `/im/*` 的 CSP 做了三处调整（可同源嵌入、放行 dsh 自己的内联脚本与 eval），其余指令保留；上游 401 自动重引导，仍失败给中文提示与重试；原生视图仅 Host |
+| 远程访问 | 设置「本机 WebUI 与远程访问 → 远程访问」/ 手机图标「远程控制」 | `remote:*`、独立 Go Agent | 已接通（仅桌面主窗口） | 默认关闭；区块与手机图标按 `native-device` 能力位渲染——手机 / 局域网浏览器里不显示也不轮询；loopback `remote-web` 网关固定 `teacher`；一次性二维码是 `<中继>/pair#<载荷>` 链接，手机相机可直接打开；单控制者 epoch、P2P/TURN/WSS；「自部署中继」开关（`general.remoteRelaySelfHosted`）；页面/文件中继需明示隐私边界 |
 | 文件选择与上传 | 全局 | `sys`、`upload` | 已接通 | opaque fileId、归属/TTL/MIME/realpath；不泄露主机路径 |
 | 保存与导出 | 全局 | `sys`、`workspace`、`eaa`、`grading`、`log`、`reports` | 已接通 | CSV/PDF/XLSX/日志/会话文件/仪表盘/报告均走受控下载 |
 | 打印与 PDF | 批改/学业 | `sys`、`grading` | 已接通 | 普通打印与 Host PDF；B5/8K/16K、双面、页序、边距、批注；静默连打仅 Host |
@@ -120,6 +120,10 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 - 二维码 120 秒单次有效，使用后轮换；新控制者挤掉旧控制者，旧 epoch 帧与重连均被拒绝。
 - P2P 优先，TURN 次之，WSS 回退最后；UI 显示实际连接方式。
 - 页面/上传下载/`/im/*` 的 TLS 中继隐私边界在授权前可见。
+- 二维码内容是 `<中继>/pair#<base64url(JSON)>`：手机相机扫了直接落到配对页（配对页校验 `location.origin === payload.relay`）。
+- 远程面的连接中心 `/app/<deviceId>/im/` 可加载：中继会洗掉请求里的 Cookie 头，上游登录会话由桌面主进程注入；重定向与 Cookie Path 按外部前缀映射；`/im/*` 可被应用同源嵌入、dsh 自己的内联脚本与 eval 经远程 CSP 放行（`verify:webui:boot` 的 remote-face 一步在真实浏览器里验证）。
+- 已知问题：中继按来源地址限流（每分钟 40 个请求，已配对流量也计入），一次页面加载就会被 429 截断；要改中继并重新部署，应用侧无法规避。`verify:webui:boot` 的 real-relay 一步（真实 Go 中继 + Agent，扫码到设置里的连接中心）在修复前报 `LIMITED`。中继对每台设备还有「同时最多 8 个在途请求」的上限，线上并发更高时会零星 429，补丁一并提到 128。
+- 远程访问区块与手机图标只在持有 `native-device` 能力的窗口出现；局域网 WebUI 与手机端的设置页不显示、不轮询。
 - 两台桌面同时接入中继时路由隔离；停止共享后 Agent、PeerConnection 与本地授权全部清理。
 
 ## 8. W1 退出条件

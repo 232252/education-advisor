@@ -2,7 +2,7 @@
 // 连接中心(2026-09-13) — 面板渲染/动作矩阵/WebUI 状态机/QrCode/Section 锚点揭示
 // =============================================================
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -11,11 +11,13 @@ vi.mock('../../../src/renderer/stores/toastStore', async () =>
 )
 
 const dshImOpen = vi.fn()
+const dshImStop = vi.fn()
 
 vi.mock('../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({
     dshIm: {
       open: () => dshImOpen(),
+      stop: () => dshImStop(),
       onClosed: () => () => {},
       onProgress: () => () => {},
     },
@@ -23,8 +25,27 @@ vi.mock('../../../src/renderer/lib/ipc-client', () => ({
       list: async () => [],
       onStatusUpdate: () => () => {},
     },
+    remoteAccess: {
+      status: async () => ({
+        enabled: true,
+        state: 'online',
+        relayUrl: 'https://ea.qdzwwqd.top',
+        deviceId: 'device-1',
+        pairing: null,
+        pairingExpiresAt: null,
+        controllerEpoch: null,
+        connectionMode: 'offline',
+        error: null,
+      }),
+      start: async () => {},
+      stop: async () => {},
+      pair: async () => {},
+      revoke: async () => {},
+    },
   }),
 }))
+
+import { setWebUiCapabilities } from '../../../src/renderer/lib/runtime-env'
 
 import { ConnectionCenter } from '../../../src/renderer/components/connection-center/ConnectionCenter'
 import {
@@ -135,9 +156,21 @@ describe('computePanelBox', () => {
   })
 })
 
+/** 模拟 iframe 导航到一份纯文本文档(上游 401 / 代理 502 在 Chromium 里就是这样呈现的)。 */
+function loadPlainText(frame: HTMLIFrameElement, text: string): void {
+  const doc = document.implementation.createHTMLDocument('')
+  const pre = doc.createElement('pre')
+  pre.textContent = text
+  doc.body.appendChild(pre)
+  Object.defineProperty(doc, 'contentType', { value: 'text/plain', configurable: true })
+  Object.defineProperty(frame, 'contentDocument', { value: doc, configurable: true })
+  fireEvent.load(frame)
+}
+
 describe('ConnectionCenterPanel', () => {
   beforeEach(() => {
     dshImOpen.mockReset().mockResolvedValue({ ok: true, url: '/im/' })
+    dshImStop.mockReset().mockResolvedValue({ ok: true })
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       x: 40,
       y: 80,
@@ -185,6 +218,35 @@ describe('ConnectionCenterPanel', () => {
     await screen.findByTitle('dsh-im')
     expect(dshImOpen).toHaveBeenCalledTimes(2)
     expect(screen.queryByText('dsh 还没装好')).toBeNull()
+    // 宿主就绪时 open() 会直接返回同一个地址，换不出新的会话；重试必须先停再开。
+    expect(dshImStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('iframe 里是上游的鉴权失败文本时，改显中文提示并可重试，不把英文原文留在面板里', async () => {
+    renderPanel()
+    const frame = await screen.findByTitle('dsh-im')
+    loadPlainText(frame, 'dsh web authentication required; reopen the URL printed by dsh web.\n')
+    expect(await screen.findByText(/登录状态已失效/)).not.toBeNull()
+    expect(screen.queryByTitle('dsh-im')).toBeNull()
+    expect(screen.getByTestId('dsh-im-frame-error').textContent).toContain('authentication required')
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(dshImStop).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(dshImOpen).toHaveBeenCalledTimes(2))
+    await screen.findByTitle('dsh-im')
+    expect(screen.queryByText(/登录状态已失效/)).toBeNull()
+  })
+
+  it('正常加载出页面时不误报', async () => {
+    renderPanel()
+    const frame = await screen.findByTitle('dsh-im')
+    const doc = document.implementation.createHTMLDocument('')
+    doc.body.appendChild(doc.createElement('div'))
+    Object.defineProperty(frame, 'contentDocument', { value: doc, configurable: true })
+    fireEvent.load(frame)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByText(/登录状态已失效/)).toBeNull()
+    expect(screen.queryByTestId('dsh-im-frame-error')).toBeNull()
   })
 })
 
@@ -213,6 +275,52 @@ describe('ConnectionCenter', () => {
     )
     expect(screen.queryByRole('status', { name: '错误' })).toBeNull()
     expect(screen.getByRole('button', { name: '连接中心' })).not.toBeNull()
+  })
+
+  it('标题栏的手机图标:弹层里的点击和 Esc 不会把连接中心一起关掉;点外面才都关', async () => {
+    // 桌面主窗口持有 native-device:弹窗标题栏才放手机图标。
+    act(() => setWebUiCapabilities(['public-read', 'business-write', 'host-admin', 'native-device']))
+    render(
+      <MemoryRouter>
+        <ConnectionCenter />
+      </MemoryRouter>,
+    )
+    requestOpenConnectionCenter()
+    await screen.findByTestId('connection-center-panel')
+    // 入口在标题栏「数据同步」左边,且不在侧栏那个入口的容器里(免得点它被当成点外面)。
+    const panel = screen.getByTestId('connection-center-panel')
+    const headerButtons = panel.querySelectorAll('button')
+    const phone = [...headerButtons].find((button) => button.getAttribute('aria-label') === '远程控制')
+    expect(phone).not.toBeNull()
+    fireEvent.click(phone as HTMLButtonElement)
+    const remotePanel = await screen.findByTestId('remote-access-panel')
+    expect(panel.contains(remotePanel)).toBe(false)
+
+    // 在远程弹层里按下:不算点了连接中心的外面。
+    fireEvent.mouseDown(remotePanel)
+    expect(screen.getByTestId('connection-center-panel')).not.toBeNull()
+    // Esc 只关最上层的远程弹层(按键从弹层里的焦点元素冒泡上来,
+    // 连接中心自己的 Esc 监听在 document 上,不能被同一下按键触发)。
+    fireEvent.keyDown(remotePanel, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('remote-access-panel')).toBeNull())
+    expect(screen.getByTestId('connection-center-panel')).not.toBeNull()
+    // 再按一次 Esc 才轮到连接中心。
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('connection-center-panel')).toBeNull())
+    act(() => setWebUiCapabilities([]))
+  })
+
+  it('手机 / 局域网浏览器(没有 native-device)打开连接中心,标题栏不放手机图标', async () => {
+    act(() => setWebUiCapabilities(['public-read', 'business-write']))
+    render(
+      <MemoryRouter>
+        <ConnectionCenter />
+      </MemoryRouter>,
+    )
+    requestOpenConnectionCenter()
+    const panel = await screen.findByTestId('connection-center-panel')
+    expect(panel.querySelector('[data-testid="remote-access-entry"]')).toBeNull()
+    act(() => setWebUiCapabilities([]))
   })
 })
 

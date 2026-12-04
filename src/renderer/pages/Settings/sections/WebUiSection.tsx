@@ -1,5 +1,7 @@
 // =============================================================
-// WebUI 设置 — 开关 / 端口 / 状态 / 局域网安全 / 高级证书
+// WebUI 设置 — 本机 WebUI 与远程访问
+// 上半块「局域网访问」: 开关 / 端口 / 状态 / 局域网安全 / 高级证书
+// 下半块「远程访问」(手机 / 外网): 见 RemoteAccessSection,锚点 #remote
 // =============================================================
 
 import type { UnifiedSettings, WebUiStatus } from '@shared/types'
@@ -11,12 +13,14 @@ import { pickFile } from '../../../lib/dialog'
 import { getAPI } from '../../../lib/ipc-client'
 import { hasWebUiCapability, isWebUiRuntime } from '../../../lib/runtime-env'
 import { btnStyle, cn, INPUT_SM } from '../../../lib/ui-utils'
+import { useWebUiCapability } from '../../../lib/use-web-ui-capability'
 import { toast } from '../../../stores/toastStore'
 import {
   NumberSettingRow,
   Section,
   SelectSettingRow,
   SettingRow,
+  SubHeading,
   ToggleSettingRow,
 } from '../components'
 import { RemoteAccessSection } from './RemoteAccessSection'
@@ -62,6 +66,8 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
   const [advanced, setAdvanced] = useState(false)
   const [showToken, setShowToken] = useState(false)
   const canManageHost = !isWebUiRuntime() || hasWebUiCapability('host-admin')
+  // 远程访问块只在桌面主窗口出现(手机 / 局域网浏览器没有 native-device 能力)。
+  const nativeDevice = useWebUiCapability('native-device')
 
   const refresh = useCallback(async () => {
     try {
@@ -118,7 +124,19 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
   }
 
   return (
-    <Section id="webui" title={t('page.settings.webui.title', '本机 WebUI')}>
+    <Section
+      id="webui"
+      anchorIds={['remote']}
+      title={t('page.settings.webui.title', '本机 WebUI 与远程访问')}
+    >
+      <SubHeading
+        id="webui-lan"
+        title={t('page.settings.webui.lanTitle', '局域网访问')}
+        description={t(
+          'page.settings.webui.lanDesc',
+          '同一局域网里的手机、电脑浏览器打开；外网访问请用下面的远程访问。',
+        )}
+      />
       <SelectSettingRow
         path="general.webUiMode"
         label={t('page.settings.webui.mode', '开关')}
@@ -509,12 +527,25 @@ export function WebUiSection({ settings, onSave }: WebUiSectionProps) {
           )}
         </>
       )}
-      <RemoteAccessSection
-        enabled={settings.general.remoteAccessEnabled === true}
-        relayUrl={settings.general.remoteRelayUrl || ''}
-        allowRelay={settings.general.remoteAccessAllowRelay !== false}
-        onSave={onSave}
-      />
+      {nativeDevice && (
+        <>
+          <SubHeading
+            id="remote"
+            title={t('page.settings.webui.remoteTitle', '远程访问（手机 / 外网）')}
+            description={t(
+              'page.settings.webui.remoteDesc',
+              '不在同一局域网时，用手机扫码连接这台电脑。',
+            )}
+          />
+          <RemoteAccessSection
+            enabled={settings.general.remoteAccessEnabled === true}
+            selfHosted={settings.general.remoteRelaySelfHosted === true}
+            relayUrl={settings.general.remoteRelayUrl || ''}
+            allowRelay={settings.general.remoteAccessAllowRelay !== false}
+            onSave={onSave}
+          />
+        </>
+      )}
     </Section>
   )
 }

@@ -1,13 +1,13 @@
 // =============================================================
 // ChannelsSection — 设置里的连接中心
-// 聊天软件登录走侧栏那块 dsh-im。
+// dsh-im 面板直接嵌在这里(与侧栏连接中心弹窗是同一块);卡片展开时才启动宿主。
 // 多维表格和教师推送仍用这里的开放平台 App ID / Secret。
 // =============================================================
 
 import type { UnifiedSettings } from '@shared/types'
-import { Smartphone } from 'lucide-react'
 import { useEffect, useReducer, useState } from 'react'
-import { requestOpenConnectionCenter } from '../../../components/connection-center/open-connection-center'
+import { DshImFrame } from '../../../components/connection-center/DshImFrame'
+import { RemoteAccessCenter } from '../../../components/connection-center/RemoteAccessCenter'
 import { useT } from '../../../i18n'
 import { INPUT_SM } from '../../../lib/ui-utils'
 import { Section } from '../components'
@@ -54,22 +54,14 @@ export function ChannelsSection({ settings, onSave }: ChannelsSectionProps) {
   }, [settings.feishu?.appId, settings.feishu?.appSecret, settings.feishu?.userOpenId])
 
   return (
-    <Section id="connection" title={t('settings.section.channels', '连接中心')}>
-      <div className="px-5 py-4">
-        <p className="flex items-start gap-1.5 text-xs text-gray-500 dark:text-gray-400 leading-relaxed mb-3">
-          <Smartphone size={13} className="flex-shrink-0 mt-0.5 text-gray-400 dark:text-gray-500" />
-          <span>
-            {t('settings.channels.intro', '微信、飞书、企微、钉钉和 QQ 的登录都在 IM 插件里完成。')}
-          </span>
-        </p>
-        <button
-          type="button"
-          data-testid="settings-open-im-plugin"
-          onClick={() => requestOpenConnectionCenter()}
-          className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-        >
-          {t('settings.channels.openPlugin', '打开 IM 插件')}
-        </button>
+    <Section
+      id="connection"
+      title={t('settings.section.channels', '连接中心')}
+      actions={<RemoteAccessCenter compact />}
+    >
+      <div className="px-5 py-4 flex flex-col gap-4">
+        {/* 整宽嵌 dsh-im 面板;高度给足,官方 IM 页在窄于 860px 时会改成上下堆叠。 */}
+        <DshImFrame className="h-[560px] rounded-xl border border-gray-200/70 dark:border-white/[0.06] shadow-sm overflow-hidden" />
 
         <LocalChannelCards settings={settings} onSave={onSave} />
 

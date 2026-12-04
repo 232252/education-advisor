@@ -1,8 +1,8 @@
 // =============================================================
 // ConnectionCenterPanel — 连接中心弹出面板
 //
-// dsh-im 通过固定 /im/ 同源代理嵌入 iframe；token 和宿主地址只在主进程。
-// 桌面 WebContentsView 是可选优化，正常 Web 流程不依赖坐标测量。
+// dsh-im 面板本体在 DshImFrame(与设置页共用);这里只负责贴着侧栏的
+// 外壳、远程连接方式提示和入口按钮。token 和宿主地址只在主进程。
 // =============================================================
 
 import type { RemoteConnectionMode } from '@shared/remote-protocol'
@@ -11,8 +11,8 @@ import { type RefObject, useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useT } from '../../i18n'
-import { getAPI } from '../../lib/ipc-client'
-import { remoteBasePath } from '../../lib/remote-transport'
+import { DshImFrame } from './DshImFrame'
+import { RemoteAccessCenter } from './RemoteAccessCenter'
 
 const PANEL_GAP = 8
 const PANEL_MIN_WIDTH = 480
@@ -65,9 +65,7 @@ export function ConnectionCenterPanel({
   panelRef,
 }: ConnectionCenterPanelProps) {
   const { t } = useT()
-  const openFailed = t('connectionCenter.im.openFailed', 'IM 面板没有打开')
   const navigate = useNavigate()
-  const [attempt, setAttempt] = useState(0)
   const [pos, setPos] = useState<PanelBox>(() => {
     const anchor = anchorRef.current
     if (anchor && typeof window !== 'undefined') return computePanelBox(anchor)
@@ -84,11 +82,6 @@ export function ConnectionCenterPanel({
           : Math.min(PANEL_MIN_HEIGHT, Math.max(0, window.innerHeight - PANEL_GAP * 2)),
     }
   })
-  const [error, setError] = useState<string | null>(null)
-  const [opened, setOpened] = useState(false)
-  const [loaded, setLoaded] = useState(false)
-  // 首开进度由 Host 事件统一推送，替代静默等待。
-  const [progress, setProgress] = useState<string | null>(null)
   const [remoteMode, setRemoteMode] = useState<RemoteConnectionMode | null>(null)
   const [remoteError, setRemoteError] = useState<string | null>(null)
 
@@ -101,34 +94,6 @@ export function ConnectionCenterPanel({
     window.addEventListener('ea:remote-transport', onMode)
     return () => window.removeEventListener('ea:remote-transport', onMode)
   }, [])
-
-  useEffect(() => {
-    return getAPI().dshIm.onProgress((p) => setProgress(p.message))
-  }, [])
-
-  useEffect(() => {
-    // attempt 是重试票据：即使值不变之外的渲染也不该重新启动宿主。
-    void attempt
-    let disposed = false
-    setError(null)
-    setLoaded(false)
-    void getAPI()
-      .dshIm.open()
-      .then((result) => {
-        if (!disposed && result.ok) setOpened(true)
-        if (!disposed && !result.ok) setError(result.error || openFailed)
-      })
-      .catch((err: unknown) => {
-        if (!disposed) setError(err instanceof Error ? err.message : String(err))
-      })
-    return () => {
-      disposed = true
-    }
-  }, [attempt, openFailed])
-
-  useEffect(() => {
-    return getAPI().dshIm.onClosed(onClose)
-  }, [onClose])
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current
@@ -179,6 +144,8 @@ export function ConnectionCenterPanel({
           </span>
         )}
         <div className="flex-1" />
+        {/* 手机图标:远程控制的二维码与授权情况;没有 native-device 能力时自己不渲染 */}
+        <RemoteAccessCenter />
         <button
           type="button"
           onClick={openSettings}
@@ -197,71 +164,8 @@ export function ConnectionCenterPanel({
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 bg-gray-50 dark:bg-black/20">
-        {error ? (
-          <div className="h-full flex flex-col items-center justify-center gap-3 px-6 text-center">
-            <p className="text-sm text-gray-700 dark:text-gray-200" data-testid="dsh-im-error">
-              {error}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setAttempt((value) => value + 1)
-              }}
-              className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-            >
-              {t('common.retry', '重试')}
-            </button>
-          </div>
-        ) : (
-          <div className="relative w-full h-full" data-testid="dsh-im-viewport">
-            {opened ? (
-              <>
-                <iframe
-                  title="dsh-im"
-                  data-testid="dsh-im-frame"
-                  src={remoteBasePath('/im/')}
-                  referrerPolicy="same-origin"
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
-                  className="absolute inset-0 w-full h-full border-0 bg-white"
-                  onLoad={() => {
-                    setLoaded(true)
-                    setProgress(null)
-                  }}
-                />
-                {!loaded && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-black/20">
-                    <span className="animate-pulse">
-                      {t('connectionCenter.im.loading', '正在打开 IM 插件…')}
-                    </span>
-                    {progress && (
-                      <span
-                        data-testid="dsh-im-progress"
-                        className="text-xs text-gray-400 dark:text-gray-500 max-w-[80%] truncate"
-                      >
-                        {progress}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-                <span className="animate-pulse">
-                  {t('connectionCenter.im.loading', '正在打开 IM 插件…')}
-                </span>
-                {progress && (
-                  <span
-                    data-testid="dsh-im-progress"
-                    className="text-xs text-gray-400 dark:text-gray-500 max-w-[80%] truncate"
-                  >
-                    {progress}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+      <div className="flex-1 min-h-0 flex flex-col bg-gray-50 dark:bg-black/20">
+        <DshImFrame onClosed={onClose} />
       </div>
     </div>,
     document.body,

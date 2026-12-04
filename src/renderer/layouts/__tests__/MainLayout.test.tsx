@@ -3,7 +3,6 @@
 // 验证: Ctrl/Cmd+1..9 切换导航、Ctrl+, 进设置、输入框聚焦时不触发
 // =============================================================
 
-import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const navigate = vi.fn()
@@ -30,18 +29,37 @@ vi.mock('../../stores/agent/store', () => {
   }
 })
 
-// 连接中心入口(底部工具区)挂载即拉渠道目录 + 订阅状态广播 — mock IPC 面
+// 连接中心入口(底部工具区)挂载即拉渠道目录 + 订阅状态广播;手机图标按能力位轮询远程状态 — mock IPC 面
+const remoteStatus = vi.hoisted(() =>
+  vi.fn(async () => ({
+    enabled: false,
+    state: 'disabled',
+    relayUrl: '',
+    deviceId: null,
+    pairing: null,
+    pairingExpiresAt: null,
+    controllerEpoch: null,
+    connectionMode: 'offline',
+    error: null,
+  })),
+)
 vi.mock('../../lib/ipc-client', () => ({
   getAPI: () => ({
     channels: {
       list: () => Promise.resolve([]),
       onStatusUpdate: () => () => {},
     },
+    remoteAccess: { status: remoteStatus },
   }),
 }))
 
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { setWebUiCapabilities } from '../../lib/runtime-env'
 import { MainLayout } from '../MainLayout'
+
+/** 桌面主窗口 hello 里宣告的能力(remote:* 是 native-device)。 */
+const HOST_CAPABILITIES = ['public-read', 'business-write', 'host-admin', 'native-device']
 
 function renderLayout(initial = '/dashboard') {
   return render(
@@ -217,5 +235,45 @@ describe('MainLayout — 可折叠侧边栏 (Ctrl+B)', () => {
     expect(toggleBtn).not.toBeNull()
     fireEvent.click(toggleBtn as HTMLButtonElement)
     expect(container.querySelector('aside')?.className).toContain('w-[68px]')
+  })
+})
+
+describe('MainLayout — 远程控制手机图标(底部工具行最左)', () => {
+  afterEach(() => {
+    cleanup()
+    act(() => setWebUiCapabilities([]))
+  })
+
+  it('桌面持有 native-device:入口在底部工具行第一位,并轮询远程状态', async () => {
+    act(() => setWebUiCapabilities(HOST_CAPABILITIES))
+    const { container } = renderLayout()
+    const entry = container.querySelector('aside [data-testid="remote-access-entry"]')
+    expect(entry).not.toBeNull()
+    const tools = entry?.parentElement
+    expect(tools?.firstElementChild).toBe(entry)
+    expect(tools?.contains(container.querySelector('aside button[aria-label="连接中心"]'))).toBe(
+      true,
+    )
+    expect(entry?.querySelector('button')?.getAttribute('aria-label')).toBe('远程控制')
+    await waitFor(() => expect(remoteStatus).toHaveBeenCalled())
+  })
+
+  it('折叠态下入口仍在底部工具行里', () => {
+    act(() => setWebUiCapabilities(HOST_CAPABILITIES))
+    const { container } = renderLayout()
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
+    const entry = container.querySelector('aside [data-testid="remote-access-entry"]')
+    expect(entry).not.toBeNull()
+    expect(entry?.parentElement?.firstElementChild).toBe(entry)
+  })
+
+  it('局域网浏览器(没有 native-device):不放手机图标,也不轮询', async () => {
+    act(() => setWebUiCapabilities(['public-read', 'business-write', 'host-admin']))
+    const { container } = renderLayout()
+    await waitFor(() =>
+      expect(container.querySelector('aside button[aria-label="连接中心"]')).not.toBeNull(),
+    )
+    expect(container.querySelector('[data-testid="remote-access-entry"]')).toBeNull()
+    expect(remoteStatus).not.toHaveBeenCalled()
   })
 })
