@@ -420,7 +420,12 @@ describe('lab-handlers IPC boundary', () => {
   })
 
   it('desktop export 拒绝 NUL 与独立 .. 路径段', async () => {
-    for (const bad of ['C:\\out\\..\\..\\Windows\\lab.json', 'C:\\out\\lab\u0000.json']) {
+    // 绝对路径必须按当前平台构造：写死 `C:\...` 在 POSIX 上不是绝对路径，
+    // handler 会在路径安全校验之前就以「非绝对路径」拒绝，测不到真正要防的东西。
+    const root = path.parse(process.cwd()).root
+    const withNul = `${path.resolve('out', 'lab.json')}\u0000.json`
+    const traversal = [root, 'out', '..', '..', 'Windows', 'lab.json'].join(path.sep)
+    for (const bad of [traversal, withNul]) {
       const result = await call(IPC.IPC_LAB_EXPORT, { targetPath: bad, confirmed: true })
       expect(result).toMatchObject({ success: false })
     }
@@ -428,14 +433,17 @@ describe('lab-handlers IPC boundary', () => {
 
     // dialog 选出的规范化路径里 `a..b.json` 是合法文件名，不能误伤
     expect(
-      await call(IPC.IPC_LAB_EXPORT, { targetPath: 'C:\\out\\a..b.json', confirmed: true }),
+      await call(IPC.IPC_LAB_EXPORT, {
+        targetPath: path.resolve('out', 'a..b.json'),
+        confirmed: true,
+      }),
     ).toMatchObject({ success: true })
   })
 
   it('导出体积超过导入上限时失败，不产出无法再导入的备份', async () => {
     mocks.fsp.stat.mockResolvedValueOnce({ isFile: () => true, size: 300 * 1024 * 1024 })
     const result = await call(IPC.IPC_LAB_EXPORT, {
-      targetPath: 'C:\\out\\lab.json',
+      targetPath: path.resolve('out', 'lab.json'),
       confirmed: true,
     })
     expect(result).toMatchObject({
@@ -448,14 +456,14 @@ describe('lab-handlers IPC boundary', () => {
   })
 
   it('导入上限与 WebUI 上传上限同口径（200MB）', async () => {
+    const source = path.resolve('in', 'lab.json')
     mocks.fsp.stat.mockResolvedValueOnce({ isFile: () => true, size: 150 * 1024 * 1024 })
-    expect(
-      await call(IPC.IPC_LAB_IMPORT_PREVIEW, 'C:\\in\\lab.json'),
-    ).toMatchObject({ success: true })
+    expect(await call(IPC.IPC_LAB_IMPORT_PREVIEW, source)).toMatchObject({ success: true })
 
     mocks.fsp.stat.mockResolvedValueOnce({ isFile: () => true, size: 201 * 1024 * 1024 })
-    expect(
-      await call(IPC.IPC_LAB_IMPORT_PREVIEW, 'C:\\in\\lab.json'),
-    ).toMatchObject({ success: false, error: expect.stringContaining('200 MB') })
+    expect(await call(IPC.IPC_LAB_IMPORT_PREVIEW, source)).toMatchObject({
+      success: false,
+      error: expect.stringContaining('200 MB'),
+    })
   })
 })
