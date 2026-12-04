@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   getDataDir: vi.fn(() => 'C:\\eaa-data'),
   resolveUploadedFile: vi.fn(async () => ({ path: 'C:\\app-data\\webui-uploads\\lab.json', name: 'lab.json', size: 100 })),
   downloads: {
+    requireFinalize: vi.fn(),
     resolveDestination: vi.fn(() => 'C:\\app-data\\webui-downloads\\lab.json'),
     finalize: vi.fn(async () => ({
       ticket: 't1',
@@ -396,6 +397,9 @@ describe('lab-handlers IPC boundary', () => {
       { targetPath: 'download:t1', confirmed: true },
     )
     expect(ok.success).toBe(true)
+    // 台账是敏感数据：写文件前必须把 pending ticket 锁成「必须 finalize」，
+    // 否则 autoReady 默认 true，文件一落盘就能被任意 GET 消费。
+    expect(mocks.downloads.requireFinalize).toHaveBeenCalledWith('download:t1', 'client-a')
     expect(mocks.downloads.resolveDestination).toHaveBeenCalledWith('download:t1', 'client-a')
     expect(mocks.downloads.finalize).toHaveBeenCalledWith('download:t1', 'client-a')
     expect(ok.data.download).toBeTruthy()
@@ -413,5 +417,45 @@ describe('lab-handlers IPC boundary', () => {
     )
     expect(failed).toMatchObject({ success: false })
     expect(mocks.downloads.cancel).toHaveBeenCalledWith('download:t2', 'client-a')
+  })
+
+  it('desktop export 拒绝 NUL 与独立 .. 路径段', async () => {
+    for (const bad of ['C:\\out\\..\\..\\Windows\\lab.json', 'C:\\out\\lab\u0000.json']) {
+      const result = await call(IPC.IPC_LAB_EXPORT, { targetPath: bad, confirmed: true })
+      expect(result).toMatchObject({ success: false })
+    }
+    expect(mocks.execute).not.toHaveBeenCalled()
+
+    // dialog 选出的规范化路径里 `a..b.json` 是合法文件名，不能误伤
+    expect(
+      await call(IPC.IPC_LAB_EXPORT, { targetPath: 'C:\\out\\a..b.json', confirmed: true }),
+    ).toMatchObject({ success: true })
+  })
+
+  it('导出体积超过导入上限时失败，不产出无法再导入的备份', async () => {
+    mocks.fsp.stat.mockResolvedValueOnce({ isFile: () => true, size: 300 * 1024 * 1024 })
+    const result = await call(IPC.IPC_LAB_EXPORT, {
+      targetPath: 'C:\\out\\lab.json',
+      confirmed: true,
+    })
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining('无法再导入'),
+    })
+    // 暂存文件仍然要清掉
+    expect(mocks.fsp.rm).toHaveBeenCalled()
+    expect(mocks.fsp.copyFile).not.toHaveBeenCalled()
+  })
+
+  it('导入上限与 WebUI 上传上限同口径（200MB）', async () => {
+    mocks.fsp.stat.mockResolvedValueOnce({ isFile: () => true, size: 150 * 1024 * 1024 })
+    expect(
+      await call(IPC.IPC_LAB_IMPORT_PREVIEW, 'C:\\in\\lab.json'),
+    ).toMatchObject({ success: true })
+
+    mocks.fsp.stat.mockResolvedValueOnce({ isFile: () => true, size: 201 * 1024 * 1024 })
+    expect(
+      await call(IPC.IPC_LAB_IMPORT_PREVIEW, 'C:\\in\\lab.json'),
+    ).toMatchObject({ success: false, error: expect.stringContaining('200 MB') })
   })
 })

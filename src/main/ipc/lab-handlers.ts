@@ -32,11 +32,21 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { eaaBridge, getErrorMessage } from '../services/eaa-bridge'
 import { getDownloadService, isDownloadReference } from '../services/webui/downloads'
 import { isOpaqueFileId, resolveUploadedFile } from '../services/webui/file-plane'
+import { validatePathSafety } from '../utils/sanitize'
 import { getWebUploadsDir, handleIpc, isWebUiInvokeEvent } from './handle'
 
-const MAX_IMPORT_BYTES = 20 * 1024 * 1024
+/**
+ * 导入体量上限。
+ *
+ * 与 WebUI 上传上限（`MAX_UPLOAD_BYTES` = 200MB）同口径：导出的台账含整条 changes 链的
+ * before/after 快照，体积 = 2 × 变更次数 × 台账体积。原先 20MB 的上限会让「导出 → 再导入」
+ * 在历史稍长时直接断裂（导出成功、导入被拒）。
+ */
+const MAX_IMPORT_BYTES = 200 * 1024 * 1024
 /** `lab changes` 的条数上限：与 Rust 侧 DEFAULT_CHANGES_LIMIT 对齐 */
 const MAX_CHANGES_LIMIT = 500
+/** 导出目标路径长度上限（与 privacy 导出同口径） */
+const MAX_EXPORT_PATH_CHARS = 1024
 
 function requiredString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -130,7 +140,9 @@ async function resolveImportSource(event: IpcMainInvokeEvent, filePath: unknown)
   }
   const stat = await fsp.stat(realSource)
   if (!stat.isFile()) throw new Error('filePath must point to a regular file')
-  if (stat.size > MAX_IMPORT_BYTES) throw new Error('JSON import file must be at most 20 MB')
+  if (stat.size > MAX_IMPORT_BYTES) {
+    throw new Error(`JSON import file must be at most ${MAX_IMPORT_BYTES / 1024 / 1024} MB`)
+  }
   return realSource
 }
 
@@ -346,9 +358,21 @@ export function registerLabHandlers(): void {
       ownerClientId = (event as IpcMainInvokeEvent & { clientId?: string }).clientId ?? ''
       if (!ownerClientId) throw new Error('WebUI export requires a client owner')
       downloadReference = target
+      // 台账是敏感数据：save-dialog 建 ticket 时 autoReady 默认 true，文件一落盘就能被
+      // 任意 GET 消费，绕过 finalize。这里先锁成「必须 finalize」，与 privacy 导出一致。
+      getDownloadService().requireFinalize(target, ownerClientId)
       destination = getDownloadService().resolveDestination(target, ownerClientId)
     } else {
       if (!path.isAbsolute(target)) throw new Error('targetPath must be an absolute path')
+      if (target.length > MAX_EXPORT_PATH_CHARS) {
+        throw new Error(`targetPath too long (max ${MAX_EXPORT_PATH_CHARS} chars)`)
+      }
+      // dialog 选出的规范化绝对路径：只拒独立 `..` 段与 NUL，允许 a..b.json 这类文件名。
+      const pathError = validatePathSafety(target, {
+        field: 'targetPath',
+        segmentTraversal: true,
+      })
+      if (pathError) throw new Error(pathError)
       destination = target
     }
 
@@ -358,6 +382,14 @@ export function registerLabHandlers(): void {
         '--file',
         path.relative(dataDir, stagedPath),
       ])
+      // 导出体含整条 changes 链的快照：超过导入上限就产出一个无法再导入的文件，
+      // 与其静默产出坏备份，不如在这里失败并说明原因。
+      const stagedStat = await fsp.stat(stagedPath)
+      if (stagedStat.size > MAX_IMPORT_BYTES) {
+        throw new Error(
+          `导出的台账为 ${Math.ceil(stagedStat.size / 1024 / 1024)} MB，超过导入上限 ${MAX_IMPORT_BYTES / 1024 / 1024} MB，无法再导入`,
+        )
+      }
       await fsp.mkdir(path.dirname(destination), { recursive: true })
       await fsp.copyFile(stagedPath, destination)
       const data: LabExportResult = {

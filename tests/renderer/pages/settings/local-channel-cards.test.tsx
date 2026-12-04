@@ -9,7 +9,7 @@
 // =============================================================
 
 import type { ChannelInstanceInfo, ChannelManifest, UnifiedSettings } from '@shared/types'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -232,5 +232,27 @@ describe('本机渠道卡片', () => {
     await flush()
     expect(screen.queryByTestId('channel-stop')).toBeNull()
     expect(screen.queryByText('测试连接')).toBeNull()
+  })
+
+  it('首次加载失败时给出可重试提示，而不是整块静默消失', async () => {
+    mocks.list.mockRejectedValueOnce(new Error('ipc down'))
+    render(<LocalChannelCards settings={settingsWith({})} onSave={noopSave} />)
+    await flush()
+    // 加载失败必须可见：否则用户既看不到渠道也不知道是加载出了问题
+    expect(screen.getByTestId('channel-list-retry')).toBeTruthy()
+
+    mocks.list.mockResolvedValue([instance(BASE_MANIFEST)])
+    fireEvent.click(screen.getByTestId('channel-list-retry'))
+    await flush()
+    expect(screen.getByText('MQTT')).toBeTruthy()
+    expect(screen.queryByTestId('channel-list-retry')).toBeNull()
+  })
+
+  it('真的没有渠道时整块不渲染', async () => {
+    mocks.list.mockResolvedValue([])
+    render(<LocalChannelCards settings={settingsWith({})} onSave={noopSave} />)
+    await flush()
+    expect(screen.queryByTestId('channel-list-retry')).toBeNull()
+    expect(screen.queryByTestId('channel-catalog-toggle')).toBeNull()
   })
 })

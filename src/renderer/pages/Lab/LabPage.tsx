@@ -408,22 +408,24 @@ export function LabPage() {
               </Button>
             </section>
           )}
-          {selectedRoom ? (
-            <div className="min-w-0 space-y-4">
-              <GlobalSearchResults
-                query={search}
-                rooms={data.rooms}
-                units={data.units}
-                onJump={(roomId, unitId) => {
-                  const room = data.rooms.find((candidate) => candidate.id === roomId)
-                  const floor = data.floors.find((candidate) => candidate.id === room?.floorId)
-                  if (floor) setBuildingId(floor.buildingId)
-                  if (room) setFloorId(room.floorId)
-                  setRoomId(roomId)
-                  setUnitId(unitId)
-                  setEditor(null)
-                }}
-              />
+          {/* 第二列：跨房间命中 + 柜体面板。命中列表不依赖当前选中房间——
+              台账为空或尚未选房间时也要能搜，所以容器恒渲染。 */}
+          <div className="min-w-0 space-y-4">
+            <GlobalSearchResults
+              query={search}
+              rooms={data.rooms}
+              units={data.units}
+              onJump={(roomId, unitId) => {
+                const room = data.rooms.find((candidate) => candidate.id === roomId)
+                const floor = data.floors.find((candidate) => candidate.id === room?.floorId)
+                if (floor) setBuildingId(floor.buildingId)
+                if (room) setFloorId(room.floorId)
+                setRoomId(roomId)
+                setUnitId(unitId)
+                setEditor(null)
+              }}
+            />
+            {selectedRoom ? (
               <UnitPanel
                 units={roomUnits}
                 selectedUnitId={selectedUnitId}
@@ -440,14 +442,14 @@ export function LabPage() {
                 onSave={saveItem}
                 onDelete={setDeletingItem}
               />
-            </div>
-          ) : (
-            !error && (
-              <section className="rounded-2xl border border-gray-200/80 dark:border-white/[0.07] bg-white dark:bg-surface-tertiary p-8 text-center text-sm text-gray-400">
-                {t('page.lab.rooms.empty', '当前楼层没有房间')}
-              </section>
-            )
-          )}
+            ) : (
+              !error && (
+                <section className="rounded-2xl border border-gray-200/80 dark:border-white/[0.07] bg-white dark:bg-surface-tertiary p-8 text-center text-sm text-gray-400">
+                  {t('page.lab.rooms.empty', '当前楼层没有房间')}
+                </section>
+              )
+            )}
+          </div>
           <div className="space-y-4">
             <ExperimentPanel experiments={data.experiments} busy={busy} onCheck={checkExperiment} />
             <HistoryPanel

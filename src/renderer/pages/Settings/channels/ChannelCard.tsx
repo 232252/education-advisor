@@ -75,6 +75,12 @@ export function ChannelCard({
     try {
       if (action === 'start') await getAPI().channels.start(info.manifest.id)
       else await getAPI().channels.stop(info.manifest.id)
+      // 成功也要给反馈：start/stop 是异步建连/断连，没有 toast 用户不知道点没点中。
+      toast.success(
+        action === 'start'
+          ? t('settings.channels.connectRequested', '已请求连接')
+          : t('settings.channels.disconnectRequested', '已请求断开'),
+      )
       onRefresh?.()
     } catch (err) {
       toast.error(
@@ -90,7 +96,7 @@ export function ChannelCard({
   }
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col" data-channel-card={info.manifest.id}>
       <div
         className={cn(
           'group p-4 flex flex-col gap-2.5 rounded-xl transition-all duration-200',

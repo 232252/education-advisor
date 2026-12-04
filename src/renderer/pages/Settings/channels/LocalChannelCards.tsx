@@ -33,6 +33,7 @@ export function LocalChannelCards({ settings, onSave }: LocalChannelCardsProps) 
   // allRows 是 channels:list 的全量(含 dsh-im 接管渠道与占位 manifest);
   // rows 是其中「本机可配置」的那部分,目录面板用 allRows。
   const [allRows, setAllRows] = useState<ChannelInstanceInfo[]>([])
+  const [loadFailed, setLoadFailed] = useState(false)
   const [live, setLive] = useState<Record<string, ChannelStatusInfo>>({})
   const [expanded, setExpanded] = useState<string | null>(null)
   // channels:start/stop/test 是 host-admin；远程角色点下去只会被网关拒绝。
@@ -43,8 +44,12 @@ export function LocalChannelCards({ settings, onSave }: LocalChannelCardsProps) 
     try {
       const list = await getAPI().channels.list()
       setAllRows(list)
+      setLoadFailed(false)
     } catch {
       // 保留上一份 rows：一次刷新失败不该让整块卡片消失。
+      // 但首次就失败时 allRows 仍为空——必须与「真的没有渠道」区分开，
+      // 否则整块（含渠道目录）静默消失，用户无从知道是加载失败。
+      setLoadFailed(true)
     }
   }, [])
 
@@ -86,7 +91,25 @@ export function LocalChannelCards({ settings, onSave }: LocalChannelCardsProps) 
     }
   }, [])
 
-  if (allRows.length === 0) return null
+  if (allRows.length === 0) {
+    // 真的没有渠道 → 整块不渲染；加载失败 → 给出可重试的提示，不静默消失。
+    if (!loadFailed) return null
+    return (
+      <div className="mt-5">
+        <p className="text-[11px] text-gray-400 dark:text-gray-500">
+          {t('settings.channels.local.loadFailed', '渠道列表加载失败')}
+        </p>
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          data-testid="channel-list-retry"
+          className="mt-1 text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
+        >
+          {t('settings.channels.local.retry', '重试')}
+        </button>
+      </div>
+    )
+  }
 
   const rows = allRows.filter(isLocalConfigurableChannel)
   const channelSettings = settings.channels as unknown as Record<string, Record<string, unknown>>
@@ -130,7 +153,19 @@ export function LocalChannelCards({ settings, onSave }: LocalChannelCardsProps) 
           </div>
         </>
       )}
-      <ChannelCatalogPanel channels={allRows} onConfigure={(id) => setExpanded(id)} />
+      <ChannelCatalogPanel
+        channels={allRows}
+        onConfigure={(id) => {
+          setExpanded(id)
+          // 目录在卡片列表下方：只展开还不够，必须把目标卡片滚进视野，
+          // 否则用户点了「去配置」看不到任何变化。
+          window.requestAnimationFrame(() => {
+            document
+              .querySelector(`[data-channel-card="${CSS.escape(id)}"]`)
+              ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+          })
+        }}
+      />
     </div>
   )
 }
