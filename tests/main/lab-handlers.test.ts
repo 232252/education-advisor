@@ -6,6 +6,8 @@ const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
   getDataDir: vi.fn(() => 'C:\\eaa-data'),
+  /** general.labEnabled 的替身值;默认开启 */
+  labEnabled: true as boolean,
   resolveUploadedFile: vi.fn(async () => ({ path: 'C:\\app-data\\webui-uploads\\lab.json', name: 'lab.json', size: 100 })),
   downloads: {
     requireFinalize: vi.fn(),
@@ -42,6 +44,9 @@ vi.mock('../../src/main/services/eaa-bridge', () => ({
     typeof result.data === 'string' && result.data ? result.data : result.stderr || fallback,
 }))
 vi.mock('../../src/main/services/paths', () => ({ resolveAppDataDir: () => 'C:\\app-data' }))
+vi.mock('../../src/main/services/settings-service', () => ({
+  settingsService: { getSettings: () => ({ general: { labEnabled: mocks.labEnabled } }) },
+}))
 vi.mock('../../src/main/services/webui/file-plane', () => ({
   isOpaqueFileId: (value: unknown) => typeof value === 'string' && value.startsWith('f_'),
   resolveUploadedFile: mocks.resolveUploadedFile,
@@ -104,6 +109,7 @@ describe('lab-handlers IPC boundary', () => {
     vi.clearAllMocks()
     mocks.execute.mockResolvedValue({ success: true, data: { revision: 4 }, stderr: '', exitCode: 0 })
     mocks.getDataDir.mockReturnValue('C:\\eaa-data')
+    mocks.labEnabled = true
     registerLabHandlers()
   })
 
@@ -465,5 +471,29 @@ describe('lab-handlers IPC boundary', () => {
       success: false,
       error: expect.stringContaining('200 MB'),
     })
+  })
+
+  it('总开关关闭时,读、写、导出都在调用 CLI 之前拒绝', async () => {
+    mocks.labEnabled = false
+    const rejected = { success: false, error: expect.stringContaining('实验室已在设置里关闭') }
+    expect(await call(IPC.IPC_LAB_GET)).toMatchObject(rejected)
+    expect(await call(IPC.IPC_LAB_CHANGES)).toMatchObject(rejected)
+    expect(
+      await call(IPC.IPC_LAB_UPSERT_ITEM, { unitId: 'unit-1', item, confirmed: true }),
+    ).toMatchObject(rejected)
+    expect(
+      await call(IPC.IPC_LAB_EXPORT, { targetPath: path.resolve('out', 'lab.json'), confirmed: true }),
+    ).toMatchObject(rejected)
+    expect(await call(IPC.IPC_LAB_IMPORT_PREVIEW, path.resolve('in', 'lab.json'))).toMatchObject(
+      rejected,
+    )
+    // 一次都没落到 Rust 台账上,也不留暂存文件;主进程强制,局域网 / 远程面调 lab:* 也一样被挡
+    expect(mocks.execute).not.toHaveBeenCalled()
+    expect(mocks.fsp.copyFile).not.toHaveBeenCalled()
+    expect(mocks.fsp.mkdir).not.toHaveBeenCalled()
+
+    // 重新打开后立即恢复
+    mocks.labEnabled = true
+    expect(await call(IPC.IPC_LAB_GET)).toMatchObject({ success: true, data: { revision: 4 } })
   })
 })

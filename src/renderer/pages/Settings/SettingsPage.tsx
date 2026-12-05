@@ -24,6 +24,7 @@ import { hostErrorText } from '../../lib/host-error'
 import { errText, getAPI } from '../../lib/ipc-client'
 import { hasWebUiCapability, isWebUiRuntime } from '../../lib/runtime-env'
 import { btnStyle, cn, INPUT_BASE } from '../../lib/ui-utils'
+import { useLabSwitchStore } from '../../stores/labSwitchStore'
 import { toast } from '../../stores/toastStore'
 import {
   AboutSection,
@@ -78,6 +79,7 @@ export function SettingsPage() {
       const merged = mergeSettings(DEFAULT_SETTINGS, s as Partial<UnifiedSettings>)
       setSettings(merged)
       setShowChatImages(merged.chat?.showImages !== false)
+      useLabSwitchStore.getState().setLabEnabled(merged.general?.labEnabled !== false)
       // M4 修复: 成功后清除错误态
       setLoadError(null)
     } catch (err) {
@@ -105,6 +107,10 @@ export function SettingsPage() {
         }
         setSettings((prev) => (prev ? deepSet(prev, path, value) : prev))
         if (path === 'chat.showImages') setShowChatImages(value !== false)
+        // 实验室管理总开关:侧栏、快捷键、命令面板、插件页与 /lab 路由共用同一份值
+        if (path === 'general.labEnabled') {
+          useLabSwitchStore.getState().setLabEnabled(value !== false)
+        }
       } catch (err) {
         console.error('[Settings] Failed to save:', err)
         toast.error(hostErrorText(err, t('settings.save.failed')))

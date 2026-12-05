@@ -29,6 +29,11 @@ vi.mock('electron', () => ({
   },
 }))
 
+// 台账工具经 lab-switch 读设置;这里只验证 schema,不实例化真实的设置服务(它会把 settings.json 写到固定路径)
+vi.mock('../../src/main/services/settings-service', () => ({
+  settingsService: { getSettings: () => ({ general: { labEnabled: true } }) },
+}))
+
 const { allEAATools } = await import('../../src/main/services/eaa/tools/registry')
 const { labReadTools, labWriteTools } = await import('../../src/main/services/eaa/tools/lab-tools')
 const { allFileTools } = await import('../../src/main/services/file-tools')

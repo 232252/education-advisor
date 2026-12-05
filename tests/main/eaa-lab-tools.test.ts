@@ -24,10 +24,16 @@ const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
   getDataDir: vi.fn(),
   requireTeacherConfirm: vi.fn(),
+  /** general.labEnabled 的替身值;默认开启 */
+  labEnabled: true as boolean,
 }))
 
 vi.mock('../../src/main/services/eaa-bridge', () => ({
   eaaBridge: { execute: mocks.execute, getDataDir: mocks.getDataDir },
+}))
+
+vi.mock('../../src/main/services/settings-service', () => ({
+  settingsService: { getSettings: () => ({ general: { labEnabled: mocks.labEnabled } }) },
 }))
 
 vi.mock('../../src/main/services/teacher-confirm', () => ({
@@ -71,6 +77,7 @@ beforeEach(async () => {
   sourceDir = await tempDirAsync('eaa-lab-source-')
   mocks.getDataDir.mockReturnValue(dir)
   mocks.requireTeacherConfirm.mockResolvedValue(undefined)
+  mocks.labEnabled = true
 })
 
 describe('lab 工具参数', () => {
@@ -273,5 +280,23 @@ describe('lab 写入工具教师确认', () => {
       '受控上传目录',
     )
     expect(mocks.execute).not.toHaveBeenCalled()
+  })
+})
+
+describe('实验室管理总开关(general.labEnabled)', () => {
+  it('关闭时读写工具都在调用 CLI 之前拒绝,写工具不弹教师确认', async () => {
+    mocks.labEnabled = false
+    const rejected = '实验室已在设置里关闭'
+    await expect(labListRoomsTool.execute('1', {})).rejects.toThrow(rejected)
+    await expect(labCheckExperimentTool.execute('2', { experiment_id: 'exp-1' })).rejects.toThrow(
+      rejected,
+    )
+    await expect(labUpsertItemTool.execute('3', { unit_id: 'u-1', item })).rejects.toThrow(rejected)
+    await expect(labImportSourceTool.execute('4', { file_path: 'lab.json' })).rejects.toThrow(
+      rejected,
+    )
+    expect(mocks.execute).not.toHaveBeenCalled()
+    // 教师不该在确认框点了确认之后才发现实验室是关着的
+    expect(mocks.requireTeacherConfirm).not.toHaveBeenCalled()
   })
 })

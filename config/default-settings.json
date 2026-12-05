@@ -13,6 +13,7 @@
     "agentTimeoutMins": 5,
     "maxConcurrentCronTasks": 5,
     "schedulerEnabled": true,
+    "labEnabled": true,
     "webUiMode": "off",
     "webUiPort": 18765,
     "webUiScheduleStart": "08:00",

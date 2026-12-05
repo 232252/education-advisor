@@ -1,5 +1,7 @@
 // 远程访问 IPC 仅存在 renderer 适配层;wire 常量以 shared 为单一来源。
 import {
+  IPC_REMOTE_ACCESS_LOGIN,
+  IPC_REMOTE_ACCESS_LOGOUT,
   IPC_REMOTE_ACCESS_PAIR,
   IPC_REMOTE_ACCESS_REVOKE,
   IPC_REMOTE_ACCESS_START,
@@ -16,6 +18,9 @@ export interface RemoteAccessAPI {
   stop(): Promise<RemoteAccessStatus>
   pair(): Promise<RemoteAccessStatus>
   revoke(): Promise<RemoteAccessStatus>
+  /** 登录中继账号:先向中继验证再保存;密码不经设置落盘,只进 keystore。 */
+  login(username: string, password: string): Promise<RemoteAccessStatus>
+  logout(): Promise<RemoteAccessStatus>
 }
 
 export function createRemoteAccessApi(): RemoteAccessAPI {
@@ -25,6 +30,8 @@ export function createRemoteAccessApi(): RemoteAccessAPI {
     stop: () => ipcInvoke(IPC_REMOTE_ACCESS_STOP),
     pair: () => ipcInvoke(IPC_REMOTE_ACCESS_PAIR),
     revoke: () => ipcInvoke(IPC_REMOTE_ACCESS_REVOKE),
+    login: (username, password) => ipcInvoke(IPC_REMOTE_ACCESS_LOGIN, username, password),
+    logout: () => ipcInvoke(IPC_REMOTE_ACCESS_LOGOUT),
   }
 }
 

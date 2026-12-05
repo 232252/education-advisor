@@ -4,6 +4,7 @@
 
 - `https://ea.qdzwwqd.top/pair`：扫码落地页。
 - `https://ea.qdzwwqd.top/app/<deviceId>/`：受控 WebUI。
+- `https://ea.qdzwwqd.top/apply`：实验申请页（一次性链接，不需要配对）。
 - `wss://ea.qdzwwqd.top/app/<deviceId>/ws`：信令与 WSS 回退。
 
 官网首页、下载页和 `api.eea.qdzwwqd.top` 不受影响。
@@ -13,11 +14,12 @@
 ```text
 Browser → Cloudflare → Nginx 443 → 127.0.0.1:8080 (ea-remote serve)
 Browser ↔ Go Agent（WebRTC DataChannel）
-Browser ↔ Go Agent（TURN；UDP 不通时回退 WSS）
+Browser ↔ Go Agent（TURN；UDP 不通时留在 WSS）
 ```
 
 Cloudflare 只承载 HTTPS/WSS。WebRTC DataChannel 与 TURN 不经过 Cloudflare，因此不要把
 “Cloudflare 加速”理解为 P2P 数据面加速。VPS 的 Nginx 仅反代 Go Relay，不直接暴露桌面 loopback 网关。
+扫码后连接先经 WSS 中继立即可用，DataChannel 打通后再无感切换，所以 Cloudflare 这一段是首屏的必经之路。
 
 ## 构建
 
@@ -86,6 +88,28 @@ WantedBy=multi-user.target
 `/etc/ea-remote/relay.env` 中设置 `EA_REMOTE_TURN_SECRET=...` 与
 `EA_REMOTE_TURN_PUBLIC_IP=<公网 IP>`，systemd 会把它们展开到启动参数/环境中。
 
+## 开启账号登录（必须登录才能用）
+
+中继默认不要求登录。加上账号与口令后，只有登录过的桌面端才能注册设备；手机端照旧靠一次性二维码，不需要账号：
+
+```bash
+ea-remote serve \
+  -auth-user admin \
+  -auth-password-file /etc/ea-remote/relay.password \
+  ...
+```
+
+- 口令文件读第一行、首尾空白去掉；要求 8–1024 字节。也可以用环境变量 `EA_REMOTE_AUTH_USER` / `EA_REMOTE_AUTH_PASSWORD`
+  （适合写进上面的 `relay.env`，避免口令出现在命令行）。账号与口令必须同时给：只给其一中继启动即报错，不会静默变成开放中继。
+- 桌面端在「设置 → 远程访问 → 中继账号」里登录一次（口令经 keystore 加密保存）；登录接口 `POST /auth/login`，详见 `docs/REMOTE_ACCESS.md`。
+- 登录 token 只存在中继内存里、30 天有效。中继重启后它随之失效：桌面端在运行中遇到 401 会自动重登一次，
+  下次启动也会用保存的账号重新换 token，不需要教师重新输入口令。
+- 登录失败按账号退避（5 次失败锁 30 秒起，逐次翻倍到 15 分钟）。忘记口令时改文件并重启中继即可。
+- `GET /health` 会如实报告 `"auth":"required"`，可用它确认登录已生效。
+
+**上线提醒（官方中继）**：一旦官方中继开启登录，≤ 3.3.7-beta.17 的旧版桌面端不带 token、注册不了设备，远程访问会停在那台电脑上；
+需要升级到含账号登录的版本并在设置里登录后才能继续用。开启前先确认使用中的电脑都已升级，或分批通知。
+
 ## Nginx 与 Cloudflare
 
 为 `ea.qdzwwqd.top` 增加独立 Nginx 虚拟主机，80 端口反代到 `http://127.0.0.1:8080`；443 端口
@@ -119,12 +143,15 @@ location = / {
 - 「自部署中继」关着一律使用官方中继 `https://ea.qdzwwqd.top`，即使地址栏里留着自填地址也不生效。
 - 开关打开但地址非法时，远程状态显示错误并停止，不会回落到官方中继。
 - 自部署中继与桌面 Agent 的协议版本需一致（同一个 `ea-remote` 二进制构建）；协议字段见 `docs/REMOTE_ACCESS.md`。
+- 中继要求登录时，在同一个设置区块的「中继账号」里登录后再开始远程访问。
 
 ## 安全说明
 
-- 控制通道在 P2P 下由 DTLS 加密；WSS 回退使用浏览器与 Agent 之间的应用层加密。
-- 页面、上传下载和 `/im/*` 仍经过 TLS 中继，服务端理论上可读取这些内容。
+- 控制通道在 P2P 下由 DTLS 加密；WSS 中继使用浏览器与 Agent 之间的应用层加密。扫码后首屏走的就是这条加密 WSS。
+- 页面、上传下载和 `/im/*` 仍经过 TLS 中继，服务端理论上可读取这些内容。实验申请内容同样经中继转发。
 - 二维码 120 秒有效、单次使用，使用后桌面端生成新码；新码会挤掉当前控制者。二维码内容是
-  `<中继>/pair#<base64url(JSON)>` 链接，手机相机可直接打开配对页。
-- 服务重启会使活动控制会话失效，需要重新扫码。
-- 不要在日志中输出 pairing code、设备私钥、桥接 token 或业务内容。
+  `<中继>/pair#<base64url(JSON)>` 链接，手机相机可直接打开配对页，**不需要再点按钮**。
+- 实验申请链接 10 分钟有效、成功提交一次即作废；申请码只在中继存散列，借它只能访问设备上的两个固定路径。
+- 开启账号登录后，桌面端只保存经 keystore 加密的账号口令；登录 token 只留在桌面主进程内存与中继内存。
+- 服务重启会使活动控制会话失效，需要重新扫码（登录 token 也会随之作废，桌面端会自动重登）。
+- 不要在日志中输出 pairing code、申请码、账号口令、设备私钥、桥接 token 或业务内容。

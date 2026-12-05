@@ -345,3 +345,23 @@ func TestCookieAttributesAndPersistence(t *testing.T) {
 		t.Fatal("device not persisted")
 	}
 }
+
+func TestVisitorLimitAllowsAPageBurst(t *testing.T) {
+	r := newTestRelay(t)
+	const device = "burst-device"
+	// One page load keeps dozens of requests in flight: a burst of 64 must be admitted in full.
+	// The per-device cap (maxVisitorsPerDevice, 128) must still be enforced.
+	const cap = 128
+	for i := 0; i < cap; i++ {
+		if err := r.AcquireVisitor(device); err != nil {
+			t.Fatalf("acquire %d: %v", i, err)
+		}
+	}
+	if err := r.AcquireVisitor(device); err == nil {
+		t.Fatal("device visitor limit not enforced")
+	}
+	r.ReleaseVisitor(device)
+	if err := r.AcquireVisitor(device); err != nil {
+		t.Fatalf("acquire after release: %v", err)
+	}
+}

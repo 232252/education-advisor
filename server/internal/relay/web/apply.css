@@ -1,0 +1,64 @@
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 16px/1.6 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #f6f7f9;
+  color: #1f2933;
+}
+main { max-width: 34rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+h1 { font-size: 1.4rem; margin: 0.5rem 0; }
+.lead, .fine, .muted { color: #52606d; }
+.fine { font-size: 0.78rem; margin-top: 1.5rem; }
+form { margin-top: 1rem; }
+label { display: block; margin: 0.9rem 0 0.3rem; font-size: 0.9rem; }
+input, textarea {
+  width: 100%;
+  font: inherit;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid #9aa5b1;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: inherit;
+}
+input:focus, textarea:focus { outline: 2px solid #2563eb; outline-offset: 1px; border-color: #2563eb; }
+fieldset { border: 1px solid #cbd2d9; border-radius: 0.5rem; padding: 0.5rem 0.75rem 0.75rem; margin: 1rem 0 0; }
+legend { font-size: 0.9rem; padding: 0 0.3rem; }
+.choices { display: grid; gap: 0.35rem; }
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid #cbd2d9;
+  border-radius: 0.5rem;
+  background: #fff;
+  cursor: pointer;
+}
+.choice input { width: 1.15rem; height: 1.15rem; margin: 0.25rem 0 0; flex: none; accent-color: #2563eb; }
+.choice .tag { font-size: 0.75rem; color: #52606d; }
+button {
+  margin-top: 1.25rem;
+  width: 100%;
+  font: inherit;
+  font-weight: 600;
+  padding: 0.8rem 1rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: #2563eb;
+  color: #fff;
+  cursor: pointer;
+}
+button:disabled { background: #9aa5b1; cursor: not-allowed; }
+#status { min-height: 1.6em; margin: 1rem 0 0; font-weight: 600; }
+#status.error { color: #b91c1c; }
+#status.ok { color: #15803d; }
+@media (prefers-color-scheme: dark) {
+  body { background: #12161c; color: #e4e7eb; }
+  .lead, .fine, .muted, .choice .tag { color: #a7b0ba; }
+  input, textarea, .choice { background: #1b2129; border-color: #52606d; }
+  fieldset { border-color: #52606d; }
+  button:disabled { background: #52606d; }
+  #status.error { color: #f87171; }
+  #status.ok { color: #4ade80; }
+}

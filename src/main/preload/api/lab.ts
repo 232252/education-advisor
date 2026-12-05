@@ -5,6 +5,7 @@
 import type { LabAPI } from '@shared/api/lab'
 import * as IPC from '@shared/ipc-channels'
 import { ipcInvoke } from '@shared/ipc-runtime'
+import { subscribe } from './subscribe'
 
 export const labApi: LabAPI = {
   init: (confirmed) => ipcInvoke(IPC.IPC_LAB_INIT, confirmed),
@@ -17,4 +18,9 @@ export const labApi: LabAPI = {
   changes: (params) => ipcInvoke(IPC.IPC_LAB_CHANGES, params),
   undo: (params) => ipcInvoke(IPC.IPC_LAB_UNDO, params),
   exportLedger: (params) => ipcInvoke(IPC.IPC_LAB_EXPORT, params),
+  applications: () => ipcInvoke(IPC.IPC_LAB_APPLICATIONS),
+  applicationDecide: (params) => ipcInvoke(IPC.IPC_LAB_APPLICATION_DECIDE, params),
+  applicationDelete: (params) => ipcInvoke(IPC.IPC_LAB_APPLICATION_DELETE, params),
+  applyShare: () => ipcInvoke(IPC.IPC_LAB_APPLY_SHARE),
+  onApplicationsChanged: (callback) => subscribe(IPC.IPC_LAB_APPLICATIONS_CHANGED, callback),
 }

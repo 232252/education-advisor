@@ -341,6 +341,15 @@ describe('settings:set — 改了就要联动的字段', () => {
     expect(mocks.remoteSync).toHaveBeenCalledTimes(4)
   })
 
+  it('实验室管理总开关只收布尔值,默认开启', async () => {
+    expect(settingsService.getSettings().general.labEnabled).toBe(true)
+    expect((await set('general.labEnabled', 'off')).success).toBe(false)
+    expect(await set('general.labEnabled', false)).toEqual({ success: true })
+    expect(settingsService.getSettings().general.labEnabled).toBe(false)
+    await set('general.labEnabled', true)
+    expect(settingsService.getSettings().general.labEnabled).toBe(true)
+  })
+
   it('飞书多维表格同步 / 自动备份 / WebUI:保存即生效', async () => {
     await set('feishu.bitableSync.enabled', true)
     await set('feishu.bitableSync.syncInterval', '0 * * * *')

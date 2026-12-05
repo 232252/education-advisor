@@ -20,6 +20,11 @@ vi.mock('electron', () => ({
   },
 }))
 
+// 台账工具经 lab-switch 读设置;这里只验证工具可得性,不实例化真实的设置服务
+vi.mock('../../src/main/services/settings-service', () => ({
+  settingsService: { getSettings: () => ({ general: { labEnabled: true } }) },
+}))
+
 import yaml from 'yaml'
 import { getToolsByCapability } from '../../src/main/services/eaa/tools/registry'
 import { labReadTools, labWriteTools } from '../../src/main/services/eaa/tools/lab-tools'

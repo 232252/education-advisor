@@ -1,6 +1,15 @@
 // =============================================================
 // eaa-lab API — 宿主与 WebUI 共用的实验室台账契约
+// (实验申请的类型见 ./lab-applications)
 // =============================================================
+
+import type { RemoteApplyPayload } from '@shared/remote-protocol'
+import type {
+  LabApplication,
+  LabApplicationDecideParams,
+  LabApplicationDeleteParams,
+  LabApplicationsChangedEvent,
+} from './lab-applications'
 
 export interface LabBuilding {
   id: string
@@ -268,4 +277,12 @@ export interface LabAPI {
   changes: (params?: LabChangesParams) => Promise<LabResult<LabChangesResult>>
   undo: (params: LabUndoParams) => Promise<LabResult<LabUndoResult>>
   exportLedger: (params: LabExportParams) => Promise<LabResult<LabExportResult>>
+  /** 实验申请:全部申请,新的在前(实验室关闭时拒绝) */
+  applications: () => Promise<LabResult<LabApplication[]>>
+  applicationDecide: (params: LabApplicationDecideParams) => Promise<LabResult<LabApplication>>
+  applicationDelete: (params: LabApplicationDeleteParams) => Promise<LabResult<{ id: string }>>
+  /** 让中继签发实验申请一次性链接(10 分钟内、成功提交一次即作废)。仅桌面端。 */
+  applyShare: () => Promise<LabResult<RemoteApplyPayload>>
+  /** 申请有新提交 / 审批 / 删除时推送;桌面、局域网与手机上的教师端都会收到 */
+  onApplicationsChanged: (callback: (event: LabApplicationsChangedEvent) => void) => () => void
 }

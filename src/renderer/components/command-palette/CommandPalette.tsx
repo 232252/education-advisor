@@ -10,11 +10,12 @@ import type { ClassEntity, EAAStudent } from '@shared/types'
 import { Bot, CornerDownLeft, FileClock, GraduationCap, Search, User, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { NAV_ITEMS } from '../../config/nav-items'
+import { isNavItemEnabled, NAV_ITEMS } from '../../config/nav-items'
 import { useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
 import { cn } from '../../lib/ui-utils'
 import { useAgentStore } from '../../stores/agent/store'
+import { useLabSwitchStore } from '../../stores/labSwitchStore'
 import { usePaletteStore } from '../../stores/paletteStore'
 import {
   buildEventResults,
@@ -56,6 +57,7 @@ export function CommandPalette() {
   const open = usePaletteStore((s) => s.open)
   const setOpen = usePaletteStore((s) => s.setOpen)
   const agents = useAgentStore((s) => s.agents)
+  const labEnabled = useLabSwitchStore((s) => s.labEnabled)
 
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -105,12 +107,12 @@ export function CommandPalette() {
   // ── 本地搜索结果(学生/班级/Agent/导航) ──
   const navCommands: NavCommand[] = useMemo(
     () =>
-      NAV_ITEMS.map((n) => ({
+      NAV_ITEMS.filter((n) => isNavItemEnabled(n, labEnabled)).map((n) => ({
         path: n.path,
         label: t(n.labelKey),
         keywords: n.keywords,
       })),
-    [t],
+    [t, labEnabled],
   )
 
   const localResults = useMemo(

@@ -7,6 +7,7 @@ const (
 	Version             = 1
 	PairingTTL          = 120
 	SessionTTL          = 12 * 60 * 60
+	ApplyTTLSeconds     = 10 * 60
 	MaxSecureFrameBytes = 1 << 20
 	MaxControlBytes     = 64 << 10
 	DataChannelLabel    = "ea-remote-v1"
@@ -23,6 +24,27 @@ type RemotePairingPayload struct {
 	Sig     string `json:"sig"`
 	Code    string `json:"code"`
 	Expires int64  `json:"exp"`
+}
+
+// RemoteApplyPayload 是实验申请一次性链接的内容,字段顺序即二维码里的 JSON 顺序。
+// 由中继签发(申请码只存散列),不涉及密钥协商,所以没有签名与临时公钥。
+type RemoteApplyPayload struct {
+	V       int    `json:"v"`
+	Relay   string `json:"relay"`
+	Device  string `json:"deviceId"`
+	Code    string `json:"code"`
+	Expires int64  `json:"exp"`
+}
+
+// LoginRequest / LoginResponse 是电脑端的账号登录(POST /auth/login)。
+type LoginRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+type LoginResponse struct {
+	Token     string `json:"token"`
+	ExpiresAt int64  `json:"expiresAt"`
 }
 
 type ClaimRequest struct {
@@ -103,13 +125,18 @@ type AgentConfig struct {
 	DevicePrivateKey string `json:"devicePrivateKey"`
 	DeviceName       string `json:"deviceName"`
 	AllowRelay       *bool  `json:"allowRelay,omitempty"`
+	// AccountToken 是电脑端登录中继拿到的 token;中继未开启登录时为空。
+	AccountToken string `json:"accountToken,omitempty"`
 }
 
 type AgentEvent struct {
 	Type    string          `json:"type"`
 	Status  json.RawMessage `json:"status,omitempty"`
 	Pairing json.RawMessage `json:"pairing,omitempty"`
-	Message string          `json:"message,omitempty"`
+	// Apply 是中继签发的实验申请一次性链接载荷(apply.create 的应答)。
+	Apply     json.RawMessage `json:"apply,omitempty"`
+	RequestID string          `json:"requestId,omitempty"`
+	Message   string          `json:"message,omitempty"`
 }
 
 type AgentCommand struct {

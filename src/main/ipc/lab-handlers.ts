@@ -30,6 +30,7 @@ import type {
 import * as IPC from '@shared/ipc-channels'
 import type { IpcMainInvokeEvent } from 'electron'
 import { eaaBridge, getErrorMessage } from '../services/eaa-bridge'
+import { requireLabEnabled } from '../services/lab/lab-switch'
 import { getDownloadService, isDownloadReference } from '../services/webui/downloads'
 import { isOpaqueFileId, resolveUploadedFile } from '../services/webui/file-plane'
 import { validatePathSafety } from '../utils/sanitize'
@@ -112,6 +113,8 @@ function validateItem(value: unknown): LabItem {
 }
 
 async function runLab<T>(args: string[], forceRefresh = false): Promise<T> {
+  // 总开关在主进程强制:局域网 / 远程面调 lab:* 也走这里,不能只靠渲染层藏入口。
+  requireLabEnabled()
   const result = await eaaBridge.execute<T>({
     command: 'lab',
     args,
@@ -272,6 +275,8 @@ export function registerLabHandlers(): void {
   })
 
   handleIpc(IPC.IPC_LAB_IMPORT_PREVIEW, async (event: IpcMainInvokeEvent, filePath: string) => {
+    // 总开关先于一切落盘动作:实验室关着时不在 lab-imports/ 里留暂存文件
+    requireLabEnabled()
     const source = await resolveImportSource(event, filePath)
     const dataDir = eaaBridge.getDataDir()
     const importDir = path.join(dataDir, 'lab-imports')
@@ -336,6 +341,8 @@ export function registerLabHandlers(): void {
   })
 
   handleIpc(IPC.IPC_LAB_EXPORT, async (event: IpcMainInvokeEvent, params: LabExportParams) => {
+    // 总开关先于一切落盘动作:实验室关着时不在 lab-exports/ 里留暂存目录
+    requireLabEnabled()
     const input = requireObject(params, 'params')
     requireConfirmed(input.confirmed)
     const target = requiredString(input.targetPath, 'targetPath')

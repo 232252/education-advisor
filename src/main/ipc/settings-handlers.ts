@@ -151,7 +151,8 @@ export function validateSettingValue(path: string, value: unknown): Rejection | 
   if (
     (path === 'general.remoteAccessEnabled' ||
       path === 'general.remoteRelaySelfHosted' ||
-      path === 'general.remoteAccessAllowRelay') &&
+      path === 'general.remoteAccessAllowRelay' ||
+      path === 'general.labEnabled') &&
     typeof value !== 'boolean'
   ) {
     return { success: false, error: `${path} must be boolean` }

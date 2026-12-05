@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   keystoreReady: vi.fn(async () => {}),
   keystoreFlush: vi.fn(async () => {}),
   log: vi.fn(),
+  fetch: vi.fn(),
   exitOnRevoke: false,
   appPath: '',
 }))
@@ -46,9 +47,43 @@ vi.mock('../../src/main/services/paths', () => ({
 vi.mock('../../src/main/services/webui/gateway', () => ({
   startWebUiGateway: mocks.startGateway,
 }))
+// 实验申请服务会拉起 EAA 桥接层;这里只关心网关装配时拿到了它的两个入口。
+vi.mock('../../src/main/services/lab/applications-service', () => ({
+  labApplicationsService: { catalog: vi.fn(), submit: vi.fn() },
+}))
 vi.mock('../../src/main/utils/logger', () => ({ log: mocks.log }))
 
 import { RemoteAccessService } from '../../src/main/services/remote-access/remote-access-service'
+
+const ACCOUNT_USER_KEY = 'ea-remote-account-user-v1'
+const ACCOUNT_PASSWORD_KEY = 'ea-remote-account-password-v1'
+const TOKEN = 'token-0123456789abcdef0123456789abcdef01234567'
+
+function httpResult(status: number, body: unknown) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body }
+}
+
+/** 中继替身:按路径回固定响应;数字表示「只回这个状态码」。 */
+function relayFetch(routes: Record<string, number | unknown>) {
+  return vi.fn(async (input: string | URL) => {
+    const route = routes[new URL(String(input)).pathname]
+    return httpResult(
+      typeof route === 'number' ? route : 200,
+      typeof route === 'number' ? { error: 'stub' } : route,
+    )
+  })
+}
+
+/** 只看中继账号这两项(设备私钥另有自己的用例)。 */
+function accountSecrets(): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(secrets).filter(([key]) => key === ACCOUNT_USER_KEY || key === ACCOUNT_PASSWORD_KEY),
+  )
+}
+
+function requestedPaths(): string[] {
+  return mocks.fetch.mock.calls.map(([input]) => new URL(String(input)).pathname)
+}
 
 class FakeChild extends EventEmitter {
   stdin = new PassThrough()
@@ -89,6 +124,7 @@ writeFileSync(agentPath, 'test')
 
 let child: FakeChild
 let settings: { general: Record<string, unknown> }
+let secrets: Record<string, string>
 let service: RemoteAccessService
 
 function gatewayOptions() {
@@ -102,6 +138,7 @@ async function flush(): Promise<void> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.stubGlobal('fetch', mocks.fetch)
   mocks.exitOnRevoke = false
   delete process.env.EA_REMOTE_ALLOW_INSECURE_RELAY
   process.env.EA_REMOTE_AGENT_PATH = agentPath
@@ -112,6 +149,16 @@ beforeEach(() => {
     path.join(rendererRoot, 'index.html'),
     '<html><head><script>window.__theme = "light"</script></head><body></body></html>',
   )
+  // 默认中继没开登录:已有用例断言的是网关与 Agent 的装配。
+  mocks.fetch.mockImplementation(relayFetch({ '/health': { status: 'ok', auth: 'off' } }))
+  secrets = {}
+  mocks.getSecret.mockImplementation((key: string) => secrets[key])
+  mocks.setSecret.mockImplementation((key: string, value: string) => {
+    secrets[key] = value
+  })
+  mocks.deleteSecret.mockImplementation((key: string) => {
+    delete secrets[key]
+  })
   settings = {
     general: {
       remoteAccessEnabled: false,
@@ -126,7 +173,6 @@ beforeEach(() => {
     const field = key.split('.').at(-1)
     if (field) settings.general[field] = value
   })
-  mocks.getSecret.mockReturnValue(undefined)
   mocks.startGateway.mockImplementation(async () => ({ port: 43123, close: mocks.closeGateway }))
   child = new FakeChild()
   mocks.spawn.mockImplementation(() => child)
@@ -136,6 +182,7 @@ beforeEach(() => {
 afterEach(async () => {
   child.exitOnRevoke = true
   await service.shutdown()
+  vi.unstubAllGlobals()
   delete process.env.EA_REMOTE_AGENT_PATH
   delete process.env.EA_REMOTE_ALLOW_INSECURE_RELAY
 })
@@ -377,5 +424,259 @@ describe('RemoteAccessService', () => {
     expect(logs).not.toContain(config.devicePrivateKey)
     await service.syncFromSettings()
     expect(mocks.spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('已在跑时再点「开始」不会再起第二个 Agent(两个 Agent 会抢同一条控制连接)', async () => {
+    settings.general.remoteAccessEnabled = true
+    await service.start()
+    await service.start()
+    expect(mocks.spawn).toHaveBeenCalledTimes(1)
+    expect(mocks.startGateway).toHaveBeenCalledTimes(1)
+    expect(service.getStatus()).toMatchObject({ state: 'online' })
+  })
+
+  describe('中继账号登录', () => {
+    const loginRequired = { '/health': { status: 'ok', auth: 'required' } }
+    const tokenRoute = { token: TOKEN, expiresAt: 1893456000 }
+    /** 每次 spawn 给一个新进程,且收到 revoke 就退出(与真实 Agent 一致)。 */
+    function respawnOnEachSpawn(): void {
+      mocks.exitOnRevoke = true
+      mocks.spawn.mockImplementation(() => {
+        child = new FakeChild()
+        return child
+      })
+    }
+
+    it('中继没开登录:只探测 /health,不调登录接口,Agent 配置里没有 accountToken', async () => {
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      expect(requestedPaths()).toEqual(['/health'])
+      expect(JSON.parse(child.stdinWrites[0] ?? '{}')).not.toHaveProperty('accountToken')
+      expect(service.getStatus()).toMatchObject({ state: 'online', relayAuth: 'off', account: null, authIssue: null })
+    })
+
+    it('中继要求登录而没保存账号:报「需要登录」,不开网关、不起 Agent,也不去试登录接口', async () => {
+      settings.general.remoteAccessEnabled = true
+      mocks.fetch.mockImplementation(relayFetch(loginRequired))
+      await service.start()
+      const status = service.getStatus()
+      expect(status).toMatchObject({
+        state: 'error',
+        enabled: true,
+        relayAuth: 'required',
+        account: null,
+        authIssue: 'login-required',
+      })
+      expect(status.error).toContain('中继账号')
+      expect(mocks.startGateway).not.toHaveBeenCalled()
+      expect(mocks.spawn).not.toHaveBeenCalled()
+      expect(requestedPaths()).toEqual(['/health'])
+    })
+
+    it('已保存账号:启动前换 token 写进 Agent 配置;口令只发给中继的登录接口,token 不进日志', async () => {
+      secrets[ACCOUNT_USER_KEY] = 'teacher'
+      secrets[ACCOUNT_PASSWORD_KEY] = 'correct horse battery'
+      mocks.fetch.mockImplementation(
+        relayFetch({ ...loginRequired, '/auth/login': tokenRoute }),
+      )
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      expect(service.getStatus()).toMatchObject({
+        state: 'online',
+        relayAuth: 'required',
+        account: 'teacher',
+        authIssue: null,
+      })
+      const login = mocks.fetch.mock.calls.find(
+        ([input]) => new URL(String(input)).pathname === '/auth/login',
+      )
+      expect(new URL(String(login![0])).toString()).toBe('https://relay.example/auth/login')
+      expect(JSON.parse(String((login![1] as RequestInit).body))).toEqual({
+        username: 'teacher',
+        password: 'correct horse battery',
+      })
+      // 307/308 会把带口令的请求体重放到别的主机:不跟随重定向,也不带 Cookie。
+      expect(login![1]).toMatchObject({ method: 'POST', redirect: 'error', credentials: 'omit' })
+      const config = JSON.parse(child.stdinWrites[0]) as Record<string, unknown>
+      expect(config.accountToken).toBe(TOKEN)
+      // Agent 崩溃时 stderr 会进日志:token 必须被抹掉
+      child.stderr.write(`Authorization: Bearer ${TOKEN}\n`)
+      child.emit('exit', 7, null)
+      await flush()
+      const logs = mocks.log.mock.calls.flat().join(' ')
+      expect(logs).not.toContain(TOKEN)
+      expect(logs).not.toContain('correct horse battery')
+    })
+
+    it('保存的密码已失效:报「账号或密码不正确」,不起 Agent', async () => {
+      secrets[ACCOUNT_USER_KEY] = 'teacher'
+      secrets[ACCOUNT_PASSWORD_KEY] = 'no-longer-valid'
+      mocks.fetch.mockImplementation(relayFetch({ ...loginRequired, '/auth/login': 401 }))
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      expect(service.getStatus()).toMatchObject({
+        state: 'error',
+        relayAuth: 'required',
+        account: 'teacher',
+        authIssue: 'invalid-credentials',
+      })
+      expect(service.getStatus().error).toContain('不正确')
+      expect(mocks.spawn).not.toHaveBeenCalled()
+    })
+
+    it('登录尝试过多(429):提示稍后再试', async () => {
+      secrets[ACCOUNT_USER_KEY] = 'teacher'
+      secrets[ACCOUNT_PASSWORD_KEY] = 'correct horse battery'
+      mocks.fetch.mockImplementation(relayFetch({ ...loginRequired, '/auth/login': 429 }))
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      expect(service.getStatus()).toMatchObject({ state: 'error', authIssue: 'login-locked' })
+      expect(mocks.spawn).not.toHaveBeenCalled()
+    })
+
+    it('login():先向中继验证再保存;在跑的 Agent 重启并带上新 token', async () => {
+      settings.general.remoteAccessEnabled = true
+      respawnOnEachSpawn()
+      await service.start()
+      expect(JSON.parse(child.stdinWrites[0] ?? '{}')).not.toHaveProperty('accountToken')
+
+      // 中继这时开启了登录
+      mocks.fetch.mockImplementation(relayFetch({ ...loginRequired, '/auth/login': tokenRoute }))
+      await service.login(' teacher ', 'correct horse battery')
+      expect(accountSecrets()).toEqual({
+        [ACCOUNT_USER_KEY]: 'teacher',
+        [ACCOUNT_PASSWORD_KEY]: 'correct horse battery',
+      })
+      expect(service.getStatus()).toMatchObject({
+        state: 'online',
+        relayAuth: 'required',
+        account: 'teacher',
+        authIssue: null,
+      })
+      expect(mocks.spawn).toHaveBeenCalledTimes(2)
+      expect(JSON.parse(child.stdinWrites[0] ?? '{}').accountToken).toBe(TOKEN)
+      const logs = mocks.log.mock.calls.flat().join(' ')
+      expect(logs).not.toContain(TOKEN)
+      expect(logs).not.toContain('correct horse battery')
+    })
+
+    it('密码不对:login() 拒绝、不写 keystore、在跑的 Agent 不动', async () => {
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      mocks.fetch.mockImplementation(relayFetch({ ...loginRequired, '/auth/login': 401 }))
+      await expect(service.login('teacher', 'wrong-password')).rejects.toThrow('不正确')
+      expect(accountSecrets()).toEqual({})
+      expect(service.getStatus()).toMatchObject({
+        state: 'online',
+        account: null,
+        authIssue: 'invalid-credentials',
+      })
+      expect(mocks.spawn).toHaveBeenCalledTimes(1)
+    })
+
+    it('账号口令的格式要求与中继一致:用户名非空、口令至少 8 字节;不合规不发请求', async () => {
+      await expect(service.login('teacher', 'short')).rejects.toThrow()
+      await expect(service.login('  ', 'correct horse battery')).rejects.toThrow()
+      expect(mocks.fetch).not.toHaveBeenCalled()
+      expect(accountSecrets()).toEqual({})
+    })
+
+    it('logout():删掉保存的账号;中继要求登录时停在「需要登录」,不再起 Agent', async () => {
+      secrets[ACCOUNT_USER_KEY] = 'teacher'
+      secrets[ACCOUNT_PASSWORD_KEY] = 'correct horse battery'
+      mocks.fetch.mockImplementation(relayFetch({ ...loginRequired, '/auth/login': tokenRoute }))
+      settings.general.remoteAccessEnabled = true
+      respawnOnEachSpawn()
+      await service.start()
+      expect(service.getStatus().state).toBe('online')
+
+      await service.logout()
+      expect(accountSecrets()).toEqual({})
+      expect(service.getStatus()).toMatchObject({
+        state: 'error',
+        account: null,
+        authIssue: 'login-required',
+      })
+      // 旧 Agent 已停;新 Agent 因为没登录而不起
+      expect(mocks.spawn).toHaveBeenCalledTimes(1)
+      expect(mocks.closeGateway).toHaveBeenCalledTimes(1)
+    })
+
+    it('Agent 被中继拒绝(auth 事件):丢掉 token、重登一次并重启;再被拒就停下报错,不循环', async () => {
+      secrets[ACCOUNT_USER_KEY] = 'teacher'
+      secrets[ACCOUNT_PASSWORD_KEY] = 'correct horse battery'
+      mocks.fetch.mockImplementation(relayFetch({ ...loginRequired, '/auth/login': tokenRoute }))
+      settings.general.remoteAccessEnabled = true
+      respawnOnEachSpawn()
+      await service.start()
+      // 同一个 Agent 进程会按退避反复上报,只处理第一次
+      const first = child
+      first.emitStdout({ type: 'auth', message: 'account login required' })
+      first.emitStdout({ type: 'auth', message: 'account login required' })
+      await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledTimes(2))
+      expect(requestedPaths().filter((path) => path === '/auth/login')).toHaveLength(2)
+      expect(service.getStatus()).toMatchObject({ state: 'online', account: 'teacher' })
+
+      // 新 Agent 还是被拒:不再重启,停在错误状态等老师处理
+      child.emitStdout({ type: 'auth', message: 'account login required' })
+      await vi.waitFor(() => expect(service.getStatus().state).toBe('error'))
+      expect(mocks.spawn).toHaveBeenCalledTimes(2)
+      expect(service.getStatus()).toMatchObject({ account: 'teacher', authIssue: 'invalid-credentials' })
+      // 与崩溃同一口径:同配置的 sync 不自动复活
+      await service.syncFromSettings()
+      expect(mocks.spawn).toHaveBeenCalledTimes(2)
+    })
+
+    it('reset() 连中继账号与 token 一起清掉', async () => {
+      secrets[ACCOUNT_USER_KEY] = 'teacher'
+      secrets[ACCOUNT_PASSWORD_KEY] = 'correct horse battery'
+      mocks.fetch.mockImplementation(relayFetch({ ...loginRequired, '/auth/login': tokenRoute }))
+      settings.general.remoteAccessEnabled = true
+      child.exitOnRevoke = true
+      await service.start()
+      await service.reset()
+      expect(accountSecrets()).toEqual({})
+      expect(service.getStatus()).toMatchObject({ account: null, authIssue: null })
+    })
+  })
+
+  describe('实验申请链接', () => {
+    it('createApply():发 apply.create,收到同请求号、本机设备的 apply 事件才返回载荷', async () => {
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      const pending = service.createApply()
+      await flush()
+      const command = JSON.parse(child.stdinWrites.at(-1) ?? '{}') as { type: string; requestId: string }
+      expect(command.type).toBe('apply.create')
+      const payload = {
+        v: 1,
+        relay: 'https://relay.example',
+        deviceId: service.getStatus().deviceId,
+        code: 'apply-one-time',
+        exp: 1893456000,
+      }
+      // 别的请求号、别的设备的应答都不认
+      child.emitStdout({ type: 'apply', requestId: 'not-mine', apply: payload })
+      child.emitStdout({
+        type: 'apply',
+        requestId: command.requestId,
+        apply: { ...payload, deviceId: 'another-device' },
+      })
+      await flush()
+      child.emitStdout({ type: 'apply', requestId: command.requestId, apply: payload })
+      await expect(pending).resolves.toEqual(payload)
+    })
+
+    it('没在跑时 createApply() 直接拒绝;停止时在途请求被拒绝', async () => {
+      await expect(service.createApply()).rejects.toThrow('not running')
+      settings.general.remoteAccessEnabled = true
+      child.exitOnRevoke = true
+      await service.start()
+      const pending = service.createApply()
+      const rejected = expect(pending).rejects.toThrow('stopped')
+      await flush()
+      await service.stop()
+      await rejected
+    })
   })
 })

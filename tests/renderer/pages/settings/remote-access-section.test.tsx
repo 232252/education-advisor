@@ -8,10 +8,13 @@ const api = vi.hoisted(() => ({
   stop: vi.fn(),
   pair: vi.fn(),
   revoke: vi.fn(),
+  login: vi.fn(),
+  logout: vi.fn(),
 }))
 
 vi.mock('../../../../src/renderer/lib/ipc-client', () => ({ getAPI: () => ({ remoteAccess: api }) }))
-vi.mock('../../../../src/renderer/stores/toastStore', () => ({ toast: { error: vi.fn() } }))
+const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
+vi.mock('../../../../src/renderer/stores/toastStore', () => ({ toast }))
 vi.mock('../../../../src/renderer/components/connection-center/QrCode', () => ({
   QrCode: ({ value }: { value: string }) => <div role="img" aria-label="QR code" data-qr-value={value} />,
 }))
@@ -38,6 +41,9 @@ const status: RemoteAccessStatus = {
   controllerEpoch: 7,
   connectionMode: 'turn',
   error: null,
+  relayAuth: 'off',
+  account: null,
+  authIssue: null,
 }
 
 describe('RemoteAccessSection', () => {
@@ -197,5 +203,86 @@ describe('RemoteAccessSection', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: '停止远程访问' }) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: '停止远程访问' }))
     expect(api.stop).toHaveBeenCalledTimes(1)
+  })
+
+  const needsLogin = {
+    ...status,
+    state: 'error',
+    pairing: null,
+    pairingExpiresAt: null,
+    controllerEpoch: null,
+    connectionMode: 'offline',
+    relayAuth: 'required',
+    account: null,
+    authIssue: 'login-required',
+    error: '中继已开启账号登录：请先在「设置 → 远程访问 → 中继账号」里登录。',
+  } as const
+
+  it('中继要求登录:出现「中继账号」小节,提示用本地化文案而不是主进程的原始错误', async () => {
+    api.status.mockResolvedValue(needsLogin)
+    render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+    expect(await screen.findByTestId('remote-account')).not.toBeNull()
+    // 账号行与远程状态行都给这条提示
+    expect(screen.getAllByText(/这个中继需要登录/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(needsLogin.error)).toBeNull()
+    // 没填完账号口令前不能提交
+    expect((screen.getByRole('button', { name: '登录并保存' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('中继没开登录或还没探测过:不出现账号小节', async () => {
+    api.status.mockResolvedValue({ ...status, state: 'disabled', relayAuth: 'unknown' })
+    render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+    await waitFor(() => expect(api.status).toHaveBeenCalled())
+    expect(screen.queryByTestId('remote-account')).toBeNull()
+  })
+
+  it('登录并保存:账号与口令交给主进程校验,不经设置保存;成功后显示已登录并可退出', async () => {
+    const signedIn = { ...status, relayAuth: 'required', account: 'teacher', authIssue: null }
+    api.status.mockResolvedValueOnce(needsLogin).mockResolvedValue(signedIn)
+    api.login.mockResolvedValue(signedIn)
+    const onSave = vi.fn()
+    render(
+      <RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={onSave} />,
+    )
+    const submit = (await screen.findByRole('button', {
+      name: '登录并保存',
+    })) as HTMLButtonElement
+    fireEvent.change(screen.getByLabelText('中继账号'), { target: { value: ' teacher ' } })
+    const password = screen.getByLabelText('密码') as HTMLInputElement
+    fireEvent.change(password, { target: { value: 'correct horse battery' } })
+    expect(submit.disabled).toBe(false)
+
+    fireEvent.click(submit)
+    await waitFor(() => expect(api.login).toHaveBeenCalledWith('teacher', 'correct horse battery'))
+    expect((await screen.findByTestId('remote-account-name')).textContent).toContain('teacher')
+    // 口令提交后立刻从输入框清掉;设置保存路径上从未出现账号口令
+    expect(password.value).toBe('')
+    expect(onSave).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '退出登录' }))
+    expect(api.logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('口令不足 8 字节时不能提交;密码错误时提示不正确并保留账号名供重试', async () => {
+    const rejected = { ...needsLogin, account: 'teacher', authIssue: 'invalid-credentials' }
+    api.status.mockResolvedValueOnce(needsLogin).mockResolvedValue(rejected)
+    api.login.mockRejectedValue(new Error('中继账号或密码不正确，请重新登录。'))
+    render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+    await screen.findByTestId('remote-account')
+    fireEvent.change(screen.getByLabelText('中继账号'), { target: { value: 'teacher' } })
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'short' } })
+    expect((screen.getByRole('button', { name: '登录并保存' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'wrong-password' } })
+    fireEvent.click(screen.getByRole('button', { name: '登录并保存' }))
+    await waitFor(() => expect(api.login).toHaveBeenCalledWith('teacher', 'wrong-password'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('中继账号或密码不正确，请重新登录。'))
+    await waitFor(() =>
+      expect(screen.getAllByText(/中继账号或密码不正确/).length).toBeGreaterThan(0),
+    )
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('中继账号') as HTMLInputElement).value).toBe('teacher')
   })
 })

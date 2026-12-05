@@ -11,6 +11,7 @@ import type { EAAResult } from '@main/services/eaa-bridge'
 import type { AgentTool } from '@main/services/llm-contracts'
 import { Type } from 'typebox'
 import { eaaBridge } from '../../eaa-bridge'
+import { requireLabEnabled } from '../../lab/lab-switch'
 import { resolveAppDataDir } from '../../paths'
 import { requireTeacherConfirm } from '../../teacher-confirm'
 import { sanitizeArg } from './sanitize'
@@ -79,6 +80,7 @@ export const labUpsertItemParams = Type.Object({
 type LabResult = EAAResult<unknown>
 
 async function runLab(args: string[], signal?: AbortSignal): Promise<LabResult> {
+  requireLabEnabled()
   const command = { command: 'lab', args, jsonOutput: true }
   return signal ? eaaBridge.execute(command, { signal }) : eaaBridge.execute(command)
 }
@@ -244,6 +246,8 @@ export const labImportSourceTool: AgentTool<typeof labImportSourceParams> = {
     '导入实验室台账 JSON：先校验并生成计划，再以当前 revision 原子应用。必须弹窗等待教师确认；取消不复制文件、不写入。',
   parameters: labImportSourceParams,
   execute: async (_toolCallId, params, signal) => {
+    // 先看总开关再弹教师确认:实验室关着时不该让教师确认完才失败。
+    requireLabEnabled()
     await requireTeacherConfirm(
       { kind: 'lab-write', detail: `导入实验室资料：${params.file_path}` },
       signal,
@@ -273,6 +277,7 @@ export const labFillGapsTool: AgentTool<typeof labFillGapsParams> = {
     '先核对实验缺口，教师确认后写入一件器材，再重新核对。取消只保留只读核对，不写入任何器材。',
   parameters: labFillGapsParams,
   execute: async (_toolCallId, params, signal) => {
+    requireLabEnabled()
     requireId(params.experiment_id, 'experiment_id')
     requireId(params.unit_id, 'unit_id')
     const before = await labData<unknown>(
@@ -324,6 +329,7 @@ export const labUpsertItemTool: AgentTool<typeof labUpsertItemParams> = {
     '在指定柜体中新建或替换器材。应用弹出教师确认，只有点击确认才调用 Rust 写入；取消则台账保持不变。',
   parameters: labUpsertItemParams,
   execute: async (_toolCallId, params, signal) => {
+    requireLabEnabled()
     requireId(params.unit_id, 'unit_id')
     await requireTeacherConfirm(
       {

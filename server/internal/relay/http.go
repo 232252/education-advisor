@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,13 +24,21 @@ type Server struct {
 	Relay      *Relay
 	PairPage   []byte
 	PairScript []byte
-	log        *slog.Logger
-	rateMu     sync.Mutex
-	rates      map[string]*tokenBucket
+	// 实验申请页:与配对页一样由中继提供、免登录,靠一次性申请码授权。
+	ApplyPage   []byte
+	ApplyScript []byte
+	ApplyStyle  []byte
+	log         *slog.Logger
+	rateMu      sync.Mutex
+	rates       map[string]*tokenBucket
 }
 
+// entryPageCSP 是中继自己提供的入口页(配对页、申请页)的 CSP:脚本与样式只许同源。
+const entryPageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
 func NewServer(r *Relay, pairPage, pairScript []byte) *Server {
-	return &Server{Relay: r, PairPage: pairPage, PairScript: pairScript, log: slog.Default(), rates: map[string]*tokenBucket{}}
+	page, script, style := ApplyAssets()
+	return &Server{Relay: r, PairPage: pairPage, PairScript: pairScript, ApplyPage: page, ApplyScript: script, ApplyStyle: style, log: slog.Default(), rates: map[string]*tokenBucket{}}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -39,6 +47,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /pair", s.pair)
 	mux.HandleFunc("GET /pair.js", s.pairJS)
 	mux.HandleFunc("POST /pair/claim", s.claim)
+	mux.HandleFunc("POST /auth/login", s.login)
+	mux.HandleFunc("GET /apply", s.applyPage)
+	mux.HandleFunc("GET /apply.js", s.applyJS)
+	mux.HandleFunc("GET /apply.css", s.applyCSS)
+	mux.HandleFunc("POST /apply/catalog", s.applyCatalog)
+	mux.HandleFunc("POST /apply/submit", s.applySubmit)
 	mux.HandleFunc("GET /device", s.device)
 	mux.HandleFunc("GET /device/tunnel", s.deviceTunnel)
 	mux.HandleFunc("/app/{deviceId}", s.app)
@@ -47,11 +61,13 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		if req.URL.Path == "/health" || req.URL.Path == "/pair" || req.URL.Path == "/pair.js" {
+		// 静态入口页不受来源限流;配对声明、登录、申请提交等未配对入口照旧限流。
+		switch req.URL.Path {
+		case "/health", "/pair", "/pair.js", "/apply", "/apply.js", "/apply.css":
 			mux.ServeHTTP(w, req)
 			return
 		}
-		if !s.rate(req.RemoteAddr) {
+		if !s.pairedAppRequest(req) && !s.rate(req.RemoteAddr) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return
 		}
@@ -59,14 +75,41 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+// pairedAppRequest reports whether req addresses /app/<deviceId>/… with a session cookie
+// that is valid for that device. The per-address limiter protects the endpoints that are
+// reachable before pairing (claims, tunnel upgrades). Applying it to paired traffic broke
+// every page load: one app load is 46+ requests, and behind a reverse proxy all clients
+// share the proxy's address. A paired controller is authorized by the session itself.
+func (s *Server) pairedAppRequest(req *http.Request) bool {
+	rest, ok := strings.CutPrefix(req.URL.Path, "/app/")
+	if !ok {
+		return false
+	}
+	deviceID, _, _ := strings.Cut(rest, "/")
+	if deviceID == "" {
+		return false
+	}
+	cookie, err := req.Cookie("ea-remote-session")
+	if err != nil {
+		return false
+	}
+	_, _, err = s.Relay.ParseSessionCookie(deviceID, cookie)
+	return err == nil
+}
+
 func (s *Server) health(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = io.WriteString(w, "{\"status\":\"ok\"}\n")
+	// 桌面端据此决定要不要先登录:auth=required 表示设备注册必须带账号 token。
+	auth := "off"
+	if s.Relay.Auth().Enabled() {
+		auth = "required"
+	}
+	_, _ = fmt.Fprintf(w, "{\"status\":\"ok\",\"auth\":%q}\n", auth)
 }
 
 func (s *Server) pair(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", entryPageCSP)
 	_, _ = w.Write(s.PairPage)
 }
 func (s *Server) pairJS(w http.ResponseWriter, req *http.Request) {
@@ -245,6 +288,15 @@ func (s *Server) device(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "origin rejected", http.StatusForbidden)
 		return
 	}
+	// 必须登录才能用:开启了账号登录的中继,设备注册要先带有效的登录 token。
+	// 手机端不经这里——它由一次性二维码授权。
+	if auth := s.Relay.Auth(); auth.Enabled() {
+		token := strings.TrimSpace(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+		if !auth.Verify(token, time.Now()) {
+			http.Error(w, "account login required", http.StatusUnauthorized)
+			return
+		}
+	}
 	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true, CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		return
@@ -323,6 +375,18 @@ func (s *Server) device(w http.ResponseWriter, req *http.Request) {
 				continue
 			}
 			_ = wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "pairing.created", RequestID: msg.RequestID, Payload: msg.Payload, ExpiresAt: payload.Expires})
+		case "apply.create":
+			// 实验申请一次性链接:中继生成申请码,Agent 只负责转发载荷。
+			if msg.RequestID == "" {
+				_ = wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "error", Code: "invalid_apply", Message: "invalid apply request"})
+				continue
+			}
+			applyPayload, err := s.Relay.CreateApply(rec.DeviceID, time.Now())
+			if err != nil {
+				_ = wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "error", Code: "apply_rejected", Message: "apply request rejected"})
+				continue
+			}
+			_ = wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "apply.created", RequestID: msg.RequestID, Payload: mustJSON(applyPayload), ExpiresAt: applyPayload.Expires})
 		case "revoke":
 			s.Relay.Revoke(rec.DeviceID, "owner")
 		case "shutdown":

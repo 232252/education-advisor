@@ -14,8 +14,8 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 
 ## 2. 当前基线
 
-- 28 个 API 域、208 个逻辑通道已进入访问策略；逻辑 `ipc` 名称为历史命名，实际传输是 Host HTTP/WS RPC。
-- 当前策略统计：public-read 59、business-write 72、host-admin 70、native-device 7；teacher 可调用 131 个，web-admin 可调用 201 个，仅 native-device 不可用。
+- 28 个 API 域、223 个逻辑通道已进入访问策略；逻辑 `ipc` 名称为历史命名，实际传输是 Host HTTP/WS RPC。
+- 当前策略统计：public-read 62、business-write 76、host-admin 70、native-device 15；teacher 可调用 138 个，web-admin 可调用 208 个，仅 native-device 不可用。
 - WebUI 已接通 opaque fileId、受控下载、打印/PDF、备份、dsh-im `/im/*`、心跳、重连快照、事件隔离与幂等重放。
 - W3 已移除 `app://`、WS shim、preload/contextBridge、`window.api` 业务回退和生产业务 `ipcMain`；桌面与浏览器使用同一 Renderer 和 Host 数据面。
 - 真实 Electron 探针验证业务 IPC 调用与注册均为 0，并覆盖同源页面/API/WS、上传回读、备份 ZIP、hello/snapshot、dsh-im 和退出清理。
@@ -53,7 +53,8 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 | 班级与调班 | `/classes` | `class` | 已接通 | CRUD、归档、调班、进度、成绩分析 |
 | 学业与成绩 | `/academics` | `academic` | 已接通 | 考试、录分、比较、成绩单；精确打印走 Host 任务 |
 | 批改完整闭环 | `/grading` | `grading` | 已接通 | 创建→上传→归组→AI→复核→发布→CSV/PDF；静默连打仅 Host |
-| 实验室台账 | `/lab` | `lab` | 已接通 | 查询、导入、缺口、确认写入、撤销 |
+| 实验室台账 | `/lab` | `lab` | 已接通 | 查询、导入、缺口、确认写入、撤销；设置里的总开关 `general.labEnabled` 关闭后侧栏 / 全局搜索 / 技能页不再出现实验室，主进程拒绝全部 `lab:*` 读写（只藏入口，器材数据保留） |
+| 实验申请 | `/lab` 右栏「实验申请」 | `lab`（申请相关通道）、`remote:*` | 已接通 | 教师在任意端（桌面 / 局域网 / 手机）都能看待处理数、通过 / 退回 / 删除（`business-write`）；「分享申请页面」只在本机桌面端出现（`native-device`）：中继签发 10 分钟、成功提交一次即作废的链接，申请人不需要配对或登录，提交经中继到设备的两个固定路径；申请存 `lab/applications.json`，不写台账 |
 | 技能与插件 | `/skills` | `skill`、`mcp`、`dsh-im` | 已接通 | web-admin 可保存、删除、连接、测试与查看状态 |
 | 定时任务 | `/scheduler` | `cron` | 已接通 | web-admin 可 CRUD、启停、立即运行、查看日志 |
 | 隐私引擎 | `/privacy` | `privacy` | 已接通 | web-admin 可初始化、解锁、添加、锁定；备份写入隔离暂存并返回受控下载 |
@@ -62,7 +63,7 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 | 日志 | 设置/关于 | `log` | 已接通 | web-admin 可搜索、筛选、清空、导出；Web 成功提示不再拼主机路径 |
 | 备份与恢复 | 设置 | `backup` | 已接通 | 创建、下载、上传、恢复、状态、删除；loopback web-admin 恢复后可重启，远程来源仍拒绝 |
 | 连接中心 | 侧栏弹窗 / 设置「连接中心」卡 | `dsh-im`、`channels` | 已接通 | `/im/*` 同源代理、扫码、频道、状态、外链；dsh web 的登录会话由主进程托管并注入每个上游请求，不依赖浏览器里的 Cookie——桌面、局域网浏览器、手机经中继（`/app/<deviceId>/im/`）打开的都是同一块面板；远程面给 `/im/*` 的 CSP 做了三处调整（可同源嵌入、放行 dsh 自己的内联脚本与 eval），其余指令保留；上游 401 自动重引导，仍失败给中文提示与重试；原生视图仅 Host |
-| 远程访问 | 设置「本机 WebUI 与远程访问 → 远程访问」/ 手机图标「远程控制」 | `remote:*`、独立 Go Agent | 已接通（仅桌面主窗口） | 默认关闭；区块与手机图标按 `native-device` 能力位渲染——手机 / 局域网浏览器里不显示也不轮询；loopback `remote-web` 网关固定 `teacher`；一次性二维码是 `<中继>/pair#<载荷>` 链接，手机相机可直接打开；单控制者 epoch、P2P/TURN/WSS；「自部署中继」开关（`general.remoteRelaySelfHosted`）；页面/文件中继需明示隐私边界 |
+| 远程访问 | 设置「本机 WebUI 与远程访问 → 远程访问」/ 手机图标「远程控制」 | `remote:*`、独立 Go Agent | 已接通（仅桌面主窗口） | 默认关闭；区块与手机图标按 `native-device` 能力位渲染——手机 / 局域网浏览器里不显示也不轮询；loopback `remote-web` 网关固定 `teacher`；一次性二维码是 `<中继>/pair#<载荷>` 链接，手机相机扫了直接配对、不用再点按钮；扫码后先经 WSS 中继立即可用，P2P/TURN 打通后无感切换；单控制者 epoch；「自部署中继」开关（`general.remoteRelaySelfHosted`）；中继可开启账号登录——只有电脑端在「中继账号」里登录（口令进 keystore，`remote:login` / `remote:logout` 同为 `native-device`），手机扫码不受影响；页面/文件中继需明示隐私边界 |
 | 文件选择与上传 | 全局 | `sys`、`upload` | 已接通 | opaque fileId、归属/TTL/MIME/realpath；不泄露主机路径 |
 | 保存与导出 | 全局 | `sys`、`workspace`、`eaa`、`grading`、`log`、`reports` | 已接通 | CSV/PDF/XLSX/日志/会话文件/仪表盘/报告均走受控下载 |
 | 打印与 PDF | 批改/学业 | `sys`、`grading` | 已接通 | 普通打印与 Host PDF；B5/8K/16K、双面、页序、边距、批注；静默连打仅 Host |
@@ -118,11 +119,11 @@ W1 的目标不是“把 Electron API 全部暴露给浏览器”，而是：
 
 - 远程访问默认关闭；Internal Host、owner token、`host`/`web-admin` 与 native 通道不可达。
 - 二维码 120 秒单次有效，使用后轮换；新控制者挤掉旧控制者，旧 epoch 帧与重连均被拒绝。
-- P2P 优先，TURN 次之，WSS 回退最后；UI 显示实际连接方式。
+- 扫码后立即经 WSS 中继可用，P2P / TURN 打通后无感切换，DataChannel 中途断开退回中继；关闭「允许经 WSS 中继连接」时仍是 P2P 优先、超时才报离线；UI 显示实际连接方式。
 - 页面/上传下载/`/im/*` 的 TLS 中继隐私边界在授权前可见。
-- 二维码内容是 `<中继>/pair#<base64url(JSON)>`：手机相机扫了直接落到配对页（配对页校验 `location.origin === payload.relay`）。
+- 二维码内容是 `<中继>/pair#<base64url(JSON)>`：手机相机扫了直接落到配对页（配对页校验 `location.origin === payload.relay`），页面读到链接里的载荷就自动配对，不用再点「安全连接」。
 - 远程面的连接中心 `/app/<deviceId>/im/` 可加载：中继会洗掉请求里的 Cookie 头，上游登录会话由桌面主进程注入；重定向与 Cookie Path 按外部前缀映射；`/im/*` 可被应用同源嵌入、dsh 自己的内联脚本与 eval 经远程 CSP 放行（`verify:webui:boot` 的 remote-face 一步在真实浏览器里验证）。
-- 已知问题：中继按来源地址限流（每分钟 40 个请求，已配对流量也计入），一次页面加载就会被 429 截断；要改中继并重新部署，应用侧无法规避。`verify:webui:boot` 的 real-relay 一步（真实 Go 中继 + Agent，扫码到设置里的连接中心）在修复前报 `LIMITED`。中继对每台设备还有「同时最多 8 个在途请求」的上限，线上并发更高时会零星 429，补丁一并提到 128。
+- 中继限流已修：带有效 `ea-remote-session` 的 `/app/` 请求不再按来源限流，每设备在途请求上限 8 → 128、全站 256 → 1024。`verify:webui:boot` 的 real-relay 一步（真实 Go 中继 + Agent，扫码到设置里的连接中心）由 `LIMITED` 变成完整断言：经中继的请求零 4xx/5xx、主进程 32 并发全部放行、静态资源逐字节一致。
 - 远程访问区块与手机图标只在持有 `native-device` 能力的窗口出现；局域网 WebUI 与手机端的设置页不显示、不轮询。
 - 两台桌面同时接入中继时路由隔离；停止共享后 Agent、PeerConnection 与本地授权全部清理。
 

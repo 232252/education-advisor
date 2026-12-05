@@ -26,6 +26,11 @@ export interface UnifiedSettings {
      */
     schedulerEnabled: boolean
     /**
+     * 实验室管理总开关。false 时侧栏、全局搜索和插件页都不再出现实验室,主进程拒绝台账读写
+     * (局域网 / 远程面也调不动 lab:*)。只隐藏入口,台账数据保留。默认 true 兼容旧用户。
+     */
+    labEnabled: boolean
+    /**
      * 本机 WebUI: off 关闭 / always 长开 / scheduled 定时开。
      */
     webUiMode: 'off' | 'always' | 'scheduled'
@@ -53,7 +58,10 @@ export interface UnifiedSettings {
     remoteRelaySelfHosted?: boolean
     /** 远程中继地址，仅允许 HTTPS（仅在 remoteRelaySelfHosted 打开时生效） */
     remoteRelayUrl?: string
-    /** P2P/TURN 失败时是否允许 WSS 中继回退 */
+    /**
+     * 是否允许经 WSS 中继连接。开着时扫码后立即经中继可用,P2P/TURN 打通后自动切换;
+     * 关闭时不走中继,只有 P2P/TURN 可用时才能连接。
+     */
     remoteAccessAllowRelay?: boolean
   }
   models: {

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Real Electron + Go Relay/Agent probe for pairing, P2P, replacement and WSS fallback.
+// Real Electron + Go Relay/Agent probe: QR pairing without a click, relay-first with a
+// seamless P2P switch, controller replacement, relay-only (no WebRTC) environments,
+// account login on the relay, and the one-shot lab application link.
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electron from 'electron'
@@ -59,15 +61,26 @@ try {
   child.stdout.on('data', (chunk) => { output += String(chunk); process.stdout.write(chunk) })
   child.stderr.on('data', (chunk) => { output += String(chunk); process.stderr.write(chunk) })
   const exit = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => child?.kill(), 120_000)
+    const timer = setTimeout(() => child?.kill(), 180_000)
     child.once('error', reject)
     child.once('exit', (code, signal) => { clearTimeout(timer); resolve({ code, signal }) })
   })
+  // 结果以 stdout 里的标记行为准;Windows 上 app.exit 偶尔会截掉最后一行,这时读探针落盘的 result.json
   const match = /EA_REMOTE_ACCESS_PROBE_RESULT (\{.*\})/.exec(output)
-  if (!match) throw new Error(`Probe exited without result: ${JSON.stringify(exit)}`)
-  const result = JSON.parse(match[1])
+  const result = match
+    ? JSON.parse(match[1])
+    : await readFile(path.join(rootDir, 'result.json'), 'utf8').then(
+        (raw) => JSON.parse(raw),
+        () => null,
+      )
+  if (!result) throw new Error(`Probe exited without result: ${JSON.stringify(exit)}`)
   if (exit.code !== 0 || result.status !== 'PASS') throw new Error(`Probe failed: ${JSON.stringify(result)}`)
-  console.log('[remote-access-probe] PASS: QR pairing, real browser P2P RPC, replacement, WSS relay fallback')
+  console.log(
+    '[remote-access-probe] PASS: QR pairing (no click), relay-first + P2P switch, replacement, relay-only, relay account login, one-shot lab application link',
+  )
+  console.log(
+    `[remote-access-probe] paired in ${JSON.stringify(result.pairedMs)}; P2P switch in ${result.p2p?.upgradeMs}ms; apply link TTL ${result.apply?.ttlSeconds}s`,
+  )
 } finally {
   if (child && child.exitCode === null) child.kill()
   if (keepArtifacts) console.log(`[remote-access-probe] kept artifacts: ${rootDir}`)
