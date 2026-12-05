@@ -1,6 +1,7 @@
 // =============================================================
 // 远程控制通道: /app/<deviceId>/ 专用,端到端 P-256 ECDH + AES-GCM。
-// 优先 WebRTC DataChannel,9 秒未开且允许时回退同一 WSS 中继。
+// 扫码直连:信令一建立就先用同一 WSS 中继(立即可用),P2P 在后台尝试,
+// DataChannel 打通后经有序握手无感切过去。中继不可用时退回「P2P 优先、9 秒超时」。
 // 页面/上传/下载/IM 不经过这里,仍由 HTTP 中继转发。
 // =============================================================
 
@@ -17,8 +18,19 @@ import {
 
 const SESSION_KEY = 'ea-remote-session'
 const TERMINAL_KEY = 'ea-remote-terminal-session'
+/** P2P 优先路径(中继不可用)下等 DataChannel 的时间。 */
 const P2P_TIMEOUT_MS = 9000
+/** 切换握手的时限:超时就留在中继上,关掉 P2P。 */
+const HANDOVER_TIMEOUT_MS = 3000
+/** 中继优先时 P2P 迟迟打不通,到点关掉 PeerConnection 释放资源。 */
+const PEER_IDLE_CLOSE_MS = 30_000
 const DC_LABEL = 'ea-remote-v1'
+
+/**
+ * 中继优先时是否在后台尝试 P2P 并无感切换。出问题时改成 false 即退回
+ * 「P2P 优先、9 秒超时回退」的旧行为,不需要动协议。
+ */
+export const REMOTE_P2P_UPGRADE = true
 
 export interface RemotePageContext {
   deviceId: string
@@ -357,12 +369,18 @@ interface TransportOptions {
   WebSocketImpl?: typeof WebSocket
   PeerConnectionImpl?: typeof RTCPeerConnection
   p2pTimeoutMs?: number
+  /** 中继优先 + P2P 无感切换;默认 REMOTE_P2P_UPGRADE。 */
+  p2pUpgrade?: boolean
+  handoverTimeoutMs?: number
 }
 
 type Event = { data?: string; error?: string }
 
+/** 切换握手期间暂存的上行帧:没有落到任何通道上,所以还没有序号。 */
+type HeldFrame = { kind: 'rpc'; data: string } | { kind: 'signal'; payload: unknown }
+
 export const RELAY_DISABLED_ERROR =
-  '桌面端已关闭中继回退，无法建立远程控制通道。请先在桌面端开启「允许 WSS 中继回退」或恢复 P2P/TURN 连接。'
+  '桌面端已关闭中继回退，无法建立远程控制通道。请先在桌面端开启「允许经 WSS 中继连接」或恢复 P2P/TURN 连接。'
 
 class SocketEvents {
   readyState = 0
@@ -485,9 +503,18 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
   private p2p: WebRtcDataChannelTransport | null = null
   private fallbackTimer: ReturnType<typeof setTimeout> | null = null
   private closed = false
+  /** 建立前(没有任何通道)排队的请求明文。 */
   private queue: string[] = []
   private secure: RemoteSecureChannel
   private encryptionQueue: Promise<unknown> = Promise.resolve()
+  /** 中继已经先用上:DataChannel 打通后要握手再切,而不是直接接管。 */
+  private relayFirst = false
+  private handover: 'idle' | 'offered' | 'done' | 'failed' = 'idle'
+  /** offer 发出后为 true:握手完成前上行帧不落到任何通道上。 */
+  private holdOutbound = false
+  private held: HeldFrame[] = []
+  private handoverTimer: ReturnType<typeof setTimeout> | null = null
+  private peerTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(
     private url: string,
@@ -515,6 +542,18 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
       (raw) => void this.receive(raw),
       () => {
         if (this.closed) return
+        const canTryP2P = Boolean(this.options.PeerConnectionImpl ?? RTCPeerConnection)
+        this.relayFirst =
+          (this.options.p2pUpgrade ?? REMOTE_P2P_UPGRADE) &&
+          this.session.claim.allowRelay !== false &&
+          canTryP2P
+        if (this.relayFirst) {
+          // 扫码直连:中继立即可用,P2P 在后台尝试,打通后无感切换。
+          this.activateRelay(true)
+          void this.startPeer()
+          return
+        }
+        // 中继不可用(或升级被关掉):P2P 优先,超时再回退。
         this.fallbackTimer = setTimeout(() => {
           this.fallbackTimer = null
           this.activateRelay()
@@ -555,26 +594,155 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
         void this.receive(raw)
       })
       this.p2p = transport
+      if (this.relayFirst) this.armPeerGuard()
+      peer.addEventListener('connectionstatechange', () => {
+        // P2P 还没接管就失败了(对称 NAT、UDP 被封):放弃这次升级,释放 PeerConnection。
+        if (
+          !this.closed &&
+          this.active !== transport &&
+          (peer.connectionState === 'failed' || peer.connectionState === 'closed')
+        )
+          this.abortHandover()
+      })
       transport.addEventListener('open', () => {
         if (this.closed) return
-        this.activate(transport, 'p2p')
-        // stats 在 DTLS 建立后才有 selected candidate pair。
-        setTimeout(() => void this.refreshMode(), 500)
+        // DataChannel 打开不等于可以接管:两端先握手,见 beginHandover。
+        void this.beginHandover()
       })
       transport.addEventListener('close', () => {
-        if (this.closed || this.active !== transport) return
+        if (this.closed) return
+        if (this.active !== transport) {
+          // 还没接管就断了:放弃这次升级(已经在中继上,或按「P2P 建不起来」回退)。
+          this.abortHandover()
+          return
+        }
         // 必须先清除已关闭的 P2P,否则 activateRelay 的 active 守卫会永久挡住回退。
         this.active = null
         this.readyState = 0
-        if (this.signaling?.readyState === 1) this.activateRelay()
+        this.handover = 'failed'
+        if (this.signaling?.readyState === 1) this.returnToRelay()
         else this.closeTransport(false)
       })
       const offer = await peer.createOffer()
       await peer.setLocalDescription(offer)
       await this.signal({ type: 'offer', sdp: peer.localDescription?.sdp ?? offer.sdp })
     } catch {
+      this.closePeer()
       this.activateRelay()
     }
+  }
+
+  /**
+   * 切换握手(中继 → P2P)。WSS(over TCP)与 ordered DataChannel 都是有序流,
+   * 所以用分界帧就能保证不乱序——接收端对序号严格单调,跨通道乱序的帧会被当重放丢弃:
+   *
+   *   offer  经 WSS 发出,是 WSS 上最后一条上行;之后的上行先暂存
+   *   ready  Agent 经 WSS 回复,是 WSS 上最后一条下行;此后下行只到 DataChannel
+   *   go     经 DataChannel 发出;此后上行只走 DataChannel,暂存帧依序补发
+   *
+   * 中继不可用的 P2P 优先路径走同一套握手,只是此刻还没有激活的通道。
+   */
+  private async beginHandover(): Promise<void> {
+    if (this.handover !== 'idle' || !this.signaling || this.signaling.readyState !== 1) {
+      // 信令已断,握手无从谈起:放弃这次升级。
+      this.abortHandover()
+      return
+    }
+    this.handover = 'offered'
+    this.handoverTimer = setTimeout(
+      () => this.abortHandover(),
+      this.options.handoverTimeoutMs ?? HANDOVER_TIMEOUT_MS,
+    )
+    try {
+      await this.encrypted(async () => {
+        if (this.closed || this.handover !== 'offered') return
+        if (this.signaling?.readyState !== 1) return
+        // offer 是 WSS 上最后一条上行帧:此后上行先暂存,等切换完成再依序补发。
+        this.holdOutbound = true
+        this.signaling.send(await this.secure.encodeSignal({ type: 'handover', step: 'offer' }))
+      })
+    } catch (error) {
+      this.fail(error)
+    }
+  }
+
+  /** 收到 ready:下行已经只到 DataChannel,上行切过去也不会乱序。 */
+  private adoptDataChannel(dc: WebRtcDataChannelTransport): void {
+    const switching = this.active !== null
+    void this.encrypted(async () => {
+      if (this.closed) return
+      // 排队期间状态变了(通道断开、已关闭):不再切换,让关闭路径去收尾。
+      if (switching ? this.active !== this.signaling : this.active !== null) return
+      // go 是 DataChannel 上的第一条上行帧。
+      dc.send(await this.secure.encodeSignal({ type: 'handover', step: 'go' }))
+      this.active = dc
+      for (const item of this.held.splice(0)) {
+        if (this.closed) return
+        dc.send(
+          item.kind === 'signal'
+            ? await this.secure.encodeSignal(item.payload)
+            : await this.secure.encode({ kind: 'rpc', payload: item.data }),
+        )
+      }
+      this.holdOutbound = false
+    }).then(
+      () => {
+        if (this.closed || this.active !== dc) return
+        this.mode = 'p2p'
+        this.readyState = 1
+        this.dispatchMode()
+        if (!switching) {
+          // P2P 优先路径:此刻才对上层表现为「已连接」,并把建立前排队的请求补发。
+          this.onopen?.({})
+          for (const data of this.queue.splice(0)) void this.sendEncrypted(data)
+        }
+        // stats 在 DTLS 建立后才有 selected candidate pair。
+        setTimeout(() => void this.refreshMode(), 500)
+      },
+      (error) => this.fail(error),
+    )
+  }
+
+  /** 放弃这次升级:留在中继上(或按 P2P 失败回退),把握手期间暂存的上行帧依序补发。 */
+  private abortHandover(): void {
+    if (this.handover === 'done' || this.handover === 'failed') return
+    this.handover = 'failed'
+    this.clearHandoverTimer()
+    this.closePeer()
+    if (this.closed) return
+    const held = this.held.splice(0)
+    this.holdOutbound = false
+    for (const item of held) {
+      // ICE 候选这时已无意义
+      if (item.kind === 'rpc') void this.sendEncrypted(item.data)
+    }
+    if (!this.active) this.activateRelay()
+  }
+
+  /** 已在 P2P 上运行时 DataChannel 断开:通知 Agent 后退回中继,与今天的行为一致。 */
+  private returnToRelay(): void {
+    void this.encrypted(async () => {
+      if (this.closed || !this.signaling || this.signaling.readyState !== 1) return
+      this.signaling.send(await this.secure.encodeSignal({ type: 'handover', step: 'fallback' }))
+    }).then(
+      () => {
+        if (!this.closed) this.activateRelay()
+      },
+      (error) => this.fail(error),
+    )
+  }
+
+  /** 中继优先时 P2P 迟迟打不通:到点关掉 PeerConnection 释放资源,不影响中继上的连接。 */
+  private armPeerGuard(): void {
+    this.peerTimer = setTimeout(() => {
+      this.peerTimer = null
+      if (!this.closed && this.active !== this.p2p && this.handover !== 'offered') this.closePeer()
+    }, PEER_IDLE_CLOSE_MS)
+  }
+
+  private clearHandoverTimer(): void {
+    if (this.handoverTimer !== null) clearTimeout(this.handoverTimer)
+    this.handoverTimer = null
   }
 
   private get iceServers(): RTCIceServer[] {
@@ -589,7 +757,13 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
 
   private signal(payload: unknown): Promise<void> {
     return this.encrypted(async () => {
-      if (this.closed || !this.signaling || this.signaling.readyState !== 1) return
+      if (this.closed) return
+      // 握手期间(offer 之后)上行不能落到 WSS 上,否则与之后的 DataChannel 帧可能乱序。
+      if (this.holdOutbound) {
+        this.held.push({ kind: 'signal', payload })
+        return
+      }
+      if (this.signaling?.readyState !== 1) return
       this.signaling.send(await this.secure.encodeSignal(payload))
     })
   }
@@ -617,7 +791,14 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
   }
 
   private async handleSignal(payload: unknown): Promise<void> {
-    let message: { type?: string; sdp?: string; candidate?: RTCIceCandidateInit; reason?: string }
+    let message: {
+      type?: string
+      sdp?: string
+      candidate?: RTCIceCandidateInit
+      reason?: string
+      step?: string
+      ok?: boolean
+    }
     try {
       message = typeof payload === 'string' ? JSON.parse(payload) : (payload as typeof message)
     } catch {
@@ -625,6 +806,15 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
     }
     if (message?.reason || message?.type === 'revoked' || message?.type === 'controller.revoked') {
       throw new RemoteTransportError('controller session revoked', true)
+    }
+    if (message.type === 'handover') {
+      if (message.step === 'ready' && this.handover === 'offered') {
+        this.clearHandoverTimer()
+        const channel = this.p2p
+        if (message.ok && channel && channel.readyState === 1) this.adoptDataChannel(channel)
+        else this.abortHandover()
+      }
+      return
     }
     if (!this.peer) return
     if (message.type === 'answer') {
@@ -640,7 +830,8 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
     this.closeTransport(false)
   }
 
-  private activateRelay(): void {
+  /** keepPeer:中继优先时先启用中继,但保留后台的 P2P 尝试,等握手再切。 */
+  private activateRelay(keepPeer = false): void {
     if (this.closed || this.active) return
     if (this.session.claim.allowRelay === false) {
       this.fail(new RemoteTransportError(RELAY_DISABLED_ERROR, true))
@@ -650,7 +841,7 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
       this.closeTransport(false)
       return
     }
-    this.closePeer()
+    if (!keepPeer) this.closePeer()
     // WSS 握手已建立,视为 relay open;后续 rpc 都走同一加密 socket。
     this.signaling.readyState = 1
     this.activate(this.signaling, 'relay')
@@ -665,8 +856,9 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
     this.readyState = 1
     this.dispatchMode()
     this.onopen?.({})
-    const queued = this.queue.splice(0)
-    for (const frame of queued) transport.send(frame)
+    // 建立前排队的请求也要经加密通道发出,与 open 之后的请求走同一条路径——
+    // 直接把明文写进通道会被对端当成非法帧丢弃。
+    for (const data of this.queue.splice(0)) void this.sendEncrypted(data)
   }
 
   private dispatchMode(): void {
@@ -700,6 +892,12 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
   private async sendEncrypted(data: string): Promise<void> {
     try {
       await this.encrypted(async () => {
+        if (this.closed) return
+        // 握手期间(offer 之后)上行不落到任何通道上,保序暂存;序号要等真正发出时才占用。
+        if (this.holdOutbound) {
+          this.held.push({ kind: 'rpc', data })
+          return
+        }
         const frame = await this.secure.encode({ kind: 'rpc', payload: data })
         if (!this.closed && this.active) this.active.send(frame)
       })
@@ -709,6 +907,8 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
   }
 
   private closePeer(): void {
+    if (this.peerTimer !== null) clearTimeout(this.peerTimer)
+    this.peerTimer = null
     this.pendingIce = []
     this.p2p?.close()
     this.peer?.close()
@@ -723,6 +923,7 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
     this.error = error
     if (terminal) markRemoteSessionTerminal(this.secure.deviceId, this.secure.epoch)
     if (this.fallbackTimer !== null) clearTimeout(this.fallbackTimer)
+    this.clearHandoverTimer()
     this.closePeer()
     this.signaling?.close()
     this.signaling = null
