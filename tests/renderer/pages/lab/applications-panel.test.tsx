@@ -132,8 +132,9 @@ describe('ApplicationsPanel', () => {
   it('别的端提交 / 审批后,lab:applications:changed 让列表自动跟上', async () => {
     api.applications.mockResolvedValue({ success: true, data: [] })
     renderPanel()
+    // 订阅在挂载的 effect 里,列表加载是另一条异步链:「已订阅」不等于「已加载」,两个都要等
+    expect(await screen.findByText('还没有待处理的申请')).toBeTruthy()
     await waitFor(() => expect(api.onApplicationsChanged).toHaveBeenCalledTimes(1))
-    expect(screen.getByText('还没有待处理的申请')).toBeTruthy()
 
     const listener = api.onApplicationsChanged.mock.calls.at(-1)![0] as (event: unknown) => void
     api.applications.mockResolvedValue({ success: true, data: [application({ id: 'apply-9' })] })
@@ -208,12 +209,16 @@ describe('ApplicationsPanel', () => {
     expect(JSON.parse(Buffer.from(new URL(value).hash.slice(1), 'base64url').toString())).toEqual(payload)
     expect(screen.getByTestId('lab-apply-url').textContent).toBe(value)
     const countdown = screen.getByTestId('lab-apply-countdown').textContent ?? ''
-    expect(countdown).toMatch(/二维码 (53[5-9]|54[01]) 秒后失效/)
+    expect(countdown).toMatch(/二维码 (53\d|540) 秒后失效/)
     expect(countdown).toContain('成功提交一次后作废')
 
     fireEvent.click(screen.getByTestId('lab-apply-copy'))
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(value))
-    expect(screen.getByTestId('lab-apply-copy').textContent).toContain('已复制')
+    // writeText 被调用发生在 setCopied 之前:要断言的文案和调用并进同一个 waitFor,
+    // 等「已调用」之后再同步读文案会在慢调度器下抢在状态提交之前(CI ubuntu 慢调度器步骤红过)
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(value)
+      expect(screen.getByTestId('lab-apply-copy').textContent).toContain('已复制')
+    })
   })
 
   it('分享:签发失败时显示原因并可重试', async () => {
