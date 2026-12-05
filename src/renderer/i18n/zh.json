@@ -1236,6 +1236,8 @@
   "page.settings.general.maxConcurrentDesc": "cron 定时任务同时运行的最大数量,超过则排队等待",
   "page.settings.general.schedulerEnabled": "启用定时任务",
   "page.settings.general.schedulerEnabledDesc": "关闭后所有自动巡检/日报不再触发。开启会按日程反复调用模型,Token 费用会很高。",
+  "page.settings.general.labEnabled": "启用实验室管理",
+  "page.settings.general.labEnabledDesc": "关闭后侧栏、全局搜索和技能页都不再出现实验室，台账读写也会被拒绝；器材数据保留，重新打开即恢复。",
   "remote.enabled": "启用远程访问",
   "remote.enabledDesc": "默认关闭，与本机/局域网 WebUI 相互独立。",
   "remote.relay": "中继服务地址",

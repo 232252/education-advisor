@@ -271,6 +271,17 @@ export function GeneralSection({ settings, onSave }: GeneralSectionProps) {
         onSave={onSave}
       />
 
+      <ToggleSettingRow
+        path="general.labEnabled"
+        label={t('page.settings.general.labEnabled', '启用实验室管理')}
+        description={t(
+          'page.settings.general.labEnabledDesc',
+          '关闭后侧栏、全局搜索和技能页都不再出现实验室，台账读写也会被拒绝；器材数据保留，重新打开即恢复。',
+        )}
+        value={settings.general.labEnabled !== false}
+        onSave={onSave}
+      />
+
       <SelectSettingRow
         path="general.logLevel"
         label={t('settings.logLevel', '日志级别')}

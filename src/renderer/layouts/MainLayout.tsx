@@ -16,13 +16,14 @@ import { NotificationCenter } from '../components/notification/NotificationCente
 import { useNotificationListener } from '../components/notification/useNotificationListener'
 import { OnboardingWizard } from '../components/onboarding/OnboardingWizard'
 import { ThemeToggle } from '../components/ThemeToggle'
-import { NAV_ITEMS } from '../config/nav-items'
+import { isNavItemEnabled, NAV_ITEMS } from '../config/nav-items'
 import { useGlobalShortcuts } from '../hooks/useGlobalShortcuts'
 import { useLocalStorage } from '../hooks/useLocalStorage'
 import { useT } from '../i18n'
 import { cn } from '../lib/ui-utils'
 import { useAgentStore } from '../stores/agent/store'
 import { useChatStore } from '../stores/chat/store'
+import { useLabSwitchStore } from '../stores/labSwitchStore'
 import { usePaletteStore } from '../stores/paletteStore'
 
 // 命令面板本体懒加载(560 行 + 搜索索引在 entry 之外);热键 shim 常驻本组件
@@ -54,6 +55,8 @@ export function MainLayout() {
   const location = useLocation()
   const agents = useAgentStore((s) => s.agents)
   const chatStreaming = useChatStore((s) => s.isStreaming)
+  // 实验室管理总开关:关闭时那一项不渲染;map 仍按原始数组走,快捷键编号不变
+  const labEnabled = useLabSwitchStore((s) => s.labEnabled)
 
   // 可折叠侧边栏: 状态持久化到 localStorage, 折叠后只显示图标列
   // (历史值可能为明文 '1'/'0' 解析出的 1/0,Boolean 归一保证语义)
@@ -160,6 +163,7 @@ export function MainLayout() {
             )}
           </button>
           {NAV_ITEMS.map((item, idx) => {
+            if (!isNavItemEnabled(item, labEnabled)) return null
             const Icon = item.icon
             const shortcut = idx < 9 ? idx + 1 : null
             const label = t(item.labelKey)

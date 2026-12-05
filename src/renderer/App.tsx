@@ -16,6 +16,7 @@ import { MainLayout } from './layouts/MainLayout'
 import { setShowChatImages } from './lib/chat-image-pref'
 import { getAPI } from './lib/ipc-client'
 import { useAgentStore } from './stores/agent/store'
+import { useLabSwitchStore } from './stores/labSwitchStore'
 
 // 路由级懒加载 — 首屏仅加载 MainLayout + DashboardPage
 const DashboardPage = lazy(() =>
@@ -83,6 +84,13 @@ function RouteFallback() {
   )
 }
 
+/** 实验室管理在设置里关闭时不进页面:入口已隐藏,直接访问 /lab 回到仪表盘 */
+function LabRoute() {
+  const labEnabled = useLabSwitchStore((s) => s.labEnabled)
+  if (!labEnabled) return <Navigate to="/dashboard" replace />
+  return <LabPage />
+}
+
 export function App() {
   // 初始化主题（dark/light/system）
   useTheme()
@@ -103,6 +111,8 @@ export function App() {
       void getAPI()
         .settings.get()
         .catch(() => undefined)
+      // 主机重连后设置可能已变:实验室总开关跟着刷新
+      void useLabSwitchStore.getState().loadLabSwitch()
     }
     window.addEventListener('ea:host-reconnected', refreshAfterReconnect)
     window.addEventListener('ea:host-snapshot', refreshAfterReconnect)
@@ -121,6 +131,8 @@ export function App() {
         // 读不到设置时保持默认：显示图片
       }
     })()
+    // 实验室管理总开关:侧栏、快捷键、命令面板、插件页与 /lab 路由共用
+    void useLabSwitchStore.getState().loadLabSwitch()
   }, [])
   // 对话流桥必须常驻:离开 /chat 时 ChatPage 会卸载,订阅不能跟页面走
   useChatAgentBridge()
@@ -146,7 +158,7 @@ export function App() {
               <Route path="/classes" element={<ClassesPage />} />
               <Route path="/academics" element={<AcademicsPage />} />
               <Route path="/grading" element={<GradingPage />} />
-              <Route path="/lab" element={<LabPage />} />
+              <Route path="/lab" element={<LabRoute />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/models" element={<ModelsPage />} />
               <Route path="/skills" element={<SkillsPage />} />

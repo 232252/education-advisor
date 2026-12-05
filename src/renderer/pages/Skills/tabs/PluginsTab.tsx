@@ -25,6 +25,7 @@ import { requestOpenConnectionCenter } from '../../../components/connection-cent
 import { Skeleton } from '../../../components/Skeleton'
 import { tr, useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
+import { useLabSwitchStore } from '../../../stores/labSwitchStore'
 import { PluginCard } from '../components/PluginCard'
 import { usePluginsOverview } from '../hooks/usePluginsOverview'
 
@@ -41,6 +42,8 @@ function loadPluginInstall(setInstall: (row: EducationPluginInstall | 'error') =
 export function PluginsTab() {
   const { t } = useT()
   const { loading, mcp, skillsCount, cron, ollama, errorMsg, loadAll } = usePluginsOverview()
+  // 实验室管理总开关关闭时,卡片照常显示插件接入状态,只是不再给「打开实验室」的入口
+  const labEnabled = useLabSwitchStore((s) => s.labEnabled)
   // AI 批改任务数:本组件就地拉取(不进 usePluginsOverview,保持该 hook 职责单一;挂载期一次)
   const [gradingCount, setGradingCount] = useState<number | null>(null)
   const [install, setInstall] = useState<EducationPluginInstall | 'error' | null>(null)
@@ -233,8 +236,10 @@ export function PluginsTab() {
                 'eaa-lab 插件。房间、柜体、器材台账与实验缺口核对，写入需教师确认。',
               )}
               countText={linkText(install !== 'error' && install !== null && install.lab)}
-              manageLabel={t('page.skills.plugins.card.lab.manage', '打开实验室')}
-              to="/lab"
+              manageLabel={
+                labEnabled ? t('page.skills.plugins.card.lab.manage', '打开实验室') : undefined
+              }
+              to={labEnabled ? '/lab' : undefined}
             />
             <PluginCard
               icon={<FileText className="h-5 w-5" />}

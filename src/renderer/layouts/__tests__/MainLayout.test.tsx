@@ -56,6 +56,7 @@ vi.mock('../../lib/ipc-client', () => ({
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { setWebUiCapabilities } from '../../lib/runtime-env'
+import { useLabSwitchStore } from '../../stores/labSwitchStore'
 import { MainLayout } from '../MainLayout'
 
 /** 桌面主窗口 hello 里宣告的能力(remote:* 是 native-device)。 */
@@ -235,6 +236,39 @@ describe('MainLayout — 可折叠侧边栏 (Ctrl+B)', () => {
     expect(toggleBtn).not.toBeNull()
     fireEvent.click(toggleBtn as HTMLButtonElement)
     expect(container.querySelector('aside')?.className).toContain('w-[68px]')
+  })
+})
+
+describe('MainLayout — 实验室管理总开关', () => {
+  beforeEach(() => {
+    navigate.mockReset()
+    useLabSwitchStore.setState({ labEnabled: false })
+  })
+  afterEach(() => {
+    cleanup()
+    useLabSwitchStore.setState({ labEnabled: true })
+  })
+
+  it('开启时侧栏有实验室入口', () => {
+    useLabSwitchStore.setState({ labEnabled: true })
+    const { container } = renderLayout()
+    expect(container.querySelector('aside nav a[href="/lab"]')).not.toBeNull()
+  })
+
+  it('关闭时侧栏不再出现实验室', () => {
+    const { container } = renderLayout()
+    expect(container.querySelector('aside nav a[href="/lab"]')).toBeNull()
+    expect(container.querySelector('aside nav a[href="/agents"]')).not.toBeNull()
+  })
+
+  it('关闭时 Ctrl+7 不跳转,后面页面的编号不变(Ctrl+8/9 仍是原页面)', () => {
+    renderLayout()
+    fireEvent.keyDown(window, { key: '7', ctrlKey: true })
+    expect(navigate).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: '8', ctrlKey: true })
+    expect(navigate).toHaveBeenLastCalledWith('/agents')
+    fireEvent.keyDown(window, { key: '9', ctrlKey: true })
+    expect(navigate).toHaveBeenLastCalledWith('/models')
   })
 })
 

@@ -1237,6 +1237,8 @@
   "page.settings.general.maxConcurrentDesc": "Maximum concurrently running cron tasks; excess tasks queue up",
   "page.settings.general.schedulerEnabled": "Enable scheduled tasks",
   "page.settings.general.schedulerEnabledDesc": "When off, automatic patrols and daily reports do not run. Turning this on repeatedly calls models on a schedule and can get expensive.",
+  "page.settings.general.labEnabled": "Enable lab management",
+  "page.settings.general.labEnabledDesc": "When off, the lab disappears from the sidebar, global search and the Skills page, and ledger access is refused. Equipment data is kept and comes back when you turn it on again.",
   "remote.enabled": "Enable remote access",
   "remote.enabledDesc": "Off by default and independent from the local/LAN Web UI.",
   "remote.relay": "Relay service URL",

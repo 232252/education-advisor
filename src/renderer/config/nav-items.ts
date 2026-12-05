@@ -75,3 +75,11 @@ export const NAV_ITEMS: NavItem[] = [
   },
   { path: '/settings', icon: Settings, labelKey: 'nav.settings', keywords: 'settings 设置' },
 ]
+
+/**
+ * 被总开关关掉的功能:对应导航项不渲染、快捷键不跳转,但编号不重排——
+ * Ctrl+N 始终指向原始下标,实验室关掉后 Ctrl+8/9 仍是智能体 / 模型。
+ */
+export function isNavItemEnabled(item: NavItem, labEnabled: boolean): boolean {
+  return item.path !== '/lab' || labEnabled
+}
