@@ -136,11 +136,6 @@ async function flush(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
-/** 等服务内部队列里在途的异步收尾(如 401 后的重启)跑完:排一个空操作到队尾。 */
-async function settled(): Promise<void> {
-  for (let i = 0; i < 6; i++) await flush()
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   vi.stubGlobal('fetch', mocks.fetch)
@@ -496,7 +491,7 @@ describe('RemoteAccessService', () => {
         ([input]) => new URL(String(input)).pathname === '/auth/login',
       )
       expect(new URL(String(login![0])).toString()).toBe('https://relay.example/auth/login')
-      expect(JSON.parse((login![1] as RequestInit).body)).toEqual({
+      expect(JSON.parse(String((login![1] as RequestInit).body))).toEqual({
         username: 'teacher',
         password: 'correct horse battery',
       })
