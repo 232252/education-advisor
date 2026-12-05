@@ -106,6 +106,124 @@ type GatewayConnection = WsClient & {
 /** IPv6 允许段的重算间隔 */
 const PREFIX_CACHE_TTL_MS = 10_000
 
+/** 与中继 maxApplySubmitBytes 一致:申请人提交的正文最多 16 KiB。 */
+const LAB_APPLY_BODY_LIMIT = 16 * 1024
+
+type GatewayWriter = (
+  res: http.ServerResponse,
+  status: number,
+  body: string,
+  type: string,
+  extra?: Record<string, string>,
+) => void
+
+/** 读固定上限的请求正文;超过上限返回 null(调用方回 413 并关连接),此后到达的数据不再缓存。 */
+function readLimitedBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let done = false
+    const finish = (value: Buffer | null): void => {
+      if (done) return
+      done = true
+      resolve(value)
+    }
+    req.on('data', (chunk: Buffer) => {
+      if (done) return
+      size += chunk.length
+      if (size > limit) {
+        // 不在这里掐连接:调用方还要回 413(带 Connection: close),
+        // 响应发完后由 HTTP 服务器按 keep-alive 语义关连接,剩下的正文随之丢弃。
+        finish(null)
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => finish(Buffer.concat(chunks)))
+    req.on('error', () => finish(null))
+  })
+}
+
+/** 申请页的错误:带问题码与给申请人看的说明;实现方的意外错误不外泄细节。 */
+function writeLabApplyError(res: http.ServerResponse, error: unknown, write: GatewayWriter): void {
+  const known = error as { status?: unknown; code?: unknown; message?: unknown } | null
+  const status =
+    known && typeof known.status === 'number' && known.status >= 400 && known.status < 600
+      ? known.status
+      : 500
+  const payload = {
+    error: known && typeof known.code === 'string' ? known.code : 'internal',
+    message:
+      known && typeof known.message === 'string' && status !== 500
+        ? known.message
+        : '提交失败，请稍后重试。',
+  }
+  write(res, status, JSON.stringify(payload), 'application/json; charset=utf-8', {
+    'Cache-Control': 'no-store',
+  })
+}
+
+/**
+ * 实验申请页的两个固定路径。能走到这里说明请求带着桥接 token(只有 Agent 的隧道持有),
+ * 一次性申请码已在中继校验过;这里只认这两个路径,其余一律 404。
+ */
+async function serveLabApply(
+  pathname: string,
+  req: IncomingMessage,
+  res: http.ServerResponse,
+  routes: LabApplyRoutes,
+  write: GatewayWriter,
+): Promise<void> {
+  const json = (status: number, body: unknown): void =>
+    write(res, status, JSON.stringify(body), 'application/json; charset=utf-8', {
+      'Cache-Control': 'no-store',
+    })
+  if (pathname === '/lab-apply/catalog') {
+    if (req.method !== 'GET') {
+      write(res, 405, 'method not allowed', 'text/plain; charset=utf-8')
+      return
+    }
+    try {
+      json(200, { experiments: await routes.catalog() })
+    } catch (error) {
+      writeLabApplyError(res, error, write)
+    }
+    return
+  }
+  if (pathname === '/lab-apply/submit') {
+    if (req.method !== 'POST') {
+      write(res, 405, 'method not allowed', 'text/plain; charset=utf-8')
+      return
+    }
+    const body = await readLimitedBody(req, LAB_APPLY_BODY_LIMIT)
+    if (!body) {
+      // 正文没读完:连接随响应关掉,免得剩下的正文被当成下一条请求
+      write(
+        res,
+        413,
+        JSON.stringify({ error: 'too_large', message: '申请内容太长，请精简后重试。' }),
+        'application/json; charset=utf-8',
+        { Connection: 'close' },
+      )
+      return
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(body.toString('utf8'))
+    } catch {
+      json(400, { error: 'invalid_application', message: '申请内容不是有效的 JSON。' })
+      return
+    }
+    try {
+      json(200, await routes.submit(parsed))
+    } catch (error) {
+      writeLabApplyError(res, error, write)
+    }
+    return
+  }
+  write(res, 404, 'not found', 'text/plain; charset=utf-8')
+}
+
 export interface GatewayOptions {
   port: number
   token: string
@@ -145,6 +263,19 @@ export interface GatewayOptions {
    * 内部宿主与局域网网关不传（同根部署）。
    */
   externalBasePath?: string
+  /**
+   * 实验申请页在设备侧的两个固定路径(GET /lab-apply/catalog、POST /lab-apply/submit)。
+   * 只有远程访问网关装配:中继校验完一次性申请码后,把请求经设备隧道转到这里。
+   * 路径固定、访客带来的头一概不带,凭据靠 Agent 注入的桥接 token。
+   */
+  labApply?: LabApplyRoutes
+}
+
+export interface LabApplyRoutes {
+  /** 申请页能看到的实验目录(只有 id / 名称 / 标签) */
+  catalog: () => Promise<unknown>
+  /** 申请人提交的正文(不可信输入,由实现方校验);返回给申请页的 JSON */
+  submit: (body: unknown) => Promise<unknown>
 }
 
 export interface GatewayHandle {
@@ -1055,6 +1186,10 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
       } finally {
         if (consumed) await printService.releaseDownload(printDownload[1])
       }
+      return
+    }
+    if (opts.labApply && url.pathname.startsWith('/lab-apply/')) {
+      await serveLabApply(url.pathname, req, res, opts.labApply, write)
       return
     }
     if (await imProxy.handleRequest(req, res)) return

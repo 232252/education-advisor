@@ -22,6 +22,7 @@ import { useT } from '../../i18n'
 import { saveAs } from '../../lib/dialog'
 import { getAPI } from '../../lib/ipc-client'
 import { toast } from '../../stores/toastStore'
+import { ApplicationsPanel } from './ApplicationsPanel'
 import { ExperimentPanel } from './ExperimentPanel'
 import { GlobalSearchResults } from './GlobalSearchResults'
 import { HistoryPanel } from './HistoryPanel'
@@ -451,6 +452,7 @@ export function LabPage() {
             )}
           </div>
           <div className="space-y-4">
+            <ApplicationsPanel />
             <ExperimentPanel experiments={data.experiments} busy={busy} onCheck={checkExperiment} />
             <HistoryPanel
               changes={changes}

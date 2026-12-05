@@ -71,3 +71,21 @@ export function pairingSecondsLeft(status: unknown, now: number = Date.now()): n
   if (expiresAt === null) return null
   return Math.max(0, Math.ceil((expiresAt - now) / 1000))
 }
+
+/**
+ * 实验申请链接:<中继>/apply#<base64url(JSON)>。申请页与配对页同一模型,
+ * 也会校验 location.origin === payload.relay,所以域名取载荷里的 relay。
+ */
+export function applyPageUrl(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null
+  const base = relayBase((payload as { relay?: unknown }).relay)
+  if (!base) return null
+  return `${base}/apply#${base64UrlJson(payload)}`
+}
+
+/** 申请链接剩余有效秒数(向上取整,最小 0);载荷里的 exp 是 Unix 秒。 */
+export function applySecondsLeft(payload: unknown, now: number = Date.now()): number | null {
+  const exp = payload ? (payload as { exp?: unknown }).exp : undefined
+  if (typeof exp !== 'number' || !Number.isFinite(exp)) return null
+  return Math.max(0, Math.ceil((exp * 1000 - now) / 1000))
+}

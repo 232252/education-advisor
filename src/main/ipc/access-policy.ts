@@ -93,6 +93,12 @@ export const CHANNEL_ACCESS_POLICY = {
   [IPC.IPC_LAB_CHANGES]: 'public-read',
   [IPC.IPC_LAB_UNDO]: 'business-write',
   [IPC.IPC_LAB_EXPORT]: 'business-write',
+  // 申请审批对远程面的教师开放(与台账读写同级);签发链接属于远程访问管理,仅桌面端。
+  [IPC.IPC_LAB_APPLICATIONS]: 'public-read',
+  [IPC.IPC_LAB_APPLICATION_DECIDE]: 'business-write',
+  [IPC.IPC_LAB_APPLICATION_DELETE]: 'business-write',
+  [IPC.IPC_LAB_APPLY_SHARE]: 'native-device',
+  [IPC.IPC_LAB_APPLICATIONS_CHANGED]: 'public-read',
 
   // 隐私引擎
   [IPC.IPC_PRIVACY_INIT]: 'host-admin',
@@ -272,6 +278,8 @@ export const CHANNEL_ACCESS_POLICY = {
   [IPC.IPC_REMOTE_ACCESS_STOP]: 'native-device',
   [IPC.IPC_REMOTE_ACCESS_PAIR]: 'native-device',
   [IPC.IPC_REMOTE_ACCESS_REVOKE]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_LOGIN]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_LOGOUT]: 'native-device',
 
   // 教师确认 / Agent 提问
   [IPC.IPC_TEACHER_CONFIRM_REQUEST]: 'business-write',

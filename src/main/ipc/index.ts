@@ -17,6 +17,7 @@ import { registerDshImHandlers } from './dsh-im-handlers'
 import { registerEAAHandlers } from './eaa-handlers'
 import { registerFeishuHandlers } from './feishu-handlers'
 import { registerGradingHandlers } from './grading-handlers'
+import { registerLabApplicationHandlers } from './lab-application-handlers'
 import { registerLabHandlers } from './lab-handlers'
 import { registerLogHandlers } from './log-handlers'
 import { registerMcpHandlers } from './mcp-handlers'
@@ -58,6 +59,7 @@ export async function registerAllHandlers(win: BrowserWindow) {
   registerAcademicHandlers()
   registerGradingHandlers(win)
   registerLabHandlers()
+  registerLabApplicationHandlers()
   registerBackupHandlers(win)
   registerMemoryHandlers(win)
   registerTeacherConfirmHandlers(win)

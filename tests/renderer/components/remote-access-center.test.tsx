@@ -61,6 +61,9 @@ function status(partial: Partial<RemoteAccessStatus> = {}): RemoteAccessStatus {
     controllerEpoch: null,
     connectionMode: 'p2p',
     error: null,
+    relayAuth: 'off',
+    account: null,
+    authIssue: null,
     ...partial,
   }
 }
@@ -196,6 +199,25 @@ describe('RemoteAccessCenter', () => {
     fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
     expect(await screen.findByTestId('remote-access-panel-error')).not.toBeNull()
     expect(screen.getByTestId('remote-access-badge').getAttribute('data-state')).toBe('online')
+  })
+
+  it('中继要求登录而没登录:显示本地化提示,一键跳到设置里的远程分区去登录', async () => {
+    api.status.mockResolvedValue(
+      status({
+        state: 'error',
+        connectionMode: 'offline',
+        relayAuth: 'required',
+        authIssue: 'login-required',
+        error: '中继已开启账号登录：请先在「设置 → 远程访问 → 中继账号」里登录。',
+      }),
+    )
+    renderCenter()
+    fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+    expect((await screen.findByTestId('remote-access-panel-error')).textContent).toContain(
+      '这个中继需要登录',
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '去设置里登录中继账号' }))
+    expect(navigate).toHaveBeenCalledWith('/settings#remote')
   })
 })
 

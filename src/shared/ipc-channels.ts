@@ -76,6 +76,13 @@ export const IPC_LAB_IMPORT_APPLY = 'lab:import-apply'
 export const IPC_LAB_CHANGES = 'lab:changes'
 export const IPC_LAB_UNDO = 'lab:undo'
 export const IPC_LAB_EXPORT = 'lab:export'
+// 实验申请(台账之外的流程数据;apply-share 要经中继签发一次性链接,仅桌面端)
+export const IPC_LAB_APPLICATIONS = 'lab:applications'
+export const IPC_LAB_APPLICATION_DECIDE = 'lab:application-decide'
+export const IPC_LAB_APPLICATION_DELETE = 'lab:application-delete'
+export const IPC_LAB_APPLY_SHARE = 'lab:apply-share'
+/** 主 → 渲染层推送:申请有新提交 / 审批 / 删除 */
+export const IPC_LAB_APPLICATIONS_CHANGED = 'lab:applications:changed'
 
 // ===== 隐私引擎 =====
 export const IPC_PRIVACY_INIT = 'privacy:init'
@@ -310,6 +317,9 @@ export const IPC_REMOTE_ACCESS_START = 'remote:start'
 export const IPC_REMOTE_ACCESS_STOP = 'remote:stop'
 export const IPC_REMOTE_ACCESS_PAIR = 'remote:pair'
 export const IPC_REMOTE_ACCESS_REVOKE = 'remote:revoke'
+/** 中继账号登录(账号密码经 keystore 加密保存,token 只留主进程内存) */
+export const IPC_REMOTE_ACCESS_LOGIN = 'remote:login'
+export const IPC_REMOTE_ACCESS_LOGOUT = 'remote:logout'
 
 /** 对话工具等待教师点击确认（主→渲染） */
 export const IPC_TEACHER_CONFIRM_REQUEST = 'teacher-confirm:request'

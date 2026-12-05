@@ -19,7 +19,12 @@ import {
 import { useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
 import { pairingQrValue } from '../../lib/remote-pairing'
-import { isRemoteOnline, remoteModeText, remoteStateText } from '../../lib/remote-status-text'
+import {
+  isRemoteOnline,
+  remoteAuthIssueText,
+  remoteModeText,
+  remoteStateText,
+} from '../../lib/remote-status-text'
 import { btnStyle, cn } from '../../lib/ui-utils'
 import { toast } from '../../stores/toastStore'
 import { QrCode } from './QrCode'
@@ -115,7 +120,10 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
   const online = isRemoteOnline(status)
   const running = status != null && status.state !== 'disabled'
   const pairingQr = pairingQrValue(status, now)
-  const problem = status?.error || error
+  // 中继账号登录环节的问题用本地化提示(主进程给的是问题码),并给一个去设置的入口。
+  const authIssue = remoteAuthIssueText(status, t)
+  const problem = authIssue || status?.error || error
+  const needsLogin = authIssue !== null && status?.authIssue !== 'relay-unreachable'
   const stateDot = cn(
     'h-2 w-2 flex-shrink-0 rounded-full',
     status?.state === 'controlled' && 'bg-blue-500',
@@ -177,6 +185,16 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
           >
             {problem}
           </p>
+        )}
+        {needsLogin && (
+          <button
+            type="button"
+            onClick={openSettings}
+            data-testid="remote-access-go-login"
+            className={cn(btnStyle('primary'), 'text-xs')}
+          >
+            {t('remote.control.goLogin', '去设置里登录中继账号')}
+          </button>
         )}
 
         {pairingQr ? (

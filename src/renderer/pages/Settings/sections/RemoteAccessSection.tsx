@@ -1,4 +1,5 @@
-// 远程访问设置:所有者显式开启、生成一次性二维码、查看并断开当前控制者。
+// 远程访问设置:所有者显式开启、生成一次性二维码、查看并断开当前控制者;
+// 中继要求登录时,在这里登录中继账号(只登录电脑这一端,手机扫码不受影响)。
 // 是「本机 WebUI 与远程访问」卡里的下半块(上半块是局域网访问)。
 
 import { REMOTE_DEFAULT_RELAY, type RemoteAccessStatus } from '@shared/remote-protocol'
@@ -8,11 +9,20 @@ import { usePairingCountdown } from '../../../hooks/usePairingCountdown'
 import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
 import { pairingQrValue } from '../../../lib/remote-pairing'
-import { isRemoteOnline, remoteModeText, remoteStateText } from '../../../lib/remote-status-text'
+import {
+  isRemoteOnline,
+  remoteAuthIssueText,
+  remoteModeText,
+  remoteStateText,
+} from '../../../lib/remote-status-text'
 import { btnStyle, cn, INPUT_SM } from '../../../lib/ui-utils'
 import { useWebUiCapability } from '../../../lib/use-web-ui-capability'
 import { toast } from '../../../stores/toastStore'
 import { SettingRow, ToggleSettingRow } from '../components'
+import { SecretInput } from '../components/SecretInput'
+
+/** 与中继对账号口令的下限一致(8 字节)。 */
+const PASSWORD_MIN_BYTES = 8
 
 interface RemoteAccessSectionProps {
   enabled: boolean
@@ -43,6 +53,9 @@ export function RemoteAccessSection({
   const [status, setStatus] = useState<RemoteAccessStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [relayDraft, setRelayDraft] = useState(relayUrl || REMOTE_DEFAULT_RELAY)
+  const [accountDraft, setAccountDraft] = useState('')
+  // 口令只留在输入框里,提交后立刻清空;保存与否由主进程决定(经 keystore 加密)。
+  const [passwordDraft, setPasswordDraft] = useState('')
   // remote:* 属于 native-device:桌面主窗口持有,手机 / 局域网浏览器没有。
   const nativeDevice = useWebUiCapability('native-device')
 
@@ -62,6 +75,10 @@ export function RemoteAccessSection({
   }, [refresh, nativeDevice])
 
   useEffect(() => setRelayDraft(relayUrl || REMOTE_DEFAULT_RELAY), [relayUrl])
+  // 已保存的账号名回填,老师重新登录时只需再输一次口令。
+  useEffect(() => {
+    if (status?.account) setAccountDraft(status.account)
+  }, [status?.account])
 
   // 二维码倒计时用的时钟:有未过期的配对载荷时每秒走一步。
   const { now, secondsLeft } = usePairingCountdown(status)
@@ -77,6 +94,22 @@ export function RemoteAccessSection({
     }
   }
 
+  const submitLogin = async () => {
+    setBusy(true)
+    try {
+      setStatus(await getAPI().remoteAccess.login(accountDraft.trim(), passwordDraft))
+      toast.success(t('remote.auth.saved', '中继账号已登录并保存'))
+      void refresh()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+      // 问题码以主进程为准:失败后刷一次,提示与账号名跟着变。
+      void refresh()
+    } finally {
+      setPasswordDraft('')
+      setBusy(false)
+    }
+  }
+
   if (!nativeDevice) return null
 
   const relay = relayDraft.trim() || REMOTE_DEFAULT_RELAY
@@ -84,6 +117,8 @@ export function RemoteAccessSection({
   const online = isRemoteOnline(status)
   const pairingQr = pairingQrValue(status, now)
   const relayInvalid = t('remote.relayInvalid', '请输入有效的 HTTPS 中继地址')
+  const authIssue = remoteAuthIssueText(status, t)
+  const passwordTooShort = new TextEncoder().encode(passwordDraft).length < PASSWORD_MIN_BYTES
 
   return (
     <div
@@ -145,12 +180,78 @@ export function RemoteAccessSection({
           </code>
         </SettingRow>
       )}
+      {status?.relayAuth === 'required' && (
+        <SettingRow
+          path="general.remoteAccount"
+          label={t('remote.account', '中继账号')}
+          description={
+            authIssue ??
+            t(
+              'remote.accountDesc',
+              '这个中继要求登录。在这台电脑上登录一次即可，手机扫码不受影响。',
+            )
+          }
+        >
+          <div className="flex flex-col items-end gap-2" data-testid="remote-account">
+            {status.account && (
+              <span
+                className="text-xs text-gray-600 dark:text-gray-300"
+                data-testid="remote-account-name"
+              >
+                {t('remote.accountSignedIn', '已登录：{name}').replace('{name}', status.account)}
+              </span>
+            )}
+            <input
+              className={cn(INPUT_SM, 'w-56 max-w-full')}
+              aria-label={t('remote.accountUser', '中继账号')}
+              value={accountDraft}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              disabled={busy}
+              onChange={(event) => setAccountDraft(event.target.value)}
+            />
+            <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+              <span>{t('remote.accountPassword', '密码')}</span>
+              <SecretInput
+                value={passwordDraft}
+                onChange={setPasswordDraft}
+                inputClassName="w-48"
+              />
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                data-testid="remote-account-login"
+                className={cn(btnStyle('secondary'), 'text-xs')}
+                disabled={busy || !accountDraft.trim() || passwordTooShort}
+                onClick={() => void submitLogin()}
+              >
+                {status.account
+                  ? t('remote.accountRelogin', '重新登录并保存')
+                  : t('remote.accountLogin', '登录并保存')}
+              </button>
+              {status.account && (
+                <button
+                  type="button"
+                  data-testid="remote-account-logout"
+                  className={cn(btnStyle('secondary'), 'text-xs')}
+                  disabled={busy}
+                  onClick={() => void run(() => getAPI().remoteAccess.logout())}
+                >
+                  {t('remote.accountLogout', '退出登录')}
+                </button>
+              )}
+            </div>
+          </div>
+        </SettingRow>
+      )}
       <ToggleSettingRow
         path="general.remoteAccessAllowRelay"
-        label={t('remote.allowRelay', '允许 WSS 中继回退')}
+        label={t('remote.allowRelay', '允许经 WSS 中继连接')}
         description={t(
           'remote.allowRelayDesc',
-          'P2P/TURN 失败 9 秒后回退 WSS；关闭时仅尝试 P2P/TURN。',
+          '扫码后立即经中继连上，P2P/TURN 打通后自动切换；关闭时不走中继，只有 P2P/TURN 可用时才能连接。',
         )}
         value={allowRelay}
         onSave={onSave}
@@ -159,6 +260,7 @@ export function RemoteAccessSection({
         path="general.remoteStatus"
         label={t('remote.status', '远程状态')}
         description={
+          authIssue ||
           status?.error ||
           (online
             ? remoteModeText(status.connectionMode, t)

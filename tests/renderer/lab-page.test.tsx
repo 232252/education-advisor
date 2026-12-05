@@ -35,6 +35,11 @@ const mocks = vi.hoisted(() => ({
   changes: vi.fn(),
   undo: vi.fn(),
   exportLedger: vi.fn(),
+  applications: vi.fn(),
+  applicationDecide: vi.fn(),
+  applicationDelete: vi.fn(),
+  applyShare: vi.fn(),
+  onApplicationsChanged: vi.fn(() => () => {}),
   pickFile: vi.fn(),
   saveAs: vi.fn(),
 }))
@@ -54,6 +59,8 @@ import { LabPage } from '../../src/renderer/pages/Lab/LabPage'
 
 describe('LabPage M1', () => {
   beforeEach(() => {
+    // 实验申请面板:默认没有申请;分享入口要 native-device 能力,这里的用例都不授予
+    mocks.applications.mockResolvedValue({ success: true, data: [] })
     vi.clearAllMocks()
     mocks.init.mockResolvedValue({ success: true, data: { status: 'initialized', revision: 0 } })
     mocks.get.mockResolvedValue({ success: true, data: fixture })

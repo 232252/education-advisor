@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   stop: vi.fn(async () => {}),
   pair: vi.fn(),
   revoke: vi.fn(async () => {}),
+  login: vi.fn(async () => {}),
+  logout: vi.fn(async () => {}),
 }))
 
 vi.mock('electron', async () =>
@@ -22,6 +24,8 @@ vi.mock('../../src/main/services/remote-access', () => ({
     stop: mocks.stop,
     pair: mocks.pair,
     revoke: mocks.revoke,
+    login: mocks.login,
+    logout: mocks.logout,
   },
 }))
 
@@ -61,5 +65,28 @@ describe('remote access IPC handlers', () => {
     expect(mocks.stop).toHaveBeenCalledWith()
     expect(mocks.pair).toHaveBeenCalledWith()
     expect(mocks.revoke).toHaveBeenCalledWith()
+  })
+
+  it('login 把账号与口令原样交给服务并返回最新状态;logout 无参调用服务', async () => {
+    const status = { enabled: true, state: 'online', account: 'teacher', authIssue: null }
+    mocks.getStatus.mockReturnValue(status)
+    await expect(
+      handlerFor(IPC.IPC_REMOTE_ACCESS_LOGIN)({}, 'teacher', 'correct horse battery'),
+    ).resolves.toEqual(status)
+    await expect(handlerFor(IPC.IPC_REMOTE_ACCESS_LOGOUT)({})).resolves.toEqual(status)
+    expect(mocks.login).toHaveBeenCalledWith('teacher', 'correct horse battery')
+    expect(mocks.logout).toHaveBeenCalledWith()
+  })
+
+  it('登录失败:按统一信封返回结构化错误,渲染层据此提示;错误里不回显口令', async () => {
+    mocks.login.mockRejectedValue(new Error('中继账号或密码不正确，请重新登录。'))
+    const result = (await handlerFor(IPC.IPC_REMOTE_ACCESS_LOGIN)(
+      {},
+      'teacher',
+      'wrong-password',
+    )) as { success: boolean; error?: string }
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('不正确')
+    expect(result.error).not.toContain('wrong-password')
   })
 })

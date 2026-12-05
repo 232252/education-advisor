@@ -63,6 +63,8 @@ describe('WebUI IPC access policy', () => {
       IPC.IPC_REMOTE_ACCESS_STOP,
       IPC.IPC_REMOTE_ACCESS_PAIR,
       IPC.IPC_REMOTE_ACCESS_REVOKE,
+      IPC.IPC_REMOTE_ACCESS_LOGIN,
+      IPC.IPC_REMOTE_ACCESS_LOGOUT,
     ]) {
       for (const principal of principals) {
         expect(canAccessChannel(principal, channel, 'remote-web')).toMatchObject({

@@ -48,3 +48,22 @@ export function isRemoteOnline(status: unknown): status is OnlineRemoteStatus {
   const state = (status as { state?: unknown }).state
   return state === 'online' || state === 'pairing' || state === 'controlled'
 }
+
+const AUTH_ISSUE_KEYS: Record<string, [key: string, fallback: string]> = {
+  'login-required': [
+    'remote.auth.required',
+    '这个中继需要登录：在这台电脑上登录一次即可，手机扫码不受影响。',
+  ],
+  'invalid-credentials': ['remote.auth.invalid', '中继账号或密码不正确，请重新登录。'],
+  'login-locked': ['remote.auth.locked', '中继账号登录尝试次数过多，请稍后再试。'],
+  'relay-unreachable': ['remote.auth.unreachable', '连不上中继的登录接口，请检查网络后重试。'],
+}
+
+/** 账号登录环节的提示(设置分区与手机图标弹层共用);没有问题时为 null。 */
+export function remoteAuthIssueText(status: unknown, t: Translate): string | null {
+  if (!status || typeof status !== 'object') return null
+  const issue = (status as { authIssue?: unknown }).authIssue
+  if (typeof issue !== 'string' || !Object.hasOwn(AUTH_ISSUE_KEYS, issue)) return null
+  const [key, fallback] = AUTH_ISSUE_KEYS[issue]
+  return t(key, fallback)
+}
