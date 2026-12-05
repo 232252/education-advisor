@@ -12,6 +12,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.18] — 2026-12-05
+
 > **给教师的一页导读**：这一版做了四件事。① 实验室管理可以在「设置 → 通用」里整个关掉，关掉只是藏起来，器材数据都还在。② 实验室开着时，实验室页右栏的「实验申请」面板可以「分享申请页面」：生成一个二维码，别的老师扫码就能填「要做哪些实验」，10 分钟内有效、交一次就作废，申请出现在同一个面板里，你点「通过」或「退回」。③ 远程访问扫码即连：手机扫完码不用再点按钮，马上就能用；网络允许时几秒后自动切到点对点直连，使用上没有差别。④ 中继服务可以加账号密码（必须登录才能用）——只要电脑端登录一次，手机扫码照旧不用密码。**请注意：扫码免点击和「手机页面挂不出来」的修复，要等中继服务更新之后才生效**（配对页是中继服务提供的），在那之前扫码后仍需点一下「安全连接」。
 
 ### Added
@@ -33,7 +35,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Known issues
 
-- **中继服务开启账号登录后，3.3.7-beta.17 及更早的版本无法注册设备**：旧版本不会带登录凭据。需要升级到含本版的版本，并在设置里登录中继账号，才能继续使用远程访问。
+- **中继服务开启账号登录后，3.3.7-beta.17 及更早的版本无法注册设备**：旧版本不会带登录凭据。需要升级到 3.3.7-beta.18 或更新版本，并在设置里登录中继账号，才能继续使用远程访问。
 - 官方中继的更新（限流修复、扫码免点击）需要单独部署，部署前手机端仍按旧方式工作。
 
 ## [3.3.7-beta.16] — 2026-12-04
@@ -659,7 +661,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.16...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.18...HEAD
+[3.3.7-beta.18]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.17...v3.3.7-beta.18
 [3.3.7-beta.16]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.15...v3.3.7-beta.16
 [3.3.7-beta.15]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.14...v3.3.7-beta.15
 [3.3.7-beta.14]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.13...v3.3.7-beta.14
