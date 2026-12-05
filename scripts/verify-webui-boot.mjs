@@ -176,12 +176,11 @@ async function main() {
     }
     const realRelay = result.business.remoteFaceViaRealRelay
     const relayUi = realRelay?.ui ?? {}
-    const realRelayOk = ['PASS', 'LIMITED'].includes(realRelay?.status)
-    assert(['PASS', 'LIMITED', 'SKIP'].includes(realRelay?.status), `remote face via real relay reported ${realRelay?.status}`)
-    if (realRelay?.status === 'LIMITED') {
-      console.log(`[webui-boot-probe] remote-face via real Go relay: LIMITED — KNOWN RELAY ISSUE: ${realRelay.reason}. Pairing and the relay session are fine; the page load is cut short by the relay's per-address rate limit (docs/REMOTE_ACCESS.md).`)
-    } else if (realRelay?.status === 'PASS') {
-      console.log(`[webui-boot-probe] remote-face via real Go relay: PASS (paired → app under /app/<deviceId>/, app mounted=${relayUi.appMounted}, settings frame src=<base>/im/=${relayUi.frameSrc === `${realRelay.externalBasePath}/im/`}, panel rendered=${relayUi.panelRendered}, relay session cookie=${realRelay.relaySessionCookie}, upstream-cookie-leaks=${realRelay.storedAuthCookies.length}, relay requests=${realRelay.requestCount} ${JSON.stringify(realRelay.statusCounts)})`)
+    // 中继不再对已配对的 /app/ 请求按来源限流:这一步没有 LIMITED 中间态,不是 PASS 就是 SKIP(环境没给中继二进制)。
+    const realRelayOk = realRelay?.status === 'PASS'
+    assert(['PASS', 'SKIP'].includes(realRelay?.status), `remote face via real relay reported ${realRelay?.status}`)
+    if (realRelay?.status === 'PASS') {
+      console.log(`[webui-boot-probe] remote-face via real Go relay: PASS (paired in ${realRelay.pairedMs}ms without a click → app under /app/<deviceId>/, app mounted=${relayUi.appMounted}, settings frame src=<base>/im/=${relayUi.frameSrc === `${realRelay.externalBasePath}/im/`}, panel rendered=${relayUi.panelRendered}, relay session cookie=${realRelay.relaySessionCookie}, upstream-cookie-leaks=${realRelay.storedAuthCookies.length}, relay requests=${realRelay.requestCount} ${JSON.stringify(realRelay.statusCounts)})`)
     } else {
       console.log(`[webui-boot-probe] remote-face via real Go relay: ${realRelay?.status ?? 'n/a'} (${realRelay?.reason ?? ''})`)
     }

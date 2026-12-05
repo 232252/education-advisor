@@ -17,6 +17,12 @@
 5. Electron 宿主和 dsh 都通过受权限控制的 MCP 工具访问数据，写操作必须教师确认。
 6. 页面留在宿主 `/lab`，工具通过 `vendor/eaa-lab` 接入 sdk/web profile。未来可把 `vendor/eaa-lab` 抽成独立仓库，但数据写入协议保持不变。
 
+## 补充（2026-12-05）
+
+- 台账之外多了两样不由 Rust 持有的东西，都不写 `lab.json`，单一写者的约定不变：实验室管理总开关 `general.labEnabled`
+  （主进程在每次 `lab:*` 读写前检查），以及实验申请流程数据 `<数据目录>/lab/applications.json`（主进程原子写）。
+  取舍见 [ADR 0013](0013-lab-applications-and-relay-login.md)。
+
 ## 后果
 
 - 实验室 MVP 需要同时修改 Rust CLI、宿主工具桥和插件 bundle，但边界清晰、可逐层测试。

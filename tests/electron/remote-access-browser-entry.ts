@@ -5,18 +5,29 @@ import {
 
 interface ProbeResult {
   status: 'PASS' | 'FAIL'
+  /** 收到最后一条应答时的连接方式 */
   mode?: string
+  /** 连接刚建立(open)时的连接方式:中继优先时应为 relay */
+  openMode?: string
+  /** 第一条应答到达时的连接方式 */
+  firstReplyMode?: string
+  /** 之后无感切换到的连接方式;没切换为 null */
+  upgradedTo?: string | null
+  /** 经历过的连接方式(按事件顺序) */
+  modes?: string[]
   reply?: unknown
   error?: string
   href?: string
+  /** open → 切换到 P2P 经历的毫秒数 */
+  upgradeMs?: number | null
 }
 
-const w = window as Window & { __eaRemoteProbe?: ProbeResult; __eaRemoteClosed?: boolean; __eaRemoteTransport?: unknown }
+const w = window as Window & {
+  __eaRemoteProbe?: ProbeResult
+  __eaRemoteClosed?: boolean
+  __eaRemoteTransport?: unknown
+}
 w.__eaRemoteClosed = false
-window.addEventListener('ea:remote-transport', (event) => {
-  const detail = (event as CustomEvent<{ mode?: string }>).detail
-  if (detail?.mode === 'offline') w.__eaRemoteClosed = true
-})
 const finish = (result: ProbeResult): void => {
   w.__eaRemoteProbe = result
 }
@@ -25,28 +36,52 @@ const session = readRemoteBrowserSession()
 if (!session) {
   finish({ status: 'FAIL', error: 'missing remote browser session' })
 } else {
-  const forceRelay = sessionStorage.getItem('ea-remote-force-relay') === '1'
-  sessionStorage.removeItem('ea-remote-force-relay')
+  // 「没有 WebRTC」的场景由探针窗口的 User Agent 标记:配对页现在自动配对,
+  // 来不及在跳转前往 sessionStorage 里塞开关。
+  const forceRelay = navigator.userAgent.includes('ea-probe-force-relay')
   if (forceRelay) {
     Object.defineProperty(window, 'RTCPeerConnection', { value: undefined, configurable: true })
   }
   const transport = createRemoteTransport(session, { p2pTimeoutMs: forceRelay ? 50 : 9000 })
   w.__eaRemoteTransport = transport
+
+  const modes: string[] = []
+  let openedAt = 0
+  let upgradedAt = 0
+  let openMode: string | undefined
+  let firstReplyMode: string | undefined
+  const rpc = (id: string, text: string): void => {
+    transport.send(
+      JSON.stringify({
+        id,
+        type: 'invoke',
+        channel: 'probe:echo',
+        clientId: 'remote-probe-client',
+        args: [text],
+      }),
+    )
+  }
+  window.addEventListener('ea:remote-transport', (event) => {
+    const detail = (event as CustomEvent<{ mode?: string }>).detail
+    if (!detail) return
+    if (detail.mode === 'offline') w.__eaRemoteClosed = true
+    if (typeof detail.mode === 'string' && detail.mode !== 'offline') modes.push(detail.mode)
+    if (detail.mode === 'p2p' && !upgradedAt) {
+      upgradedAt = Date.now()
+      // 切换完成后再走一条 RPC:上行已经改走 DataChannel,且照常可用
+      rpc('remote-probe-2', 'after-upgrade')
+    }
+  })
+
   const timeout = window.setTimeout(() => {
-    finish({ status: 'FAIL', error: 'remote RPC timeout', mode: transport.mode })
+    finish({ status: 'FAIL', error: 'remote RPC timeout', mode: transport.mode, modes })
     transport.close()
   }, 20_000)
 
   transport.addEventListener('open', () => {
-    transport.send(
-      JSON.stringify({
-        id: 'remote-probe-1',
-        type: 'invoke',
-        channel: 'probe:echo',
-        clientId: 'remote-probe-client',
-        args: ['hello-remote'],
-      }),
-    )
+    openedAt = Date.now()
+    openMode = transport.mode
+    rpc('remote-probe-1', 'hello-remote')
   })
   transport.addEventListener('message', (event) => {
     try {
@@ -56,25 +91,46 @@ if (!session) {
         data?: unknown
         message?: string
       }
-      if (frame.id !== 'remote-probe-1') return
-      window.clearTimeout(timeout)
-      if (frame.type === 'error') {
-        finish({ status: 'FAIL', error: frame.message || 'remote RPC error', mode: transport.mode })
-      } else {
+      if (frame.id !== 'remote-probe-1' && frame.id !== 'remote-probe-2') return
+      const pass = (extra: Partial<ProbeResult>): void => {
+        window.clearTimeout(timeout)
         finish({
           status: 'PASS',
           mode: transport.mode,
+          openMode,
+          firstReplyMode,
+          modes,
           reply: frame.data,
           href: location.href,
+          ...extra,
         })
+        transport.close()
       }
-      transport.close()
+      if (frame.type === 'error') {
+        window.clearTimeout(timeout)
+        finish({ status: 'FAIL', error: frame.message || 'remote RPC error', mode: transport.mode, modes })
+        transport.close()
+        return
+      }
+      if (frame.id === 'remote-probe-1') {
+        // 没有 WebRTC 的场景只会留在中继上:第一条应答到了就算通过
+        firstReplyMode = transport.mode
+        // 没有 WebRTC 的场景只会留在中继上:第一条应答到了就算通过
+        if (forceRelay) pass({ upgradedTo: null, upgradeMs: null })
+        return
+      }
+      pass({
+        upgradedTo: 'p2p',
+        upgradeMs: openedAt ? upgradedAt - openedAt : null,
+      })
     } catch (error) {
       finish({ status: 'FAIL', error: error instanceof Error ? error.message : String(error) })
     }
   })
   transport.addEventListener('close', () => {
     window.clearTimeout(timeout)
-    if (!w.__eaRemoteProbe) finish({ status: 'FAIL', error: 'remote transport closed', mode: transport.mode })
+    if (!w.__eaRemoteProbe) {
+      finish({ status: 'FAIL', error: 'remote transport closed', mode: transport.mode, modes })
+    }
   })
 }

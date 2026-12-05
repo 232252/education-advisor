@@ -1027,7 +1027,7 @@ async function run(): Promise<Record<string, unknown>> {
   }
 
   // 远程面第二段:接上真实 Go 中继 + Agent(二进制由 runner 临时构建;没给、或 dsh-im 宿主没起来就 SKIP)。
-  // 真出问题函数自己会抛;能返回的只有 PASS 与 LIMITED(被中继限流截断,见函数内注释)。
+  // 真出问题函数自己会抛(中继限流修好之后不再有 LIMITED 这个中间态),能返回的只有 PASS。
   const relayBin = process.env.EA_PROBE_RELAY_BIN
   const remoteFaceViaRealRelay = dshImFeature.status !== 'PASS'
     ? { status: 'SKIP', reason: 'dsh-im Host not ready in this environment' }
@@ -1497,20 +1497,16 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     })
 
     const encoded = Buffer.from(JSON.stringify(pairing), 'utf8').toString('base64url')
+    const pairStartedAt = Date.now()
     await relayWin.loadURL(`${relayOrigin}/pair#${encoded}`)
-    await withTimeout((async () => {
-      for (;;) {
-        if (await relayWin!.webContents.executeJavaScript(`document.getElementById('code')?.value?.length > 0`).catch(() => false)) return
-        await sleep(50)
-      }
-    })(), 'pair page')
-    await relayWin.webContents.executeJavaScript(`document.getElementById('claim').click()`)
+    // 扫码进入:配对页读到链接里的载荷就自动配对,不需要点「安全连接」。
     await withTimeout((async () => {
       for (;;) {
         if (relayWin!.webContents.getURL().startsWith(`${relayOrigin}${externalBasePath}`)) return
-        await sleep(50)
+        await sleep(20)
       }
-    })(), 'claim redirect', 30_000)
+    })(), 'pair redirect', 30_000)
+    const pairedMs = Date.now() - pairStartedAt
 
     // 真应用页面经真隧道挂出来。挂在主进程这边轮询:一旦出现 429 就不再干等满一分钟——
     // 被限流截断后页面永远挂不出来,等下去只是白耗时间。
@@ -1592,6 +1588,7 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     const result = {
       status: 'PASS' as const,
       externalBasePath,
+      pairedMs,
       ui,
       requestCount,
       statusCounts: { ...statusCounts },
@@ -1607,16 +1604,10 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     assert.equal(result.relaySessionCookie, true, `relay session cookie missing after pairing: ${JSON.stringify(storedCookies)}`)
     assert.deepEqual(result.storedAuthCookies, [], `upstream login cookie leaked into the phone browser: ${JSON.stringify(storedCookies)}`)
     assert.deepEqual(result.blockedMessages, [], `browser blocked something on the remote face via the real relay: ${JSON.stringify(result.blockedMessages)}`)
-    // 中继按来源地址限流(server/internal/relay/http.go:每分钟 40 个请求),一次页面加载就要 46 个以上——
-    // 被它截断时应用挂不出来。那是中继侧的问题,应用这边修不了:如实报 LIMITED,不判失败;修好之后自动走下面的完整断言。
+    // 中继不再对带着有效会话 Cookie 的 /app/ 请求按来源限流(见 server/internal/relay/http.go 的 pairedAppRequest),
+    // 一次页面加载几十个请求不会被截成 429。这里出现过 429 就是回归,如实判失败。
     const throttled = statusCounts['429'] ?? 0
-    if (throttled > 0 && ui.appMounted !== true) {
-      return {
-        ...result,
-        status: 'LIMITED',
-        reason: `relay rate limit: ${throttled} of ${requestCount} requests through the relay got 429, app did not mount`,
-      }
-    }
+    assert.equal(throttled, 0, `requests through the relay were rate limited (${throttled} of ${requestCount} got 429): ${JSON.stringify(result)}`)
     assert.equal(ui.appMounted, true, `remote app did not mount through the real relay: ${JSON.stringify(result)}`)
     assert.equal(ui.frameSrc, `${externalBasePath}/im/`, `settings connection center iframe src on the remote face: ${JSON.stringify(result)}`)
     assert.equal(ui.panelRendered, true, `remote connection center did not render through the real relay: ${JSON.stringify(result)}`)
@@ -1659,7 +1650,7 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     }
     result.integrity = { checked: fetched.checked, total: assetNames.length, mismatches, errors: fetched.errors.slice(0, 10), burst: fetched.burst }
     // 浏览器对同一主机最多同时开 6 个连接,页面里那组突发碰不到中继的每设备并发上限(`AcquireVisitor`)。
-    // 这里从主进程直接发 32 个并发(不受该限制),看会不会被挡成 429——只记录,给中继侧调上限提供依据。
+    // 这里从主进程直接发 32 个并发(不受浏览器限制),验证提高后的上限确实放行——结果在下面断言。
     const sessionCookie = (await phoneSession.cookies.get({})).find((cookie) => cookie.name === 'ea-remote-session')
     const burstTarget = assetNames.find((name) => /^vendor-react-.*\.js$/.test(name)) ?? assetNames[0]
     const burstFromNode: Record<string, number> = {}
@@ -1677,6 +1668,11 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
       }))
     }
     result.integrity.burstFromNode = burstFromNode
+    // 浏览器对同一主机最多同时开 6 个连接,碰不到中继的每设备并发上限;主进程这边发 32 个并发也该全部放行
+    // (上限已从 8 提到 128,429/503 在这里只会让手机首屏变残)。
+    for (const [code, count] of Object.entries(burstFromNode)) {
+      assert.equal(code, '200', `${count} of 32 concurrent requests through the relay came back ${code}: ${JSON.stringify(burstFromNode)}`)
+    }
     // 静态资源经真中继逐字节一致,一个都不能少。
     const integrity = result.integrity as { checked: number; total: number; mismatches: string[]; errors: string[] }
     assert.deepEqual(integrity.errors, [], `static assets failed through the real relay: ${JSON.stringify(integrity)}`)

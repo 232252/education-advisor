@@ -418,6 +418,10 @@ configuration. The full list of settings and their descriptions:
 | Auto start | `false` | Launch the app on OS login. |
 | Minimize to tray | `true` | Minimize to system tray instead of closing. |
 | Close behavior | `ask` | `tray` (hide), `exit` (quit), or `ask` (prompt every time). |
+| Lab management | `true` | Master switch for the lab page (`general.labEnabled`). Off hides it from the sidebar, global search and the Skills page, and the main process refuses every `lab:*` read or write (LAN, remote and AI tools included). Ledger data is kept and comes back when turned on again. |
+
+Remote access (enable switch, self-hosted relay URL, connection through the WSS relay) and the relay account — which is stored in
+the keystore, never in plain settings — are described in [`REMOTE_ACCESS.md`](REMOTE_ACCESS.md).
 
 ### Models
 
