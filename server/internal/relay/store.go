@@ -44,8 +44,15 @@ type Config struct {
 	SessionTTL    time.Duration
 	PairingTTL    time.Duration
 	TunnelTTL     time.Duration
-	EventSink     func(deviceID string, epoch uint64, mode string)
-	ICEProvider   func() []protocol.ICEServer
+	// AuthUser + AuthPassword 开启账号登录(两者必须同时给);都为空则不启用。
+	AuthUser     string
+	AuthPassword string
+	// AccountTokenTTL 是登录 token 的有效期;<= 0 用 AccountTokenTTL。
+	AccountTokenTTL time.Duration
+	// AccountKDFIterations 覆盖口令 PBKDF2 轮数(仅供测试提速);<= 0 用默认值。
+	AccountKDFIterations int
+	EventSink       func(deviceID string, epoch uint64, mode string)
+	ICEProvider     func() []protocol.ICEServer
 }
 
 type controlConnection struct {
@@ -107,10 +114,12 @@ type deviceState struct {
 
 type Relay struct {
 	cfg            Config
+	auth           *accountAuth
 	mu             sync.RWMutex
 	devices        map[string]*deviceState
 	codeIndex      map[[32]byte]string
 	tickets        map[[32]byte]ticketRecord
+	applies        map[[32]byte]*applyRecord
 	persistPath    string
 	visitorCount   map[string]int
 	globalVisitors atomic.Int64
@@ -155,7 +164,18 @@ func New(cfg Config) (*Relay, error) {
 	if cfg.AllowedOrigin == "" && cfg.PublicURL != "" {
 		cfg.AllowedOrigin = strings.TrimRight(cfg.PublicURL, "/")
 	}
-	r := &Relay{cfg: cfg, devices: map[string]*deviceState{}, codeIndex: map[[32]byte]string{}, tickets: map[[32]byte]ticketRecord{}, persistPath: filepath.Join(cfg.DataDir, "devices.json"), visitorCount: map[string]int{}, stop: make(chan struct{}), log: slog.Default()}
+	var auth *accountAuth
+	if cfg.AuthUser != "" || cfg.AuthPassword != "" {
+		// 只填其一属于配置错误:宁可启动失败,也不能悄悄变成谁都能用的开放中继。
+		var err error
+		auth, err = newAccountAuth(cfg.AuthUser, cfg.AuthPassword, cfg.AccountTokenTTL, cfg.AccountKDFIterations)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// 口令只以 PBKDF2 派生键留在 accountAuth 里,Relay 自己不留明文。
+	cfg.AuthPassword = ""
+	r := &Relay{cfg: cfg, auth: auth, devices: map[string]*deviceState{}, codeIndex: map[[32]byte]string{}, tickets: map[[32]byte]ticketRecord{}, applies: map[[32]byte]*applyRecord{}, persistPath: filepath.Join(cfg.DataDir, "devices.json"), visitorCount: map[string]int{}, stop: make(chan struct{}), log: slog.Default()}
 	if err := r.load(); err != nil {
 		return nil, err
 	}
@@ -274,6 +294,11 @@ func (r *Relay) expire(now time.Time) {
 			delete(r.tickets, k)
 		}
 	}
+	for k, a := range r.applies {
+		if !now.Before(a.expires) {
+			delete(r.applies, k)
+		}
+	}
 	r.mu.Unlock()
 	for i, c := range expired {
 		_ = c.conn.write(protocol.ControlMessage{Type: "controller.revoked", Epoch: c.epoch, Reason: "expired"})
@@ -290,6 +315,10 @@ func (r *Relay) emit(deviceID string, epoch uint64, mode string) {
 
 func hashToken(token string) [32]byte { return sha256.Sum256([]byte(token)) }
 func hashCode(code string) [32]byte   { return sha256.Sum256([]byte("ea-remote-pair-v1\x00" + code)) }
+
+// Auth 返回账号登录校验器;未启用登录时为 nil(调用方按「不启用」处理)。
+// New 之后不再变化,无需加锁。
+func (r *Relay) Auth() *accountAuth { return r.auth }
 
 func (r *Relay) Register(publicKey, proof, nonce, name string, allowRelay bool) (deviceRecord, string, error) {
 	if len(name) > 128 {
@@ -620,14 +649,23 @@ func (r *Relay) ActiveTunnel(deviceID string) *smux.Session {
 	return nil
 }
 
+// Caps on in-flight proxied requests. A single page load keeps dozens of requests in
+// flight, and long-lived streams (/im/ events, the panel WebSocket) hold a slot for their
+// whole lifetime, so the per-device cap has to sit well above browser request parallelism.
+// Controller exclusivity is enforced separately by epoch; this only bounds resources.
+const (
+	maxVisitorsPerDevice = 128
+	maxVisitorsGlobal    = 1024
+)
+
 func (r *Relay) AcquireVisitor(deviceID string) error {
-	if r.globalVisitors.Add(1) > 256 {
+	if r.globalVisitors.Add(1) > maxVisitorsGlobal {
 		r.globalVisitors.Add(-1)
 		return errors.New("visitor limit reached")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.visitorCount[deviceID] >= 8 {
+	if r.visitorCount[deviceID] >= maxVisitorsPerDevice {
 		r.globalVisitors.Add(-1)
 		return errors.New("device visitor limit reached")
 	}

@@ -171,3 +171,60 @@ func TestClaimHTTPAndOrigin(t *testing.T) {
 		t.Fatalf("bad origin status=%d", w.Code)
 	}
 }
+
+func TestRateLimitAppliesToUnpairedRequests(t *testing.T) {
+	r := newTestRelay(t)
+	page, script := Assets()
+	handler := NewServer(r, page, script).Handler()
+	throttled := 0
+	for i := 0; i < 45; i++ {
+		req := httptest.NewRequest(http.MethodGet, "http://relay.example/app/unknown/", nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code == http.StatusTooManyRequests {
+			throttled++
+		}
+	}
+	if throttled != 5 {
+		t.Fatalf("unpaired requests beyond the 40-request budget: throttled=%d, want 5", throttled)
+	}
+}
+
+func TestPairedAppRequestsAreNotRateLimited(t *testing.T) {
+	r := newTestRelay(t)
+	d := registerTestDevice(t, r, true)
+	p := createTestPairing(t, r, d)
+	claim, sessionID, err := r.Claim(p.Code, viewerKey(t), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, script := Assets()
+	handler := NewServer(r, page, script).Handler()
+	// Drain the per-address budget first: paired traffic must not depend on it.
+	for i := 0; i < 45; i++ {
+		req := httptest.NewRequest(http.MethodPost, "http://relay.example/pair/claim", strings.NewReader("{}"))
+		req.Header.Set("Origin", "https://relay.example")
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	throttled := 0
+	for i := 0; i < 120; i++ {
+		req := httptest.NewRequest(http.MethodGet, "http://relay.example/app/"+d.id+"/assets/app.js", nil)
+		req.AddCookie(r.SessionCookie(d.id, claim.Epoch, sessionID))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code == http.StatusTooManyRequests {
+			throttled++
+		}
+	}
+	if throttled != 0 {
+		t.Fatalf("paired app requests were throttled: %d of 120", throttled)
+	}
+	// A forged session cookie must not buy the bypass.
+	req := httptest.NewRequest(http.MethodGet, "http://relay.example/app/"+d.id+"/assets/app.js", nil)
+	req.AddCookie(&http.Cookie{Name: "ea-remote-session", Value: "forged.value"})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("forged session status=%d, want %d", w.Code, http.StatusTooManyRequests)
+	}
+}

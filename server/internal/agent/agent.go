@@ -50,6 +50,12 @@ type Agent struct {
 	pairing        *protocol.RemotePairingPayload
 	pairingRequest string
 	pairingExpires int64
+	// applyRequest 是在途的 apply.create 请求号(实验申请一次性链接)。
+	applyRequest string
+	// sendMu 把「密封 + 选通道 + 写出」串行化:d2c 帧的序号顺序等于写出顺序,
+	// 切换握手里的 ready 也才能保证是 WSS 上最后一条下行帧。d2cViaDC 由握手驱动。
+	sendMu   sync.Mutex
+	d2cViaDC bool
 }
 
 type ecdhPrivateKey = ecdh.PrivateKey
@@ -167,8 +173,13 @@ func (a *Agent) session(parent context.Context) error {
 	u.RawQuery = ""
 	hdr := http.Header{}
 	hdr.Set("Origin", a.origin)
-	conn, _, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPHeader: hdr, CompressionMode: websocket.CompressionDisabled})
+	// 必须登录才能用:中继开启了账号登录时,设备注册要带电脑端登录拿到的 token。
+	if a.cfg.AccountToken != "" {
+		hdr.Set("Authorization", "Bearer "+a.cfg.AccountToken)
+	}
+	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPHeader: hdr, CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
+		a.reportRelayRejection(resp)
 		return err
 	}
 	defer conn.CloseNow()
@@ -286,6 +297,20 @@ func (a *Agent) control(ctx context.Context, conn *websocket.Conn, msg protocol.
 				}
 			})
 		}
+	case "apply.created":
+		// 只认自己在途的那一次请求;载荷由中继签发,这里原样转给 Electron 生成二维码。
+		a.mu.RLock()
+		pending := a.applyRequest
+		a.mu.RUnlock()
+		if pending == "" || pending != msg.RequestID || len(msg.Payload) == 0 {
+			return nil
+		}
+		var p protocol.RemoteApplyPayload
+		if err := json.Unmarshal(msg.Payload, &p); err != nil || p.Device != a.deviceID || p.Code == "" {
+			return errors.New("invalid apply response")
+		}
+		a.clearApplyRequest(msg.RequestID)
+		a.event(protocol.AgentEvent{Type: "apply", RequestID: msg.RequestID, Apply: mustRaw(p)})
 	case "controller.claimed":
 		if msg.Epoch <= a.currentEpoch() {
 			return nil
@@ -337,6 +362,38 @@ func (a *Agent) control(ctx context.Context, conn *websocket.Conn, msg protocol.
 
 func (a *Agent) currentEpoch() uint64 { a.mu.RLock(); defer a.mu.RUnlock(); return a.epoch }
 
+// reportRelayRejection 把「中继要求登录 / token 已失效」单独报给 Electron(auth 事件),
+// 由它重新登录并重启 Agent——按退避一遍遍重试同一个失效 token 没有意义。
+func (a *Agent) reportRelayRejection(resp *http.Response) {
+	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		return
+	}
+	a.event(protocol.AgentEvent{Type: "auth", Message: "account login required"})
+}
+
+// CreateApplyLink 让中继签发一个实验申请一次性链接;载荷在中继回 apply.created 后才输出。
+func (a *Agent) CreateApplyLink(requestID string) error {
+	if requestID == "" {
+		return errors.New("apply request id required")
+	}
+	a.mu.Lock()
+	a.applyRequest = requestID
+	a.mu.Unlock()
+	if err := a.writeControl(protocol.ControlMessage{Type: "apply.create", RequestID: requestID}); err != nil {
+		a.clearApplyRequest(requestID)
+		return err
+	}
+	return nil
+}
+
+func (a *Agent) clearApplyRequest(requestID string) {
+	a.mu.Lock()
+	if a.applyRequest == requestID {
+		a.applyRequest = ""
+	}
+	a.mu.Unlock()
+}
+
 func (a *Agent) activate(epoch uint64, viewer string) error {
 	a.mu.RLock()
 	pairing := a.pairing
@@ -374,6 +431,8 @@ func (a *Agent) activate(epoch uint64, viewer string) error {
 	a.pairingExpires = 0
 	a.pendingICE = nil
 	a.mu.Unlock()
+	// 新纪元 = 新的密钥与通道状态:下行先回到 WSS,等下一次切换握手再上 DataChannel。
+	a.setDownlinkDC(false)
 	return nil
 }
 
@@ -391,6 +450,7 @@ func (a *Agent) deactivate() {
 	a.cipher = nil
 	a.hostPrivateKey = ""
 	a.mu.Unlock()
+	a.setDownlinkDC(false)
 	if local != nil {
 		local.CloseNow()
 	}
@@ -524,6 +584,11 @@ func (a *Agent) Commands(ctx context.Context, in io.Reader) error {
 			}
 		case "revoke":
 			_ = a.Revoke()
+		case "apply.create":
+			if err := a.CreateApplyLink(cmd.RequestID); err != nil {
+				a.log.Debug("apply link command failed", "error", err)
+				a.event(protocol.AgentEvent{Type: "log", Message: "apply link command failed"})
+			}
 		case "shutdown":
 			return nil
 		}

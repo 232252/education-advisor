@@ -99,6 +99,8 @@ function initPairUI() {
   }
   button.addEventListener('click', claim, {once:false});
   input.addEventListener('input', () => { button.disabled = false; });
+  // 扫码进入时载荷在 fragment 里:直接配对,不必再点「安全连接」。按钮留给手动粘贴。
+  if (fromFragment) void claim();
 }
 
 if (typeof document !== 'undefined') initPairUI();

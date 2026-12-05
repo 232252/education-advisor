@@ -69,11 +69,35 @@ func (a *Agent) processSecure(frame protocol.SecureFrame) error {
 
 type agentSignal struct {
 	Type      string          `json:"type"`
-	SDP       string          `json:"sdp"`
+	SDP       string          `json:"sdp,omitempty"`
 	Candidate json.RawMessage `json:"candidate,omitempty"`
+	// Step / OK 只用于 handover(中继 → P2P 的切换握手)。
+	Step string `json:"step,omitempty"`
+	OK   bool   `json:"ok,omitempty"`
 }
 
 func (a *Agent) sendInner(epoch uint64, inner protocol.InnerMessage) error {
+	return a.sendInnerVia(epoch, inner, false)
+}
+
+// sendInnerVia seals inner and writes it on the current downlink carrier. The whole
+// sequence runs under sendMu, so downlink sequence numbers are assigned in write order
+// (two goroutines can no longer seal 5 and 6 but write 6 first). forceRelay pins the
+// frame to WSS regardless of the DataChannel state: the handover `ready` notice has to
+// be the last downlink frame on that ordered stream.
+//
+// DataChannel is only used after the handover handshake set d2cViaDC. "Open" alone is
+// not enough: with relay-first the controller is already exchanging frames over WSS, and
+// a receiver rejects any frame whose sequence number is not strictly increasing, so
+// frames arriving out of order across the two carriers would be dropped as replays.
+func (a *Agent) sendInnerVia(epoch uint64, inner protocol.InnerMessage, forceRelay bool) error {
+	a.sendMu.Lock()
+	defer a.sendMu.Unlock()
+	return a.sendLocked(epoch, inner, forceRelay)
+}
+
+// sendLocked is sendInnerVia with sendMu already held; callers own the lock.
+func (a *Agent) sendLocked(epoch uint64, inner protocol.InnerMessage, forceRelay bool) error {
 	a.mu.RLock()
 	cipher := a.cipher
 	current := a.epoch
@@ -90,7 +114,7 @@ func (a *Agent) sendInner(epoch uint64, inner protocol.InnerMessage) error {
 	if err != nil {
 		return err
 	}
-	if dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen {
+	if !forceRelay && a.d2cViaDC && dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen {
 		return dc.SendText(string(frame))
 	}
 	if !a.allowRelay && inner.Kind == "rpc" {
@@ -99,6 +123,14 @@ func (a *Agent) sendInner(epoch uint64, inner protocol.InnerMessage) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return a.writeJSON(ctx, json.RawMessage(frame))
+}
+
+// setDownlinkDC switches the downlink carrier; new epochs and carrier changes go through
+// here so the flag is never written without holding sendMu.
+func (a *Agent) setDownlinkDC(viaDC bool) {
+	a.sendMu.Lock()
+	a.d2cViaDC = viaDC
+	a.sendMu.Unlock()
 }
 
 func (a *Agent) rpc(epoch uint64, text string) error {
@@ -240,8 +272,53 @@ func (a *Agent) signal(epoch uint64, signal agentSignal) error {
 			return nil
 		}
 		return pc.AddICECandidate(candidate)
+	case "handover":
+		return a.handover(epoch, signal)
 	}
 	return errors.New("unknown signal")
+}
+
+// handover 实现中继 → P2P 的无感切换。WSS(over TCP)与 ordered DataChannel 都是
+// 有序流,所以用分界帧就能保证不乱序:
+//
+//	offer  控制端经 WSS 发出,是 WSS 上最后一条上行;之后的上行先在控制端暂存
+//	ready  Agent 经 WSS 回复,是 WSS 上最后一条下行;此后下行只走 DataChannel
+//	go     控制端经 DataChannel 发出;此后上行只走 DataChannel,暂存帧依序补发
+//
+// 新纪元或 DataChannel 断开时下行退回 WSS(fallback 或本地状态变化),与今天
+// 「P2P 断开后回退中继」的行为一致。
+func (a *Agent) handover(epoch uint64, signal agentSignal) error {
+	switch signal.Step {
+	case "offer":
+		a.mu.RLock()
+		current := a.epoch
+		dc := a.dc
+		a.mu.RUnlock()
+		if current != epoch {
+			return errors.New("epoch rejected")
+		}
+		ok := dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen
+		// sendMu 把「写 ready」和「翻转通道」并成一个动作:ready 之后不可能再有
+		// 下行帧落到 WSS 上。ready 没发出去就继续走 WSS,控制端会留在中继。
+		a.sendMu.Lock()
+		err := a.sendLocked(epoch, protocol.InnerMessage{Kind: "signal", Payload: mustRaw(agentSignal{Type: "handover", Step: "ready", OK: ok})}, true)
+		a.d2cViaDC = err == nil && ok
+		a.sendMu.Unlock()
+		return err
+	case "fallback":
+		a.setDownlinkDC(false)
+		return nil
+	case "go":
+		a.mu.RLock()
+		current := a.epoch
+		pc := a.pc
+		a.mu.RUnlock()
+		if current == epoch && pc != nil {
+			go a.reportPeerMode(pc, epoch)
+		}
+		return nil
+	}
+	return errors.New("unknown handover step")
 }
 
 func (a *Agent) reportPeerMode(pc *webrtc.PeerConnection, epoch uint64) {
@@ -316,6 +393,8 @@ func (a *Agent) newPeer(epoch uint64) (*webrtc.PeerConnection, error) {
 		a.mu.Unlock()
 		dc.OnOpen(func() { go a.reportPeerMode(pc, epoch) })
 		dc.OnClose(func() {
+			// DataChannel 没了就不能再把下行帧往里写:退回 WSS。
+			a.setDownlinkDC(false)
 			if a.allowRelay {
 				a.setStatus("controlled", "relay", nil)
 			} else {
@@ -333,6 +412,9 @@ func (a *Agent) newPeer(epoch uint64) (*webrtc.PeerConnection, error) {
 		})
 	})
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		if state == webrtc.PeerConnectionStateFailed {
+			a.setDownlinkDC(false)
+		}
 		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateDisconnected {
 			a.setStatus("controlled", "relay", nil)
 		}

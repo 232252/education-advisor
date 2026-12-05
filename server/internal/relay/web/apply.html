@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>实验申请</title>
+  <link rel="stylesheet" href="/apply.css">
+</head>
+<body>
+  <main>
+    <h1>实验申请</h1>
+    <p class="lead">勾选要做的实验并提交，由实验室管理员审批。申请链接 <span id="ttl">10</span> 分钟内有效，只能成功提交一次。</p>
+    <noscript><p class="error">需要启用 JavaScript 才能填写。</p></noscript>
+    <form id="form" hidden autocomplete="on">
+      <label for="applicant">申请人姓名</label>
+      <input id="applicant" name="applicant" maxlength="40" required autocomplete="name">
+      <label for="contact">联系方式（选填）</label>
+      <input id="contact" name="contact" maxlength="60" autocomplete="off" inputmode="tel">
+      <label for="when">使用时间（选填）</label>
+      <input id="when" name="when" maxlength="20" autocomplete="off" placeholder="如：周三上午第 2 节课">
+      <label for="className">班级（选填）</label>
+      <input id="className" name="className" maxlength="40" autocomplete="off">
+      <fieldset>
+        <legend>要做的实验</legend>
+        <p id="catalogState" class="muted">正在读取实验目录…</p>
+        <div id="experiments" class="choices"></div>
+      </fieldset>
+      <label for="extra">其他要做的实验（选填，每行一个）</label>
+      <textarea id="extra" rows="3" maxlength="400" autocomplete="off"></textarea>
+      <label for="notes">备注（选填）</label>
+      <textarea id="notes" rows="3" maxlength="300" autocomplete="off"></textarea>
+      <button id="submit" type="submit" disabled>提交申请</button>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <p class="fine">申请内容经中继服务转发到实验室管理电脑。请不要填写与学生个人信息无关的敏感内容。</p>
+  </main>
+  <script src="/apply.js" defer></script>
+</body>
+</html>

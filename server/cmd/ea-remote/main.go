@@ -68,6 +68,8 @@ func runServe(args []string) error {
 	var externalTURN []string
 	fs.Var(stringList{&stun}, "stun", "external STUN URL (repeatable)")
 	fs.Var(stringList{&externalTURN}, "external-turn", "external TURN URL (repeatable; uses -turn-secret)")
+	authUser := fs.String("auth-user", "", "require devices to log in as this account before registering")
+	authPasswordFile := fs.String("auth-password-file", "", "file containing the account password (or EA_REMOTE_AUTH_PASSWORD)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -148,7 +150,11 @@ func runServe(args []string) error {
 		}
 		return external
 	}
-	r, err := relay.New(relay.Config{PublicURL: origin, DataDir: *dataDir, CookieKey: key, ICEProvider: ice})
+	accountUser, accountPassword, err := readAccountAuth(*authUser, *authPasswordFile)
+	if err != nil {
+		return err
+	}
+	r, err := relay.New(relay.Config{PublicURL: origin, DataDir: *dataDir, CookieKey: key, ICEProvider: ice, AuthUser: accountUser, AuthPassword: accountPassword})
 	if err != nil {
 		return err
 	}
@@ -176,7 +182,7 @@ func runServe(args []string) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
-	slog.Info("remote relay listening", "addr", listener.Addr().String())
+	slog.Info("remote relay listening", "addr", listener.Addr().String(), "accountLogin", accountUser != "")
 	err = srv.Serve(listener)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -245,6 +251,30 @@ func isLoopbackListenAddr(addr string) bool {
 
 func (s stringList) String() string     { return strings.Join(*s.target, ",") }
 func (s stringList) Set(v string) error { *s.target = append(*s.target, v); return nil }
+
+// readAccountAuth 解析「必须登录才能用」的运维账号。账号与口令必须同时给出:
+// 只填其一按配置错误处理——宁可启动失败,也不能悄悄变成谁都能用的开放中继。
+// 口令优先从文件读(不进进程命令行),其次用环境变量;两者都不填即不启用登录。
+func readAccountAuth(user, passwordFile string) (string, string, error) {
+	user = strings.TrimSpace(user)
+	if user == "" {
+		user = strings.TrimSpace(os.Getenv("EA_REMOTE_AUTH_USER"))
+	}
+	password := ""
+	if passwordFile != "" {
+		raw, err := os.ReadFile(passwordFile)
+		if err != nil {
+			return "", "", errors.New("cannot read account password file")
+		}
+		password = strings.TrimSpace(string(raw))
+	} else {
+		password = os.Getenv("EA_REMOTE_AUTH_PASSWORD")
+	}
+	if (user == "") != (password == "") {
+		return "", "", errors.New("account login needs both the account name and a password (-auth-user plus -auth-password-file, or EA_REMOTE_AUTH_USER plus EA_REMOTE_AUTH_PASSWORD)")
+	}
+	return user, password, nil
+}
 
 func externalCredential(secret string) (string, string, error) {
 	return turn.GenerateLongTermTURNRESTCredentials(secret, fmt.Sprintf("%d:ea", time.Now().Add(time.Hour).Unix()), time.Hour)
