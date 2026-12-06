@@ -187,6 +187,10 @@ async function main() {
     if (realRelayOk && realRelay.failedRequests?.length) console.log(`[webui-boot-probe] remote-face via real Go relay: failed requests ${JSON.stringify(realRelay.failedRequests)}`)
     if (realRelayOk && realRelay.requestErrors?.length) console.log(`[webui-boot-probe] remote-face via real Go relay: browser-side request errors (not HTTP failures) ${JSON.stringify(realRelay.requestErrors)}`)
     if (realRelay?.integrity) console.log(`[webui-boot-probe] remote-face via real Go relay: static assets ${realRelay.integrity.checked}/${realRelay.integrity.total} fetched byte-exact (mismatches=${realRelay.integrity.mismatches.length}, errors=${realRelay.integrity.errors.length}); 24-parallel burst from browser=${JSON.stringify(realRelay.integrity.burst)}, 32-parallel burst from main process=${JSON.stringify(realRelay.integrity.burstFromNode)}`)
+    if (realRelayOk && realRelay.entryPages) {
+      const entryPages = realRelay.entryPages
+      console.log(`[webui-boot-probe] remote-face via real Go relay: entry pages (pair / resume / apply) at phone widths PASS (${Object.entries(entryPages.pages).map(([name, viewports]) => `${name} ${JSON.stringify(viewports)}`).join('; ')})`)
+    }
     if (realRelayOk && realRelay.cache) {
       const cache = realRelay.cache
       console.log(`[webui-boot-probe] remote-face via real Go relay: cache & compression — first load ${JSON.stringify(cache.firstLoad)}; second load ${JSON.stringify(cache.secondLoad)}; headers ${JSON.stringify(cache.headers)}`)

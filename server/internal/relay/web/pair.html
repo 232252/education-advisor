@@ -2,18 +2,20 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>连接教学设备</title>
   <link rel="stylesheet" href="/entry.css">
 </head>
 <body>
-  <h1>连接教学设备</h1>
-  <p>扫描桌面端显示的二维码会自动连接；也可以手动输入配对码。临时二维码仅可使用一次，有效期 120 秒；访问钥匙扫一次即可长期连接，直到电脑端作废它。</p>
-  <label for="code">配对码</label><br>
-  <textarea id="code" rows="4" cols="70" autocomplete="off" spellcheck="false"></textarea><br>
-  <button id="claim" type="button">安全连接</button>
-  <p id="status" role="status" aria-live="polite"></p>
-  <p>页面与文件通过加密 HTTPS 中继；远程服务理论上可读取其内容。核心控制通道另使用端到端加密。</p>
+  <main>
+    <h1>连接教学设备</h1>
+    <p>扫描桌面端显示的二维码会自动连接；也可以手动输入配对码。临时二维码仅可使用一次，有效期 120 秒；访问钥匙扫一次即可长期连接，直到电脑端作废它。</p>
+    <label for="code">配对码</label>
+    <textarea id="code" rows="4" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+    <button id="claim" type="button">安全连接</button>
+    <p id="status" role="status" aria-live="polite"></p>
+    <p>页面与文件通过加密 HTTPS 中继；远程服务理论上可读取其内容。核心控制通道另使用端到端加密。</p>
+  </main>
   <script src="/remote-entry.js" defer></script>
   <script src="/pair.js" defer></script>
 </body>

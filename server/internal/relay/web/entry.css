@@ -1,18 +1,41 @@
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
+/* 关掉手机浏览器的「下拉刷新」:恢复页在自动重连,被下拉刷新打断就得从头再来。 */
+html, body { overscroll-behavior-y: contain; }
 body {
   margin: 0;
   font: 16px/1.6 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   background: #f6f7f9;
   color: #1f2933;
 }
-main { max-width: 34rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+/* 页面铺到屏幕边缘(viewport-fit=cover),刘海与 home 条让出来;没有这两样的设备上就是普通内边距。 */
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 1.25rem 1rem 3rem;
+  padding: max(1.25rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(3rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
 h1 { font-size: 1.4rem; margin: 0.5rem 0; }
 .fine { color: #52606d; font-size: 0.78rem; margin-top: 1.5rem; }
 .error { color: #b91c1c; }
+label { display: block; margin: 1.25rem 0 0.3rem; }
+/* 浏览器给 textarea 单独一套等宽小字号:统一成正文样式——字号小于 16px 时 iOS 一聚焦就把整页放大。 */
+textarea {
+  display: block;
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid #9aa5b1;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+textarea:focus { outline: 2px solid #2563eb; outline-offset: 1px; border-color: #2563eb; }
 button {
   margin-top: 1.25rem;
   width: 100%;
+  min-height: 3rem;
   font: inherit;
   font-weight: 600;
   padding: 0.8rem 1rem;
@@ -24,11 +47,24 @@ button {
 }
 button:disabled { background: #9aa5b1; cursor: not-allowed; }
 #status { min-height: 1.6em; margin: 1rem 0 0; font-weight: 600; }
-#pair { color: #2563eb; }
+/* 恢复页「去配对页重新扫码」是失联后唯一的出路:做成一整行的次级按钮才点得中(一行文字高的链接点不中)。 */
+#pair:not([hidden]) {
+  display: block;
+  margin-top: 0.75rem;
+  min-height: 3rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid #2563eb;
+  border-radius: 0.5rem;
+  color: #2563eb;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
 @media (prefers-color-scheme: dark) {
   body { background: #12161c; color: #e4e7eb; }
   .fine { color: #a7b0ba; }
   .error { color: #f87171; }
+  textarea { background: #1b2129; border-color: #52606d; }
   button:disabled { background: #52606d; }
-  #pair { color: #93c5fd; }
+  #pair:not([hidden]) { border-color: #93c5fd; color: #93c5fd; }
 }
