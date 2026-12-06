@@ -26,11 +26,19 @@ const w = window as Window & {
   __eaRemoteProbe?: ProbeResult
   __eaRemoteClosed?: boolean
   __eaRemoteTransport?: unknown
+  /** 「保持连接」模式下:连接被关掉后置真 */
+  __eaRemoteTransportClosed?: boolean
+  /** 连接被关掉时中继给的原因;不是中继的明确关闭为 null */
+  __eaRemoteCloseReason?: string | null
 }
 w.__eaRemoteClosed = false
 const finish = (result: ProbeResult): void => {
   w.__eaRemoteProbe = result
 }
+
+// 「保持连接」:测完后不断开,留给后面「电脑端断开 / 钥匙作废」的场景观察关闭原因。
+// 标记放在 sessionStorage:恢复页整页跳回应用之后还在。
+const hold = sessionStorage.getItem('ea-probe-hold') === '1'
 
 const session = readRemoteBrowserSession()
 if (!session) {
@@ -104,7 +112,7 @@ if (!session) {
           href: location.href,
           ...extra,
         })
-        transport.close()
+        if (!hold) transport.close()
       }
       if (frame.type === 'error') {
         window.clearTimeout(timeout)
@@ -129,6 +137,8 @@ if (!session) {
   })
   transport.addEventListener('close', () => {
     window.clearTimeout(timeout)
+    w.__eaRemoteTransportClosed = true
+    w.__eaRemoteCloseReason = transport.closeReason ?? null
     if (!w.__eaRemoteProbe) {
       finish({ status: 'FAIL', error: 'remote transport closed', mode: transport.mode, modes })
     }

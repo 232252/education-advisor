@@ -29,4 +29,14 @@ export function registerRemoteAccessHandlers(): void {
     await remoteAccessService.logout()
     return remoteAccessService.getStatus()
   })
+  // 访问钥匙:已有则不换;要换先作废。载荷(含码)只在显式查看时给出,不进轮询的状态。
+  handleIpc(IPC.IPC_REMOTE_ACCESS_KEY_CREATE, async () => {
+    await remoteAccessService.keyCreate()
+    return remoteAccessService.getStatus()
+  })
+  handleIpc(IPC.IPC_REMOTE_ACCESS_KEY_SHOW, async () => remoteAccessService.keyShow())
+  handleIpc(IPC.IPC_REMOTE_ACCESS_KEY_REVOKE, async () => {
+    await remoteAccessService.keyRevoke()
+    return remoteAccessService.getStatus()
+  })
 }

@@ -4,9 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
-const context = { Uint8Array, module: { exports: {} } };
+const context = { Uint8Array };
+// 配对页先加载 /remote-entry.js(共用工具),再加载 /pair.js;这里按同样的顺序。
+vm.runInNewContext(fs.readFileSync(require.resolve('./remote-entry.js'), 'utf8'), context, { filename: 'remote-entry.js' });
 vm.runInNewContext(fs.readFileSync(require.resolve('./pair.js'), 'utf8'), context, { filename: 'pair.js' });
-const { derToP1363 } = context.module.exports;
+const { derToP1363 } = context.EARemoteEntry;
 
 async function main() {
   const vector = JSON.parse(fs.readFileSync(0, 'utf8'));

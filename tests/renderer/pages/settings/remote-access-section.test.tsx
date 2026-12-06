@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RemoteAccessStatus } from '@shared/remote-protocol'
+import type { RemoteAccessKeyStatus, RemoteAccessStatus } from '@shared/remote-protocol'
 
 const api = vi.hoisted(() => ({
   status: vi.fn(),
@@ -10,6 +10,9 @@ const api = vi.hoisted(() => ({
   revoke: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
+  keyCreate: vi.fn(),
+  keyShow: vi.fn(),
+  keyRevoke: vi.fn(),
 }))
 
 vi.mock('../../../../src/renderer/lib/ipc-client', () => ({ getAPI: () => ({ remoteAccess: api }) }))
@@ -29,6 +32,40 @@ function grant(...capabilities: string[]): void {
   act(() => setWebUiCapabilities(capabilities))
 }
 
+const NO_KEY: RemoteAccessKeyStatus = {
+  present: false,
+  relaySupported: null,
+  createdAt: null,
+  lastUsedAt: null,
+}
+
+/** 访问钥匙的载荷:没有 exp(长期有效),kind 标明是钥匙。 */
+const keyPayload = {
+  v: 1,
+  relay: 'https://ea.qdzwwqd.top',
+  deviceId: 'device-1',
+  pub: 'pub',
+  eph: 'eph',
+  sig: 'sig',
+  code: 'key-secret',
+  kind: 'key',
+}
+
+/** 已生成访问钥匙(2026-12-05 生成,还没用过);partial 里给了 accessKey 就以它为准。 */
+function withKey(partial: Partial<RemoteAccessStatus> = {}): RemoteAccessStatus {
+  const { accessKey, ...rest } = partial
+  return {
+    ...status,
+    ...rest,
+    accessKey: accessKey ?? {
+      present: true,
+      relaySupported: true,
+      createdAt: Date.parse('2026-12-05T10:00:00+08:00'),
+      lastUsedAt: null,
+    },
+  }
+}
+
 const status: RemoteAccessStatus = {
   enabled: true,
   state: 'controlled',
@@ -44,6 +81,8 @@ const status: RemoteAccessStatus = {
   relayAuth: 'off',
   account: null,
   authIssue: null,
+  accessKey: NO_KEY,
+  controllerViaKey: false,
 }
 
 describe('RemoteAccessSection', () => {
@@ -299,5 +338,90 @@ describe('RemoteAccessSection', () => {
     )
     expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('')
     expect((screen.getByLabelText('中继账号') as HTMLInputElement).value).toBe('teacher')
+  })
+
+  describe('访问钥匙', () => {
+    it('还没生成:说明用途,点「生成访问钥匙」后出示二维码(同一个配对页,没有倒计时)', async () => {
+      let current: RemoteAccessStatus = { ...status, state: 'online', pairing: null, pairingExpiresAt: null }
+      api.status.mockImplementation(async () => current)
+      api.keyCreate.mockImplementation(async () => {
+        current = withKey({ state: 'online', pairing: null, pairingExpiresAt: null })
+        return current
+      })
+      api.keyShow.mockResolvedValue(keyPayload)
+      render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+      await screen.findByTestId('remote-key')
+      // 用途写在这一行的说明里(SettingRow 的 description)
+      expect(screen.getByTestId('remote-access-section').textContent).toContain('不用再扫码')
+      expect(screen.queryByTestId('remote-key-usage')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '生成访问钥匙' }))
+      await waitFor(() => expect(api.keyCreate).toHaveBeenCalledTimes(1))
+      const qr = await screen.findByTestId('remote-key-qr')
+      const value = qr.querySelector('[data-qr-value]')!.getAttribute('data-qr-value')!
+      expect(value).toMatch(/^https:\/\/ea\.qdzwwqd\.top\/pair#/)
+      expect(JSON.parse(Buffer.from(new URL(value).hash.slice(1), 'base64url').toString())).toEqual(
+        keyPayload,
+      )
+      expect(screen.queryByTestId('remote-pairing-countdown')).toBeNull()
+      expect(await screen.findByTestId('remote-key-usage')).toBeTruthy()
+    })
+
+    it('已生成:显示使用情况;「显示二维码」按需出示,「收起二维码」藏起来', async () => {
+      api.status.mockResolvedValue(withKey({ state: 'online', pairing: null, pairingExpiresAt: null, controllerEpoch: null }))
+      api.keyShow.mockResolvedValue(keyPayload)
+      render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+      await screen.findByRole('button', { name: '显示二维码' })
+      expect((await screen.findByTestId('remote-key-usage')).textContent).toContain('还没用过')
+      expect(api.keyShow).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: '显示二维码' }))
+      await screen.findByTestId('remote-key-qr')
+      fireEvent.click(await screen.findByRole('button', { name: '收起二维码' }))
+      await waitFor(() => expect(screen.queryByTestId('remote-key-qr')).toBeNull())
+    })
+
+    it('用过之后显示最近使用时间', async () => {
+      api.status.mockResolvedValue(
+        withKey({
+          state: 'online',
+          pairing: null,
+          pairingExpiresAt: null,
+          controllerEpoch: null,
+          accessKey: { present: true, relaySupported: true, createdAt: Date.now() - 86_400_000, lastUsedAt: new Date(2026, 11, 6, 21, 30).getTime() },
+        }),
+      )
+      render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+      expect((await screen.findByTestId('remote-key-usage')).textContent).toContain('2026-12-06 21:30')
+    })
+
+    it('作废要点两下:第一下不调用 API,第二下才作废', async () => {
+      let current = withKey({ state: 'online', pairing: null, pairingExpiresAt: null, controllerEpoch: null })
+      api.status.mockImplementation(async () => current)
+      api.keyShow.mockResolvedValue(keyPayload)
+      api.keyRevoke.mockImplementation(async () => {
+        current = { ...status, state: 'online', pairing: null, pairingExpiresAt: null, controllerEpoch: null }
+        return current
+      })
+      render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+      fireEvent.click(await screen.findByRole('button', { name: '显示二维码' }))
+      await screen.findByTestId('remote-key-qr')
+      fireEvent.click(screen.getByRole('button', { name: '作废访问钥匙' }))
+      expect(await screen.findByRole('button', { name: '再点一次确认作废' })).toBeTruthy()
+      expect(api.keyRevoke).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: '再点一次确认作废' }))
+      await waitFor(() => expect(api.keyRevoke).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(screen.queryByTestId('remote-key-qr')).toBeNull())
+      expect(await screen.findByRole('button', { name: '生成访问钥匙' })).toBeTruthy()
+      expect(toast.success).toHaveBeenCalledWith('访问钥匙已作废，凭它连接的手机已断开。')
+    })
+
+    it('中继版本过旧:说明原因,不给生成按钮', async () => {
+      api.status.mockResolvedValue({ ...status, accessKey: { ...NO_KEY, relaySupported: false } })
+      render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+      await screen.findByTestId('remote-key')
+      await waitFor(() =>
+        expect(screen.getByTestId('remote-access-section').textContent).toContain('中继版本过旧'),
+      )
+      expect(screen.queryByRole('button', { name: '生成访问钥匙' })).toBeNull()
+    })
   })
 })

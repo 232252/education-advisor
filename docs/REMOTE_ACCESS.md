@@ -3,14 +3,16 @@
 ## 目标与边界
 
 - 一个 Go 中继同时服务多台桌面端；每台桌面端同一时刻只有一个控制者。
-- 所有者在桌面端明确同意后才生成二维码。二维码短时、一次性、使用后自动轮换。
+- 所有者在桌面端明确同意后才生成二维码。二维码短时、一次性、使用后自动轮换。另有一把可选的**访问钥匙**：
+  扫一次的手机长期可连，电脑端随时可以作废（见「访问钥匙与恢复」）。
 - 新控制者使用当前二维码时提升会话 `epoch`，旧会话、信令和 DataChannel 立即失效。
 - 控制通道扫码后**立即经 WSS 中继可用**；WebRTC DataChannel（P2P / TURN）打通后无感切换，中途断开再退回中继。
-- 中继可以开启账号登录：开启后只有登录过的电脑才能注册设备；手机端仍靠一次性二维码，不需要账号。
+- 中继可以开启账号登录：开启后只有登录过的电脑才能注册设备；手机端仍靠扫码（一次性二维码或访问钥匙），不需要账号。
 - 页面、上传下载和 `/im/*` 首版走 HTTPS/WS 中继；核心 RPC 才走 P2P。
 - 不暴露 Internal Host、owner token、`host`/`web-admin` principal 或 native 通道。
 
-默认入口为 `https://ea.qdzwwqd.top/pair`、`https://ea.qdzwwqd.top/app/<deviceId>/` 与实验申请页 `https://ea.qdzwwqd.top/apply`。
+默认入口为 `https://ea.qdzwwqd.top/pair`、`https://ea.qdzwwqd.top/app/<deviceId>/`、恢复页 `https://ea.qdzwwqd.top/resume`
+与实验申请页 `https://ea.qdzwwqd.top/apply`。
 官网根域与下载 API 保持不变。线上拓扑是 Cloudflare → VPS Nginx（80/443）→ Go Relay（`127.0.0.1:8080`），
 不再经过 cloudflared 隧道。Cloudflare 只承载配对、信令和 WSS 中继；WebRTC DataChannel 与 TURN 不经过 Cloudflare。
 中继没有根路径路由，`https://ea.qdzwwqd.top/` 返回 404 属正常，配对页在 `/pair`。
@@ -25,10 +27,10 @@ Browser --HTTPS/WSS--> Cloudflare --> VPS Nginx --> Go Relay
                                                        +--> loopback remote-web gateway
 ```
 
-- `ea-remote serve`：多设备注册、配对、控制者租约、信令、TURN、HTTP/WS 隧道、账号登录、实验申请码。
-- `ea-remote agent`：桌面侧 Agent，连接 Relay、协商 P2P、访问 loopback 网关；中继开启登录时带上账号 token。
-- Electron：保管设备私钥与中继账号（keystore 加密），启停 Agent，展示二维码、申请链接与控制者状态。
-- Browser：复用现有 WebUI，仅把 `/ws` 替换为 P2P/WS transport。
+- `ea-remote serve`：多设备注册、配对、访问钥匙登记、控制者租约、信令、TURN、HTTP/WS 隧道、账号登录、实验申请码、恢复页。
+- `ea-remote agent`：桌面侧 Agent，连接 Relay、协商 P2P、访问 loopback 网关；中继开启登录时带上账号 token，有访问钥匙时向中继登记。
+- Electron：保管设备私钥、访问钥匙与中继账号（keystore 加密），启停 Agent，展示二维码、申请链接、钥匙与控制者状态。
+- Browser：复用现有 WebUI，仅把 `/ws` 替换为 P2P/WS transport；连接被中继明确关闭时整页跳到中继的恢复页。
 
 ## 设备身份
 
@@ -68,6 +70,11 @@ Browser --HTTPS/WSS--> Cloudflare --> VPS Nginx --> Go Relay
 - 手机图标「远程控制」在侧栏底部最左、设置「连接中心」卡标题右侧、连接中心弹窗标题栏各有一个；状态点表示
   关闭 / 等待扫码 / 在线 / 被控制 / 错误。点开的弹层可以一步「开启并生成二维码」、再生成、断开当前控制者、停止。
 - 远程访问区块与手机图标只在持有 `native-device` 能力的窗口出现：手机和局域网浏览器里既不显示也不轮询。
+- 两处都有一个「访问钥匙」区块：没有钥匙时是「生成访问钥匙」，点一下生成并直接出示二维码；已有钥匙时是「显示二维码 / 收起二维码」
+  与「作废」。二维码按需经 `remote:key-show` 取，不出示时界面上没有它；钥匙二维码摆出来时一次性二维码让位（两张并排容易扫错）。
+  「作废」要点两下（5 秒内第二下才生效）。钥匙二维码出示期间可以「复制链接」——链接里带着钥匙，只该发给自己。
+  远程访问没在跑时也能先生成钥匙，提示「开启远程访问后可以显示二维码」；中继的 `/health` 没有 `accessKey` 能力位时提示「中继版本过旧」。
+  控制者是凭钥匙连上时，状态旁标「凭访问钥匙连接」。
 
 ## 配对与密钥协商
 
@@ -121,6 +128,84 @@ info = "ea-remote-control-v1"
 
 `seq` 按方向单调递增；接收方拒绝重复序号。内层明文为 `rpc`（原始 WebUI WS 文本帧）
 或 `signal`（SDP/ICE JSON，以及下面握手用的 `handover`）。Relay 不解析内层业务内容。
+
+## 访问钥匙与恢复（扫一次，长期可用）
+
+一次性二维码只授权一次连接，连接一断（锁屏、切网、电脑或中继重启）就得回电脑前重扫。**访问钥匙**补的是这一段：
+扫一次的手机以后凭中继发的「记住这台手机」凭据随时恢复，直到电脑端作废这把钥匙。取舍见 [ADR 0014](decisions/0014-remote-access-key-and-resume.md)。
+
+### 钥匙
+
+- 一把钥匙 = 256 位随机码 + 一对主机 P-256 密钥。材料只留在电脑端：主进程存 keystore（`ea-remote-access-key-v1`），
+  Agent 经启动配置拿到、只留内存；日志里的钥匙码与主机私钥一律抹掉。
+- 二维码与一次性二维码是同一个配对页，载荷多一个 `"kind": "key"`、没有 `exp`：
+
+  ```json
+  {
+    "v": 1,
+    "relay": "https://ea.qdzwwqd.top",
+    "deviceId": "...",
+    "pub": "base64url SPKI",
+    "eph": "base64url SPKI",
+    "sig": "base64url ECDSA-SHA256",
+    "code": "256-bit random",
+    "kind": "key"
+  }
+  ```
+
+  签名只盖公开字段 `v, relay, deviceId, pub, eph, kind`（不盖码）：手机以后重新连接时手里没有码，
+  凭固定下来的设备身份公钥验主机公钥。配对应答不回传码。
+- Agent 每次注册后都向中继登记一遍钥匙（控制消息 `key.register`），中继重启后靠它恢复。中继只存码的散列、主机公钥与签名
+  （`devices.json` 的 `accessKey`）。重复登记同一把钥匙只刷新签名（Agent 重启会重签，ECDSA 每次结果不同）；
+  登记另一把不同的钥匙 = 换钥匙，旧钥匙与它记住的手机一并作废。登记时公钥必须就是这台设备登记的身份公钥。
+- 凭钥匙建立的会话（`ClaimResponse.ViaKey`）控制通道密钥的派生材料是主机公钥而不是码；一次性二维码的路径不变：
+
+  ```text
+  salt = SHA256("ea-remote-v1\0" + deviceId + "\0" + epoch + "\0" + hostEphemeralPublicKey)
+  ```
+
+  两种会话各有一份两端共用的夹具 `tests/renderer/lib/fixtures/remote-key-kdf.json`（`protocol/kdf_vector_test.go` 与
+  `remote-transport.test.ts` 各自核对，任何一端改了算法总有一边会红）。
+- 「一键断开当前控制者」不动钥匙；「作废访问钥匙」才让钥匙、它记住的手机、凭它连着的控制者一起失效。
+- 兼容：Agent 注册时申报 `access-key` 能力，`GET /health` 带 `"accessKey": true`。不申报的旧版桌面端一注册，
+  中继就清掉这台设备的钥匙；新版桌面端连到旧中继时，界面把钥匙功能标成「中继版本过旧」。
+
+### 记住的手机与恢复
+
+- 凭钥匙配对成功时，中继给手机发 `ea-remote-remember`（256 位随机令牌；中继只存散列；每扫一次多一枚、每台设备最多 8 枚；
+  180 天，恢复时续期；`HttpOnly; Secure; SameSite=Strict; Path=/app/<deviceId>/`）。页面脚本读不到它。
+  手机端只固定一条公开信息：设备身份公钥（`localStorage` 的 `ea-remote-pins`，按设备号存）。
+- `POST /app/<deviceId>/resume`（正文 `{ "eph": "<手机临时公钥>" }`，校验 Origin）凭 Cookie 重新建立会话：
+  200 回新的会话 Cookie 与 `viaKey` 的 claim；401 没有有效的记住凭据（没用钥匙配对过，或钥匙已作废）；404 中继上没有这台设备；
+  503 电脑离线；**409 另一台手机的控制通道还连着**。
+- **恢复不抢座**：另一台手机连着时只回 409，不自动重连；控制通道已断、租约还在的旧会话直接接管。
+- 恢复页 `https://<中继>/resume?deviceId=…&reason=…` 由中继提供（`resume.html|js`，零框架、同源 CSP）：
+
+  | reason | 含义 | 恢复页的行为 |
+  | --- | --- | --- |
+  | `device-offline`、`ended`、没带原因 | 电脑离线、会话失效 | 自动重连；电脑离线时 2 秒起退避到 15 秒，显示「电脑不在线，正在等待…」 |
+  | `owner` | 电脑端点了「一键断开」 | 显示原因与「重新连接」按钮，等人点 |
+  | `replaced` | 被别的设备替换 | 同上 |
+  | `key-revoked` | 钥匙已作废 | 清掉固定的设备公钥，提示回电脑端重新生成后扫码 |
+
+  恢复成功后整页回到 `/app/<deviceId>/`。没有有效会话就去打开 `/app/<deviceId>/…` 的**页面导航**也回落到这一页
+  （按 `Sec-Fetch-Dest: document` 判断；接口与 WebSocket 照旧 401），设备号从路径里取。带有效记住凭据的请求不受未配对入口的限流。
+
+### 手机关闭原因
+
+中继关闭手机的控制通道（`/app/<deviceId>/ws`）时用状态码说明原因，手机端 `classifyRemoteClose` 翻成 `RemoteCloseReason`：
+
+| 码 | 原因 | 手机端（`web-bridge.ts`） |
+| --- | --- | --- |
+| 4001 | 被新的控制者替换 | 跳恢复页 `reason=replaced`，不自动重连 |
+| 4002 | 电脑端断开 | 跳恢复页 `reason=owner`，不自动重连 |
+| 4003 | 访问钥匙作废 | 跳恢复页 `reason=key-revoked` |
+| 4004 | 电脑离线 | 跳恢复页 `reason=device-offline`，自动恢复 |
+| 4005 | 会话已失效 | 跳恢复页 `reason=ended`，自动恢复 |
+| 1006 / 1008 / 其它 | 断网、正常关闭、旧中继的笼统拒绝 | 照常退避重连 |
+
+重连时握手没成功（浏览器只给 1006，看不到 HTTP 状态码）：手机带会话 Cookie 对应用页发一个 `HEAD`，分清是没网还是会话已失效——
+401 交给恢复页，其余照常重连。中继关闭前另会发一条不加密的控制消息 `controller.revoked`（带 `reason`）兜底，旧中继也适用。
 
 ## 连接方式：中继优先与无感切换
 
@@ -199,9 +284,11 @@ go      控制端经 DataChannel 发出，是它上面的第一条；随后补�
 
 - 控制通道：P2P 使用 DTLS；WSS 回退使用上述应用层加密。中继优先时首屏走的就是这条加密 WSS。
 - 页面、文件和 `/im/*` 仍是 TLS 中继，服务端理论上可读取，UI 必须明示。实验申请内容同样经中继转发，申请页上有明示。
-- Cookie：`HttpOnly; Secure; SameSite=Strict`，绑定 `deviceId + epoch`，默认 12 小时。
-- 不记录 pairing code、申请码、账号口令、token、私钥或业务内容；二维码与申请链接使用 URL fragment，使用后清除。
-  Agent 崩溃时进日志的 stderr 会抹掉 token、口令与设备私钥。登录接口不跟随重定向（307/308 会把带口令的请求体重放到别的主机）。
+- Cookie：会话 Cookie `ea-remote-session` 与记住凭据 `ea-remote-remember` 都是 `HttpOnly; Secure; SameSite=Strict`，
+  路径限定在 `/app/<deviceId>/`；会话绑定 `deviceId + epoch`、默认 12 小时，记住凭据 180 天、随恢复续期。
+- 不记录 pairing code、访问钥匙的码、申请码、账号口令、token、私钥或业务内容；二维码与申请链接使用 URL fragment，使用后清除。
+  Agent 崩溃时进日志的 stderr 会抹掉 token、口令、设备私钥与访问钥匙。
+  登录接口不跟随重定向（307/308 会把带口令的请求体重放到别的主机）。
 - 所有 WS 限制帧大小、连接数、心跳与速率；旧 epoch 的帧一律拒绝。
 
 ## 部署
@@ -227,3 +314,7 @@ TURN 使用 Go 内嵌 Pion TURN，需要公网 UDP 3478 与中继端口；无法
    切换后 RPC 照常；没有 WebRTC 的环境留在中继；新扫码挤掉旧控制者。
 9. 同一条探针的第二段：开了账号登录的中继上，未登录的设备被拒并上报；密码错 401、密码对才拿到 token 并注册成功。
 10. 同一条探针的第三段：签发实验申请链接 → 申请页自动拉目录、填表提交，正文经中继与隧道到达设备的固定路径 → 同一链接第二次提交 410。
+11. 同一条探针的第四段（访问钥匙）：凭钥匙扫码 → 中继发 HttpOnly 的记住凭据 → 手机连着时再发恢复请求 409（不抢座）→
+    电脑端进程被杀，手机收到 `device-offline`，恢复页显示「电脑不在线」→ Agent 带同一把钥匙重启，恢复页自动回到应用，
+    Agent 报告控制者凭钥匙连接 → 电脑端断开，手机收到 `owner`，恢复页停住不自动重连，点「重新连接」才回来 →
+    作废钥匙，手机收到 `key-revoked`，恢复请求 401，直接打开应用页回落到恢复页并提示钥匙已作废。

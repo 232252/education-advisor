@@ -28,6 +28,7 @@ type sessionRelay struct {
 	dials     atomic.Int32
 	rejects   atomic.Int32
 	control   atomic.Pointer[websocket.Conn]
+	register  atomic.Pointer[protocol.ControlMessage]
 	deviceID  string
 	heartbeat time.Duration
 	silent    bool
@@ -66,6 +67,7 @@ func newSessionRelay(t *testing.T, deviceID string, heartbeat time.Duration, sil
 		if wsjson.ReadJSON(ctx, c, &reg) != nil || reg.Type != "register" {
 			return
 		}
+		r.register.Store(&reg)
 		r.control.Store(c)
 		_ = wsjson.WriteJSON(ctx, c, protocol.ControlMessage{Type: "registered", DeviceID: r.deviceID, TunnelTicket: "ticket", HeartbeatMS: int(r.heartbeat / time.Millisecond)})
 		if !r.silent {
@@ -83,6 +85,9 @@ func newSessionRelay(t *testing.T, deviceID string, heartbeat time.Duration, sil
 					if json.Unmarshal(data, &msg) == nil && msg.Type == "pairing.create" {
 						_ = wsjson.WriteJSON(ctx, c, protocol.ControlMessage{Type: "pairing.created", RequestID: msg.RequestID, Payload: msg.Payload, ExpiresAt: time.Now().Add(110 * time.Second).Unix()})
 						continue
+					}
+					if json.Unmarshal(data, &msg) == nil && msg.Type == "key.register" {
+						_ = wsjson.WriteJSON(ctx, c, protocol.ControlMessage{Type: "key.registered", RequestID: msg.RequestID})
 					}
 					select {
 					case r.up <- data:
@@ -179,6 +184,41 @@ func (f *eventFeed) pairing(t *testing.T) protocol.RemotePairingPayload {
 		case <-deadline:
 			t.Fatal("pairing was never emitted: the pairing.created ack was swallowed by the heartbeat ping")
 			return protocol.RemotePairingPayload{}
+		}
+	}
+}
+
+// awaitControl 等中继替身收到指定类型的控制消息(丢弃排在前面别的消息)。
+func (r *sessionRelay) awaitControl(t *testing.T, typ string) protocol.ControlMessage {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case data := <-r.up:
+			var msg protocol.ControlMessage
+			if json.Unmarshal(data, &msg) == nil && msg.Type == typ {
+				return msg
+			}
+		case <-deadline:
+			t.Fatalf("relay never received a %q control message", typ)
+			return protocol.ControlMessage{}
+		}
+	}
+}
+
+// key 等下一条 key 事件(key.set / key.revoke 的应答)。
+func (f *eventFeed) key(t *testing.T) protocol.AgentEvent {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-f.events:
+			if ev.Type == "key" {
+				return ev
+			}
+		case <-deadline:
+			t.Fatal("key event was never emitted")
+			return protocol.AgentEvent{}
 		}
 	}
 }

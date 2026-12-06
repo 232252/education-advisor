@@ -85,3 +85,20 @@ export function remoteProblemText(status: unknown, t: Translate): string | null 
   }
   return remote.state === 'error' && typeof remote.error === 'string' ? remote.error : null
 }
+
+/**
+ * 访问钥匙的使用情况(设置分区与手机图标弹层共用);没有钥匙时为 null。
+ * 时间按本机时区固定写成「年-月-日 时:分」:不随界面语言变,也不受系统区域设置影响。
+ */
+export function remoteKeyUsageText(key: unknown, t: Translate): string | null {
+  if (!key || typeof key !== 'object' || (key as { present?: unknown }).present !== true)
+    return null
+  const lastUsedAt = (key as { lastUsedAt?: unknown }).lastUsedAt
+  const unused = t('remote.key.unused', '已生成，还没用过')
+  if (typeof lastUsedAt !== 'number' || !Number.isFinite(lastUsedAt)) return unused
+  const when = new Date(lastUsedAt)
+  if (Number.isNaN(when.getTime())) return unused
+  const pad = (part: number) => String(part).padStart(2, '0')
+  const text = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`
+  return t('remote.key.lastUsed', '已生成，最近使用 {when}').replace('{when}', text)
+}

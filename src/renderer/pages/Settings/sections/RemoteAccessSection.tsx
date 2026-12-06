@@ -1,10 +1,13 @@
 // 远程访问设置:所有者显式开启、生成一次性二维码、查看并断开当前控制者;
-// 中继要求登录时,在这里登录中继账号(只登录电脑这一端,手机扫码不受影响)。
+// 中继要求登录时,在这里登录中继账号(只登录电脑这一端,手机扫码不受影响);
+// 访问钥匙:扫一次的手机以后随时能连,不要了作废。
 // 是「本机 WebUI 与远程访问」卡里的下半块(上半块是局域网访问)。
 
 import { REMOTE_DEFAULT_RELAY, type RemoteAccessStatus } from '@shared/remote-protocol'
 import { useCallback, useEffect, useState } from 'react'
+import { AccessKeyQr } from '../../../components/connection-center/AccessKeyQr'
 import { QrCode } from '../../../components/connection-center/QrCode'
+import { useAccessKey } from '../../../hooks/useAccessKey'
 import { usePairingCountdown } from '../../../hooks/usePairingCountdown'
 import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
@@ -12,6 +15,7 @@ import { pairingQrValue } from '../../../lib/remote-pairing'
 import {
   isRemoteOnline,
   remoteAuthIssueText,
+  remoteKeyUsageText,
   remoteModeText,
   remoteProblemText,
   remoteStateText,
@@ -83,6 +87,7 @@ export function RemoteAccessSection({
 
   // 二维码倒计时用的时钟:有未过期的配对载荷时每秒走一步。
   const { now, secondsLeft } = usePairingCountdown(status)
+  const key = useAccessKey(status, setStatus)
 
   const run = async (action: () => Promise<RemoteAccessStatus>) => {
     setBusy(true)
@@ -334,6 +339,80 @@ export function RemoteAccessSection({
                   : t('remote.qrHint', '用手机相机扫码，2 分钟内有效，仅可使用一次。')}
               </span>
             </div>
+          )}
+        </div>
+      </SettingRow>
+      <SettingRow
+        path="general.remoteAccessKey"
+        label={t('remote.key.title', '访问钥匙')}
+        description={
+          key.unsupported
+            ? t('remote.key.unsupported', '中继版本过旧，暂不支持访问钥匙。请先升级中继服务。')
+            : key.notReady
+              ? t('remote.key.pending', '钥匙已生成。开启远程访问后可以显示二维码。')
+              : t(
+                  'remote.key.desc',
+                  '扫一次，这台手机以后可以随时连接，不用再扫码。作废后立即失效；要换新的，作废后重新生成。请只扫给自己的手机。',
+                )
+        }
+      >
+        <div className="flex flex-col items-end gap-2 max-w-md" data-testid="remote-key">
+          {key.present && !key.unsupported && (
+            <span
+              className="text-[11px] text-gray-500 dark:text-gray-400"
+              data-testid="remote-key-usage"
+            >
+              {remoteKeyUsageText(status?.accessKey, t)}
+            </span>
+          )}
+          {!key.unsupported && (
+            <div className="flex flex-wrap justify-end gap-2">
+              {key.present ? (
+                <>
+                  <button
+                    type="button"
+                    data-testid="remote-key-show"
+                    disabled={busy || key.busy || key.notReady}
+                    onClick={() => void key.toggle()}
+                    className={cn(btnStyle('secondary'), 'text-xs')}
+                  >
+                    {key.qr
+                      ? t('remote.key.hide', '收起二维码')
+                      : t('remote.key.show', '显示二维码')}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="remote-key-revoke"
+                    disabled={busy || key.busy}
+                    onClick={() => void key.revoke()}
+                    className={cn(btnStyle(key.confirming ? 'danger' : 'secondary'), 'text-xs')}
+                  >
+                    {key.confirming
+                      ? t('remote.key.revokeConfirm', '再点一次确认作废')
+                      : t('remote.key.revokeLong', '作废访问钥匙')}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="remote-key-create"
+                  disabled={busy || key.busy}
+                  onClick={() => void key.create()}
+                  className={cn(btnStyle('secondary'), 'text-xs')}
+                >
+                  {t('remote.key.create', '生成访问钥匙')}
+                </button>
+              )}
+            </div>
+          )}
+          {key.qr && (
+            <AccessKeyQr
+              value={key.qr}
+              size={208}
+              busy={key.busy}
+              onCopy={() => void key.copyLink()}
+              testId="remote-key-qr"
+            />
           )}
         </div>
       </SettingRow>

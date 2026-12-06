@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   revoke: vi.fn(async () => {}),
   login: vi.fn(async () => {}),
   logout: vi.fn(async () => {}),
+  keyCreate: vi.fn(async () => {}),
+  keyShow: vi.fn(),
+  keyRevoke: vi.fn(async () => {}),
 }))
 
 vi.mock('electron', async () =>
@@ -26,6 +29,9 @@ vi.mock('../../src/main/services/remote-access', () => ({
     revoke: mocks.revoke,
     login: mocks.login,
     logout: mocks.logout,
+    keyCreate: mocks.keyCreate,
+    keyShow: mocks.keyShow,
+    keyRevoke: mocks.keyRevoke,
   },
 }))
 
@@ -76,6 +82,19 @@ describe('remote access IPC handlers', () => {
     await expect(handlerFor(IPC.IPC_REMOTE_ACCESS_LOGOUT)({})).resolves.toEqual(status)
     expect(mocks.login).toHaveBeenCalledWith('teacher', 'correct horse battery')
     expect(mocks.logout).toHaveBeenCalledWith()
+  })
+
+  it('访问钥匙:生成 / 作废无参调用服务并返回最新状态;查看只回载荷本身', async () => {
+    const status = { enabled: true, state: 'online', accessKey: { present: true } }
+    const payload = { v: 1, kind: 'key', deviceId: 'device', code: 'key-code' }
+    mocks.getStatus.mockReturnValue(status)
+    mocks.keyShow.mockResolvedValue(payload)
+    await expect(handlerFor(IPC.IPC_REMOTE_ACCESS_KEY_CREATE)({})).resolves.toEqual(status)
+    await expect(handlerFor(IPC.IPC_REMOTE_ACCESS_KEY_SHOW)({})).resolves.toEqual(payload)
+    await expect(handlerFor(IPC.IPC_REMOTE_ACCESS_KEY_REVOKE)({})).resolves.toEqual(status)
+    expect(mocks.keyCreate).toHaveBeenCalledWith()
+    expect(mocks.keyShow).toHaveBeenCalledWith()
+    expect(mocks.keyRevoke).toHaveBeenCalledWith()
   })
 
   it('登录失败:按统一信封返回结构化错误,渲染层据此提示;错误里不回显口令', async () => {

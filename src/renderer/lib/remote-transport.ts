@@ -131,6 +131,62 @@ function isRemoteClaim(value: unknown): value is RemoteClaimResponse {
   )
 }
 
+/**
+ * 中继关闭手机控制通道时给出的原因(与中继 http.go 的 close* 状态码一一对应)。
+ * replaced / owner / key-revoked 不自动重连——恢复页先给人看一句话,等人点「重新连接」;
+ * device-offline / session-ended 由恢复页自动重新建立会话。
+ */
+export type RemoteCloseReason =
+  | 'replaced'
+  | 'owner'
+  | 'key-revoked'
+  | 'device-offline'
+  | 'session-ended'
+
+/** 把 WebSocket 关闭码翻成中继给出的原因;不是中继的明确关闭(断网、正常关闭、旧中继的 1008)返回 null。 */
+export function classifyRemoteClose(code: number): RemoteCloseReason | null {
+  switch (code) {
+    case 4001:
+      return 'replaced'
+    case 4002:
+      return 'owner'
+    case 4003:
+      return 'key-revoked'
+    case 4004:
+      return 'device-offline'
+    case 4005:
+      return 'session-ended'
+    default:
+      return null
+  }
+}
+
+/**
+ * 整页跳到中继的恢复页。跳转实现做成参数:jsdom 的 location 不可改写,测试注入替身。
+ * @param navigate 可注入的跳转实现(测试用,默认 window.location.assign)
+ */
+export function navigateToRemoteResume(
+  url: string,
+  navigate: (url: string) => void = (target) => window.location.assign(target),
+): void {
+  navigate(url)
+}
+
+/** 中继的 controller.revoked 通知里的 reason 字段。 */
+function relayNoticeReason(reason: unknown): RemoteCloseReason | null {
+  switch (reason) {
+    case 'replaced':
+    case 'owner':
+    case 'key-revoked':
+    case 'device-offline':
+      return reason
+    case 'expired':
+      return 'session-ended'
+    default:
+      return null
+  }
+}
+
 export function readRemoteBrowserSession(now = Date.now()): RemoteBrowserSession | null {
   const context = getRemotePageContext()
   const value = readJson<Partial<RemoteBrowserSession>>(SESSION_KEY)
@@ -244,6 +300,9 @@ export class RemoteSecureChannel {
       [],
     )
     const bits = await subtle.deriveBits({ name: 'ECDH', public: hostPublicKey }, privateKey, 256)
+    // 会话密钥的派生材料:一次性二维码用配对码;凭访问钥匙的会话用钥匙的主机公钥
+    // (钥匙的码不回给手机——长期有效的秘密只在扫码那一刻出现一次)。与 Agent 的 activate 一致。
+    const binding = claim.viaKey === true ? claim.hostEphemeralPublicKey : claim.pairingCode
     const salt = await subtle.digest(
       'SHA-256',
       concat(
@@ -252,7 +311,7 @@ export class RemoteSecureChannel {
         encoder.encode('\0'),
         encoder.encode(String(claim.epoch)),
         encoder.encode('\0'),
-        encoder.encode(claim.pairingCode),
+        encoder.encode(binding),
       ),
     )
     const hkdfKey = await subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey'])
@@ -389,6 +448,8 @@ export interface SocketLikeTransport {
 export interface RemoteTransport extends SocketLikeTransport {
   readonly mode: RemoteConnectionMode
   readonly error: string | null
+  /** 中继明确关闭连接时给出的原因(见 classifyRemoteClose);断网、正常关闭为 null。 */
+  readonly closeReason: RemoteCloseReason | null
 }
 
 interface TransportOptions {
@@ -435,7 +496,7 @@ export class WebSocketTransport extends SocketEvents implements SocketLikeTransp
     url: string,
     onRawMessage: (raw: string) => void,
     onOpen: () => void,
-    onClose: (terminal: boolean) => void,
+    onClose: (terminal: boolean, reason: RemoteCloseReason | null) => void,
     WebSocketImpl: typeof WebSocket = WebSocket,
   ) {
     super()
@@ -453,7 +514,10 @@ export class WebSocketTransport extends SocketEvents implements SocketLikeTransp
       if (this.sealed) return
       this.sealed = true
       this.readyState = 3
-      onClose(event.code === 1008 || event.code === 4001 || event.code === 4003)
+      // 中继的明确关闭(4001–4005)一律终止这条会话:恢复由中继的恢复页重新建立会话;
+      // 1008 是旧中继的笼统拒绝,照旧当「已被撤销」。
+      const reason = classifyRemoteClose(event.code)
+      onClose(reason !== null || event.code === 1008, reason)
       this.onclose?.({})
     })
     this.socket.addEventListener('error', () => {
@@ -522,6 +586,7 @@ export class WebRtcDataChannelTransport extends SocketEvents implements SocketLi
 class RemoteControlTransport extends SocketEvents implements RemoteTransport {
   mode: RemoteConnectionMode = 'offline'
   error: string | null = null
+  closeReason: RemoteCloseReason | null = null
   private active: SocketLikeTransport | null = null
   private signaling: WebSocketTransport | null = null
   private peer: RTCPeerConnection | null = null
@@ -590,10 +655,18 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
         }, this.options.p2pTimeoutMs ?? P2P_TIMEOUT_MS)
         void this.startPeer()
       },
-      (terminal) => {
+      (terminal, reason) => {
         if (this.closed) return
         if (terminal) {
-          this.fail(new RemoteTransportError('controller session revoked', true))
+          // 中继明确关闭:记下原因。桥据此跳到中继的恢复页——自动重新建立会话,
+          // 或者(被替换 / 被电脑端断开 / 钥匙作废)先给人看一句话。
+          this.closeReason = reason
+          this.fail(
+            new RemoteTransportError(
+              reason ? `controller session ended: ${reason}` : 'controller session revoked',
+              true,
+            ),
+          )
           return
         }
         // 信令断开不能拖着已建立的 P2P;若是 relay 则走 bridge 原有重连。
@@ -808,6 +881,20 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
 
   private async receiveFrame(raw: string): Promise<void> {
     try {
+      // 中继自己发的明文通知(不是加密帧):连接马上会被它关掉,先按通知里的原因收尾。
+      if (raw.length < 512 && raw.includes('"controller.revoked"')) {
+        let reason: RemoteCloseReason | null = null
+        try {
+          reason = relayNoticeReason((JSON.parse(raw) as { reason?: unknown }).reason)
+        } catch {
+          /* 不是 JSON:当作没有原因 */
+        }
+        if (reason) {
+          this.closeReason = reason
+          this.fail(new RemoteTransportError(`controller session ended: ${reason}`, true))
+          return
+        }
+      }
       const inner = await this.secure.decode(raw)
       if (this.closed) return
       if (inner.kind === 'signal') {
