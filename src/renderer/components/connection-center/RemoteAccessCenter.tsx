@@ -11,6 +11,7 @@ import { Smartphone } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useRemoteAccessStatus } from '../../hooks/useRemoteAccessStatus'
 import { useT } from '../../i18n'
+import { getAPI } from '../../lib/ipc-client'
 import { cn } from '../../lib/ui-utils'
 import { useWebUiCapability } from '../../lib/use-web-ui-capability'
 
@@ -30,14 +31,35 @@ const DOT_CLASS: Record<string, string> = {
   error: 'bg-red-500',
 }
 
-export function RemoteAccessCenter({ compact = false }: { compact?: boolean }) {
+/**
+ * showPanelRequests:这一处响应主进程的 remote:show-panel(对话工具触发了配对 / 生成访问钥匙)。
+ * 入口有三处(侧栏底部 / 设置卡标题 / 连接中心弹窗),只让侧栏底部那一处响应,否则三处各弹一个面板。
+ */
+export function RemoteAccessCenter({
+  compact = false,
+  showPanelRequests = false,
+}: {
+  compact?: boolean
+  showPanelRequests?: boolean
+}) {
   const { t } = useT()
   const label = t('remote.control', '远程控制')
   const nativeDevice = useWebUiCapability('native-device')
   const { status } = useRemoteAccessStatus()
   const [open, setOpen] = useState(false)
+  // 弹开的原因决定面板要不要顺手出示访问钥匙的二维码
+  const [showKey, setShowKey] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+
+  // 对话里的 AI 触发了配对 / 生成访问钥匙:主进程通知电脑端弹开面板。配对码与钥匙只在这里出示,不进对话。
+  useEffect(() => {
+    if (!showPanelRequests || !nativeDevice) return
+    return getAPI().remoteAccessEvents?.onShowPanel?.(({ reason }) => {
+      setShowKey(reason === 'key')
+      setOpen(true)
+    })
+  }, [showPanelRequests, nativeDevice])
 
   // 能力位被收回(例如断线重连到了远程面)时收起弹层。
   useEffect(() => {
@@ -107,6 +129,7 @@ export function RemoteAccessCenter({ compact = false }: { compact?: boolean }) {
             onClose={() => setOpen(false)}
             anchorRef={rootRef}
             panelRef={panelRef}
+            autoShowKey={showKey}
           />
         </Suspense>
       )}

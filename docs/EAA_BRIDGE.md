@@ -215,6 +215,22 @@ The tool layer is the **single point of trust** for what the LLM
 can do. The agent's `capabilities` list is a **whitelist**, and the
 tool layer enforces it.
 
+Not every tool talks to the Rust bridge. Two groups run in the
+application process and only share the tool wrapper, the capability
+whitelist and the privacy chain:
+
+- **Lab applications** — `lab_list_applications` and
+  `lab_decide_application` (`eaa/tools/lab-application-tools.ts`) read
+  and decide the lab's application records. The list never returns the
+  applicant's contact details; a decision waits for the teacher's click.
+- **App management** — `app_status`, `app_set_setting` and the
+  `remote_*` tools (`services/agent/app-tools.ts`,
+  [ADR 0016](decisions/0016-ai-app-management-tools.md)). They read the
+  lab switch and the remote-access status and change a five-key
+  allowlist of settings through the same write path as the Settings
+  page. Every write waits for the teacher's click; pairing codes,
+  access keys and passwords never appear in a tool result.
+
 ---
 
 ## Error handling

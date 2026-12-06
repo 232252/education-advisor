@@ -284,6 +284,7 @@ export const CHANNEL_ACCESS_POLICY = {
   [IPC.IPC_REMOTE_ACCESS_KEY_CREATE]: 'native-device',
   [IPC.IPC_REMOTE_ACCESS_KEY_SHOW]: 'native-device',
   [IPC.IPC_REMOTE_ACCESS_KEY_REVOKE]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_SHOW_PANEL]: 'native-device',
 
   // 教师确认 / Agent 提问
   [IPC.IPC_TEACHER_CONFIRM_REQUEST]: 'business-write',

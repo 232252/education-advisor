@@ -59,6 +59,8 @@ export const EAA_LAB_TOOLS = [
   'lab_fill_gaps',
   'lab_check_experiment',
   'lab_upsert_item',
+  'lab_list_applications',
+  'lab_decide_application',
 ] as const
 
 const CONDUCT_PLUGIN: EaaPluginContract = {

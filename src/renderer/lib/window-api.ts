@@ -24,6 +24,7 @@ import type { OfficeKitAPI } from '@shared/api/office-kit'
 import type { OllamaAPI } from '@shared/api/ollama'
 import type { PrivacyAPI } from '@shared/api/privacy'
 import type { ProfileAPI } from '@shared/api/profile'
+import type { RemoteAccessEventsAPI } from '@shared/api/remote-access-events'
 import type { ReportsAPI } from '@shared/api/reports'
 import type { SettingsAPI } from '@shared/api/settings'
 import type { SkillAPI } from '@shared/api/skill'
@@ -79,6 +80,8 @@ export interface WindowAPI {
   workspace: WorkspaceAPI
   /** 远程访问状态与所有者操作(仅桌面 IPC,不经远程页面暴露) */
   remoteAccess: RemoteAccessAPI
+  /** 主 → 桌面端事件:对话工具触发了配对 / 生成访问钥匙,请弹出面板 */
+  remoteAccessEvents: RemoteAccessEventsAPI
 }
 
 // 全局类型扩展

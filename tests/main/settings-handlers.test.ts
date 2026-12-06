@@ -112,6 +112,7 @@ import zhJson from '../../src/renderer/i18n/zh.json'
 import {
   invalidateSettingsGetCache,
   registerSettingsHandlers,
+  writeAgentSetting,
 } from '../../src/main/ipc/settings-handlers'
 import {
   MANAGED_CHANNELS,
@@ -649,6 +650,59 @@ describe('恢复默认设置的确认文案与处理器的行为一致', () => {
     await reset()
     expect(mocks.secrets.has('feishu-app-secret')).toBe(false)
     expect(settingsService.getSettings().general.dataDir).toBe('')
+  })
+})
+
+describe('writeAgentSetting — 对话工具改设置只认白名单 (ADR 0016)', () => {
+  it('白名单里的五个键走与设置界面同一条路径:落盘、清缓存、该联动的联动', async () => {
+    expect(await writeAgentSetting('general.remoteAccessEnabled', true)).toBeNull()
+    expect(settingsService.getSettings().general.remoteAccessEnabled).toBe(true)
+    expect(mocks.remoteSync).toHaveBeenCalledTimes(1)
+
+    expect(await writeAgentSetting('general.labEnabled', false)).toBeNull()
+    expect(settingsService.getSettings().general.labEnabled).toBe(false)
+    // 实验室开关没有需要联动的服务
+    expect(mocks.remoteSync).toHaveBeenCalledTimes(1)
+
+    expect(await writeAgentSetting('general.remoteRelayUrl', 'https://relay.example/')).toBeNull()
+    expect(settingsService.getSettings().general.remoteRelayUrl).toBe('https://relay.example') // 与界面同一条归一化: 去掉末尾的 /
+    expect(mocks.remoteSync).toHaveBeenCalledTimes(2)
+  })
+
+  it('值不合法时拒绝,设置不变', async () => {
+    const rejected = await writeAgentSetting('general.remoteAccessEnabled', 'on')
+    expect(rejected?.success).toBe(false)
+    expect(settingsService.getSettings().general.remoteAccessEnabled).toBe(false)
+    expect(mocks.remoteSync).not.toHaveBeenCalled()
+  })
+
+  it('白名单之外的键一律拒绝,连校验和落盘都不发生', async () => {
+    for (const path of [
+      'general.theme',
+      'general.language',
+      'general.webUiPort',
+      'general.webUiBind',
+      'general.autoStart',
+      'general.dataDir',
+      'chat.thinkingLevel',
+      'channels.feishu.appId',
+      'ai.apiKey',
+    ]) {
+      const rejected = await writeAgentSetting(path, 'x')
+      expect(rejected?.success).toBe(false)
+      expect(rejected?.error).toContain(path)
+    }
+    expect(settingsService.getSettings().general.theme).toBe(DEFAULT_SETTINGS.general.theme)
+    expect(mocks.remoteSync).not.toHaveBeenCalled()
+    expect(mocks.webUiSync).not.toHaveBeenCalled()
+    expect(mocks.setLoginItemSettings).not.toHaveBeenCalled()
+    expect(mocks.secrets.size).toBe(0)
+  })
+
+  it('对话工具写入之后,设置界面立刻读到新值(不走旧缓存)', async () => {
+    expect((await get()).general.remoteAccessEnabled).toBe(false)
+    await writeAgentSetting('general.remoteAccessEnabled', true)
+    expect((await get()).general.remoteAccessEnabled).toBe(true)
   })
 })
 

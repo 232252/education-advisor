@@ -5,6 +5,7 @@
 
 import { fileTmpDir } from './helpers/temp-dir'
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
 // mock electron: eaa-tools → eaa-bridge 构造时调用 app.getPath('userData')
@@ -53,6 +54,8 @@ import {
   labListRoomsTool,
   labSearchItemsTool,
   labUpsertItemTool,
+  labDecideApplicationTool,
+  labListApplicationsTool,
 } from '../../src/main/services/eaa-tools'
 
 describe('getToolsByCapability — 通配符', () => {
@@ -209,28 +212,71 @@ describe('getToolsByCapability — read / write 分组', () => {
 })
 
 describe('getToolsByCapability — 实验室独立授权', () => {
-  it('lab_read 只含四个查询工具，不隐含写入或学生 read', () => {
+  it('lab_read 只含查询工具(台账四个 + 实验申请列表)，不隐含写入或学生 read', () => {
     expect(getToolsByCapability(['lab_read'])).toEqual([
       labListRoomsTool,
       labGetUnitTool,
       labSearchItemsTool,
       labCheckExperimentTool,
+      labListApplicationsTool,
     ])
     expect(getToolsByCapability(['read'])).not.toContain(labListRoomsTool)
+    expect(getToolsByCapability(['read'])).not.toContain(labListApplicationsTool)
   })
 
-  it('lab_write 只含三个需教师确认的写入工具', () => {
+  it('lab_write 只含需教师确认的写入工具(台账三个 + 审批实验申请)', () => {
     expect(getToolsByCapability(['lab_write'])).toEqual([
       labImportSourceTool,
       labFillGapsTool,
       labUpsertItemTool,
+      labDecideApplicationTool,
     ])
     expect(getToolsByCapability(['lab_read'])).not.toContain(labUpsertItemTool)
+    expect(getToolsByCapability(['lab_read'])).not.toContain(labDecideApplicationTool)
+    expect(getToolsByCapability(['lab_write'])).not.toContain(labListApplicationsTool)
   })
 
   it('all/* 不隐式授权实验室工具', () => {
     expect(getToolsByCapability(['all'])).not.toContain(labListRoomsTool)
     expect(getToolsByCapability(['all'])).not.toContain(labUpsertItemTool)
+    expect(getToolsByCapability(['all'])).not.toContain(labDecideApplicationTool)
+  })
+})
+
+describe('getToolsByCapability — 应用管理独立授权 (ADR 0016)', () => {
+  const names = (capabilities: string[]) => getToolsByCapability(capabilities).map((t) => t.name)
+
+  it('app_read 只含 app_status', () => {
+    expect(names(['app_read'])).toEqual(['app_status'])
+  })
+
+  it('app_manage 只含七个写操作,不隐含 app_status', () => {
+    expect(names(['app_manage'])).toEqual([
+      'app_set_setting',
+      'remote_start',
+      'remote_stop',
+      'remote_disconnect',
+      'remote_pair',
+      'remote_key_create',
+      'remote_key_revoke',
+    ])
+    expect(names(['app_read'])).not.toContain('app_set_setting')
+  })
+
+  it('read / write / all / delete 都不隐式授予应用管理', () => {
+    for (const capability of ['read', 'write', 'all', '*', 'delete', 'host-admin']) {
+      for (const name of names([capability])) {
+        expect(name === 'app_status' || name.startsWith('remote_') || name === 'app_set_setting').toBe(false)
+      }
+    }
+  })
+
+  it('config/agents.yaml: 只有 main 声明了 app_read / app_manage', () => {
+    const raw = readFileSync(path.join(process.cwd(), 'config', 'agents.yaml'), 'utf8')
+    const agents = raw.split(/\n  - id: /).slice(1)
+    const holders = agents.filter((block) => /^ +- app_(read|manage)\b/m.test(block))
+    expect(holders).toHaveLength(1)
+    expect(holders[0]?.split('\n')[0]).toBe('main')
   })
 })
 

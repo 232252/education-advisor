@@ -7,7 +7,14 @@
 
 import type { RemoteAccessStatus } from '@shared/remote-protocol'
 import { X } from 'lucide-react'
-import { type CSSProperties, type RefObject, useLayoutEffect, useState } from 'react'
+import {
+  type CSSProperties,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useAccessKey } from '../../hooks/useAccessKey'
@@ -43,6 +50,8 @@ interface RemoteAccessPanelProps {
   onClose: () => void
   anchorRef: RefObject<HTMLElement | null>
   panelRef: RefObject<HTMLDivElement | null>
+  /** 面板是为「出示访问钥匙」而弹开的:钥匙到位后直接把二维码出示出来,不用再点一下 */
+  autoShowKey?: boolean
 }
 
 /** 右缘对齐入口按钮;下方放不下且上方更宽裕时往上开。 */
@@ -78,13 +87,26 @@ export function computePopoverStyle(
   }
 }
 
-export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccessPanelProps) {
+export function RemoteAccessPanel({
+  onClose,
+  anchorRef,
+  panelRef,
+  autoShowKey = false,
+}: RemoteAccessPanelProps) {
   const { t } = useT()
   const navigate = useNavigate()
   const { status, error } = useRemoteAccessStatus()
   useRemoteAccessLivePolling()
   const { now, secondsLeft } = usePairingCountdown(status)
   const key = useAccessKey(status, publishRemoteAccessStatus)
+  // 对话工具(remote_key_create)生成钥匙后弹开面板:状态轮询拿到钥匙就出示二维码,只做一次
+  const autoShownRef = useRef(false)
+  useEffect(() => {
+    if (!autoShowKey || autoShownRef.current || !key.present || key.busy) return
+    autoShownRef.current = true
+    void key.toggle()
+  })
+
   const [busy, setBusy] = useState(false)
   const [style, setStyle] = useState<CSSProperties>(() =>
     computePopoverStyle(anchorRef.current?.getBoundingClientRect() ?? new DOMRect()),

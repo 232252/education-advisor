@@ -13,7 +13,7 @@ const ROOT = process.cwd()
 const LAB_DIR = join(ROOT, 'vendor', 'eaa-lab')
 
 describe('eaa-lab 官方 bundle', () => {
-  it('EAA_PLUGINS 将七个工具映射到 lab/serverName 与专属环境变量', () => {
+  it('EAA_PLUGINS 将九个工具映射到 lab/serverName 与专属环境变量', () => {
     const plugin = EAA_PLUGINS.find((entry) => entry.dirName === 'eaa-lab')
     expect(plugin).toEqual({
       dirName: 'eaa-lab',
@@ -30,6 +30,9 @@ describe('eaa-lab 官方 bundle', () => {
       'lab_fill_gaps',
       'lab_check_experiment',
       'lab_upsert_item',
+      // 实验申请走应用自己的数据,与台账同一个插件连接 (ADR 0016)
+      'lab_list_applications',
+      'lab_decide_application',
     ])
     for (const name of EAA_LAB_TOOLS) expect(pluginForToolName(name)).toBe(plugin)
     expect(pluginForToolName('eaa_score').serverName).toBe('eaa')
