@@ -251,7 +251,23 @@ go      控制端经 DataChannel 发出，是它上面的第一条；随后补�
 - 每台设备的在途请求上限从 8 提到 128、全站 256 → 1024（同一处的第二个上限）。连接中心的事件流、WebSocket 这类长连接会一直占着名额，
   8 个时经 Cloudflare / Nginx 的并发会零星 429「device busy」；控制者唯一性另由 epoch 保证，这里只限资源。
   `verify:webui:boot` 的「真实 Go 中继」一步现在是完整断言：经中继的请求零 4xx/5xx、主进程 32 并发全部放行、静态资源逐字节一致。
-- HTML、API、上传下载禁止共享缓存；静态哈希资源是否缓存需显式配置。
+- **缓存**（2026-12-06 起）：带内容哈希的静态资源（vite 产物 `/assets/<名字>-<至少 8 位哈希>.<扩展名>`，按去掉 `/app/<deviceId>/`
+  前缀后的路径判断）返回 `Cache-Control: private, max-age=31536000, immutable`，**只进浏览器缓存**。应用文档、接口、上传下载、
+  没带哈希的文件、连接中心 `/im/*`、单页应用路由的回退一律 `no-store`。响应里的 `Cache-Control` 恰好一份
+  （以前中继外层写一份、代理又加一份，成了 `no-store, no-store`；两份并列时浏览器按更严的那份执行）。
+  - 电脑端网关（`src/main/services/webui/static-assets.ts`）只在远程面（`surface: remote-web`）下这样做，局域网面与内部 Host 不变。
+  - 中继是最后一道闸（`newAppProxy` 的 `ModifyResponse`）：路径是哈希资源、**并且**电脑端说的是「`private` + `immutable` +
+    `max-age` 至少一天」才照原样放行；带 `public` / `no-store` / `no-cache`、没说、短命的，一律改成 `no-store`。所以旧桌面端配新中继、
+    新桌面端配旧中继都还是 `no-store`，不会出现「只缓存了一半」。电脑端连不上时的 502 也带 `no-store`。
+  - 为什么只要 `private`：路径里带设备号，应用文档与接口必须每次经中继鉴权，不能让 Cloudflare / Nginx 这类共享缓存存下来。
+  - 效果（`verify:webui:boot` 真中继一步的度量）：首次打开 92 个请求、线上 577 KB；隔一会儿再打开，带哈希的资源 46 / 46 直接来自
+    浏览器缓存、传输 0 字节，只剩应用文档要走网络。改前每次打开都是 92 个请求、1.72 MB。
+- **压缩**：手机带来的 `Accept-Encoding` 原样经中继转给电脑端（以前一律改成 `identity`）。电脑端网关在远程面下对不小于 1 KiB 的
+  文本类资源（js / mjs / css / json / html / svg / map / txt / webmanifest）按手机声明的编码选 brotli（第 6 档）或 gzip，带
+  `Vary: Accept-Encoding`，结果按「文件 + 编码」留在内存里（条目上限 512，文件变了重压）。字体、图片、音视频不压；压了反而更大的
+  原样发、不带 `Content-Encoding`。中继不解压也不重压，`Content-Encoding` / `Vary` / `Content-Length` 原样回给手机。
+  手机到 Cloudflare 那一段 Cloudflare 本来就会压，这里省的是「电脑 → 中继」与隧道里的字节（一次首屏的哈希资源 1.69 MB → 0.57 MB），
+  往返延迟不变。
 
 ## 实验申请一次性链接
 
@@ -320,3 +336,6 @@ TURN 使用 Go 内嵌 Pion TURN，需要公网 UDP 3478 与中继端口；无法
     电脑端进程被杀，手机收到 `device-offline`，恢复页显示「电脑不在线」→ Agent 带同一把钥匙重启，恢复页自动回到应用，
     Agent 报告控制者凭钥匙连接 → 电脑端断开，手机收到 `owner`，恢复页停住不自动重连，点「重新连接」才回来 →
     作废钥匙，手机收到 `key-revoked`，恢复请求 401，直接打开应用页回落到恢复页并提示钥匙已作废。
+12. 同一条探针 real-relay 一步的缓存与压缩度量（断言，不是只打印）：首次打开有带哈希的资源、都还没缓存、压缩后不到解码后的六成；
+    同一会话再开一个窗口打开应用，带哈希的资源全部来自浏览器缓存、线上字节数不到首次的一半；应用文档、一个脚本、一个字体的
+    `Cache-Control` 恰好一份（`no-store` / immutable / immutable），脚本带 `Content-Encoding: br`、字体不带。

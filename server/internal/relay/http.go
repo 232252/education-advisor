@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -619,10 +621,54 @@ func (s *Server) deviceTunnel(w http.ResponseWriter, req *http.Request) {
 	<-session.CloseChan()
 }
 
+// hashedAssetName 是带内容哈希的静态资源:/assets/<名字>-<至少 8 位哈希>.<扩展名>(vite 的产物形状),
+// 路径是去掉 /app/<deviceId>/ 之后的。这类文件内容变了文件名就变,可以让浏览器长期缓存。
+var hashedAssetName = regexp.MustCompile(`^/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$`)
+
+func hashedAssetPath(path string) bool { return hashedAssetName.MatchString(path) }
+
+// immutableAssetCacheControl 判断电脑端给的 Cache-Control 是不是「只进浏览器缓存、长期、内容不变」。
+// 三个条件都要有:private——路径里带设备号,应用文档与接口必须每次经中继鉴权,绝不能让共享缓存
+// (Cloudflare / Nginx)存下来;immutable;max-age 至少一天,免得把短命的内容钉住。
+func immutableAssetCacheControl(value string) bool {
+	var private, immutable bool
+	maxAge := 0
+	for _, directive := range strings.Split(value, ",") {
+		name, arg, _ := strings.Cut(strings.TrimSpace(directive), "=")
+		switch strings.ToLower(name) {
+		case "private":
+			private = true
+		case "immutable":
+			immutable = true
+		case "max-age":
+			if n, err := strconv.Atoi(strings.TrimSpace(arg)); err == nil {
+				maxAge = n
+			}
+		case "public", "no-store", "no-cache":
+			return false
+		}
+	}
+	return private && immutable && maxAge >= 24*60*60
+}
+
+// newAppProxy 把 /app/<deviceId>/… 代理到电脑端的 loopback 网关。
+//
+// 手机的 Accept-Encoding 原样带给电脑端,电脑端压缩过的正文原样回给手机(以前一律改成 identity,
+// 电脑端只能发不压缩的正文)。Cache-Control 由这里定,默认一律 no-store;唯一的例外是带哈希的
+// 静态资源且电脑端明确说「只进浏览器缓存、长期、不变」——手机重开应用时这些就不必再经中继取一遍。
 func newAppProxy(transport http.RoundTripper, metadata func(*http.Request)) http.Handler {
 	proxy := &httputil.ReverseProxy{
 		ModifyResponse: func(resp *http.Response) error {
-			resp.Header.Set("Cache-Control", "no-store")
+			upstream := strings.TrimSpace(resp.Header.Get("Cache-Control"))
+			path := ""
+			if resp.Request != nil {
+				path = resp.Request.URL.Path
+			}
+			if hashedAssetPath(path) && immutableAssetCacheControl(upstream) {
+				resp.Header.Set("Cache-Control", upstream)
+			} else {
+				resp.Header.Set("Cache-Control", "no-store")
+			}
 			return nil
 		},
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -630,7 +676,6 @@ func newAppProxy(transport http.RoundTripper, metadata func(*http.Request)) http
 			pr.Out.URL.Host = pr.In.Host
 			pr.Out.Host = pr.In.Host
 			tunnel.ScrubRequest(pr.Out)
-			pr.Out.Header.Set("Accept-Encoding", "identity")
 			if metadata != nil {
 				metadata(pr.Out)
 			}
@@ -641,10 +686,14 @@ func newAppProxy(transport http.RoundTripper, metadata func(*http.Request)) http
 		Transport:     transport,
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "device tunnel unavailable", http.StatusBadGateway)
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		// 外层 Handler() 已经在响应上写了 no-store。值由上面的 ModifyResponse 决定:删掉再让代理写,
+		// 免得并列两份(两份并列时浏览器按更严的那份执行,「可以长期缓存」就白给了)。
+		w.Header().Del("Cache-Control")
 		proxy.ServeHTTP(w, req)
 	})
 }
