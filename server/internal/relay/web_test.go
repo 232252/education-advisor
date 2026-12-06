@@ -121,7 +121,12 @@ func TestResumePageFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := protocol.NewAccessKeyPayload(device, "https://relay.example", "device-1", protocol.AccessKeyConfig{Code: protocol.EncodeBytes(raw), HostPrivateKey: protocol.EncodeBytes(pkcs8)})
+	// 设备号用真实形状(32 字节散列的 base64url):页面只认这个形状,测试向量不能拿占位字符串蒙混过去。
+	deviceID, err := protocol.DeviceID(protocol.PublicKey(device))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := protocol.NewAccessKeyPayload(device, "https://relay.example", deviceID, protocol.AccessKeyConfig{Code: protocol.EncodeBytes(raw), HostPrivateKey: protocol.EncodeBytes(pkcs8)})
 	if err != nil {
 		t.Fatal(err)
 	}

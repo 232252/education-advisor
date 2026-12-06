@@ -175,6 +175,8 @@ info = "ea-remote-control-v1"
 - 凭钥匙配对成功时，中继给手机发 `ea-remote-remember`（256 位随机令牌；中继只存散列；每扫一次多一枚、每台设备最多 8 枚；
   180 天，恢复时续期；`HttpOnly; Secure; SameSite=Strict; Path=/app/<deviceId>/`）。页面脚本读不到它。
   手机端只固定一条公开信息：设备身份公钥（`localStorage` 的 `ea-remote-pins`，按设备号存）。
+  设备号只认协议里的形状（`protocol.DeviceID`：32 字节散列的 base64url）：地址或二维码里不合法的设备号不会被当成对象属性名，
+  读、写、清除固定公钥的三个函数对它一律不碰本地存储（存取走 `Map`，落盘才变成普通的 JSON 对象）；恢复页把它当作没有设备号，不发请求。
 - `POST /app/<deviceId>/resume`（正文 `{ "eph": "<手机临时公钥>" }`，校验 Origin）凭 Cookie 重新建立会话：
   200 回新的会话 Cookie 与 `viaKey` 的 claim；401 没有有效的记住凭据（没用钥匙配对过，或钥匙已作废）；404 中继上没有这台设备；
   503 电脑离线；**409 另一台手机的控制通道还连着**。
