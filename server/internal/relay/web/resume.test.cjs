@@ -14,7 +14,7 @@ const resumeSource = fs.readFileSync(require.resolve('./resume.js'), 'utf8');
 
 // 一页恢复页:假 DOM + 可控的 fetch / 定时器 / 跳转。
 function makePage(vector, { search = '', pathname = '/resume', pins = null, onLine = true } = {}) {
-  const calls = { fetch: [], replace: [], timers: new Map(), listeners: {} };
+  const calls = { fetch: [], replace: [], timers: new Map(), listeners: {}, storageReads: 0, storageWrites: [] };
   const elements = {
     status: { textContent: '正在重新连接…' },
     retry: { hidden: true, disabled: false, addEventListener: (type, fn) => { calls.listeners[type] = fn; } },
@@ -33,7 +33,7 @@ function makePage(vector, { search = '', pathname = '/resume', pins = null, onLi
     location: { origin: vector.relay, search, pathname, replace: (url) => calls.replace.push(url) },
     navigator: { onLine },
     window: { addEventListener: (type, fn) => { calls.listeners[type] = fn; } },
-    localStorage: { getItem: (k) => local.get(k) ?? null, setItem: (k, v) => local.set(k, String(v)) },
+    localStorage: { getItem: (k) => { calls.storageReads += 1; return local.get(k) ?? null; }, setItem: (k, v) => { calls.storageWrites.push(k); local.set(k, String(v)); } },
     sessionStorage: { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => session.set(k, String(v)) },
     fetch: async (url, init) => { calls.fetch.push({ url, init }); return respond(url, init); },
   };
@@ -42,6 +42,7 @@ function makePage(vector, { search = '', pathname = '/resume', pins = null, onLi
   vm.runInContext(resumeSource, context, { filename: 'resume.js' });
   return {
     calls, elements, local, session,
+    entry: vm.runInContext('EARemoteEntry', context),
     respondWith: (fn) => { respond = fn; },
   };
 }
@@ -177,6 +178,68 @@ async function main() {
     await turns(50);
     assert.equal(page.calls.fetch.length, 0);
     assert.equal(page.elements.pair.hidden, false);
+  }
+
+  // 地址里的设备号不是协议里的形状(被改过,或干脆是个属性名):当作没有设备号——不发请求、不动本地存储。
+  for (const [label, options] of [
+    ['a garbage id', { search: '?deviceId=not-a-device' }],
+    ['a property name instead of an id', { search: '?deviceId=__proto__' }],
+    ['a slash inside the id', { pathname: '/app/has%2Fslash/' }],
+    ['a garbage id with key-revoked', { search: '?deviceId=constructor&reason=key-revoked', pins: pinsFor(vector) }],
+  ]) {
+    const page = makePage(vector, options);
+    await turns(50);
+    assert.equal(page.calls.fetch.length, 0, `${label}: no request may be sent`);
+    assert.equal(page.calls.replace.length, 0, `${label}: must not return to the app`);
+    assert.equal(page.elements.pair.hidden, false, `${label}: offer to pair again`);
+    assert.equal(page.calls.storageWrites.length, 0, `${label}: localStorage must not be rewritten`);
+    assert.deepEqual(JSON.parse(page.local.get('ea-remote-pins') || '{}'), options.pins ?? {}, `${label}: stored pins must be left alone`);
+  }
+
+  // 固定公钥的存取:设备号只认协议里的形状(32 字节散列的 base64url),不拿地址里的字符串当对象属性名。
+  {
+    const page = makePage(vector);
+    const E = page.entry;
+    assert.equal(E.isDeviceId(vector.deviceId), true);
+    for (const bad of ['', 'device-1', '__proto__', 'constructor', 'toString', 'x'.repeat(44), `${vector.deviceId}/`, ` ${vector.deviceId}`]) {
+      assert.equal(E.isDeviceId(bad), false, JSON.stringify(bad));
+      E.writePin(bad, vector.publicKey);
+      E.removePin(bad);
+      assert.equal(E.readPin(bad), null, `${JSON.stringify(bad)}: nothing may be readable`);
+    }
+    // 不合法的设备号连本地存储都不碰(既不读也不写),存的当然什么都没有。
+    assert.equal(page.calls.storageReads, 0, 'an invalid device id must not even read localStorage');
+    assert.equal(page.calls.storageWrites.length, 0, 'an invalid device id must not write localStorage');
+    assert.deepEqual(Object.keys(JSON.parse(page.local.get('ea-remote-pins') || '{}')), [], 'nothing may be stored under a property name');
+    E.writePin(vector.deviceId, vector.publicKey);
+    assert.deepEqual(Object.keys(JSON.parse(page.local.get('ea-remote-pins'))), [vector.deviceId]);
+    assert.equal(E.readPin(vector.deviceId).pub, vector.publicKey);
+    // 作废一个不合法的设备号:别的固定公钥不受影响;作废合法的才清掉那一条。
+    E.removePin('constructor');
+    E.removePin('');
+    assert.equal(E.readPin(vector.deviceId).pub, vector.publicKey);
+    E.removePin(vector.deviceId);
+    assert.equal(E.readPin(vector.deviceId), null);
+    assert.deepEqual(JSON.parse(page.local.get('ea-remote-pins')), {});
+  }
+
+  // 本地存储被改过(混进了属性名当键):读不出假的固定公钥,真设备的那条照常,也不污染 Object.prototype。
+  {
+    const crafted = JSON.parse('{"__proto__":{"v":1,"pub":"evil"},"constructor":{"v":1,"pub":"evil"}}');
+    crafted[vector.deviceId] = { v: 1, pub: vector.publicKey };
+    const page = makePage(vector, { pins: crafted });
+    for (const name of ['__proto__', 'constructor', 'toString']) assert.equal(page.entry.readPin(name), null, name);
+    assert.equal(page.entry.readPin(vector.deviceId).pub, vector.publicKey);
+    assert.equal({}.pub, undefined, 'Object.prototype must stay clean');
+    page.entry.removePin(vector.deviceId);
+    assert.equal(page.entry.readPin(vector.deviceId), null);
+    assert.equal({}.pub, undefined, 'Object.prototype must stay clean after a write');
+  }
+
+  // 存下来的那条坏了(公钥不是字符串、根本不是对象):当作没固定过。
+  for (const broken of [{ v: 1, pub: 123 }, 'pub', null]) {
+    const page = makePage(vector, { pins: { [vector.deviceId]: broken } });
+    assert.equal(page.entry.readPin(vector.deviceId), null, JSON.stringify(broken));
   }
 
   // 手机没网:等「联网」事件,不空转重试。

@@ -18,6 +18,8 @@ function initResumeUI() {
   const fromPath = /^\/app\/([^/]+)\/?/.exec(location.pathname);
   let deviceId = params.get('deviceId') || (fromPath ? fromPath[1] : '');
   try { deviceId = decodeURIComponent(deviceId); } catch { deviceId = ''; }
+  // 设备号来自地址:不是协议里的形状(被改过,或干脆是个属性名)就当作没有——不拿它发请求,也不拿它动本地存储。
+  if (!E.isDeviceId(deviceId)) deviceId = '';
   const reason = params.get('reason') || '';
   const RETRY_MIN_MS = 2000;
   const RETRY_MAX_MS = 15000;

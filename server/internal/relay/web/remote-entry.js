@@ -87,37 +87,53 @@
   }
 
   // 固定下来的设备身份公钥(公开信息,可以放在 localStorage):按设备号存,一台电脑一条。
+  // 设备号来自地址或二维码,不拿它当对象属性名:先验形状(protocol.DeviceID = 32 字节散列的 base64url),
+  // 存取都走 Map,落盘时才变成普通的 JSON 对象。
   const PINS = 'ea-remote-pins';
+  const DEVICE_ID = /^[A-Za-z0-9_-]{43}$/;
+  function isDeviceId(value) {
+    return typeof value === 'string' && DEVICE_ID.test(value);
+  }
   function storage() {
     try { return root.localStorage; } catch { return null; }
   }
+  function readPins(store) {
+    const pins = new Map();
+    try {
+      for (const [deviceId, pin] of Object.entries(JSON.parse(store.getItem(PINS) || '{}'))) pins.set(deviceId, pin);
+    } catch { /* 存储读不了或内容坏了:当作没有固定过任何设备(以后重新连接时需要重新扫码) */ }
+    return pins;
+  }
+  function writePins(store, pins) {
+    store.setItem(PINS, JSON.stringify(Object.fromEntries(pins)));
+  }
   function readPin(deviceId) {
+    if (!isDeviceId(deviceId)) return null;
     const store = storage();
     if (!store) return null;
-    try {
-      const pins = JSON.parse(store.getItem(PINS) || '{}');
-      const pin = pins[deviceId];
-      return pin && typeof pin.pub === 'string' ? pin : null;
-    } catch { return null; }
+    const pin = readPins(store).get(deviceId);
+    return pin && typeof pin.pub === 'string' ? pin : null;
   }
   function writePin(deviceId, pub) {
+    if (!isDeviceId(deviceId)) return;
     const store = storage();
     if (!store) return;
     try {
-      const pins = JSON.parse(store.getItem(PINS) || '{}');
-      pins[deviceId] = { v: 1, pub };
-      store.setItem(PINS, JSON.stringify(pins));
+      const pins = readPins(store);
+      pins.set(deviceId, { v: 1, pub });
+      writePins(store, pins);
     } catch { /* 存不下:以后重新连接时需要重新扫码 */ }
   }
   function removePin(deviceId) {
+    if (!isDeviceId(deviceId)) return;
     const store = storage();
     if (!store) return;
     try {
-      const pins = JSON.parse(store.getItem(PINS) || '{}');
-      delete pins[deviceId];
-      store.setItem(PINS, JSON.stringify(pins));
+      const pins = readPins(store);
+      pins.delete(deviceId);
+      writePins(store, pins);
     } catch { /* ignore */ }
   }
 
-  root.EARemoteEntry = { KEY: 'key', derToP1363, bytes, encode, canonicalPairing, canonicalKey, verifyPayload, verifyKeyHost, readPin, writePin, removePin };
+  root.EARemoteEntry = { KEY: 'key', derToP1363, bytes, encode, canonicalPairing, canonicalKey, verifyPayload, verifyKeyHost, isDeviceId, readPin, writePin, removePin };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
