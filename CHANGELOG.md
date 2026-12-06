@@ -12,6 +12,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.19] — 2026-12-06
+
 > **给教师的一页导读**：这一版专修远程访问「连上后没反应、一断就得重扫」的老毛病，根子在我们自己：电脑端和中继服务的心跳写法有缺陷，上线约 25 秒后就不再接收消息。**电脑端装上新版即可好转；中继服务更新后，手机端那条连接上的同一个毛病才会一并修好。** 同一版新增「访问钥匙」（见下方 Added）：扫一次的手机以后自动重连，直到你作废它——这一项同样要等中继服务更新才能用。同一版还让手机端再打开应用时快了很多（界面资源留在手机上，不用每次重下；同样要等中继服务更新）。根因、线路实测与手动验证清单见 `docs/research/2026-12-06-remote-access-reliability-and-speed.md`。
 
 ### Added
@@ -36,6 +38,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **状态行里旧的报错一直挂着，「一键断开当前控制者」在对方已断开后仍可点**：电脑端发来的新状态里「没有」是用「不带这个字段」表达的，界面却只认「字段为空」。现在按「字段不在就是没有」处理。
 - **与中继断开、正在重连时显示英文原始报错**：改为中文「与中继的连接中断，正在自动重连…」，英文报错只记在日志里。
 - **手机经中继提交 / 导入时偶尔报「device tunnel unavailable」**：电脑端把请求分两次转给本机服务，在 Windows 上偶尔会丢掉已经返回的响应（约一成多，仅限带正文的小请求）。现在一次写完。
+
+### Known issues
+
+- **远程访问的这几项都在中继程序里，要等中继服务更新到这一版之后才生效**：访问钥匙与断线自动恢复、手机与中继之间那个「放置一会儿再操作没反应」的修复、界面资源的缓存与压缩。中继更新之前，电脑端自己的几项修复（上线 25 秒后卡死、重连间隔越等越久、英文报错、提交时偶发 502）装上新版就生效；「访问钥匙」处会提示「中继版本过旧」，其余功能不受影响。
 
 ## [3.3.7-beta.18] — 2026-12-05
 
@@ -686,7 +692,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.18...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.19...HEAD
+[3.3.7-beta.19]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.18...v3.3.7-beta.19
 [3.3.7-beta.18]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.17...v3.3.7-beta.18
 [3.3.7-beta.16]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.15...v3.3.7-beta.16
 [3.3.7-beta.15]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.14...v3.3.7-beta.15
