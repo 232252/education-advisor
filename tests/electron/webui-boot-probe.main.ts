@@ -694,15 +694,15 @@ async function probeHttpsBrowser(options: {
     const shotsRequested = process.env.EA_PROBE_SHOTS === '1'
     const shotsDir = shotsRequested ? path.join(process.cwd(), 'tmp', 'mobile-shots') : undefined
     if (shotsDir) await mkdir(shotsDir, { recursive: true })
-    if (shotsRequested && browserWindow && !browserWindow.isDestroyed()) {
+    if (shotsRequested && !browserWindow.isDestroyed()) {
       browserWindow.setPosition(-32000, -32000)
       browserWindow.showInactive()
     }
     let compact: Record<string, any>
     try {
-      compact = await withTimeout(sweepCompactRoutes(browserWindow!, shotsDir), 'compact layout sweep', 240_000)
+      compact = await withTimeout(sweepCompactRoutes(browserWindow, shotsDir), 'compact layout sweep', 240_000)
     } finally {
-      if (shotsRequested && browserWindow && !browserWindow.isDestroyed()) browserWindow.hide()
+      if (shotsRequested && !browserWindow.isDestroyed()) browserWindow.hide()
     }
     if (compact.failures.length > 0) {
       throw new Error(`${marker}: compact layout sweep failed: ${JSON.stringify({ failures: compact.failures, pages: compact.pages.map((page: Record<string, any>) => ({ name: page.name, content: page.contentRatio, height: page.contentHeightRatio, wide: page.wideElements })) }, null, 1)}`)
