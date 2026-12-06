@@ -5,7 +5,7 @@
 // =============================================================
 
 import { randomUUID } from 'node:crypto'
-import fs, { createReadStream } from 'node:fs'
+import fs, { createReadStream, promises as fsp } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import http from 'node:http'
 import https from 'node:https'
@@ -46,6 +46,14 @@ import {
   type WebUiBind,
   type WebUiProtocol,
 } from './security'
+import {
+  COMPRESS_MIN_BYTES,
+  compressibleAssetType,
+  IMMUTABLE_CACHE_CONTROL,
+  isHashedAssetPath,
+  pickContentEncoding,
+  staticAssetCache,
+} from './static-assets'
 import { mimeForPath, resolveWithinRoot } from './static-files'
 import type { TlsMaterial } from './tls'
 import { createUploadPruner, createUploadSlots, receiveUpload } from './upload'
@@ -422,11 +430,24 @@ async function proxyDev(
   })
 }
 
+// batch62: existsSync 与 open 之间文件可能被删/占用(EACCES/EBUSY) —
+// 读流 error 无监听会成 uncaughtException 崩主进程;响应头已发出,
+// 只能销毁连接(客户端见中断),不得让异常外溢。
+function pipeStaticFile(filePath: string, res: http.ServerResponse): void {
+  const stream = createReadStream(filePath)
+  stream.on('error', () => {
+    res.destroy()
+  })
+  stream.pipe(res)
+}
+
 function serveStatic(
+  req: IncomingMessage,
   res: http.ServerResponse,
   rendererRoot: string,
   urlPath: string,
   extraSecurityHeaders?: Record<string, string>,
+  remote = false,
 ): void {
   let decoded: string
   try {
@@ -456,6 +477,7 @@ function serveStatic(
     return
   }
   let resolved = filePath
+  let fellBack = false
   // batch87: existsSync 与 statSync 之间文件被删/独占(EBUSY/EACCES)时
   // statSync 同步抛错,onRequest 无 try 会成 uncaughtException 崩主进程
   // (batch62 只兜了读流 error)。stat 失败按「不可用」走 index 回退。
@@ -479,17 +501,62 @@ function serveStatic(
       return
     }
     resolved = fallback
+    fellBack = true
   }
   const type = mimeForPath(resolved)
-  res.writeHead(200, { 'Content-Type': type, ...securityHeaders(), ...extraSecurityHeaders })
-  // batch62: existsSync 与 open 之间文件可能被删/占用(EACCES/EBUSY) —
-  // 读流 error 无监听会成 uncaughtException 崩主进程;响应头已发出,
-  // 只能销毁连接(客户端见中断),不得让异常外溢。
-  const stream = fs.createReadStream(resolved)
-  stream.on('error', () => {
+  const base = { 'Content-Type': type, ...securityHeaders(), ...extraSecurityHeaders }
+  if (!remote) {
+    res.writeHead(200, base)
+    pipeStaticFile(resolved, res)
+    return
+  }
+  // 回落到应用文档的请求(单页应用的路由、不存在的文件)发的是 index.html,不能按哈希资源缓存。
+  void serveRemoteStatic(req, res, resolved, base, !fellBack && isHashedAssetPath(decoded))
+}
+
+/**
+ * batch279:远程面(手机经中继)的静态文件。带哈希的让浏览器长期缓存,文本类按手机声明的编码压缩
+ * (见 static-assets.ts);其余面(局域网、内部 Host)走上面的老路。手机不要压缩、或文件压不小的时候,
+ * 仍然边读边发。这里的任何失败都只销毁连接:响应头一旦发出就没法改口,异常也不能外溢。
+ */
+async function serveRemoteStatic(
+  req: IncomingMessage,
+  res: http.ServerResponse,
+  filePath: string,
+  base: Record<string, string>,
+  cacheable: boolean,
+): Promise<void> {
+  try {
+    const stat = await fsp.stat(filePath)
+    if (!stat.isFile()) throw new Error('not a file')
+    const cacheControl = cacheable ? IMMUTABLE_CACHE_CONTROL : (base['Cache-Control'] ?? 'no-store')
+    // 能压缩的文件,应答取决于手机要什么编码:不管最后压没压,都带上 Vary。
+    const compressible = compressibleAssetType(filePath) && stat.size >= COMPRESS_MIN_BYTES
+    const encoding = compressible
+      ? pickContentEncoding(
+          typeof req.headers['accept-encoding'] === 'string'
+            ? req.headers['accept-encoding']
+            : undefined,
+        )
+      : ''
+    const vary = compressible ? { Vary: 'Accept-Encoding' } : {}
+    if (!encoding) {
+      res.writeHead(200, { ...base, 'Cache-Control': cacheControl, ...vary })
+      pipeStaticFile(filePath, res)
+      return
+    }
+    const compressed = await staticAssetCache.body(filePath, encoding, stat)
+    res.writeHead(200, {
+      ...base,
+      'Cache-Control': cacheControl,
+      ...vary,
+      ...(compressed.encoded ? { 'Content-Encoding': encoding } : {}),
+      'Content-Length': compressed.body.length,
+    })
+    res.end(req.method === 'HEAD' ? undefined : compressed.body)
+  } catch {
     res.destroy()
-  })
-  stream.pipe(res)
+  }
 }
 
 const INTERACTION_CHANNELS = new Set(['teacher-confirm:request', 'agent-question:request'])
@@ -1269,7 +1336,15 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
       void proxyDev(req, res, opts.devProxyUrl, opts.extraSecurityHeaders)
       return
     }
-    serveStatic(res, opts.rendererRoot, url.pathname, opts.extraSecurityHeaders)
+    // 只有远程访问的网关固定 surface: 'remote-web'(局域网面与内部 Host 不传):缓存与压缩只在那儿启用。
+    serveStatic(
+      req,
+      res,
+      opts.rendererRoot,
+      url.pathname,
+      opts.extraSecurityHeaders,
+      opts.surface === 'remote-web',
+    )
   }
 
   const servers: Array<http.Server | https.Server> = []

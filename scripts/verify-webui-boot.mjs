@@ -187,6 +187,10 @@ async function main() {
     if (realRelayOk && realRelay.failedRequests?.length) console.log(`[webui-boot-probe] remote-face via real Go relay: failed requests ${JSON.stringify(realRelay.failedRequests)}`)
     if (realRelayOk && realRelay.requestErrors?.length) console.log(`[webui-boot-probe] remote-face via real Go relay: browser-side request errors (not HTTP failures) ${JSON.stringify(realRelay.requestErrors)}`)
     if (realRelay?.integrity) console.log(`[webui-boot-probe] remote-face via real Go relay: static assets ${realRelay.integrity.checked}/${realRelay.integrity.total} fetched byte-exact (mismatches=${realRelay.integrity.mismatches.length}, errors=${realRelay.integrity.errors.length}); 24-parallel burst from browser=${JSON.stringify(realRelay.integrity.burst)}, 32-parallel burst from main process=${JSON.stringify(realRelay.integrity.burstFromNode)}`)
+    if (realRelayOk && realRelay.cache) {
+      const cache = realRelay.cache
+      console.log(`[webui-boot-probe] remote-face via real Go relay: cache & compression — first load ${JSON.stringify(cache.firstLoad)}; second load ${JSON.stringify(cache.secondLoad)}; headers ${JSON.stringify(cache.headers)}`)
+    }
     const ui = result.business.rendererUiSmoke
     console.log(`[webui-boot-probe] renderer UI smoke: PASS (phone entry first in tool row=${ui?.entryFirstInToolRow}, popover open/Esc/reopen=${ui?.panelOpened && ui?.panelClosedOnEsc && ui?.panelReopens}, deep link to remote block=${ui?.deepLinkedToRemoteBlock}, settings card frames /im/=${ui?.settingsFrameSrc === '/im/'}, settings panel rendered=${ui?.settingsPanelRendered})`)
     if (result.rendererErrors.length) {
