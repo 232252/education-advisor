@@ -31,6 +31,27 @@ export interface RemoteClaimResponse {
   expiresAt: number
   iceServers: RTCIceServer[]
   allowRelay: boolean
+  /**
+   * 这一会话是凭访问钥匙建立的:会话密钥的派生材料用 hostEphemeralPublicKey(钥匙的主机公钥),
+   * 不用 pairingCode——钥匙的码不回给手机,长期有效的秘密只在扫码那一刻出现一次。
+   */
+  viaKey?: boolean
+}
+
+/**
+ * 访问钥匙的载荷:二维码里装的就是它。长期有效(没有 exp),直到电脑端作废或重新生成。
+ * 签名只覆盖公开字段(v / relay / deviceId / pub / eph / kind):手机以后重新连接时手里没有码,
+ * 要凭固定下来的设备身份公钥验证主机公钥。与中继 protocol.signedKeyPayload 的字段序一致。
+ */
+export interface RemoteAccessKeyPayload {
+  v: typeof REMOTE_PROTOCOL_VERSION
+  relay: string
+  deviceId: string
+  pub: string
+  eph: string
+  sig: string
+  code: string
+  kind: 'key'
 }
 
 export interface RemoteBrowserSession {
@@ -57,6 +78,8 @@ export interface RemoteControllerClaimed {
   epoch: number
   sessionId: string
   viewerPublicKey: string
+  /** 这一控制者是凭访问钥匙连上的 */
+  viaKey?: boolean
 }
 
 export interface RemoteControllerRevoked {
@@ -123,6 +146,18 @@ export type RemoteAuthIssue =
   | 'relay-unreachable'
   | null
 
+/** 访问钥匙在电脑上的状态。载荷(含码)不在这里:二维码按需经 remote:key-show 另取。 */
+export interface RemoteAccessKeyStatus {
+  /** 本机是否已生成访问钥匙 */
+  present: boolean
+  /** 中继是否支持访问钥匙;没探测过是 null(旧中继上钥匙不可用) */
+  relaySupported: boolean | null
+  /** 生成时间(Unix 毫秒);没有钥匙为 null */
+  createdAt: number | null
+  /** 最近一次凭钥匙连接的时间(Unix 毫秒);没用过为 null */
+  lastUsedAt: number | null
+}
+
 export interface RemoteAccessStatus {
   enabled: boolean
   state: 'disabled' | 'starting' | 'online' | 'pairing' | 'controlled' | 'error'
@@ -137,6 +172,19 @@ export interface RemoteAccessStatus {
   /** 已保存的中继账号名(密码不出主进程);没保存为 null */
   account: string | null
   authIssue: RemoteAuthIssue
+  accessKey: RemoteAccessKeyStatus
+  /** 当前控制者是凭访问钥匙连上的 */
+  controllerViaKey: boolean
+}
+
+/** 电脑端交给 Agent 的访问钥匙材料;明细只在 keystore(加密)与 Agent 内存里,不进日志。 */
+export interface RemoteAccessKeyMaterial {
+  /** 256 位随机码(base64url) */
+  code: string
+  /** 钥匙的主机私钥(PKCS#8,base64url) */
+  hostPrivateKey: string
+  /** 生成时间(Unix 秒) */
+  createdAt?: number
 }
 
 export interface RemoteAgentConfig {
@@ -148,16 +196,20 @@ export interface RemoteAgentConfig {
   allowRelay: boolean
   /** 中继开启登录时由电脑端登录换得;设备注册(/device)必须带上 */
   accountToken?: string
+  /** 已生成访问钥匙时带上;Agent 每次注册后向中继登记 */
+  accessKey?: RemoteAccessKeyMaterial
 }
 
 export interface RemoteAgentEvent {
-  type: 'status' | 'pairing' | 'log' | 'auth' | 'apply'
+  type: 'status' | 'pairing' | 'log' | 'auth' | 'apply' | 'key'
   status?: Partial<RemoteAccessStatus>
   pairing?: RemotePairingPayload
   message?: string
   /** type === 'apply':中继签发的实验申请链接载荷 */
   apply?: RemoteApplyPayload
-  /** type === 'apply':对应的请求号 */
+  /** type === 'key':访问钥匙载荷(二维码内容);作废后为 null */
+  key?: RemoteAccessKeyPayload | null
+  /** type === 'apply' / 'key':对应的请求号 */
   requestId?: string
 }
 
@@ -165,4 +217,6 @@ export type RemoteAgentCommand =
   | { type: 'pair.create'; requestId: string }
   | { type: 'apply.create'; requestId: string }
   | { type: 'revoke' }
+  | { type: 'key.set'; requestId: string; accessKey: RemoteAccessKeyMaterial }
+  | { type: 'key.revoke'; requestId: string }
   | { type: 'shutdown' }

@@ -54,4 +54,13 @@ describe('remote-pairing', () => {
     expect(pairingQrValue(status({ pairingExpiresAt: now - 1 }), now)).toBeNull()
     expect(pairingQrValue(status({ pairingExpiresAt: now + 1 }), now)).not.toBeNull()
   })
+
+  it('访问钥匙的载荷走同一个配对页:没有 exp,kind 标明是钥匙', () => {
+    const key = { ...pairing, kind: 'key' }
+    delete (key as { exp?: number }).exp
+    const url = pairingPageUrl(key)!
+    expect(url.startsWith('https://ea.qdzwwqd.top/pair#')).toBe(true)
+    // 逐字节可还原:手机端配对页据 kind 区分钥匙与一次性码,签名只盖公开字段。
+    expect(decodeFragment(url)).toEqual(key)
+  })
 })

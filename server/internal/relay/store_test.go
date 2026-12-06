@@ -20,6 +20,8 @@ import (
 type fakeConnection struct {
 	messages chan any
 	closed   atomic.Bool
+	reasonMu sync.Mutex
+	reason   string
 }
 
 func newFakeConnection() *fakeConnection { return &fakeConnection{messages: make(chan any, 64)} }
@@ -31,7 +33,19 @@ func (f *fakeConnection) control() *controlConnection {
 		default:
 			return errors.New("queue full")
 		}
-	}, close: func() { f.closed.Store(true) }}
+	}, close: func() { f.closed.Store(true) }, closeWith: func(reason string) {
+		f.reasonMu.Lock()
+		f.reason = reason
+		f.reasonMu.Unlock()
+		f.closed.Store(true)
+	}}
+}
+
+// lastReason 是最近一次被中继关闭时给出的原因(没带原因的关闭记为 "")。
+func (f *fakeConnection) lastReason() string {
+	f.reasonMu.Lock()
+	defer f.reasonMu.Unlock()
+	return f.reason
 }
 
 type testDevice struct {

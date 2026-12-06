@@ -135,8 +135,8 @@ func TestHealthReportsAuthMode(t *testing.T) {
 		r    *Relay
 		want string
 	}{
-		{"off", newTestRelay(t), `{"status":"ok","auth":"off"}`},
-		{"required", newAuthRelay(t, 0), `{"status":"ok","auth":"required"}`},
+		{"off", newTestRelay(t), `{"status":"ok","auth":"off","accessKey":true}`},
+		{"required", newAuthRelay(t, 0), `{"status":"ok","auth":"required","accessKey":true}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page, script := Assets()

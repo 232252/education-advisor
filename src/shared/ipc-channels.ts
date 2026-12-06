@@ -320,6 +320,10 @@ export const IPC_REMOTE_ACCESS_REVOKE = 'remote:revoke'
 /** 中继账号登录(账号密码经 keystore 加密保存,token 只留主进程内存) */
 export const IPC_REMOTE_ACCESS_LOGIN = 'remote:login'
 export const IPC_REMOTE_ACCESS_LOGOUT = 'remote:logout'
+/** 访问钥匙:生成(已有则不换)/ 取二维码内容 / 作废 */
+export const IPC_REMOTE_ACCESS_KEY_CREATE = 'remote:key-create'
+export const IPC_REMOTE_ACCESS_KEY_SHOW = 'remote:key-show'
+export const IPC_REMOTE_ACCESS_KEY_REVOKE = 'remote:key-revoke'
 
 /** 对话工具等待教师点击确认（主→渲染） */
 export const IPC_TEACHER_CONFIRM_REQUEST = 'teacher-confirm:request'

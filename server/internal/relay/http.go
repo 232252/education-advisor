@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,26 +29,77 @@ type Server struct {
 	ApplyPage   []byte
 	ApplyScript []byte
 	ApplyStyle  []byte
+	// 恢复页:没带有效会话的页面导航回落到这里,手机凭「记住这台手机」的凭据自动重新建立会话。
+	ResumePage   []byte
+	ResumeScript []byte
+	// EntryScript / EntryStyle 是配对页与恢复页共用的脚本(签名验证、编解码)与样式。
+	EntryScript []byte
+	EntryStyle  []byte
 	log         *slog.Logger
 	rateMu      sync.Mutex
 	rates       map[string]*tokenBucket
 }
 
-// entryPageCSP 是中继自己提供的入口页(配对页、申请页)的 CSP:脚本与样式只许同源。
+// entryPageCSP 是中继自己提供的入口页(配对页、申请页、恢复页)的 CSP:脚本与样式只许同源。
 const entryPageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+// 手机 ↔ 中继控制通道的关闭码(4000–4999 是应用自定义区间)。手机端(remote-transport.ts)按它
+// 决定「跳到恢复页自动重连」还是「停下来等人点」。
+const (
+	closeReplaced      = 4001 // 被新的控制者替换:不自动重连,否则两台手机会互相挤
+	closeOwner         = 4002 // 电脑端主动断开:恢复页给「重新连接」按钮,不自动
+	closeKeyRevoked    = 4003 // 访问钥匙作废
+	closeDeviceOffline = 4004 // 电脑掉线:自动恢复
+	closeSessionEnded  = 4005 // 会话已失效(过期或被替换之后才连上来)
+)
+
+func closeCodeFor(reason string) websocket.StatusCode {
+	switch reason {
+	case ReasonOwner:
+		return closeOwner
+	case ReasonKeyRevoked:
+		return closeKeyRevoked
+	case ReasonDeviceOffline:
+		return closeDeviceOffline
+	case ReasonExpired:
+		return closeSessionEnded
+	}
+	return closeReplaced
+}
 
 func NewServer(r *Relay, pairPage, pairScript []byte) *Server {
 	page, script, style := ApplyAssets()
-	return &Server{Relay: r, PairPage: pairPage, PairScript: pairScript, ApplyPage: page, ApplyScript: script, ApplyStyle: style, log: slog.Default(), rates: map[string]*tokenBucket{}}
+	resumePage, resumeScript := ResumeAssets()
+	entryScript, entryStyle := EntryAssets()
+	return &Server{Relay: r, PairPage: pairPage, PairScript: pairScript, ApplyPage: page, ApplyScript: script, ApplyStyle: style, ResumePage: resumePage, ResumeScript: resumeScript, EntryScript: entryScript, EntryStyle: entryStyle, log: slog.Default(), rates: map[string]*tokenBucket{}}
+}
+
+// entryPage 以入口页的口径写出一段静态内容(禁缓存在外层统一设置)。
+func (s *Server) entryPage(w http.ResponseWriter, contentType string, body []byte, html bool) {
+	w.Header().Set("Content-Type", contentType)
+	if html {
+		w.Header().Set("Content-Security-Policy", entryPageCSP)
+	}
+	_, _ = w.Write(body)
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /pair", s.pair)
+	mux.HandleFunc("GET /remote-entry.js", func(w http.ResponseWriter, req *http.Request) {
+		s.entryPage(w, "text/javascript; charset=utf-8", s.EntryScript, false)
+	})
+	mux.HandleFunc("GET /entry.css", func(w http.ResponseWriter, req *http.Request) {
+		s.entryPage(w, "text/css; charset=utf-8", s.EntryStyle, false)
+	})
 	mux.HandleFunc("GET /pair.js", s.pairJS)
 	mux.HandleFunc("POST /pair/claim", s.claim)
 	mux.HandleFunc("POST /auth/login", s.login)
+	mux.HandleFunc("GET /resume", s.resumeStatic)
+	mux.HandleFunc("GET /resume.js", func(w http.ResponseWriter, req *http.Request) {
+		s.entryPage(w, "text/javascript; charset=utf-8", s.ResumeScript, false)
+	})
 	mux.HandleFunc("GET /apply", s.applyPage)
 	mux.HandleFunc("GET /apply.js", s.applyJS)
 	mux.HandleFunc("GET /apply.css", s.applyCSS)
@@ -63,16 +115,35 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		// 静态入口页不受来源限流;配对声明、登录、申请提交等未配对入口照旧限流。
 		switch req.URL.Path {
-		case "/health", "/pair", "/pair.js", "/apply", "/apply.js", "/apply.css":
+		case "/health", "/pair", "/pair.js", "/remote-entry.js", "/entry.css", "/resume", "/resume.js", "/apply", "/apply.js", "/apply.css":
 			mux.ServeHTTP(w, req)
 			return
 		}
-		if !s.pairedAppRequest(req) && !s.rate(req.RemoteAddr) {
+		if !s.pairedAppRequest(req) && !s.rememberedAppRequest(req) && !s.rate(req.RemoteAddr) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return
 		}
 		mux.ServeHTTP(w, req)
 	})
+}
+
+// rememberedAppRequest 报告 req 是否带着这台设备「记住的手机」的凭据。带它的请求不受未配对限流:
+// 手机等电脑上线时每隔几秒试一次恢复,而线上经反代后所有手机是同一个来源地址。
+// 凭据是 256 位随机数,猜不出来;伪造的买不到豁免(这里查的是登记过的散列)。
+func (s *Server) rememberedAppRequest(req *http.Request) bool {
+	rest, ok := strings.CutPrefix(req.URL.Path, "/app/")
+	if !ok {
+		return false
+	}
+	deviceID, _, _ := strings.Cut(rest, "/")
+	if deviceID == "" {
+		return false
+	}
+	cookie, err := req.Cookie("ea-remote-remember")
+	if err != nil {
+		return false
+	}
+	return s.Relay.Remembers(deviceID, cookie.Value)
 }
 
 // pairedAppRequest reports whether req addresses /app/<deviceId>/… with a session cookie
@@ -99,22 +170,38 @@ func (s *Server) pairedAppRequest(req *http.Request) bool {
 
 func (s *Server) health(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	// 桌面端据此决定要不要先登录:auth=required 表示设备注册必须带账号 token。
+	// 桌面端据 auth 决定要不要先登录:auth=required 表示设备注册必须带账号 token。
+	// accessKey 表示中继支持访问钥匙;旧中继上桌面端会提示「中继版本过旧」。
 	auth := "off"
 	if s.Relay.Auth().Enabled() {
 		auth = "required"
 	}
-	_, _ = fmt.Fprintf(w, "{\"status\":\"ok\",\"auth\":%q}\n", auth)
+	_, _ = fmt.Fprintf(w, "{\"status\":\"ok\",\"auth\":%q,\"accessKey\":true}\n", auth)
 }
 
 func (s *Server) pair(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", entryPageCSP)
-	_, _ = w.Write(s.PairPage)
+	s.entryPage(w, "text/html; charset=utf-8", s.PairPage, true)
 }
 func (s *Server) pairJS(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	_, _ = w.Write(s.PairScript)
+	s.entryPage(w, "text/javascript; charset=utf-8", s.PairScript, false)
+}
+func (s *Server) resumeStatic(w http.ResponseWriter, req *http.Request) {
+	s.entryPage(w, "text/html; charset=utf-8", s.ResumePage, true)
+}
+
+// claimBodyLimit 限制配对 / 恢复请求体的大小:里面只有一串码和一把公钥。
+const claimBodyLimit = 16 << 10
+
+func decodeClaim(w http.ResponseWriter, req *http.Request, label string) (protocol.ClaimRequest, bool) {
+	req.Body = http.MaxBytesReader(w, req.Body, claimBodyLimit)
+	var in protocol.ClaimRequest
+	dec := json.NewDecoder(req.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		http.Error(w, label, http.StatusBadRequest)
+		return in, false
+	}
+	return in, true
 }
 
 func (s *Server) claim(w http.ResponseWriter, req *http.Request) {
@@ -126,26 +213,29 @@ func (s *Server) claim(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	req.Body = http.MaxBytesReader(w, req.Body, 16<<10)
-	var in protocol.ClaimRequest
-	dec := json.NewDecoder(req.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		http.Error(w, "invalid claim", http.StatusBadRequest)
+	in, ok := decodeClaim(w, req, "invalid claim")
+	if !ok {
 		return
 	}
-	resp, sessionID, err := s.Relay.Claim(in.Code, in.Eph, time.Now())
+	out, err := s.Relay.ClaimWithKey(in.Code, in.Eph, time.Now())
 	if err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, ErrOffline) {
+		switch {
+		case errors.Is(err, ErrOffline):
 			status = http.StatusServiceUnavailable
+		case errors.Is(err, ErrBusy):
+			status = http.StatusConflict
 		}
 		http.Error(w, "claim rejected", status)
 		return
 	}
-	http.SetCookie(w, s.Relay.SessionCookie(resp.DeviceID, resp.Epoch, sessionID))
+	http.SetCookie(w, s.Relay.SessionCookie(out.Response.DeviceID, out.Response.Epoch, out.SessionID))
+	// 扫的是访问钥匙:给这台手机发「记住」凭据(HttpOnly,脚本读不到),以后断线凭它自动恢复。
+	if out.RememberToken != "" {
+		http.SetCookie(w, s.Relay.RememberCookie(out.Response.DeviceID, out.RememberToken))
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	_ = json.NewEncoder(w).Encode(out.Response)
 }
 
 func (s *Server) checkOrigin(req *http.Request) bool {
@@ -159,17 +249,22 @@ func (s *Server) app(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
+	basePath := "/app/" + deviceID
+	// 恢复接口不要会话:它的用处就是在会话没了之后重新建立一个。凭据是「记住的手机」Cookie。
+	if req.URL.Path == basePath+"/resume" {
+		s.resume(w, req, deviceID)
+		return
+	}
 	cookie, err := req.Cookie("ea-remote-session")
 	if err != nil {
-		http.Error(w, "session required", http.StatusUnauthorized)
+		s.rejectApp(w, req, "session required")
 		return
 	}
 	epoch, _, err := s.Relay.ParseSessionCookie(deviceID, cookie)
 	if err != nil {
-		http.Error(w, "session rejected", http.StatusUnauthorized)
+		s.rejectApp(w, req, "session rejected")
 		return
 	}
-	basePath := "/app/" + deviceID
 	if req.URL.Path == basePath+"/ws" {
 		s.visitor(w, req, deviceID, epoch)
 		return
@@ -185,6 +280,75 @@ func (s *Server) app(w http.ResponseWriter, req *http.Request) {
 	}
 	defer s.Relay.ReleaseVisitor(deviceID)
 	proxyAppRequest(w, req, deviceID, proxyHandler)
+}
+
+// rejectApp 处理没带有效会话的 /app/ 请求。接口请求与 WebSocket 升级照旧 401;页面导航
+// (地址栏、书签、历史)改给恢复页——否则手机上只有一行「session required」,看起来只能重扫。
+func (s *Server) rejectApp(w http.ResponseWriter, req *http.Request, message string) {
+	if isPageNavigation(req) {
+		s.resumeStatic(w, req)
+		return
+	}
+	http.Error(w, message, http.StatusUnauthorized)
+}
+
+// isPageNavigation 判断 req 是不是浏览器在打开一个页面。优先看 Sec-Fetch-Dest(现代浏览器都带);
+// 没有这个头的客户端(老浏览器、curl)只看 Accept 里有没有 text/html。
+func isPageNavigation(req *http.Request) bool {
+	if req.Method != http.MethodGet {
+		return false
+	}
+	switch dest := req.Header.Get("Sec-Fetch-Dest"); dest {
+	case "document":
+		return true
+	case "":
+		return strings.Contains(req.Header.Get("Accept"), "text/html")
+	default:
+		return false
+	}
+}
+
+// resume 让「记住的手机」重新建立会话。不抢座:另一台手机的控制通道还连着时回 409。
+// 成功时发新的会话 Cookie,并给「记住」凭据续期。
+func (s *Server) resume(w http.ResponseWriter, req *http.Request, deviceID string) {
+	if !s.checkOrigin(req) {
+		http.Error(w, "origin rejected", http.StatusForbidden)
+		return
+	}
+	if req.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	in, ok := decodeClaim(w, req, "invalid resume")
+	if !ok {
+		return
+	}
+	token := ""
+	if cookie, err := req.Cookie("ea-remote-remember"); err == nil {
+		token = cookie.Value
+	}
+	resp, sessionID, err := s.Relay.Resume(deviceID, token, in.Eph, time.Now())
+	if err != nil {
+		status, message := http.StatusBadGateway, "resume failed"
+		switch {
+		case errors.Is(err, ErrNotFound):
+			status, message = http.StatusNotFound, "device not found"
+		case errors.Is(err, ErrOffline):
+			status, message = http.StatusServiceUnavailable, "device offline"
+		case errors.Is(err, ErrBusy):
+			status, message = http.StatusConflict, "controller busy"
+		case errors.Is(err, ErrInvalid):
+			status, message = http.StatusUnauthorized, "remember rejected"
+		}
+		http.Error(w, message, status)
+		return
+	}
+	http.SetCookie(w, s.Relay.SessionCookie(deviceID, resp.Epoch, sessionID))
+	if token != "" {
+		http.SetCookie(w, s.Relay.RememberCookie(deviceID, token))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // stripAppPrefix converts a public /app/<deviceId>/... URL into the loopback
@@ -238,9 +402,15 @@ func (s *Server) visitor(w http.ResponseWriter, req *http.Request, deviceID stri
 	conn.SetReadLimit(protocol.MaxSecureFrameBytes)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ctrl := &controlConnection{send: func(ctx context.Context, v any) error { return wsjson.WriteJSON(ctx, conn, v) }, close: func() { _ = conn.Close(websocket.StatusPolicyViolation, "controller replaced") }}
+	// 被中继关闭时带上原因对应的状态码:手机端据此决定自动恢复还是停下来等人点。
+	ctrl := &controlConnection{
+		send:      func(ctx context.Context, v any) error { return wsjson.WriteJSON(ctx, conn, v) },
+		close:     func() { _ = conn.Close(websocket.StatusPolicyViolation, "controller replaced") },
+		closeWith: func(reason string) { _ = conn.Close(closeCodeFor(reason), reason) },
+	}
 	if err := s.Relay.BindController(deviceID, epoch, sessionID, ctrl); err != nil {
-		_ = conn.Close(websocket.StatusPolicyViolation, "epoch rejected")
+		// app() 校验过会话,到这里又不成立:两次之间会话没了(被替换、过期)。手机端去恢复页。
+		_ = conn.Close(closeSessionEnded, "session ended")
 		return
 	}
 	s.Relay.ControllerClaimed(deviceID)
@@ -318,6 +488,11 @@ func (s *Server) device(w http.ResponseWriter, req *http.Request) {
 		conn.CloseNow()
 		return
 	}
+	// 旧版桌面端(不申报 access-key 能力)一注册,中继就清掉这台设备的访问钥匙:
+	// 降级之后不能留着一把永久有效的钥匙。支持钥匙的 Agent 随后用 key.register 重新登记。
+	if !slices.Contains(reg.Features, protocol.FeatureAccessKey) {
+		s.Relay.ClearKey(rec.DeviceID)
+	}
 	if err := wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "registered", DeviceID: rec.DeviceID, TunnelTicket: ticket, HeartbeatMS: int(s.Relay.cfg.Heartbeat.Milliseconds())}); err != nil {
 		s.Relay.DetachControl(rec.DeviceID, ctrl)
 		return
@@ -374,6 +549,20 @@ func (s *Server) device(w http.ResponseWriter, req *http.Request) {
 				continue
 			}
 			_ = wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "apply.created", RequestID: msg.RequestID, Payload: mustJSON(applyPayload), ExpiresAt: applyPayload.Expires})
+		case "key.register":
+			// 访问钥匙登记:Agent 每次注册后都会重新登记一遍(中继重启后靠它恢复)。
+			var payload protocol.RemotePairingPayload
+			if msg.RequestID == "" || len(msg.Payload) == 0 || json.Unmarshal(msg.Payload, &payload) != nil {
+				_ = wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "error", RequestID: msg.RequestID, Code: "invalid_key", Message: "invalid access key"})
+				continue
+			}
+			if err := s.Relay.RegisterKey(rec.DeviceID, payload, time.Now()); err != nil {
+				_ = wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "error", RequestID: msg.RequestID, Code: "invalid_key", Message: "access key rejected"})
+				continue
+			}
+			_ = wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "key.registered", RequestID: msg.RequestID})
+		case "key.revoke":
+			s.Relay.ClearKey(rec.DeviceID)
 		case "revoke":
 			s.Relay.Revoke(rec.DeviceID, "owner")
 		case "shutdown":

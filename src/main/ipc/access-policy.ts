@@ -280,6 +280,10 @@ export const CHANNEL_ACCESS_POLICY = {
   [IPC.IPC_REMOTE_ACCESS_REVOKE]: 'native-device',
   [IPC.IPC_REMOTE_ACCESS_LOGIN]: 'native-device',
   [IPC.IPC_REMOTE_ACCESS_LOGOUT]: 'native-device',
+  // 访问钥匙是长期有效的凭据:只能在桌面壳上生成、查看、作废。
+  [IPC.IPC_REMOTE_ACCESS_KEY_CREATE]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_KEY_SHOW]: 'native-device',
+  [IPC.IPC_REMOTE_ACCESS_KEY_REVOKE]: 'native-device',
 
   // 教师确认 / Agent 提问
   [IPC.IPC_TEACHER_CONFIRM_REQUEST]: 'business-write',

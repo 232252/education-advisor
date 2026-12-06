@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
-const { createHash, generateKeyPairSync } = require('node:crypto')
+const { createHash, generateKeyPairSync, randomBytes } = require('node:crypto')
 const { mkdir, readFile, writeFile } = require('node:fs/promises')
 const http = require('node:http')
 const net = require('node:net')
@@ -257,7 +257,7 @@ async function main() {
       return (await withTimeout(pending, 'pairing payload')).pairing
     }
     /** 打开配对链接:配对页读到 fragment 里的载荷就自动配对,全程不点任何按钮。 */
-    async function openController(payload, index, { forceRelay = false } = {}) {
+    async function openController(payload, index, { forceRelay = false, hold = false } = {}) {
       const partition = `ea-remote-probe-${process.pid}-${index}`
       const win = hiddenWindow(partition)
       windows.push(win)
@@ -268,6 +268,12 @@ async function main() {
       if (forceRelay) {
         // 「这台手机没有 WebRTC」:探针脚本按 User Agent 识别
         win.webContents.setUserAgent(`${win.webContents.getUserAgent()} ea-probe-force-relay`)
+      }
+      if (hold) {
+        // 「保持连接」:测完后不断开,留给后面观察关闭原因的场景。先在同一源落一页,
+        // 把标记写进 sessionStorage(整页跳转不丢)。
+        await win.loadURL(`${relayUrl}/resume`)
+        await win.webContents.executeJavaScript(`sessionStorage.setItem('ea-probe-hold', '1')`)
       }
       const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')
       const startedAt = Date.now()
@@ -448,6 +454,129 @@ async function main() {
     })(), 'used apply link status')
     assert.match(reuseStatus, /已使用或已过期/, `applicant must be told the link is gone: ${reuseStatus}`)
 
+    /** 「保持连接」的窗口:等它的连接被关掉,回报中继给的原因(没给是 null)。 */
+    async function transportClose(win, label) {
+      return withTimeout((async () => {
+        for (;;) {
+          if (win.isDestroyed()) throw new Error(`window destroyed (${label})`)
+          const state = await win.webContents.executeJavaScript(`window.__eaRemoteTransportClosed ? (window.__eaRemoteCloseReason ?? 'none') : null`).catch(() => null)
+          if (state) return state === 'none' ? null : state
+          await sleep(20)
+        }
+      })(), label)
+    }
+    /** 等窗口里的探针重新跑出结果(整页跳转后 window 对象是新的,旧结果不会串过来)。 */
+    async function probePass(win, label) {
+      return withTimeout((async () => {
+        for (;;) {
+          if (win.isDestroyed()) throw new Error(`window destroyed (${label})`)
+          const value = await win.webContents.executeJavaScript(`window.__eaRemoteProbe || null`).catch(() => null)
+          if (value?.status === 'FAIL') throw new Error(`${label}: ${JSON.stringify(value)}`)
+          if (value?.status === 'PASS' && await win.webContents.executeJavaScript(`Boolean(window.__eaRemoteTransport)`).catch(() => false)) return value
+          await sleep(50)
+        }
+      })(), label)
+    }
+
+    // 6) 访问钥匙:扫一次,以后凭中继发的「记住这台手机」凭据随时能连
+    console.error(`${MARKER}: step apply link consumed`)
+    const hostDeviceId = firstPayload.deviceId
+    const keyMaterial = {
+      code: randomBytes(32).toString('base64url'),
+      hostPrivateKey: generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url'),
+    }
+    const keyPending = waitForEvent(host, 'key', (event) => event.requestId === 'key-1', 'access key payload')
+    host.child.stdin.write(`${JSON.stringify({ type: 'key.set', requestId: 'key-1', accessKey: keyMaterial })}\n`)
+    const keyPayload = (await keyPending).key
+    assert.equal(keyPayload.kind, 'key')
+    assert.equal(keyPayload.exp, undefined, 'an access key has no expiry')
+    assert.equal(keyPayload.deviceId, hostDeviceId)
+    assert.match(String(keyPayload.code), /^[A-Za-z0-9_-]{43}$/)
+    assert.equal((await (await fetch(`${relayUrl}/health`)).json()).accessKey, true, 'health must announce access keys')
+
+    console.error(`${MARKER}: step access key issued`)
+    // 这台「手机」没有 WebRTC(留在中继上,关闭原因来得干脆),并且测完后保持连接
+    const phone = await openController(keyPayload, 4, { forceRelay: true, hold: true })
+    assert.equal(phone.result.status, 'PASS', `key controller: ${JSON.stringify(phone.result)}; errors=${phone.errors.join(' | ')}`)
+    // 中继发的「记住这台手机」凭据:HttpOnly,页面脚本读不到
+    const remember = await session.fromPartition(phone.partition).cookies.get({ name: 'ea-remote-remember' })
+    assert.equal(remember.length, 1, 'the relay must remember a phone that paired with an access key')
+    assert.equal(remember[0].httpOnly, true)
+    // 恢复不抢座:这台手机自己的控制通道还连着,再发恢复请求是 409
+    const resumeRequest = async () => {
+      const viewer = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+      const response = await fetch(`${relayUrl}/app/${encodeURIComponent(hostDeviceId)}/resume`, {
+        method: 'POST',
+        headers: { Origin: relayUrl, 'Content-Type': 'application/json', Cookie: `ea-remote-remember=${remember[0].value}` },
+        body: JSON.stringify({ eph: viewer.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url') }),
+      })
+      await response.arrayBuffer()
+      return response.status
+    }
+    assert.equal(await resumeRequest(), 409, 'resume must not preempt a live controller')
+
+    console.error(`${MARKER}: step key controller connected, remembered, resume busy`)
+    // 电脑端重启应用:中继告诉手机「电脑不在线」;恢复页自己等它回来,不用重新扫码
+    const offline = transportClose(phone.win, 'phone told the computer is offline')
+    host.child.kill()
+    assert.equal(await offline, 'device-offline')
+    const resumeUrl = (reason) => `${relayUrl}/resume?deviceId=${encodeURIComponent(hostDeviceId)}&reason=${reason}`
+    await phone.win.loadURL(resumeUrl('device-offline'))
+    const waiting = await withTimeout((async () => {
+      for (;;) {
+        const text = await statusText(phone.win)
+        if (text.includes('电脑不在线')) return text
+        await sleep(50)
+      }
+    })(), 'resume page waiting for the computer')
+    const restarted = startAgent({ relayUrl, ...hostConfig, accessKey: keyMaterial })
+    agents.push(restarted)
+    const viaKey = waitForEvent(restarted, 'status', (event) => event.status?.controllerViaKey === true, 'controller connected via key')
+    await waitForEvent(restarted, 'status', registered, 'agent re-registration')
+    const resumeStartedAt = Date.now()
+    await probePass(phone.win, 'auto-resume after the agent restarts')
+    const autoResumeMs = Date.now() - resumeStartedAt
+    await viaKey
+
+    console.error(`${MARKER}: step auto-resumed after agent restart ${autoResumeMs}ms (${waiting})`)
+    // 电脑端一键断开:手机收到明确的原因;恢复页不自动抢回,等人点「重新连接」
+    const ownerClose = transportClose(phone.win, 'phone told the owner disconnected it')
+    restarted.child.stdin.write(`${JSON.stringify({ type: 'revoke' })}\n`)
+    assert.equal(await ownerClose, 'owner')
+    await phone.win.loadURL(resumeUrl('owner'))
+    assert.equal(await statusText(phone.win), '电脑端断开了这次连接。')
+    await sleep(1000)
+    assert.ok(phone.win.webContents.getURL().includes('/resume?'), 'the resume page must not reconnect on its own after the owner disconnected')
+    assert.equal(await phone.win.webContents.executeJavaScript(`document.getElementById('retry').hidden`), false)
+    await phone.win.webContents.executeJavaScript(`document.getElementById('retry').click()`)
+    await probePass(phone.win, 'manual reconnect after the owner disconnected')
+
+    console.error(`${MARKER}: step owner disconnect shown, manual reconnect ok`)
+    // 作废钥匙:凭它连着的手机被断开(明确原因),以后也恢复不了
+    const keyClose = transportClose(phone.win, 'phone told the key was revoked')
+    restarted.child.stdin.write(`${JSON.stringify({ type: 'key.revoke', requestId: 'key-revoke-1' })}\n`)
+    assert.equal(await keyClose, 'key-revoked')
+    assert.equal(await resumeRequest(), 401, 'a revoked key must not resume')
+    // 手机直接打开应用(比如从书签):没有有效会话,回落到恢复页
+    const navigation = await fetch(`${relayUrl}/app/${encodeURIComponent(hostDeviceId)}/`, { headers: { Accept: 'text/html', 'Sec-Fetch-Dest': 'document' }, redirect: 'manual' })
+    assert.equal(navigation.status, 200)
+    assert.match(await navigation.text(), /id="ea-resume"/)
+    await phone.win.loadURL(resumeUrl('key-revoked'))
+    assert.match(await statusText(phone.win), /访问钥匙已作废/)
+    // 固定下来的设备公钥一并清掉:旧钥匙以后验不过也不用留
+    assert.equal(await phone.win.webContents.executeJavaScript(`Object.keys(JSON.parse(localStorage.getItem('ea-remote-pins') || '{}')).length`), 0)
+    console.error(`${MARKER}: step key revoked, phone cannot resume`)
+
+    const accessKey = {
+      remembered: true,
+      resumeBusy: 409,
+      offlineReason: 'device-offline',
+      autoResumeMs,
+      ownerReason: 'owner',
+      manualReconnect: true,
+      revokedReason: 'key-revoked',
+      resumeAfterRevoke: 401,
+    }
     const result = {
       status: 'PASS',
       p2p: first.result,
@@ -457,6 +586,7 @@ async function main() {
       pairedMs: { first: first.pairedMs, second: second.pairedMs, relayOnly: third.pairedMs },
       auth: { healthAuth: health.auth, deniedWithoutLogin: true, wrongPassword: wrong.status, registeredWithToken: true },
       apply: { ttlSeconds: applyPayload.exp - nowSeconds, submitted, secondSubmit: again.status },
+      accessKey,
     }
     await writeFile(path.join(rootDir, 'result.json'), JSON.stringify(result, null, 2))
     // 同步写:app.exit 不等异步管道,最后一行必须是同步落下的

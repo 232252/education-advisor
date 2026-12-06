@@ -105,11 +105,17 @@ function timedSignal(timeoutMs: number): {
   return { signal: controller.signal, done: () => clearTimeout(timer) }
 }
 
+export interface RelayHealth {
+  auth: RemoteRelayAuth
+  /** 中继是否支持访问钥匙:/health 明确回答才下结论,探测不到是 null */
+  accessKey: boolean | null
+}
+
 /**
- * 探测中继是否要求账号登录(GET /health → {"status":"ok","auth":"required"|"off"})。
- * 探测不到就不猜,返回 unknown:由 Agent 的 401 兜底。
+ * 探测中继的 /health:{"status":"ok","auth":"required"|"off","accessKey":true}。
+ * 探测不到就不猜,auth 返回 unknown(由 Agent 的 401 兜底),accessKey 返回 null。
  */
-export async function probeRelayAuth(relayUrl: string): Promise<RemoteRelayAuth> {
+export async function probeRelayHealth(relayUrl: string): Promise<RelayHealth> {
   const guard = timedSignal(HEALTH_TIMEOUT_MS)
   try {
     const response = await fetch(`${relayUrl}/health`, {
@@ -121,16 +127,23 @@ export async function probeRelayAuth(relayUrl: string): Promise<RemoteRelayAuth>
       credentials: 'omit',
       cache: 'no-store',
     })
-    if (!response.ok) return 'unknown'
-    const health = (await response.json()) as { auth?: unknown }
-    if (health.auth === 'required') return 'required'
-    if (health.auth === 'off') return 'off'
-    return 'unknown'
+    if (!response.ok) return { auth: 'unknown', accessKey: null }
+    const health = (await response.json()) as { auth?: unknown; accessKey?: unknown }
+    if (health.auth !== 'required' && health.auth !== 'off') {
+      return { auth: 'unknown', accessKey: null }
+    }
+    // 旧中继的 /health 没有能力位:答得出 auth 却不说 accessKey,就是不支持。
+    return { auth: health.auth, accessKey: health.accessKey === true }
   } catch {
-    return 'unknown'
+    return { auth: 'unknown', accessKey: null }
   } finally {
     guard.done()
   }
+}
+
+/** 探测中继是否要求账号登录(只要 auth 那一项)。 */
+export async function probeRelayAuth(relayUrl: string): Promise<RemoteRelayAuth> {
+  return (await probeRelayHealth(relayUrl)).auth
 }
 
 export interface RelayLoginSession {

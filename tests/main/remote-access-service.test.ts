@@ -1,10 +1,11 @@
 import { EventEmitter } from 'node:events'
-import { createPrivateKey } from 'node:crypto'
+import { createPrivateKey, generateKeyPairSync, randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
-import type { RemotePairingPayload } from '@shared/remote-protocol'
+import type { RemoteAccessKeyPayload, RemotePairingPayload } from '@shared/remote-protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RemoteAccessKey as StoredRemoteAccessKey } from '../../src/main/services/remote-access/access-key'
 import { fileTmpDir } from './helpers/temp-dir'
 
 const mocks = vi.hoisted(() => ({
@@ -57,6 +58,7 @@ import { RemoteAccessService } from '../../src/main/services/remote-access/remot
 
 const ACCOUNT_USER_KEY = 'ea-remote-account-user-v1'
 const ACCOUNT_PASSWORD_KEY = 'ea-remote-account-password-v1'
+const ACCESS_KEY = 'ea-remote-access-key-v1'
 const TOKEN = 'token-0123456789abcdef0123456789abcdef01234567'
 
 function httpResult(status: number, body: unknown) {
@@ -709,6 +711,192 @@ describe('RemoteAccessService', () => {
       await flush()
       await service.stop()
       await rejected
+    })
+  })
+
+  describe('访问钥匙', () => {
+    const noKeyStatus = { present: false, relaySupported: null, createdAt: null, lastUsedAt: null }
+
+    /** 一把合法的钥匙(与 createRemoteAccessKey 同样的形状)。 */
+    function newKey(): StoredRemoteAccessKey {
+      const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+      return {
+        code: randomBytes(32).toString('base64url'),
+        hostPrivateKey: pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url'),
+        createdAt: 1_700_000_000_000,
+      }
+    }
+
+    function keyPayload(deviceId: string | null): RemoteAccessKeyPayload {
+      return {
+        v: 1,
+        relay: 'https://relay.example',
+        deviceId: deviceId ?? 'device',
+        pub: 'public',
+        eph: 'key-host',
+        sig: 'signature',
+        code: 'key-code',
+        kind: 'key',
+      }
+    }
+
+    function lastCommand(): Record<string, unknown> {
+      return JSON.parse(child.stdinWrites.at(-1) ?? '{}') as Record<string, unknown>
+    }
+
+    it('没生成过钥匙:状态如实报告,没有中继能力位的旧中继记为「不支持」', async () => {
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      expect(service.getStatus().accessKey).toEqual({ ...noKeyStatus, relaySupported: false })
+      expect(service.getStatus().controllerViaKey).toBe(false)
+      expect(JSON.parse(child.stdinWrites[0] ?? '{}')).not.toHaveProperty('accessKey')
+      expect(await service.keyShow()).toBeNull()
+    })
+
+    it('中继的 /health 带 accessKey 能力位:状态里 relaySupported=true', async () => {
+      settings.general.remoteAccessEnabled = true
+      mocks.fetch.mockImplementation(
+        relayFetch({ '/health': { status: 'ok', auth: 'off', accessKey: true } }),
+      )
+      await service.start()
+      expect(service.getStatus().accessKey.relaySupported).toBe(true)
+    })
+
+    it('keyCreate():生成并存入 keystore,发 key.set,等 Agent 回载荷(二维码内容)才返回', async () => {
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      const deviceId = service.getStatus().deviceId
+      const creating = service.keyCreate()
+      await flush()
+      const command = lastCommand() as { type: string; requestId: string; accessKey: StoredRemoteAccessKey }
+      expect(command.type).toBe('key.set')
+      // 存进 keystore 的就是发给 Agent 的那一把;Agent 的 createdAt 是 Unix 秒
+      const stored = JSON.parse(secrets[ACCESS_KEY] ?? 'null') as StoredRemoteAccessKey | null
+      expect(stored).toMatchObject({ code: command.accessKey.code, hostPrivateKey: command.accessKey.hostPrivateKey })
+      expect(Buffer.from(String(stored?.code), 'base64url')).toHaveLength(32)
+      expect(command.accessKey.createdAt).toBe(Math.floor(Number(stored?.createdAt) / 1000))
+      expect(() => createPrivateKey({ key: Buffer.from(String(stored?.hostPrivateKey), 'base64url'), format: 'der', type: 'pkcs8' })).not.toThrow()
+
+      // 别的设备、残缺的载荷都不认:这会儿生成还没返回,二维码也还拿不到
+      child.emitStdout({ type: 'key', requestId: command.requestId, key: keyPayload('another-device') })
+      child.emitStdout({ type: 'key', requestId: command.requestId, key: { v: 1 } })
+      await flush()
+      let returned = false
+      void creating.then(
+        () => {
+          returned = true
+        },
+        () => {},
+      )
+      await flush()
+      expect(returned).toBe(false)
+      await expect(service.keyShow()).resolves.toBeNull()
+      child.emitStdout({ type: 'key', requestId: command.requestId, key: keyPayload(deviceId) })
+      await creating
+      expect(await service.keyShow()).toEqual(keyPayload(deviceId))
+      expect(service.getStatus().accessKey).toMatchObject({
+        present: true,
+        createdAt: Number(stored?.createdAt),
+        lastUsedAt: null,
+      })
+      // 已有钥匙时再点生成:不换钥匙、不再发指令
+      const writes = child.stdinWrites.length
+      await service.keyCreate()
+      expect(child.stdinWrites).toHaveLength(writes)
+      expect(secrets[ACCESS_KEY]).toBe(JSON.stringify(stored))
+    })
+
+    it('已生成的钥匙随 Agent 启动配置带过去;Agent 启动时回的 key 事件让二维码可显示', async () => {
+      const key = newKey()
+      secrets[ACCESS_KEY] = JSON.stringify(key)
+      settings.general.remoteAccessEnabled = true
+      await service.init()
+      await service.start()
+      expect(JSON.parse(child.stdinWrites[0] ?? '{}').accessKey).toEqual({
+        code: key.code,
+        hostPrivateKey: key.hostPrivateKey,
+        createdAt: Math.floor(key.createdAt / 1000),
+      })
+      expect(service.getStatus().accessKey).toMatchObject({ present: true, createdAt: key.createdAt, lastUsedAt: null })
+      expect(await service.keyShow()).toBeNull()
+      child.emitStdout({ type: 'key', key: keyPayload(service.getStatus().deviceId) })
+      expect(await service.keyShow()).toEqual(keyPayload(service.getStatus().deviceId))
+    })
+
+    it('状态里的「上次使用 / 凭钥匙连接」跟着 Agent 的快照走(Go 的 omitempty:字段不在就是没有)', async () => {
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      child.emitStdout({
+        type: 'status',
+        status: {
+          state: 'controlled',
+          controllerEpoch: 7,
+          connectionMode: 'relay',
+          accessKey: { createdAt: 1_700_000_000, lastUsedAt: 1_700_000_600 },
+          controllerViaKey: true,
+        },
+      })
+      expect(service.getStatus()).toMatchObject({
+        controllerViaKey: true,
+        accessKey: { lastUsedAt: 1_700_000_600_000 },
+      })
+      child.emitStdout({ type: 'status', status: { state: 'online', connectionMode: 'relay', accessKey: { createdAt: 1_700_000_000 } } })
+      expect(service.getStatus()).toMatchObject({ controllerViaKey: false, accessKey: { lastUsedAt: null } })
+    })
+
+    it('keyRevoke():从 keystore 删掉、发 key.revoke、二维码内容随即不可再取', async () => {
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      const creating = service.keyCreate()
+      await flush()
+      child.emitStdout({ type: 'key', key: keyPayload(service.getStatus().deviceId) })
+      await creating
+      await service.keyRevoke()
+      expect(lastCommand().type).toBe('key.revoke')
+      expect(secrets[ACCESS_KEY]).toBeUndefined()
+      expect(await service.keyShow()).toBeNull()
+      expect(service.getStatus().accessKey).toMatchObject({ present: false, createdAt: null })
+      // 作废之后 Agent 仍带着旧状态事件回显「凭钥匙连接」时,以 Agent 为准
+      child.emitStdout({ type: 'status', status: { state: 'online', connectionMode: 'relay' } })
+      expect(service.getStatus().controllerViaKey).toBe(false)
+    })
+
+    it('没在跑时也能生成与作废(下次启动 Agent 时随配置带过去 / 同步作废)', async () => {
+      await service.keyCreate()
+      expect(secrets[ACCESS_KEY]).toBeDefined()
+      expect(mocks.spawn).not.toHaveBeenCalled()
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      expect(JSON.parse(child.stdinWrites[0] ?? '{}').accessKey).toMatchObject({ code: JSON.parse(secrets[ACCESS_KEY]).code })
+      await service.keyRevoke()
+      expect(secrets[ACCESS_KEY]).toBeUndefined()
+    })
+
+    it('reset() 把钥匙一起清掉', async () => {
+      await service.keyCreate()
+      settings.general.remoteAccessEnabled = true
+      child.exitOnRevoke = true
+      await service.start()
+      await service.reset()
+      expect(secrets[ACCESS_KEY]).toBeUndefined()
+      expect(service.getStatus().accessKey.present).toBe(false)
+    })
+
+    it('钥匙的码与主机私钥不进日志(Agent 崩溃时 stderr 原样进日志,必须被抹掉)', async () => {
+      settings.general.remoteAccessEnabled = true
+      await service.start()
+      const creating = service.keyCreate()
+      await flush()
+      const command = lastCommand() as { accessKey: StoredRemoteAccessKey }
+      child.emitStdout({ type: 'key', key: keyPayload(service.getStatus().deviceId) })
+      await creating
+      // 写成通用脱敏规则认不出的样子(没有「code=」字样):钥匙码只能靠它在名单里被抹掉
+      child.stderr.write(`agent failed after ${command.accessKey.code} / ${command.accessKey.hostPrivateKey}\n`)
+      child.emit('exit', 7, null)
+      await flush()
+      const logs = mocks.log.mock.calls.flat().join(' ')
+      expect(logs).not.toContain(command.accessKey.code)
+      expect(logs).not.toContain(command.accessKey.hostPrivateKey)
     })
   })
 })

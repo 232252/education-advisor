@@ -1,7 +1,7 @@
 // =============================================================
 // RemoteAccessPanel — 「远程控制」弹层(手机图标点开)
 // 贴着入口按钮:下方放不下就往上开。内容:状态 / 二维码与倒计时 /
-// 开启并生成二维码 / 再生成 / 断开 / 停止 / 去远程访问设置。
+// 开启并生成二维码 / 再生成 / 断开 / 停止 / 访问钥匙 / 去远程访问设置。
 // 只在打开时经 React.lazy 挂载;状态来自共享轮询(useRemoteAccessStatus)。
 // =============================================================
 
@@ -10,6 +10,7 @@ import { X } from 'lucide-react'
 import { type CSSProperties, type RefObject, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
+import { useAccessKey } from '../../hooks/useAccessKey'
 import { usePairingCountdown } from '../../hooks/usePairingCountdown'
 import {
   publishRemoteAccessStatus,
@@ -22,18 +23,20 @@ import { pairingQrValue } from '../../lib/remote-pairing'
 import {
   isRemoteOnline,
   remoteAuthIssueText,
+  remoteKeyUsageText,
   remoteModeText,
   remoteProblemText,
   remoteStateText,
 } from '../../lib/remote-status-text'
 import { btnStyle, cn } from '../../lib/ui-utils'
 import { toast } from '../../stores/toastStore'
+import { AccessKeyQr } from './AccessKeyQr'
 import { QrCode } from './QrCode'
 
 const GAP = 8
 const PANEL_WIDTH = 328
 /** 估算高度:决定往上开还是往下开;真实高度由内容决定,超出时弹层内部滚动。 */
-const ESTIMATED_HEIGHT = 460
+const ESTIMATED_HEIGHT = 520
 const MIN_HEIGHT = 140
 
 interface RemoteAccessPanelProps {
@@ -81,6 +84,7 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
   const { status, error } = useRemoteAccessStatus()
   useRemoteAccessLivePolling()
   const { now, secondsLeft } = usePairingCountdown(status)
+  const key = useAccessKey(status, publishRemoteAccessStatus)
   const [busy, setBusy] = useState(false)
   const [style, setStyle] = useState<CSSProperties>(() =>
     computePopoverStyle(anchorRef.current?.getBoundingClientRect() ?? new DOMRect()),
@@ -121,6 +125,16 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
   const online = isRemoteOnline(status)
   const running = status != null && status.state !== 'disabled'
   const pairingQr = pairingQrValue(status, now)
+  // 钥匙的说明:中继太旧、或远程访问没在跑(拿不到签好的载荷)时换一句能照着做的话。
+  const keyHint = key.unsupported
+    ? t('remote.key.unsupported', '中继版本过旧，暂不支持访问钥匙。请先升级中继服务。')
+    : key.notReady
+      ? t('remote.key.pending', '钥匙已生成。开启远程访问后可以显示二维码。')
+      : t(
+          'remote.key.desc',
+          '扫一次，这台手机以后可以随时连接，不用再扫码。作废后立即失效；要换新的，作废后重新生成。请只扫给自己的手机。',
+        )
+  const keyButton = cn(btnStyle('secondary'), 'flex-1 text-xs')
   // 登录问题与「正在重连」都用本地化提示,不摆主进程转来的原始报错。
   const problem = remoteProblemText(status, t) || error
   const needsLogin =
@@ -176,6 +190,14 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
           {online && (
             <span className="text-[11px] text-gray-500 dark:text-gray-400">
               {remoteModeText(status.connectionMode, t)}
+              {status.controllerViaKey && (
+                <>
+                  {' · '}
+                  <span data-testid="remote-access-via-key">
+                    {t('remote.key.controller', '凭访问钥匙连接')}
+                  </span>
+                </>
+              )}
             </span>
           )}
         </div>
@@ -198,7 +220,16 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
           </button>
         )}
 
-        {pairingQr ? (
+        {key.qr ? (
+          // 钥匙二维码摆出来时一次性二维码让位:两张并排容易扫错。
+          <AccessKeyQr
+            value={key.qr}
+            size={176}
+            busy={key.busy}
+            onCopy={() => void key.copyLink()}
+            testId="remote-access-key-qr"
+          />
+        ) : pairingQr ? (
           <div className="flex flex-col items-center gap-2" data-testid="remote-access-panel-qr">
             <div className="rounded-lg bg-white p-2">
               <QrCode value={pairingQr} size={176} />
@@ -227,7 +258,11 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void apply(() => getAPI().remoteAccess.pair())}
+                onClick={() => {
+                  // 要看的是一次性二维码:先把钥匙的收起来。
+                  key.hide()
+                  return apply(() => getAPI().remoteAccess.pair())
+                }}
                 className={cn(btnStyle('primary'), 'text-xs')}
               >
                 {pairingQr
@@ -281,6 +316,66 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
           >
             {t('remote.control.openSettings', '远程访问设置')}
           </button>
+        </div>
+
+        <div
+          className="flex flex-col gap-2 border-t border-gray-200/70 pt-3 dark:border-white/[0.07]"
+          data-testid="remote-access-key"
+        >
+          <span className="text-xs font-medium text-gray-700 dark:text-gray-200">
+            {t('remote.key.title', '访问钥匙')}
+          </span>
+          <p className="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{keyHint}</p>
+          {key.present && !key.unsupported && (
+            <span
+              className="text-[11px] text-gray-500 dark:text-gray-400"
+              data-testid="remote-access-key-usage"
+            >
+              {remoteKeyUsageText(status?.accessKey, t)}
+            </span>
+          )}
+          {!key.unsupported && (
+            <div className="flex gap-2">
+              {key.present ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy || key.busy || key.notReady}
+                    onClick={() => void key.toggle()}
+                    className={keyButton}
+                  >
+                    {key.qr
+                      ? t('remote.key.hide', '收起二维码')
+                      : t('remote.key.show', '显示二维码')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || key.busy}
+                    onClick={() => void key.revoke()}
+                    className={cn(
+                      btnStyle(key.confirming ? 'danger' : 'secondary'),
+                      'flex-1 text-xs',
+                    )}
+                    data-testid="remote-access-key-revoke"
+                  >
+                    {key.confirming
+                      ? t('remote.key.revokeConfirm', '再点一次确认作废')
+                      : t('remote.key.revoke', '作废')}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || key.busy}
+                  onClick={() => void key.create()}
+                  className={keyButton}
+                  data-testid="remote-access-key-create"
+                >
+                  {t('remote.key.create', '生成访问钥匙')}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <p className="text-[10px] leading-relaxed text-gray-400 dark:text-gray-500">
