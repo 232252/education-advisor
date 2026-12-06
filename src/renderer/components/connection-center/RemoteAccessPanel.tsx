@@ -23,6 +23,7 @@ import {
   isRemoteOnline,
   remoteAuthIssueText,
   remoteModeText,
+  remoteProblemText,
   remoteStateText,
 } from '../../lib/remote-status-text'
 import { btnStyle, cn } from '../../lib/ui-utils'
@@ -120,10 +121,10 @@ export function RemoteAccessPanel({ onClose, anchorRef, panelRef }: RemoteAccess
   const online = isRemoteOnline(status)
   const running = status != null && status.state !== 'disabled'
   const pairingQr = pairingQrValue(status, now)
-  // 中继账号登录环节的问题用本地化提示(主进程给的是问题码),并给一个去设置的入口。
-  const authIssue = remoteAuthIssueText(status, t)
-  const problem = authIssue || status?.error || error
-  const needsLogin = authIssue !== null && status?.authIssue !== 'relay-unreachable'
+  // 登录问题与「正在重连」都用本地化提示,不摆主进程转来的原始报错。
+  const problem = remoteProblemText(status, t) || error
+  const needsLogin =
+    remoteAuthIssueText(status, t) !== null && status?.authIssue !== 'relay-unreachable'
   const stateDot = cn(
     'h-2 w-2 flex-shrink-0 rounded-full',
     status?.state === 'controlled' && 'bg-blue-500',

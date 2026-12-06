@@ -111,6 +111,26 @@ describe('remote secure frame', () => {
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1)
   })
 
+  it('同一条会话里重建通道:上行序号可以从断开的地方接着数,对端照常接受', async () => {
+    const session = await makeSession()
+    const host = await RemoteSecureChannel.create(session, webcrypto.subtle, 'd2c')
+    const first = await RemoteSecureChannel.create(session)
+    await first.encode({ kind: 'rpc', payload: '{"id":"1"}' })
+    const before = JSON.parse(await first.encode({ kind: 'rpc', payload: '{"id":"2"}' }))
+    expect(before.seq).toBe(2)
+    // 断线重连 = 同一会话新建一条通道;对端按 epoch 严格递增地防重放,从 1 重来会被丢掉。
+    const resumed = await RemoteSecureChannel.create(session)
+    resumed.resumeSendSequence(2)
+    resumed.resumeSendSequence(1)
+    resumed.resumeSendSequence(Number.NaN)
+    const after = JSON.parse(await resumed.encode({ kind: 'rpc', payload: '{"id":"3"}' }))
+    expect(after.seq).toBe(3)
+    await expect(host.decode(JSON.stringify(after))).resolves.toEqual({ kind: 'rpc', payload: '{"id":"3"}' })
+    // 下行方向不参与续号:它解的是对端的序号。
+    const fresh = await RemoteSecureChannel.create(session)
+    expect(JSON.parse(await fresh.encode({ kind: 'rpc', payload: 'x' })).seq).toBe(1)
+  })
+
   it('校验 claim 的 deviceId、epoch、过期时间与 terminal 标记', async () => {
     const session = await makeSession()
     sessionStorage.setItem('ea-remote-session', JSON.stringify(session))

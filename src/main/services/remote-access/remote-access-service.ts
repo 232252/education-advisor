@@ -742,6 +742,9 @@ export class RemoteAccessService {
     }
     if (!isRecord(event.status)) return
     const status = event.status
+    // Agent 每次发来的是整份状态快照,Go 的 omitempty 把零值字段整个省略——它从不发 null。
+    // 所以「字段不在」就是「没有」:只在显式 null 时才清的话,重连成功后旧报错会一直挂着,
+    // 控制者断开后「一键断开」按钮也一直可点。
     if (status.state !== undefined) {
       if (
         status.state === 'disabled' ||
@@ -754,24 +757,15 @@ export class RemoteAccessService {
         this.state = status.state
       }
     }
-    if (status.pairing === null) {
-      this.pairing = null
-      this.pairingExpiresAt = null
-    } else if (isPairingPayload(status.pairing)) {
-      this.pairing = status.pairing
-      this.pairingExpiresAt = pairingExpiryMillis(status.pairing.exp)
-    }
-    if (typeof status.pairingExpiresAt === 'number' || status.pairingExpiresAt === null) {
-      this.pairingExpiresAt =
-        status.pairingExpiresAt === null ? null : pairingExpiryMillis(status.pairingExpiresAt)
-    }
-    if (typeof status.controllerEpoch === 'number' || status.controllerEpoch === null) {
-      this.controllerEpoch = status.controllerEpoch
-    }
+    this.pairing = isPairingPayload(status.pairing) ? status.pairing : null
+    this.pairingExpiresAt =
+      typeof status.pairingExpiresAt === 'number' && status.pairingExpiresAt > 0
+        ? pairingExpiryMillis(status.pairingExpiresAt)
+        : null
+    this.controllerEpoch =
+      typeof status.controllerEpoch === 'number' ? status.controllerEpoch : null
     if (isConnectionMode(status.connectionMode)) this.connectionMode = status.connectionMode
-    if (typeof status.error === 'string' || status.error === null) {
-      this.error = status.error === null ? null : this.safeMessage(status.error)
-    }
+    this.error = typeof status.error === 'string' ? this.safeMessage(status.error) : null
     if (this.state === 'controlled' && this.controllerEpoch === null) this.state = 'online'
     if (this.state === 'pairing' && !this.pairing) this.state = 'online'
   }

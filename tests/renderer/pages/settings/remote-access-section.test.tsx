@@ -229,6 +229,21 @@ describe('RemoteAccessSection', () => {
     expect((screen.getByRole('button', { name: '登录并保存' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('与中继断开、正在重连:状态说明是中文提示,不摆主进程转来的原始英文报错', async () => {
+    api.status.mockResolvedValue({
+      ...status,
+      state: 'online',
+      pairing: null,
+      pairingExpiresAt: null,
+      controllerEpoch: null,
+      connectionMode: 'offline',
+      error: 'failed to ping: use of closed network connection',
+    })
+    render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)
+    expect(await screen.findByText(/正在自动重连/)).toBeTruthy()
+    expect(screen.queryByText(/failed to ping/)).toBeNull()
+  })
+
   it('中继没开登录或还没探测过:不出现账号小节', async () => {
     api.status.mockResolvedValue({ ...status, state: 'disabled', relayAuth: 'unknown' })
     render(<RemoteAccessSection enabled selfHosted relayUrl="" allowRelay onSave={() => {}} />)

@@ -18,6 +18,8 @@ import {
 
 const SESSION_KEY = 'ea-remote-session'
 const TERMINAL_KEY = 'ea-remote-terminal-session'
+/** 上行序号按 (deviceId, epoch) 记在标签页里,同一条会话里断线重连要接着数。 */
+const UPLINK_SEQ_KEY = 'ea-remote-uplink-seq'
 /** P2P 优先路径(中继不可用)下等 DataChannel 的时间。 */
 const P2P_TIMEOUT_MS = 9000
 /** 切换握手的时限:超时就留在中继上,关掉 P2P。 */
@@ -151,9 +153,19 @@ export function clearRemoteBrowserSession(): void {
   try {
     sessionStorage.removeItem(SESSION_KEY)
     sessionStorage.removeItem(TERMINAL_KEY)
+    sessionStorage.removeItem(UPLINK_SEQ_KEY)
   } catch {
     /* ignore */
   }
+}
+
+/** 这条会话到目前为止发出过的最大上行序号;没发过、或换了会话就是 0。 */
+function readUplinkSequence(deviceId: string, epoch: number): number {
+  const saved = readJson<{ deviceId?: unknown; epoch?: unknown; seq?: unknown }>(UPLINK_SEQ_KEY)
+  if (!saved || saved.deviceId !== deviceId || saved.epoch !== epoch) return 0
+  return typeof saved.seq === 'number' && Number.isSafeInteger(saved.seq) && saved.seq > 0
+    ? saved.seq
+    : 0
 }
 
 function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
@@ -256,12 +268,26 @@ export class RemoteSecureChannel {
     return channel
   }
 
+  /**
+   * 上行序号从 start 接着数。对端按 epoch 严格递增地防重放:同一条会话里断线重连
+   * (网络切换、中继掐断)之后新建的通道如果从 1 重来,之后的帧会全部被当成重放丢掉。
+   */
+  resumeSendSequence(start: number): void {
+    if (Number.isSafeInteger(start) && start > this.sendSeq) this.sendSeq = start
+  }
+
   async encode(inner: RemoteInnerMessage): Promise<string> {
     if (!this.key) throw new Error('secure channel is not ready')
     if (this.sendSeq >= Number.MAX_SAFE_INTEGER)
       throw new RemoteTransportError('sequence exhausted', true)
     const iv = crypto.getRandomValues(new Uint8Array(12))
     const seq = ++this.sendSeq
+    // 占用序号时就落盘:存下来的值只会不小于真正发出去过的最大序号。
+    if (this.direction === 'c2d')
+      storageSet(
+        UPLINK_SEQ_KEY,
+        JSON.stringify({ deviceId: this.deviceId, epoch: this.epoch, seq }),
+      )
     const header: RemoteSecureFrame = {
       v: REMOTE_PROTOCOL_VERSION,
       epoch: this.epoch,
@@ -530,6 +556,10 @@ class RemoteControlTransport extends SocketEvents implements RemoteTransport {
   private async start(): Promise<void> {
     try {
       this.secure = await RemoteSecureChannel.create(this.session)
+      // 同一条会话里重建通道(网络切换、中继掐断后桥重连):上行序号接着上次的地方数。
+      this.secure.resumeSendSequence(
+        readUplinkSequence(this.session.claim.deviceId, this.session.claim.epoch),
+      )
       if (!this.closed) this.openSignaling()
     } catch (error) {
       this.fail(error)

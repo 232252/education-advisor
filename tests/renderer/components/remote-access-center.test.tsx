@@ -219,6 +219,21 @@ describe('RemoteAccessCenter', () => {
     fireEvent.click(await screen.findByRole('button', { name: '去设置里登录中继账号' }))
     expect(navigate).toHaveBeenCalledWith('/settings#remote')
   })
+
+  it('与中继断开、正在重连:显示中文提示,不把 Go 的原始英文报错摆到界面上', async () => {
+    api.status.mockResolvedValue(
+      status({
+        state: 'online',
+        connectionMode: 'offline',
+        error: 'failed to ping: use of closed network connection',
+      }),
+    )
+    renderCenter()
+    fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+    const problem = await screen.findByTestId('remote-access-panel-error')
+    expect(problem.textContent).toContain('正在自动重连')
+    expect(problem.textContent).not.toContain('failed to ping')
+  })
 })
 
 describe('computePopoverStyle', () => {
