@@ -126,6 +126,21 @@ ea-remote serve \
 - 降级桌面版要谨慎：不含访问钥匙的旧版桌面端一注册，中继就清掉这台设备的钥匙（不留一把没人管理的永久授权）。
   升级回新版后，电脑上原来那把钥匙还在、会自动重新登记，但手机要重新扫一次钥匙二维码。
 
+## 静态资源缓存与压缩
+
+带哈希的静态资源让手机浏览器长期缓存，文本类资源在电脑端压缩（细则见 `docs/REMOTE_ACCESS.md`「页面与文件中继」）。部署上要知道的：
+
+- **先部署中继，再发桌面版。** 缓存头由中继把关：旧桌面 + 新中继、新桌面 + 旧中继都还是一律 `no-store`，不会出错，只是不提速；
+  两边都更新后才生效。
+- 不需要改 Nginx 或 Cloudflare。带哈希资源的响应是 `Cache-Control: private, max-age=31536000, immutable`：`private` 的响应
+  Cloudflare 与 Nginx 的共享缓存都不会存（路径里带设备号，应用文档与接口必须每次经中继鉴权）。
+- Nginx 这边不要给 `/app/` 加 `gzip`、`proxy_cache` 或 `add_header Cache-Control` 之类的指令：正文由电脑端按手机声明的编码压好、
+  中继原样转出。Nginx 默认不给已带 `Content-Encoding` 的响应再压，显式配置过的要核对一遍。
+- 中继重启、桌面版升级都不影响手机上已缓存的资源：内容变了文件名就变；应用文档照旧每次经中继取，不会拿到旧版本。
+- 部署后核对：`curl -sI https://ea.qdzwwqd.top/pair` 的 `Cache-Control` 仍是 `no-store` 且只有一行。带哈希的资源要配对后才取得到，
+  用手机浏览器的开发者工具看：一个脚本（地址形如 `/app/<deviceId>/assets/index-<哈希>.js`）的 `Cache-Control` 是上面那个值且只有一份、
+  带 `Content-Encoding: br`、`cf-cache-status` 不是 `HIT`；再打开一次应用，这些请求的传输字节数是 0。
+
 ## Nginx 与 Cloudflare
 
 为 `ea.qdzwwqd.top` 增加独立 Nginx 虚拟主机，80 端口反代到 `http://127.0.0.1:8080`；443 端口

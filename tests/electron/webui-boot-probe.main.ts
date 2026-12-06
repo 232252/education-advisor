@@ -79,6 +79,7 @@ let relayServer: ChildProcess | undefined
 let relayAgent: ChildProcess | undefined
 let relayGateway: { close: () => Promise<void> } | undefined
 let relayWin: BrowserWindow | undefined
+let reopenWin: BrowserWindow | undefined
 
 async function freePort(): Promise<number> {
   const server = net.createServer()
@@ -125,6 +126,8 @@ function readLines(child: ChildProcess, onLine: (line: string) => void): void {
 async function stopRelayProcesses(): Promise<void> {
   try { if (relayWin && !relayWin.isDestroyed()) relayWin.destroy() } catch {}
   relayWin = undefined
+  try { if (reopenWin && !reopenWin.isDestroyed()) reopenWin.destroy() } catch {}
+  reopenWin = undefined
   try { if (relayAgent && relayAgent.exitCode === null) relayAgent.kill() } catch {}
   relayAgent = undefined
   try { if (relayServer && relayServer.exitCode === null) relayServer.kill() } catch {}
@@ -1510,10 +1513,11 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
 
     // 真应用页面经真隧道挂出来。挂在主进程这边轮询:一旦出现 429 就不再干等满一分钟——
     // 被限流截断后页面永远挂不出来,等下去只是白耗时间。
-    const isMounted = () => relayWin!.webContents.executeJavaScript(`(() => {
+    const mountedIn = (target: BrowserWindow) => target.webContents.executeJavaScript(`(() => {
       const root = document.getElementById('root');
       return Boolean(root && root.childElementCount > 0);
     })()`).catch(() => false)
+    const isMounted = () => mountedIn(relayWin!)
     let appMounted = false
     let lastThrottledAt = 0
     let seenThrottled = 0
@@ -1584,6 +1588,39 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
         )
       : { landedPath, appMounted: false, settingsCard: false }
     await sleep(300)
+    // 缓存与压缩的度量(batch279):一次页面加载里经中继的请求数、线上传输的字节、解码后的字节,
+    // 以及带哈希的静态资源有多少直接来自浏览器缓存(transferSize 为 0 = 没走网络)。
+    const measureLoad = async (target: BrowserWindow, label: string): Promise<Record<string, unknown>> =>
+      withTimeout(
+        target.webContents.executeJavaScript(`(async () => {
+          const settle = async () => {
+            await document.fonts.ready;
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            await document.fonts.ready;
+          };
+          await settle();
+          const base = ${JSON.stringify(`${externalBasePath}/`)};
+          const hashed = /^[/]assets[/][A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}[.][A-Za-z0-9]+$/;
+          const out = { label: ${JSON.stringify(label)}, requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0, assets: 0, assetHits: 0, assetTransferBytes: 0, assetDecodedBytes: 0 };
+          for (const entry of performance.getEntriesByType('resource')) {
+            const url = new URL(entry.name);
+            if (!url.pathname.startsWith(base)) continue;
+            out.requests += 1;
+            out.transferBytes += entry.transferSize;
+            out.encodedBytes += entry.encodedBodySize;
+            out.decodedBytes += entry.decodedBodySize;
+            if (!hashed.test(url.pathname.slice(base.length - 1))) continue;
+            out.assets += 1;
+            if (entry.transferSize === 0) out.assetHits += 1;
+            out.assetTransferBytes += entry.transferSize;
+            out.assetDecodedBytes += entry.decodedBodySize;
+          }
+          return out;
+        })()`),
+        `remote face via real relay: measuring the ${label} load`,
+        60_000,
+      ) as Promise<Record<string, unknown>>
+    const firstLoad = await measureLoad(relayWin, 'first')
     const storedCookies = (await phoneSession.cookies.get({})).map((cookie) => `${cookie.name} (Path=${cookie.path})`)
     const result = {
       status: 'PASS' as const,
@@ -1595,6 +1632,7 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
       failedRequests: failedRequests.slice(0, 20),
       requestErrors: requestErrors.slice(0, 10),
       integrity: null as Record<string, unknown> | null,
+      cache: null as Record<string, unknown> | null,
       relaySessionCookie: storedCookies.some((item) => item.startsWith('ea-remote-session (')),
       storedAuthCookies: storedCookies.filter((item) => /^dsh-auth-/.test(item)),
       blockedMessages: consoleErrors.filter((message) => /Content Security Policy|frame-ancestors|X-Frame-Options/i.test(message)).slice(0, 10),
@@ -1613,6 +1651,27 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     assert.equal(ui.panelRendered, true, `remote connection center did not render through the real relay: ${JSON.stringify(result)}`)
     // 完整路径上不该有任何 4xx/5xx:429 在这里只可能来自中继的每设备并发上限(device busy),子资源被它挡掉面板就是残的。
     assert.deepEqual(result.failedRequests, [], `requests failed through the real relay: ${JSON.stringify(result)}`)
+    // 再打开一次(同一枚会话 Cookie,新开一个窗口:对应手机隔一会儿从书签或历史再进):量带哈希的静态资源
+    // 有多少直接来自浏览器缓存。不在原窗口里 loadURL:地址带 # 且与当前一模一样时,Chromium 当成同文档导航,
+    // 页面根本不会重新加载。刷新会强制重新验证主文档,与「隔一会儿再打开」不是一回事,也不用。
+    const reopenUrl = new URL(relayWin.webContents.getURL())
+    reopenUrl.hash = ''
+    reopenWin = new BrowserWindow({
+      width: 430,
+      height: 860,
+      show: false,
+      webPreferences: { preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true, session: phoneSession },
+    })
+    await reopenWin.loadURL(reopenUrl.toString())
+    let reopenMounted = false
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline; ) {
+      reopenMounted = await mountedIn(reopenWin)
+      if (reopenMounted) break
+      await sleep(200)
+    }
+    const secondLoad = await measureLoad(reopenWin, 'second')
+    reopenWin.destroy()
+    reopenWin = undefined
     // 静态资源逐个经真中继取回,与磁盘文件按 SHA-256 比对:页面文件中继必须逐字节一致
     // (网关用分块编码发送静态文件,这里连带验它)。
     const assetNames = (await readdir(path.join(rendererRoot, 'assets'))).sort()
@@ -1652,6 +1711,74 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     // 浏览器对同一主机最多同时开 6 个连接,页面里那组突发碰不到中继的每设备并发上限(`AcquireVisitor`)。
     // 这里从主进程直接发 32 个并发(不受浏览器限制),验证提高后的上限确实放行——结果在下面断言。
     const sessionCookie = (await phoneSession.cookies.get({})).find((cookie) => cookie.name === 'ea-remote-session')
+    // 响应头抽样:应用文档、一个脚本、一个字体。直接读原始头(fetch 会把同名的几份并成一行,数不出次数),
+    // Accept-Encoding 与手机浏览器发的一致。
+    const responseHeaders = (pathname: string): Promise<Record<string, unknown>> =>
+      new Promise((resolve, reject) => {
+        const request = http.request(
+          {
+            host: '127.0.0.1',
+            port: relayPort,
+            path: `${externalBasePath}${pathname}`,
+            headers: { cookie: `ea-remote-session=${sessionCookie?.value ?? ''}`, 'accept-encoding': 'gzip, deflate, br' },
+          },
+          (response) => {
+            response.resume()
+            response.on('end', () =>
+              resolve({
+                status: response.statusCode,
+                cacheControl: response.headers['cache-control'],
+                cacheControlCount: response.rawHeaders.filter((name, index) => index % 2 === 0 && name.toLowerCase() === 'cache-control').length,
+                contentEncoding: response.headers['content-encoding'] ?? null,
+                contentLength: response.headers['content-length'] ?? null,
+                vary: response.headers.vary ?? null,
+              }),
+            )
+            response.on('error', reject)
+          },
+        )
+        request.on('error', reject)
+        request.end()
+      })
+    const headerProbe: Record<string, Record<string, unknown>> = {
+      document: await responseHeaders('/'),
+    }
+    const sampleScript = assetNames.find((name) => /^index-.*\.js$/.test(name)) ?? assetNames.find((name) => name.endsWith('.js')) ?? ''
+    const sampleFont = assetNames.find((name) => name.endsWith('.woff2')) ?? ''
+    if (sampleScript) headerProbe.script = await responseHeaders(`/assets/${sampleScript}`)
+    if (sampleFont) headerProbe.font = await responseHeaders(`/assets/${sampleFont}`)
+    result.cache = { firstLoad, secondLoad, headers: headerProbe }
+    // 缓存与压缩(batch279)。改前这条路径上每个响应都是 no-store、不压缩:一次页面加载 92 个请求、线上 1.76 MB,
+    // 再打开一次一个字节都省不下。现在:带哈希的静态资源可以让浏览器长期缓存(只进浏览器缓存、头只有一份),
+    // 文本类按手机声明的编码压缩;应用文档照旧 no-store。
+    const immutable = 'private, max-age=31536000, immutable'
+    const load = (item: Record<string, unknown>) => item as { requests: number; transferBytes: number; assets: number; assetHits: number; assetTransferBytes: number; assetDecodedBytes: number }
+    const first = load(firstLoad)
+    const second = load(secondLoad)
+    assert.equal(reopenMounted, true, `remote app did not mount when reopened through the real relay: ${JSON.stringify(result.cache)}`)
+    assert.ok(first.assets > 0, `no hashed assets seen on the first load: ${JSON.stringify(result.cache)}`)
+    assert.equal(first.assetHits, 0, `hashed assets were already cached before the first load: ${JSON.stringify(result.cache)}`)
+    // 脚本与样式压缩后约为原来的三分之一;字体不压。整体留足余量,只防「又不压了」。
+    assert.ok(
+      first.assetTransferBytes * 10 < first.assetDecodedBytes * 6,
+      `hashed assets were not compressed on the first load: ${JSON.stringify(result.cache)}`,
+    )
+    assert.ok(second.assets > 0, `no hashed assets seen on the second load: ${JSON.stringify(result.cache)}`)
+    assert.equal(second.assetHits, second.assets, `hashed assets were re-downloaded when the app was reopened: ${JSON.stringify(result.cache)}`)
+    assert.ok(
+      second.transferBytes * 2 < first.transferBytes,
+      `reopening the app still transferred more than half of a cold load: ${JSON.stringify(result.cache)}`,
+    )
+    for (const [name, want] of [['script', immutable], ['font', immutable], ['document', 'no-store']] as const) {
+      const probe = headerProbe[name]
+      if (!probe) continue
+      assert.equal(probe.status, 200, `${name} through the relay: ${JSON.stringify(probe)}`)
+      // 两份并列时浏览器按更严的那份执行,「可以长期缓存」就白给了:必须恰好一份
+      assert.equal(probe.cacheControlCount, 1, `${name}: Cache-Control must appear exactly once: ${JSON.stringify(probe)}`)
+      assert.equal(probe.cacheControl, want, `${name}: unexpected Cache-Control: ${JSON.stringify(probe)}`)
+    }
+    assert.equal(headerProbe.script?.contentEncoding, 'br', `script was not served compressed: ${JSON.stringify(headerProbe.script)}`)
+    assert.equal(headerProbe.font?.contentEncoding, null, `font must not be compressed: ${JSON.stringify(headerProbe.font)}`)
     const burstTarget = assetNames.find((name) => /^vendor-react-.*\.js$/.test(name)) ?? assetNames[0]
     const burstFromNode: Record<string, number> = {}
     if (sessionCookie) {
