@@ -4,6 +4,7 @@
 
 import type { AgentListItem, CronTask } from '@shared/types'
 import { useEffect, useRef, useState } from 'react'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { tr, useT } from '../../../i18n'
 import { CRON_PRESETS, validateCron } from '../../../lib/cron-utils'
 import { btnStyle, cn, INPUT_BASE, INPUT_INVALID } from '../../../lib/ui-utils'
@@ -26,6 +27,8 @@ export function NewTaskForm({
   onCancel,
 }: NewTaskFormProps) {
   const { t } = useT()
+  // 紧凑布局: 两列表单改单列, 预设与模型档位的按钮加高到手指点得中
+  const compact = useCompactLayout()
   const isEditing = editingTask !== null
   const [name, setName] = useState(editingTask?.name ?? '')
   const [agentId, setAgentId] = useState(editingTask?.agentId ?? agents[0]?.id ?? '')
@@ -111,7 +114,7 @@ export function NewTaskForm({
         )}
       </h3>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className={compact ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-3'}>
         {/* 任务名称 */}
         <div>
           <label
@@ -176,7 +179,7 @@ export function NewTaskForm({
                 type="button"
                 key={p.value}
                 onClick={() => setExpression(p.value)}
-                className={`text-[10px] px-2 py-0.5 rounded-lg transition-colors
+                className={`${compact ? 'min-h-8 px-2.5 py-1 text-xs' : 'text-[10px] px-2 py-0.5'} rounded-lg transition-colors
                   ${expression === p.value ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-500 dark:bg-surface-elevated dark:text-gray-400 hover:bg-gray-300 dark:hover:bg-white/[0.08]'}`}
               >
                 {p.label}
@@ -213,7 +216,7 @@ export function NewTaskForm({
               role="radio"
               aria-checked={modelTier === 'low_cost'}
               onClick={() => setModelTier('low_cost')}
-              className={`flex-1 text-sm py-1.5 rounded-lg transition-colors
+              className={`${compact ? 'min-h-10' : 'py-1.5'} flex-1 text-sm rounded-lg transition-colors
                 ${modelTier === 'low_cost' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-500 dark:bg-surface-elevated dark:text-gray-400'}`}
             >
               {t('page.scheduler.form.lowCost')}
@@ -223,7 +226,7 @@ export function NewTaskForm({
               role="radio"
               aria-checked={modelTier === 'high_quality'}
               onClick={() => setModelTier('high_quality')}
-              className={`flex-1 text-sm py-1.5 rounded-lg transition-colors
+              className={`${compact ? 'min-h-10' : 'py-1.5'} flex-1 text-sm rounded-lg transition-colors
                 ${modelTier === 'high_quality' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-500 dark:bg-surface-elevated dark:text-gray-400'}`}
             >
               {t('page.scheduler.form.highQuality')}

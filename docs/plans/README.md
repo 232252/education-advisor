@@ -18,6 +18,7 @@
 | [domestic-connection-center](./2026-09-14-domestic-connection-center.md) | 2026-09-14 | 设计与分阶段计划（QQ / 微信扫码） | **已落地** | `channels/adapters/qq/`、`channels/adapters/weixin/`（含扫码登录 `channels/login/` 与媒体 AES 链路） |
 | [connectors-lab-hardening](./2026-12-04-connectors-lab-hardening.md) | 2026-12-04 | 实施计划（连接器 6 项 + 实验室 7 项缺陷修复与能力接线） | **待实施** | 基线 `origin/main`（#72 + 3.3.7-beta.16）；见该文档 §6 待确认决策点 |
 | [lab-switch-relay-login](./2026-12-05-lab-switch-relay-login.md) | 2026-12-05 | 实施计划（实验室总开关 + 一次性实验申请链接 + 中继账号登录与扫码直连） | **待实施** | 基线 `origin/main` = `954e3b57`（#73 + 3.3.7-beta.17）；调研结论见 [relay-p2p-options](../research/2026-12-05-relay-p2p-options.md)，不在本轮范围的事项见该文档 §10 |
+| [mobile-compact-layout](./2026-12-06-mobile-compact-layout.md) | 2026-12-06 | 实施计划（手机紧凑布局 + AI 权限补齐 + 中继入口页手机适配，三个互不叠放的 PR） | **待合并** | 基线 `origin/main` = `88d00ab9`（#77 + 3.3.7-beta.19）；按用户要求只开 PR、不合并、不部署中继；调研与真机清单见 [调研报告](../research/2026-12-06-remote-access-mobile-usability.md)，取舍见 [ADR 0015](../decisions/0015-mobile-compact-layout.md) |
 
 ## 复核约定
 

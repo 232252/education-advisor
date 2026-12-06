@@ -8,7 +8,7 @@ import { EmptyState } from '../../../components/EmptyState'
 import { PageHeader } from '../../../components/PageHeader'
 import { Skeleton } from '../../../components/Skeleton'
 import { useT } from '../../../i18n'
-import { btnStyle, CARD_INTERACTIVE } from '../../../lib/ui-utils'
+import { btnStyle, CARD_INTERACTIVE, cn } from '../../../lib/ui-utils'
 import { ToggleSwitch } from '../../Settings/components/ToggleSwitch'
 import { getAgentStatusLabel, getModelTierLabel } from '../lib/agent-display'
 
@@ -19,6 +19,8 @@ interface AgentListSidebarProps {
   onSelect: (id: string) => void
   onToggle: (id: string, enabled: boolean) => void
   onRefresh: () => void
+  /** 紧凑布局: 列表占满整宽 (选了 Agent 之后列表让位, 详情整屏带返回) */
+  fullWidth?: boolean
 }
 
 export function AgentListSidebar({
@@ -28,11 +30,18 @@ export function AgentListSidebar({
   onSelect,
   onToggle,
   onRefresh,
+  fullWidth = false,
 }: AgentListSidebarProps) {
   const { t } = useT()
 
   return (
-    <div className="w-80 border-r border-gray-200/60 dark:border-white/[0.06] flex flex-col bg-gray-50/50 dark:bg-surface-tertiary">
+    <div
+      className={cn(
+        'flex flex-col bg-gray-50/50 dark:bg-surface-tertiary',
+        fullWidth ? 'w-full min-w-0' : 'w-80 border-r border-gray-200/60 dark:border-white/[0.06]',
+      )}
+      data-testid={fullWidth ? 'agent-list-pane' : undefined}
+    >
       <PageHeader
         title={t('page.agents.title')}
         size="md"

@@ -153,6 +153,9 @@ async function main() {
     assert(result.business?.upload?.readBack?.status === 'PASS', 'opaque upload read-back feature did not pass')
     assert(result.business?.upload?.readBack?.hostPathDisclosed === false, 'upload read-back leaked a host path')
     assert(result.business?.rendererHelloSnapshot?.status === 'PASS', 'renderer hello/snapshot feature did not pass')
+    // 紧凑布局逐页扫描 (ADR 0015): 手机尺寸下每个路由不横向溢出、内容区 ≥ 视口 90%、输入框 ≥ 16px、页面撑满内容区高度
+    assert(result.browser?.compact?.status === 'PASS', 'compact layout route sweep did not pass')
+    assert(Array.isArray(result.browser.compact.pages) && result.browser.compact.pages.length > 0, 'compact layout sweep reported no pages')
     assert(['PASS', 'SKIP'].includes(result.business?.dshIm?.status), 'dsh-im feature must report PASS or explicit SKIP')
     if (result.business.dshIm.status === 'SKIP') assert(result.business.dshIm.reason, 'dsh-im SKIP requires a reason')
     assert(await portClosed(result.cleanup.port), `Parent check: port ${result.cleanup.port} still listening after Electron exit`)
@@ -160,6 +163,10 @@ async function main() {
     assert(await portClosed(result.cleanup.browserPort), `Parent check: HTTPS port ${result.cleanup.browserPort} still listening after Electron exit`)
     console.log(`\n[webui-boot-probe] PASS; Electron ${result.electron}, Chromium ${result.chromium}; native IPC=${result.nativeIpcCalls}; port=${result.cleanup.port} released; HTTPS port=${result.cleanup.browserPort} released`)
     console.log('[webui-boot-probe] real HTTPS browser: PASS (no preload, 390x844 mobile -> 1280x800 desktop, no window.api/Electron globals, no token in URL, no horizontal overflow)')
+    const compact = result.browser.compact
+    const narrowest = compact.pages.reduce((worst, page) => (page.contentRatio < worst.contentRatio ? page : worst), compact.pages[0])
+    const shortest = compact.pages.reduce((worst, page) => ((page.contentHeightRatio ?? 1) < (worst.contentHeightRatio ?? 1) ? page : worst), compact.pages[0])
+    console.log(`[webui-boot-probe] compact layout: PASS (${compact.routes.length} routes x ${compact.viewports.length} viewports [${compact.viewports.map((pair) => pair.join('x')).join(', ')}] + drawers/details = ${compact.pages.length} screens; narrowest content ${narrowest.name} ${(narrowest.contentRatio * 100).toFixed(1)}%; shortest page ${shortest.name} ${((shortest.contentHeightRatio ?? 1) * 100).toFixed(0)}% of the content area height; screenshots=${compact.screenshots})`)
     console.log(`[webui-boot-probe] backup ZIP: PASS (${result.business.backupZip.bytes} bytes, header=${result.business.backupZip.header.map((byte) => byte.toString(16).padStart(2, '0')).join(' ')})`)
     console.log('[webui-boot-probe] default internal-host-uploads + sys:read-file: PASS (opaque path, content matched, no host path)')
     console.log(`[webui-boot-probe] renderer hello+snapshot: PASS (generation=${result.business.rendererHelloSnapshot.snapshotGeneration})`)
@@ -180,7 +187,7 @@ async function main() {
     const realRelayOk = realRelay?.status === 'PASS'
     assert(['PASS', 'SKIP'].includes(realRelay?.status), `remote face via real relay reported ${realRelay?.status}`)
     if (realRelay?.status === 'PASS') {
-      console.log(`[webui-boot-probe] remote-face via real Go relay: PASS (paired in ${realRelay.pairedMs}ms without a click → app under /app/<deviceId>/, app mounted=${relayUi.appMounted}, settings frame src=<base>/im/=${relayUi.frameSrc === `${realRelay.externalBasePath}/im/`}, panel rendered=${relayUi.panelRendered}, relay session cookie=${realRelay.relaySessionCookie}, upstream-cookie-leaks=${realRelay.storedAuthCookies.length}, relay requests=${realRelay.requestCount} ${JSON.stringify(realRelay.statusCounts)})`)
+      console.log(`[webui-boot-probe] remote-face via real Go relay: PASS (paired in ${realRelay.pairedMs}ms without a click → app under /app/<deviceId>/, app mounted=${relayUi.appMounted}, shell=${relayUi.shell} (tab bar=${relayUi.compactTabbar}, desktop sidebar=${relayUi.desktopSidebar}), settings frame src=<base>/im/=${relayUi.frameSrc === `${realRelay.externalBasePath}/im/`}, panel rendered=${relayUi.panelRendered}, relay session cookie=${realRelay.relaySessionCookie}, upstream-cookie-leaks=${realRelay.storedAuthCookies.length}, relay requests=${realRelay.requestCount} ${JSON.stringify(realRelay.statusCounts)})`)
     } else {
       console.log(`[webui-boot-probe] remote-face via real Go relay: ${realRelay?.status ?? 'n/a'} (${realRelay?.reason ?? ''})`)
     }

@@ -17,6 +17,7 @@ import { Button } from '../../components/Button'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useConfirmDialog } from '../../hooks/useConfirmDialog'
 import { useT } from '../../i18n'
 import { setShowChatImages } from '../../lib/chat-image-pref'
@@ -58,6 +59,7 @@ const DEFAULT_SETTINGS = DEFAULT_SETTINGS_JSON as unknown as UnifiedSettings
 
 export function SettingsPage() {
   const { t, lang } = useT()
+  const compact = useCompactLayout()
   const [settings, setSettings] = useState<UnifiedSettings | null>(null)
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -212,7 +214,8 @@ export function SettingsPage() {
         }
       />
 
-      <div className="p-6 space-y-5">
+      {/* 紧凑布局: 留白收窄; 各设置行由 SettingRow 自己改成上下堆叠 */}
+      <div className={compact ? 'space-y-4 p-4' : 'p-6 space-y-5'}>
         {!canManageSettings && (
           <div
             role="note"

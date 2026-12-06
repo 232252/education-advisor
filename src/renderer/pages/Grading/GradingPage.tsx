@@ -12,6 +12,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
 import { TableSkeleton } from '../../components/Skeleton'
 import { SplitPane } from '../../components/SplitPane'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { tr, useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
 import { btnStyle } from '../../lib/ui-utils'
@@ -74,6 +75,33 @@ export function GradingPage() {
   )
 
   const selectedId = grading.detail?.id ?? null
+  // 紧凑布局: 一次只显示一栏 — 选了任务整屏看详情 (头部自带关闭键回列表)
+  const compact = useCompactLayout()
+
+  const taskDetail = grading.detail ? (
+    <TaskDetail
+      key={grading.detail.id}
+      task={grading.detail}
+      students={students}
+      subjectNameById={subjectNameById}
+      busy={grading.busy}
+      onClose={() => grading.selectTask(null)}
+      onUpdateTask={grading.updateTask}
+      onDeleteTask={grading.deleteTask}
+      onSetStatus={grading.setStatus}
+      onImportPapers={grading.importPapers}
+      onAssignPaper={grading.assignPaper}
+      onRemovePaper={grading.removePaper}
+      onMergePapers={grading.mergePapers}
+      onRunGrading={grading.runGrading}
+      onRegradePapers={grading.regradePapers}
+      onIdentifyPapers={grading.identifyPapers}
+      onAbortGrading={grading.abortGrading}
+      onRefresh={grading.refresh}
+      onPublish={grading.publish}
+      onSaveReview={grading.saveReview}
+    />
+  ) : null
 
   // 任务列表节点: 选中详情时作为 SplitPane 左栏,否则独占整行
   const taskList = (
@@ -181,38 +209,31 @@ export function GradingPage() {
 
       <div className="flex flex-1 overflow-hidden">
         {grading.detail ? (
-          // 任务列表 | 详情 可拖动分栏(占比记忆,双击复位)
-          <SplitPane storageKey="grading.pageSplit" defaultRatio={0.38} className="h-full w-full">
-            <div className="h-full overflow-y-auto border-r border-gray-200 px-6 py-4 dark:border-white/[0.06]">
-              {taskList}
+          compact ? (
+            <div
+              className="flex h-full w-full min-w-0 flex-col overflow-hidden"
+              data-testid="grading-detail-pane"
+            >
+              {taskDetail}
             </div>
-            <div className="flex h-full flex-col overflow-hidden">
-              <TaskDetail
-                key={grading.detail.id}
-                task={grading.detail}
-                students={students}
-                subjectNameById={subjectNameById}
-                busy={grading.busy}
-                onClose={() => grading.selectTask(null)}
-                onUpdateTask={grading.updateTask}
-                onDeleteTask={grading.deleteTask}
-                onSetStatus={grading.setStatus}
-                onImportPapers={grading.importPapers}
-                onAssignPaper={grading.assignPaper}
-                onRemovePaper={grading.removePaper}
-                onMergePapers={grading.mergePapers}
-                onRunGrading={grading.runGrading}
-                onRegradePapers={grading.regradePapers}
-                onIdentifyPapers={grading.identifyPapers}
-                onAbortGrading={grading.abortGrading}
-                onRefresh={grading.refresh}
-                onPublish={grading.publish}
-                onSaveReview={grading.saveReview}
-              />
-            </div>
-          </SplitPane>
+          ) : (
+            // 任务列表 | 详情 可拖动分栏(占比记忆,双击复位)
+            <SplitPane storageKey="grading.pageSplit" defaultRatio={0.38} className="h-full w-full">
+              <div className="h-full overflow-y-auto border-r border-gray-200 px-6 py-4 dark:border-white/[0.06]">
+                {taskList}
+              </div>
+              <div className="flex h-full flex-col overflow-hidden">{taskDetail}</div>
+            </SplitPane>
+          )
         ) : (
-          <div className="w-full overflow-y-auto px-6 py-4">{taskList}</div>
+          <div
+            className={
+              compact ? 'w-full overflow-y-auto px-4 py-3' : 'w-full overflow-y-auto px-6 py-4'
+            }
+            data-testid={compact ? 'grading-task-list' : undefined}
+          >
+            {taskList}
+          </div>
         )}
       </div>
 

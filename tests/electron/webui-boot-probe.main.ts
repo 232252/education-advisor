@@ -22,6 +22,15 @@ if (!rootDir || !rendererRoot || !repoRoot) throw new Error(`${marker}: missing 
 // importing business modules; no renderer or production code is changed.
 app.getAppPath = () => repoRoot
 
+// EA_PROBE_SHOTS=1 时截图窗口摆在屏幕外。Chromium 默认把这种窗口算作「被遮挡」: 渲染进程被节流、
+// 不再出新帧, capturePage 拿到的是上一屏的画面 (页面量的是对的, 图却是上一页的)。
+// 只在截图模式下、只在这个测试进程里关掉这几项节流; 产品代码不涉及。
+if (process.env.EA_PROBE_SHOTS === '1') {
+  for (const flag of ['disable-features=CalculateNativeWinOcclusion', 'disable-backgrounding-occluded-windows', 'disable-renderer-backgrounding', 'disable-background-timer-throttling']) {
+    app.commandLine.appendSwitch(flag)
+  }
+}
+
 const userData = path.join(rootDir, 'profile')
 app.setPath('userData', userData)
 
@@ -141,6 +150,221 @@ async function stopRelayProcesses(): Promise<void> {
  * Nothing here is used by production: the gateway, credentials, uploads and
  * certificate verifier all belong exclusively to this probe session.
  */
+/** 紧凑布局逐页扫描要走的全部路由 (ADR 0015)。 */
+const COMPACT_ROUTES = ['/dashboard', '/chat', '/students', '/academics', '/classes', '/grading', '/lab', '/agents', '/models', '/skills', '/scheduler', '/privacy', '/reports', '/settings'] as const
+
+/** 在页面里量当前这一屏:横向溢出、内容区占比、输入框字号、外壳形态。 */
+const COMPACT_MEASURE = `(() => {
+  const root = document.documentElement;
+  const innerWidth = window.innerWidth;
+  const shell = document.querySelector('[data-testid="compact-shell"]');
+  const main = shell ? shell.querySelector(':scope > [data-testid="compact-content"]') : null;
+  const mainRect = main ? main.getBoundingClientRect() : null;
+  const clip = /(auto|scroll|hidden|clip)/;
+  // 超出视口的元素如果是被某个横向滚动容器裁掉的 (宽表格), 不算溢出
+  const clippedByScroller = (element) => {
+    for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (clip.test(style.overflowX) || clip.test(style.overflow)) {
+        const rect = node.getBoundingClientRect();
+        if (rect.right <= innerWidth + 1 && rect.left >= -1) return true;
+      }
+    }
+    return false;
+  };
+  const describe = (element) => ({ tag: element.tagName.toLowerCase(), className: String(element.className).slice(0, 160), left: Math.round(element.getBoundingClientRect().left), right: Math.round(element.getBoundingClientRect().right), width: Math.round(element.getBoundingClientRect().width) });
+  const offenders = [];
+  let wide = 0;
+  for (const element of document.querySelectorAll('body *')) {
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (rect.right <= innerWidth + 1 && rect.left >= -1) continue;
+    wide += 1;
+    if (!clippedByScroller(element)) offenders.push(describe(element));
+  }
+  const smallInputs = [];
+  for (const element of document.querySelectorAll('input, select, textarea')) {
+    const type = String(element.type || '').toLowerCase();
+    if (['checkbox', 'radio', 'range', 'color', 'file', 'hidden', 'button', 'submit', 'reset'].includes(type)) continue;
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    if (rect.width <= 0 || rect.height <= 0 || style.visibility === 'hidden' || style.display === 'none') continue;
+    const size = parseFloat(style.fontSize);
+    if (size < 15.9) smallInputs.push({ ...describe(element), type, fontSize: size });
+  }
+  const box = (element) => {
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), height: Math.round(rect.height) };
+  };
+  // 页面根节点的高度链: 页面要撑满内容区 (输入框贴底、列表自己滚动都靠它)
+  const page = main ? main.querySelector(':scope > main > .page-enter > *') : null;
+  const pageRect = page ? page.getBoundingClientRect() : null;
+  const heightChain = [];
+  for (let node = page; node && node !== shell && heightChain.length < 8; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    heightChain.push({ tag: node.tagName.toLowerCase(), className: String(node.className).slice(0, 60), height: Math.round(node.getBoundingClientRect().height), cssHeight: style.height, display: style.display });
+  }
+  return {
+    route: location.hash,
+    viewportMarker: root.dataset.viewport ?? null,
+    shell: Boolean(shell),
+    tabbar: Boolean(document.querySelector('[data-testid="compact-tabbar"]')),
+    // 桌面外壳的侧边栏 (紧凑布局下必须不存在)
+    desktopSidebar: Boolean(document.querySelector('aside nav a[href="#/chat"]')),
+    contentRatio: mainRect ? Number((mainRect.width / innerWidth).toFixed(3)) : 0,
+    contentHeightRatio: mainRect && pageRect ? Number((pageRect.height / mainRect.height).toFixed(3)) : 0,
+    mainHeight: mainRect ? Math.round(mainRect.height) : 0,
+    heightChain,
+    contentWidth: mainRect ? Math.round(mainRect.width) : 0,
+    documentOverflow: Math.max(0, root.scrollWidth - root.clientWidth, document.body.scrollWidth - root.clientWidth),
+    wideElements: wide,
+    offenders: offenders.slice(0, 8),
+    smallInputs: smallInputs.slice(0, 8),
+    topbar: box(document.querySelector('[data-testid="compact-topbar"]')),
+    tabbarBox: box(document.querySelector('[data-testid="compact-tabbar"]')),
+    dialog: box(document.querySelector('[data-testid="compact-shell"] [role="dialog"]')),
+    title: (document.querySelector('[data-testid="compact-topbar"] h1') || {}).textContent ?? null,
+  };
+})()`
+
+/**
+ * 紧凑布局逐页扫描 (ADR 0015): 手机尺寸下把每个路由走一遍, 每一屏硬断言 ——
+ *   ① 没有横向溢出 (被横向滚动容器裁掉的不算)
+ *   ② 内容区宽度 ≥ 视口的 90% (只查「文档不溢出」的话, 侧栏把内容挤没了也能过)
+ *   ③ 可见的输入控件字号 ≥ 16px (iOS 上小于 16px 一聚焦就放大整页)
+ *   ④ 走的是紧凑外壳: 底部标签栏在、桌面侧边栏不在、<html> 带标记
+ *   ⑤ 页面根节点正好撑满内容区的高度 —— h-full 的链条在外壳里断掉的话, 页面根节点的高度会退化成
+ *      「内容有多高就多高」: 内容短的贴底输入框悬空, 内容长的被外壳裁掉又滚不动
+ *      (光看「不横向溢出」发现不了)
+ * 再点开几个抽屉 / 详情, 断言它们铺在该铺的地方 (页面里的抽屉盖不到顶栏与标签栏)。
+ * EA_PROBE_SHOTS=1 时每一屏截图到 tmp/mobile-shots/, 供人眼核对。
+ */
+async function sweepCompactRoutes(window: BrowserWindow, shotsDir: string | undefined): Promise<Record<string, any>> {
+  const webContents = window.webContents
+  const failures: string[] = []
+  const pages: Array<Record<string, any>> = []
+  const shots: string[] = []
+  // 上一张图的像素。换了一页之后拍出来和上一张一模一样, 说明窗口没出新帧、拿到的是上一屏 (见 shot 里的判断)
+  let previousBitmap: Buffer | null = null
+  const shot = async (name: string): Promise<void> => {
+    if (!shotsDir) return
+    try {
+      const image = await webContents.capturePage()
+      if (image.isEmpty()) {
+        failures.push(`${name}: screenshot came back empty (window hidden)`)
+        return
+      }
+      const bitmap = image.toBitmap()
+      if (previousBitmap && previousBitmap.equals(bitmap)) {
+        failures.push(`${name}: screenshot is pixel-identical to the previous one, so the window did not paint this screen (stale frame)`)
+        return
+      }
+      previousBitmap = bitmap
+      const file = path.join(shotsDir, `${name}.png`)
+      await writeFile(file, image.toPNG())
+      shots.push(file)
+    } catch (error) {
+      failures.push(`${name}: screenshot failed: ${String((error as Error)?.message || error)}`)
+    }
+  }
+  const judge = (name: string, measured: Record<string, any>): void => {
+    // 高度链只在出问题时才看, 不塞进结果
+    const { heightChain, ...rest } = measured
+    pages.push({ name, ...rest })
+    if (measured.viewportMarker !== 'compact') failures.push(`${name}: <html data-viewport> is ${measured.viewportMarker}`)
+    if (!measured.shell || !measured.tabbar) failures.push(`${name}: compact shell / tab bar missing`)
+    if (measured.desktopSidebar) failures.push(`${name}: desktop sidebar rendered in compact layout`)
+    if (measured.documentOverflow > 0) failures.push(`${name}: document scrolls horizontally by ${measured.documentOverflow}px`)
+    if (measured.offenders.length > 0) failures.push(`${name}: elements outside the viewport: ${JSON.stringify(measured.offenders)}`)
+    if (measured.contentHeightRatio < 0.97) failures.push(`${name}: page fills only ${(measured.contentHeightRatio * 100).toFixed(0)}% of the content area height (${measured.mainHeight}px): ${JSON.stringify(heightChain)}`)
+    // 比内容区还高同样不行: 页面根节点长得比内容区高, 它自己的滚动永远不会触发, 超出的部分被外壳裁掉、够不着
+    if (measured.contentHeightRatio > 1.03) failures.push(`${name}: page root is taller than the content area (${(measured.contentHeightRatio * 100).toFixed(0)}%), so its own scrolling never engages and the shell clips the bottom: ${JSON.stringify(heightChain)}`)
+    if (measured.contentRatio < 0.9) failures.push(`${name}: content area is only ${(measured.contentRatio * 100).toFixed(0)}% of the viewport (${measured.contentWidth}px)`)
+    if (measured.smallInputs.length > 0) failures.push(`${name}: inputs smaller than 16px: ${JSON.stringify(measured.smallInputs)}`)
+  }
+  const measure = () => webContents.executeJavaScript(COMPACT_MEASURE) as Promise<Record<string, any>>
+  // 探针环境里有几条渠道没接, 每个页面都会弹「未知错误」; toast 是盖在页头上面的,
+  // 量版面、拍图之前先关掉, 否则截图里看不到页头 (标题与操作按钮换行换得对不对)
+  const dismissToasts = () => webContents.executeJavaScript(`document.querySelectorAll('.toast-close').forEach((button) => button.click())`)
+  const click = (selector: string) => webContents.executeJavaScript(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element) return false;
+    element.click();
+    return true;
+  })()`) as Promise<boolean>
+  const within = (inner: Record<string, any> | null, outer: Record<string, any> | null): boolean =>
+    Boolean(inner && outer && inner.left >= outer.left - 1 && inner.right <= outer.right + 1 && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1)
+
+  // 关掉入场动画再量:toast 是从右侧 20px 外滑进来的, 量在动画开头就会把它当成溢出;
+  // 隐藏窗口里动画还可能一直停在第一帧。这里量的是静止之后的版面。
+  await webContents.executeJavaScript(`(() => {
+    if (document.getElementById('ea-compact-sweep-no-anim')) return;
+    const style = document.createElement('style');
+    style.id = 'ea-compact-sweep-no-anim';
+    // toast 单独关掉动画: 隐藏窗口里动画可能一直停在第一帧, 时长缩到 0.01ms 也照样停在「从右侧 20px 外滑入」的那一帧
+    style.textContent = '*, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } .toast { animation: none !important; }';
+    document.head.append(style);
+  })()`)
+
+  for (const [width, height] of [[390, 844], [375, 667]] as const) {
+    window.setContentSize(width, height)
+    await sleep(350)
+    for (const route of COMPACT_ROUTES) {
+      await webContents.executeJavaScript(`window.location.hash = ${JSON.stringify(`#${route}`)}`)
+      // 入场动画 200ms + 首屏数据;页面在隐藏窗口里计时器会被压慢,等得宽一点
+      await sleep(900)
+      await dismissToasts()
+      await sleep(150)
+      const measured = await measure()
+      const name = `${route}@${width}x${height}`
+      if (measured.route !== `#${route}`) failures.push(`${name}: router did not land on the route (at ${measured.route})`)
+      judge(name, measured)
+      await shot(`${route.slice(1)}-${width}x${height}`)
+    }
+
+    // 抽屉与详情铺在该铺的地方
+    const label = `${width}x${height}`
+    await webContents.executeJavaScript(`window.location.hash = "#/chat"`)
+    await sleep(700)
+    if (!(await click('[data-testid="compact-more"]'))) {
+      failures.push(`more sheet@${label}: trigger missing`)
+    } else {
+      await sleep(400)
+      const more = await measure()
+      // 外壳里的「更多」铺满整屏 (顶栏与标签栏之上)
+      if (!(more.dialog && more.topbar && more.tabbarBox && within(more.topbar, more.dialog) && within(more.tabbarBox, more.dialog))) {
+        failures.push(`more sheet@${label}: sheet must cover the whole shell: ${JSON.stringify({ dialog: more.dialog, topbar: more.topbar, tabbar: more.tabbarBox })}`)
+      }
+      await shot(`more-${label}`)
+      await click('[data-testid="compact-more-sheet"] [data-testid="sheet-back"]')
+    }
+    await sleep(300)
+    if (!(await click('[data-testid="chat-compact-sessions"]'))) {
+      failures.push(`chat sessions sheet@${label}: trigger missing`)
+    } else {
+      await sleep(400)
+      const sessions = await measure()
+      // 页面里的抽屉不多不少正好铺满顶栏与标签栏之间的内容区 (盖不到顶栏标签栏, 也不许只占半截)
+      if (!(sessions.dialog && sessions.topbar && sessions.tabbarBox && Math.abs(sessions.dialog.top - sessions.topbar.bottom) <= 1 && Math.abs(sessions.dialog.bottom - sessions.tabbarBox.top) <= 1 && sessions.dialog.width >= width - 1)) {
+        failures.push(`chat sessions sheet@${label}: sheet must fill the content area between top bar and tab bar: ${JSON.stringify({ dialog: sessions.dialog, topbar: sessions.topbar, tabbar: sessions.tabbarBox })}`)
+      }
+      await shot(`chat-sessions-${label}`)
+      await click('[data-testid="chat-sessions-sheet"] [data-testid="sheet-back"]')
+    }
+    await webContents.executeJavaScript(`window.location.hash = "#/students"`)
+    await sleep(900)
+    if (await click('[data-testid="student-card"]')) {
+      await sleep(600)
+      const profile = await measure()
+      judge(`student profile@${label}`, profile)
+      if (!(await click('[data-testid="page-back"]'))) failures.push(`student profile@${label}: back button missing`)
+      await sleep(400)
+    }
+  }
+  return { failures, pages, shots }
+}
+
 async function probeHttpsBrowser(options: {
   rendererRoot: string
   rootDir: string
@@ -222,6 +446,9 @@ async function probeHttpsBrowser(options: {
         nodeIntegration: false,
         sandbox: true,
         session: browserSession,
+        // 这个窗口平时不显示、截图时摆在屏幕外: 不关掉后台节流的话, 页面里的计时器和动画会被压慢,
+        // 「等 900ms 再量」量到的就不是静止之后的版面
+        backgroundThrottling: false,
       },
     })
     assert.equal(browserWindow.webContents.getLastWebPreferences().preload, undefined)
@@ -462,6 +689,25 @@ async function probeHttpsBrowser(options: {
       throw new Error(`${marker}: renderer horizontal overflow detected: ${JSON.stringify({ mobile, desktop })}`)
     }
 
+    // 手机尺寸逐页扫描 (ADR 0015)。截图是给人眼核对用的, 只在 EA_PROBE_SHOTS=1 时开:
+    // 隐藏窗口画不出东西, 那就把窗口挪到屏幕外显示出来。
+    const shotsRequested = process.env.EA_PROBE_SHOTS === '1'
+    const shotsDir = shotsRequested ? path.join(process.cwd(), 'tmp', 'mobile-shots') : undefined
+    if (shotsDir) await mkdir(shotsDir, { recursive: true })
+    if (shotsRequested && browserWindow && !browserWindow.isDestroyed()) {
+      browserWindow.setPosition(-32000, -32000)
+      browserWindow.showInactive()
+    }
+    let compact: Record<string, any>
+    try {
+      compact = await withTimeout(sweepCompactRoutes(browserWindow!, shotsDir), 'compact layout sweep', 240_000)
+    } finally {
+      if (shotsRequested && browserWindow && !browserWindow.isDestroyed()) browserWindow.hide()
+    }
+    if (compact.failures.length > 0) {
+      throw new Error(`${marker}: compact layout sweep failed: ${JSON.stringify({ failures: compact.failures, pages: compact.pages.map((page: Record<string, any>) => ({ name: page.name, content: page.contentRatio, height: page.contentHeightRatio, wide: page.wideElements })) }, null, 1)}`)
+    }
+
     assert.ok(redirects.some((item) => item.status === 303 && item.to === `${origin}/`), 'HTTPS bootstrap must 303 to the clean root')
     assert.ok(requests.some((item) => item.url === `${origin}/` && item.status === 200), 'HTTPS document must return 200')
     assert.ok(requests.some((item) => item.url.startsWith(`${origin}/assets/`) && item.status === 200), 'HTTPS production assets must return 200')
@@ -507,6 +753,13 @@ async function probeHttpsBrowser(options: {
       viewports: {
         mobile: { width: 390, height: 844, overflowPixels: mobile.overflowPixels },
         desktop: { width: 1280, height: 800, overflowPixels: desktop.overflowPixels },
+      },
+      compact: {
+        status: 'PASS',
+        viewports: [[390, 844], [375, 667]],
+        routes: [...COMPACT_ROUTES],
+        pages: compact.pages.map((page: Record<string, any>) => ({ name: page.name, title: page.title, contentRatio: page.contentRatio, contentHeightRatio: page.contentHeightRatio, clippedWideElements: page.wideElements })),
+        screenshots: compact.shots.length,
       },
       port: gateway.port,
       portClosed: true,
@@ -1546,7 +1799,10 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
           return null;
         };
         const out = { landedPath: location.pathname, appMounted: true };
-        await until(() => (document.querySelector('aside') ? true : null), 30000);
+        // 手机宽度的窗口 (430px) 必须走紧凑外壳 (ADR 0015):底部标签栏在、桌面侧边栏不在
+        out.shell = await until(() => (document.querySelector('[data-testid="compact-tabbar"]') ? 'compact' : (document.querySelector('aside nav') ? 'desktop' : null)), 30000);
+        out.compactTabbar = Boolean(document.querySelector('[data-testid="compact-tabbar"]'));
+        out.desktopSidebar = Boolean(document.querySelector('aside nav a[href="#/chat"]'));
         location.hash = '#/settings#connection';
         const card = await until(() => document.getElementById('connection'), 30000);
         out.settingsCard = Boolean(card);
@@ -1647,6 +1903,9 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     const throttled = statusCounts['429'] ?? 0
     assert.equal(throttled, 0, `requests through the relay were rate limited (${throttled} of ${requestCount} got 429): ${JSON.stringify(result)}`)
     assert.equal(ui.appMounted, true, `remote app did not mount through the real relay: ${JSON.stringify(result)}`)
+    assert.equal(ui.shell, 'compact', `phone-width window through the real relay must use the compact shell: ${JSON.stringify(result)}`)
+    assert.equal(ui.compactTabbar, true, `compact tab bar missing through the real relay: ${JSON.stringify(result)}`)
+    assert.equal(ui.desktopSidebar, false, `desktop sidebar rendered on the phone through the real relay: ${JSON.stringify(result)}`)
     assert.equal(ui.frameSrc, `${externalBasePath}/im/`, `settings connection center iframe src on the remote face: ${JSON.stringify(result)}`)
     assert.equal(ui.panelRendered, true, `remote connection center did not render through the real relay: ${JSON.stringify(result)}`)
     // 完整路径上不该有任何 4xx/5xx:429 在这里只可能来自中继的每设备并发上限(device busy),子资源被它挡掉面板就是残的。

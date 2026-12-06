@@ -10,6 +10,7 @@
 import type { ChatMessage } from '@shared/types'
 import { memo, type RefObject, useEffect, useRef, useState } from 'react'
 import { EmptyState } from '../../../components/EmptyState'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { useT } from '../../../i18n'
 import { getMessageKey } from '../lib/chat-message'
 import { MessageItem } from './MessageItem'
@@ -49,6 +50,7 @@ export const MessageList = memo(function MessageList({
   onUserScroll,
 }: MessageListProps) {
   const { t } = useT()
+  const compact = useCompactLayout()
   const [visibleCount, setVisibleCount] = useState(MESSAGE_WINDOW)
 
   // 切换会话重置窗口
@@ -82,7 +84,7 @@ export const MessageList = memo(function MessageList({
     <div
       ref={scrollContainerRef}
       onScroll={onUserScroll}
-      className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden px-6 py-4 space-y-4 bg-gray-50/30 dark:bg-transparent"
+      className={`flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden ${compact ? 'px-3 py-3' : 'px-6 py-4'} space-y-4 bg-gray-50/30 dark:bg-transparent`}
     >
       {messages.length === 0 && (
         <EmptyState
