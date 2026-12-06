@@ -69,7 +69,7 @@ func TestActivateConsumesPairing(t *testing.T) {
 	}
 	pairing := &protocol.RemotePairingPayload{Code: protocol.EncodeBytes(code)}
 	a := &Agent{out: io.Discard, pairing: pairing, pairingExpires: 123, hostPrivateKey: pkcs8}
-	if err := a.activate(1, protocol.PublicKey(viewer)); err != nil {
+	if err := a.activate(1, protocol.PublicKey(viewer), false); err != nil {
 		t.Fatal(err)
 	}
 	if a.pairing != nil || a.pairingExpires != 0 || a.hostPrivateKey != "" {

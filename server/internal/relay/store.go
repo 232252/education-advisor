@@ -33,7 +33,25 @@ var (
 	ErrEpoch    = errors.New("epoch rejected")
 	ErrExpired  = errors.New("expired")
 	ErrInvalid  = errors.New("invalid request")
+	// ErrBusy:要恢复会话的手机之外,另有一台手机的控制通道正连着。恢复不抢座。
+	ErrBusy = errors.New("controller busy")
 )
+
+// 中继关闭控制通道(手机 ↔ 中继的 WebSocket)的原因。手机端据此决定自动恢复还是停下来等人点:
+// device-offline / expired 自动恢复;replaced / owner / key-revoked 不自动。
+const (
+	ReasonReplaced      = "replaced"
+	ReasonOwner         = "owner"
+	ReasonExpired       = "expired"
+	ReasonDeviceOffline = "device-offline"
+	ReasonKeyRevoked    = "key-revoked"
+)
+
+// maxRememberedPhones 是一台设备最多记住多少台手机(每扫一次访问钥匙多一台);超出丢最旧的。
+const maxRememberedPhones = 8
+
+// rememberCookieMaxAgeSeconds 是「记住这台手机」凭据的有效期;每次恢复会话时续期。
+const rememberCookieMaxAgeSeconds = 180 * 24 * 60 * 60
 
 type Config struct {
 	PublicURL     string
@@ -59,6 +77,8 @@ type controlConnection struct {
 	mu    sync.Mutex
 	send  func(context.Context, any) error
 	close func()
+	// closeWith 按原因关闭(手机端靠 WebSocket 关闭码区分原因);没提供就退回 close。
+	closeWith func(reason string)
 }
 
 func (c *controlConnection) write(v any) error {
@@ -71,10 +91,28 @@ func (c *controlConnection) write(v any) error {
 	defer cancel()
 	return c.send(ctx, v)
 }
-func (c *controlConnection) closeConn() {
-	if c != nil && c.close != nil {
+func (c *controlConnection) closeConn() { c.closeFor(ReasonReplaced) }
+
+func (c *controlConnection) closeFor(reason string) {
+	if c == nil {
+		return
+	}
+	if c.closeWith != nil {
+		c.closeWith(reason)
+		return
+	}
+	if c.close != nil {
 		c.close()
 	}
+}
+
+// revokeController 先通知再关闭。conn 为 nil(租约还在、控制通道早已断开)时只做事后收尾。
+func revokeController(c *controllerRecord, reason string) {
+	if c == nil {
+		return
+	}
+	_ = c.conn.write(protocol.ControlMessage{Type: "controller.revoked", Epoch: c.epoch, Reason: reason})
+	c.conn.closeFor(reason)
 }
 
 type deviceRecord struct {
@@ -82,6 +120,17 @@ type deviceRecord struct {
 	PublicKey  string `json:"publicKey"`
 	CreatedAt  int64  `json:"createdAt"`
 	AllowRelay *bool  `json:"allowRelay,omitempty"`
+	// AccessKey 是这台设备的访问钥匙:只存码的散列与公开部分(主机公钥、签名),码本身不落盘。
+	AccessKey *storedAccessKey `json:"accessKey,omitempty"`
+	// Remembered 是凭钥匙配对过的手机的凭据令牌散列(每台手机一个);作废 / 换钥匙时整表清空。
+	Remembered []string `json:"remembered,omitempty"`
+}
+
+type storedAccessKey struct {
+	CodeHash  string `json:"codeHash"`
+	HostKey   string `json:"hostKey"`
+	Signature string `json:"signature"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 type persistedDevices struct {
@@ -101,6 +150,8 @@ type controllerRecord struct {
 	viewerPublicKey string
 	expires         time.Time
 	conn            *controlConnection
+	// viaKey:这一会话是凭访问钥匙建立的(作废钥匙时要把它断开)。
+	viaKey bool
 }
 
 type deviceState struct {
@@ -118,6 +169,7 @@ type Relay struct {
 	mu             sync.RWMutex
 	devices        map[string]*deviceState
 	codeIndex      map[[32]byte]string
+	keyIndex       map[[32]byte]string
 	tickets        map[[32]byte]ticketRecord
 	applies        map[[32]byte]*applyRecord
 	persistPath    string
@@ -175,7 +227,7 @@ func New(cfg Config) (*Relay, error) {
 	}
 	// 口令只以 PBKDF2 派生键留在 accountAuth 里,Relay 自己不留明文。
 	cfg.AuthPassword = ""
-	r := &Relay{cfg: cfg, auth: auth, devices: map[string]*deviceState{}, codeIndex: map[[32]byte]string{}, tickets: map[[32]byte]ticketRecord{}, applies: map[[32]byte]*applyRecord{}, persistPath: filepath.Join(cfg.DataDir, "devices.json"), visitorCount: map[string]int{}, stop: make(chan struct{}), log: slog.Default()}
+	r := &Relay{cfg: cfg, auth: auth, devices: map[string]*deviceState{}, codeIndex: map[[32]byte]string{}, keyIndex: map[[32]byte]string{}, tickets: map[[32]byte]ticketRecord{}, applies: map[[32]byte]*applyRecord{}, persistPath: filepath.Join(cfg.DataDir, "devices.json"), visitorCount: map[string]int{}, stop: make(chan struct{}), log: slog.Default()}
 	if err := r.load(); err != nil {
 		return nil, err
 	}
@@ -221,9 +273,31 @@ func (r *Relay) load() error {
 		if err != nil || id != rec.DeviceID {
 			return errors.New("invalid device registry identity")
 		}
+		if rec.AccessKey != nil {
+			// 访问钥匙随设备登记一起落盘(只存散列与公开部分);记录损坏就按「没有钥匙」处理。
+			hash, ok := decodeHash(rec.AccessKey.CodeHash)
+			_, taken := r.keyIndex[hash]
+			if !ok || taken {
+				rec.AccessKey = nil
+				rec.Remembered = nil
+			} else {
+				r.keyIndex[hash] = id
+			}
+		}
 		r.devices[id] = &deviceState{record: rec}
 	}
 	return nil
+}
+
+// decodeHash 把落盘的散列(base64url 的 32 字节)读回定长数组;长度不对返回 ok=false。
+func decodeHash(encoded string) ([32]byte, bool) {
+	var hash [32]byte
+	raw, err := protocol.DecodeBytes(encoded)
+	if err != nil || len(raw) != len(hash) {
+		return hash, false
+	}
+	copy(hash[:], raw)
+	return hash, true
 }
 
 func (r *Relay) saveLocked() error {
@@ -301,8 +375,7 @@ func (r *Relay) expire(now time.Time) {
 	}
 	r.mu.Unlock()
 	for i, c := range expired {
-		_ = c.conn.write(protocol.ControlMessage{Type: "controller.revoked", Epoch: c.epoch, Reason: "expired"})
-		c.conn.closeConn()
+		revokeController(c, ReasonExpired)
 		r.emit(devices[i], c.epoch, "offline")
 	}
 }
@@ -315,6 +388,29 @@ func (r *Relay) emit(deviceID string, epoch uint64, mode string) {
 
 func hashToken(token string) [32]byte { return sha256.Sum256([]byte(token)) }
 func hashCode(code string) [32]byte   { return sha256.Sum256([]byte("ea-remote-pair-v1\x00" + code)) }
+
+// 访问钥匙的码与「记住的手机」令牌各有自己的散列前缀:一把码不可能被当成另一种凭据查到。
+func hashKeyCode(code string) [32]byte {
+	return sha256.Sum256([]byte("ea-remote-key-v1\x00" + code))
+}
+func hashRemember(token string) string {
+	sum := sha256.Sum256([]byte("ea-remote-remember-v1\x00" + token))
+	return protocol.EncodeBytes(sum[:])
+}
+
+// remembers 判断 token 是否在记住的手机之列(逐个定时比较,张数有上限)。
+func remembers(hashes []string, token string) bool {
+	if token == "" {
+		return false
+	}
+	want := []byte(hashRemember(token))
+	for _, candidate := range hashes {
+		if subtle.ConstantTimeCompare([]byte(candidate), want) == 1 {
+			return true
+		}
+	}
+	return false
+}
 
 // Auth 返回账号登录校验器;未启用登录时为 nil(调用方按「不启用」处理)。
 // New 之后不再变化,无需加锁。
@@ -406,10 +502,8 @@ func (r *Relay) DetachControl(deviceID string, c *controlConnection) {
 		}
 	}
 	r.mu.Unlock()
-	if ctrl != nil {
-		ctrl.conn.closeConn()
-		_ = ctrl.conn.write(protocol.ControlMessage{Type: "controller.revoked", Epoch: ctrl.epoch, Reason: "device-offline"})
-	}
+	// 电脑掉线使会话失效:手机端看到 device-offline,凭「记住的手机」自动恢复。
+	revokeController(ctrl, ReasonDeviceOffline)
 }
 
 func (r *Relay) attachControlForTest(deviceID string, c *controlConnection) {
@@ -467,49 +561,183 @@ func (r *Relay) CreatePairing(deviceID string, payload protocol.RemotePairingPay
 	return nil
 }
 
+type ClaimResult struct {
+	Response  protocol.ClaimResponse
+	SessionID string
+	// RememberToken 只在凭访问钥匙配对时非空:中继据此给手机发「记住这台手机」的 Cookie。
+	RememberToken string
+	// superseded 是被这次配对挤掉的旧控制者,出锁后再通知、再关闭。
+	superseded *controllerRecord
+}
+
+// Claim 是只认一次性二维码的旧入口(配对码用后即焚)。
 func (r *Relay) Claim(code, viewerPublic string, now time.Time) (protocol.ClaimResponse, string, error) {
-	var out protocol.ClaimResponse
+	out, err := r.ClaimWithKey(code, viewerPublic, now)
+	return out.Response, out.SessionID, err
+}
+
+// ClaimWithKey 先按一次性配对码找,找不到再按访问钥匙的码找。两者都是「新的连接挤掉旧的」;
+// 不抢座的恢复走 Resume。
+func (r *Relay) ClaimWithKey(code, viewerPublic string, now time.Time) (ClaimResult, error) {
+	var out ClaimResult
 	if _, err := protocol.ParsePublicKey(viewerPublic); err != nil {
-		return out, "", ErrInvalid
+		return out, ErrInvalid
 	}
 	rawCode, err := protocol.DecodeBytes(code)
-	if err != nil || len(rawCode) != 16 {
-		return out, "", ErrInvalid
+	if err != nil || len(rawCode) != 16 && len(rawCode) != protocol.AccessKeyBytes {
+		return out, ErrInvalid
 	}
-	r.mu.Lock()
-	id, ok := r.codeIndex[hashCode(code)]
-	if !ok {
-		r.mu.Unlock()
-		return out, "", ErrInvalid
+	err = func() error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if id, ok := r.codeIndex[hashCode(code)]; ok {
+			d := r.devices[id]
+			p := d.pairing
+			if p == nil || !now.Before(p.expires) {
+				delete(r.codeIndex, hashCode(code))
+				d.pairing = nil
+				return ErrExpired
+			}
+			if d.control == nil {
+				return ErrOffline
+			}
+			// The hash lookup, expiry check and deletion happen under one lock: two
+			// concurrent claims can never both consume the same 128-bit code.
+			delete(r.codeIndex, p.codeHash)
+			d.pairing = nil
+			expires := now.Add(r.cfg.SessionTTL)
+			epoch, sessionID, superseded, err := r.mintSessionLocked(d, viewerPublic, expires, false)
+			if err != nil {
+				return err
+			}
+			out = ClaimResult{SessionID: sessionID, superseded: superseded, Response: protocol.ClaimResponse{DeviceID: id, Epoch: epoch, DevicePublicKey: d.record.PublicKey, HostEphemeralPublicKey: p.payload.Eph, HostSignature: p.payload.Sig, PairingCode: code, ExpiresAt: expires.Unix(), ICEServers: r.iceServersLocked(), AllowRelay: r.allowRelayLocked(d)}}
+			return nil
+		}
+		if id, ok := r.keyIndex[hashKeyCode(code)]; ok {
+			var err error
+			out, err = r.claimKeyLocked(id, code, viewerPublic, now)
+			return err
+		}
+		return ErrInvalid
+	}()
+	if err != nil {
+		return ClaimResult{}, err
 	}
-	d := r.devices[id]
-	p := d.pairing
-	if p == nil || !now.Before(p.expires) {
-		delete(r.codeIndex, hashCode(code))
-		d.pairing = nil
-		r.mu.Unlock()
-		return out, "", ErrExpired
+	// 被挤掉的旧控制者在出锁后再通知、再关闭。
+	revokeController(out.superseded, ReasonReplaced)
+	return out, nil
+}
+
+// claimKeyLocked 凭访问钥匙配对。钥匙不消耗;每次配对给这台手机发一个新的「记住」令牌。
+func (r *Relay) claimKeyLocked(deviceID, code, viewerPublic string, now time.Time) (ClaimResult, error) {
+	var out ClaimResult
+	d := r.devices[deviceID]
+	if d == nil || d.record.AccessKey == nil {
+		delete(r.keyIndex, hashKeyCode(code))
+		return out, ErrInvalid
 	}
 	if d.control == nil {
-		r.mu.Unlock()
-		return out, "", ErrOffline
+		return out, ErrOffline
 	}
-	// The hash lookup, expiry check and deletion happen under one lock: two
-	// concurrent claims can never both consume the same 128-bit code.
-	delete(r.codeIndex, p.codeHash)
-	d.pairing = nil
+	tokenBytes, err := protocol.RandomBytes(32)
+	if err != nil {
+		return out, err
+	}
+	token := protocol.EncodeBytes(tokenBytes)
+	remembered := append([]string(nil), d.record.Remembered...)
+	if len(remembered) >= maxRememberedPhones {
+		remembered = remembered[len(remembered)-maxRememberedPhones+1:]
+	}
+	remembered = append(remembered, hashRemember(token))
+	previous := d.record.Remembered
+	d.record.Remembered = remembered
+	if err := r.saveLocked(); err != nil {
+		d.record.Remembered = previous
+		return out, err
+	}
+	expires := now.Add(r.cfg.SessionTTL)
+	epoch, sessionID, superseded, err := r.mintSessionLocked(d, viewerPublic, expires, true)
+	if err != nil {
+		return out, err
+	}
+	out = ClaimResult{SessionID: sessionID, RememberToken: token, superseded: superseded, Response: r.keyClaimResponseLocked(d, epoch, expires)}
+	out.Response.DeviceID = deviceID
+	return out, nil
+}
+
+// keyClaimResponseLocked 是凭钥匙建立的会话给手机的应答。码不回给手机:它是长期有效的秘密,
+// 只在扫码那一刻出现一次;会话密钥的派生材料用主机公钥(见 protocol.ClaimResponse.ViaKey)。
+func (r *Relay) keyClaimResponseLocked(d *deviceState, epoch uint64, expires time.Time) protocol.ClaimResponse {
+	return protocol.ClaimResponse{Epoch: epoch, DevicePublicKey: d.record.PublicKey, HostEphemeralPublicKey: d.record.AccessKey.HostKey, HostSignature: d.record.AccessKey.Signature, ExpiresAt: expires.Unix(), ICEServers: r.iceServersLocked(), AllowRelay: r.allowRelayLocked(d), ViaKey: true}
+}
+
+// Resume 给「记住的手机」重新建立会话。它不抢座:另一台手机的控制通道还连着就回 ErrBusy——
+// 自动恢复永远不该把正在用的人挤下去。租约还在但控制通道早已断开的,直接接管。
+func (r *Relay) Resume(deviceID, token, viewerPublic string, now time.Time) (protocol.ClaimResponse, string, error) {
+	if _, err := protocol.ParsePublicKey(viewerPublic); err != nil {
+		return protocol.ClaimResponse{}, "", ErrInvalid
+	}
+	var out protocol.ClaimResponse
+	var sessionID string
+	var superseded *controllerRecord
+	err := func() error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		d := r.devices[deviceID]
+		if d == nil {
+			return ErrNotFound
+		}
+		// 作废钥匙时「记住的手机」一并清空,所以钥匙不在就等于没有记住的手机。
+		if d.record.AccessKey == nil || !remembers(d.record.Remembered, token) {
+			return ErrInvalid
+		}
+		if d.control == nil {
+			return ErrOffline
+		}
+		if d.controller != nil && d.controller.conn != nil {
+			return ErrBusy
+		}
+		expires := now.Add(r.cfg.SessionTTL)
+		epoch, sid, old, err := r.mintSessionLocked(d, viewerPublic, expires, true)
+		if err != nil {
+			return err
+		}
+		out, sessionID, superseded = r.keyClaimResponseLocked(d, epoch, expires), sid, old
+		out.DeviceID = deviceID
+		return nil
+	}()
+	if err != nil {
+		return protocol.ClaimResponse{}, "", err
+	}
+	revokeController(superseded, ReasonReplaced)
+	return out, sessionID, nil
+}
+
+// Remembers 判断 req 带来的令牌是不是这台设备记住的手机(限流豁免用;真正的恢复在 Resume)。
+func (r *Relay) Remembers(deviceID, token string) bool {
+	if token == "" {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	d := r.devices[deviceID]
+	return d != nil && d.record.AccessKey != nil && remembers(d.record.Remembered, token)
+}
+
+// mintSessionLocked 提升纪元并登记新的控制者租约;conn 由访客的 WebSocket 随后绑定。
+func (r *Relay) mintSessionLocked(d *deviceState, viewerPublic string, expires time.Time, viaKey bool) (uint64, string, *controllerRecord, error) {
 	old := d.controller
 	d.epoch++
 	sessionBytes, err := protocol.RandomBytes(24)
 	if err != nil {
-		r.mu.Unlock()
-		return out, "", err
+		return 0, "", nil, err
 	}
 	sessionID := protocol.EncodeBytes(sessionBytes)
-	expires := now.Add(r.cfg.SessionTTL)
-	// conn is bound by the visitor WSS immediately after Claim.
-	ctrl := &controllerRecord{sessionID: sessionID, epoch: d.epoch, viewerPublicKey: viewerPublic, expires: expires}
-	d.controller = ctrl
+	d.controller = &controllerRecord{sessionID: sessionID, epoch: d.epoch, viewerPublicKey: viewerPublic, expires: expires, viaKey: viaKey}
+	return d.epoch, sessionID, old, nil
+}
+
+func (r *Relay) iceServersLocked() []protocol.ICEServer {
 	ice := []protocol.ICEServer{}
 	if r.cfg.ICEProvider != nil {
 		ice = r.cfg.ICEProvider()
@@ -517,17 +745,104 @@ func (r *Relay) Claim(code, viewerPublic string, now time.Time) (protocol.ClaimR
 	if ice == nil {
 		ice = []protocol.ICEServer{}
 	}
+	return ice
+}
+
+func (r *Relay) allowRelayLocked(d *deviceState) bool {
 	allowRelay := true
 	if d.record.AllowRelay != nil {
 		allowRelay = *d.record.AllowRelay
 	}
-	out = protocol.ClaimResponse{DeviceID: id, Epoch: d.epoch, DevicePublicKey: d.record.PublicKey, HostEphemeralPublicKey: p.payload.Eph, HostSignature: p.payload.Sig, PairingCode: code, ExpiresAt: expires.Unix(), ICEServers: ice, AllowRelay: allowRelay}
-	r.mu.Unlock()
-	if old != nil {
-		_ = old.conn.write(protocol.ControlMessage{Type: "controller.revoked", Epoch: old.epoch, Reason: "replaced"})
-		old.conn.closeConn()
+	return allowRelay
+}
+
+// RegisterKey 登记访问钥匙。Agent 每次注册后都会重新登记一遍——中继重启后靠它恢复。
+// 登记另一把不同的钥匙 = 换钥匙:旧钥匙与它记住的手机一并作废。
+func (r *Relay) RegisterKey(deviceID string, payload protocol.RemotePairingPayload, now time.Time) error {
+	if payload.V != protocol.Version || payload.Kind != protocol.AccessKeyKind || payload.Device != deviceID || payload.Expires != 0 {
+		return ErrInvalid
 	}
-	return out, sessionID, nil
+	rawCode, err := protocol.DecodeBytes(payload.Code)
+	if err != nil || len(rawCode) != protocol.AccessKeyBytes {
+		return ErrInvalid
+	}
+	if _, err := protocol.ParsePublicKey(payload.Eph); err != nil {
+		return ErrInvalid
+	}
+	if err := protocol.VerifyPayload(payload.Pub, payload); err != nil {
+		return err
+	}
+	hash := hashKeyCode(payload.Code)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d := r.devices[deviceID]
+	if d == nil {
+		return ErrNotFound
+	}
+	// 公钥必须就是这台设备登记的身份公钥:签得再对,也不能替别的设备登记钥匙。
+	if payload.Pub != d.record.PublicKey {
+		return ErrInvalid
+	}
+	encoded := protocol.EncodeBytes(hash[:])
+	if current := d.record.AccessKey; current != nil && current.CodeHash == encoded {
+		// 同一把钥匙重复登记:Agent 每次注册都会来一遍。签名可能因为 Agent 重启被重签过
+		// (ECDSA 每次签名结果不同),以最新的一份为准——二维码上的、中继存的是同一份。
+		if current.HostKey != payload.Eph || current.Signature != payload.Sig {
+			previous := d.record
+			updated := previous
+			updated.AccessKey = &storedAccessKey{CodeHash: encoded, HostKey: payload.Eph, Signature: payload.Sig, CreatedAt: current.CreatedAt}
+			d.record = updated
+			if err := r.saveLocked(); err != nil {
+				d.record = previous
+			}
+		}
+		return nil
+	}
+	if current := d.record.AccessKey; current != nil {
+		if previous, ok := decodeHash(current.CodeHash); ok {
+			delete(r.keyIndex, previous)
+		}
+	}
+	previous := d.record
+	updated := previous
+	updated.AccessKey = &storedAccessKey{CodeHash: encoded, HostKey: payload.Eph, Signature: payload.Sig, CreatedAt: now.Unix()}
+	updated.Remembered = nil
+	d.record = updated
+	if err := r.saveLocked(); err != nil {
+		d.record = previous
+		if old := previous.AccessKey; old != nil {
+			if previousHash, ok := decodeHash(old.CodeHash); ok {
+				r.keyIndex[previousHash] = deviceID
+			}
+		}
+		return err
+	}
+	r.keyIndex[hash] = deviceID
+	return nil
+}
+
+// ClearKey 作废访问钥匙:删钥匙、忘掉所有记住的手机;凭这把钥匙连着的控制者以 key-revoked 断开。
+// 没有钥匙时什么都不做。
+func (r *Relay) ClearKey(deviceID string) {
+	var kicked *controllerRecord
+	r.mu.Lock()
+	if d := r.devices[deviceID]; d != nil && d.record.AccessKey != nil {
+		if hash, ok := decodeHash(d.record.AccessKey.CodeHash); ok {
+			delete(r.keyIndex, hash)
+		}
+		d.record.AccessKey = nil
+		d.record.Remembered = nil
+		if err := r.saveLocked(); err != nil {
+			r.log.Warn("access key registry write failed", "error", err)
+		}
+		if d.controller != nil && d.controller.viaKey {
+			kicked = d.controller
+			d.controller = nil
+			d.epoch++
+		}
+	}
+	r.mu.Unlock()
+	revokeController(kicked, ReasonKeyRevoked)
 }
 
 func (r *Relay) BindController(deviceID string, epoch uint64, sessionID string, c *controlConnection) error {
@@ -610,7 +925,7 @@ func (r *Relay) ControllerClaimed(deviceID string) {
 	if d != nil {
 		control = d.control
 		if d.controller != nil {
-			msg = protocol.ControlMessage{Type: "controller.claimed", Epoch: d.controller.epoch, SessionID: d.controller.sessionID, ViewerPublicKey: d.controller.viewerPublicKey}
+			msg = protocol.ControlMessage{Type: "controller.claimed", Epoch: d.controller.epoch, SessionID: d.controller.sessionID, ViewerPublicKey: d.controller.viewerPublicKey, ViaKey: d.controller.viaKey}
 		}
 	}
 	r.mu.RUnlock()
@@ -787,6 +1102,8 @@ func (r *Relay) UnbindController(deviceID string, epoch uint64, c *controlConnec
 	}
 }
 
+// Revoke 是电脑端主动断开(「一键断开当前控制者」 / 停止远程访问):清掉一次性二维码、
+// 断开当前控制者。访问钥匙与记住的手机都保留——要它们也失效用 ClearKey。
 func (r *Relay) Revoke(deviceID, reason string) {
 	r.mu.Lock()
 	d := r.devices[deviceID]
@@ -805,10 +1122,15 @@ func (r *Relay) Revoke(deviceID, reason string) {
 		d.pairing = nil
 	}
 	r.mu.Unlock()
-	if old != nil {
-		_ = old.conn.write(protocol.ControlMessage{Type: "controller.revoked", Epoch: old.epoch, Reason: reason})
-		old.conn.closeConn()
-	}
+	revokeController(old, reason)
+}
+
+// RememberCookie 是给「凭钥匙配对过的手机」发的长期凭据:HttpOnly(页面脚本读不到)、
+// 只随这台设备的 /app/<deviceId>/ 路径发送。之后手机重新打开时凭它自动重新建立会话,
+// 直到电脑端作废钥匙。
+func (r *Relay) RememberCookie(deviceID, token string) *http.Cookie {
+	secure := r.cfg.PublicURL == "" || strings.HasPrefix(r.cfg.PublicURL, "https://")
+	return &http.Cookie{Name: "ea-remote-remember", Value: token, Path: "/app/" + deviceID + "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: rememberCookieMaxAgeSeconds}
 }
 
 func (r *Relay) BindTunnelTicket(ticket string, session *smux.Session) (string, error) {
@@ -869,4 +1191,13 @@ func (r *Relay) Epoch(deviceID string) uint64 {
 		return d.epoch
 	}
 	return 0
+}
+
+// ControllerBound 报告某个纪元的控制通道是否已经登记上。握手完成到登记之间有个很短的窗口,
+// 测试要在这个窗口之后才动中继的状态,否则连接会被按「会话已失效」关掉。
+func (r *Relay) ControllerBound(deviceID string, epoch uint64) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	d := r.devices[deviceID]
+	return d != nil && d.controller != nil && d.controller.conn != nil && d.controller.epoch == epoch
 }

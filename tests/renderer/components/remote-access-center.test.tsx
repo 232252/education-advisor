@@ -7,7 +7,11 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RemoteAccessStatus } from '@shared/remote-protocol'
+import type {
+  RemoteAccessKeyStatus,
+  RemoteAccessStatus,
+  RemotePairingPayload,
+} from '@shared/remote-protocol'
 
 const api = vi.hoisted(() => ({
   status: vi.fn(),
@@ -15,6 +19,9 @@ const api = vi.hoisted(() => ({
   stop: vi.fn(),
   pair: vi.fn(),
   revoke: vi.fn(),
+  keyCreate: vi.fn(),
+  keyShow: vi.fn(),
+  keyRevoke: vi.fn(),
 }))
 const navigate = vi.fn()
 
@@ -39,7 +46,7 @@ import { setWebUiCapabilities } from '../../../src/renderer/lib/runtime-env'
 /** 桌面主窗口 hello 里宣告的能力(remote:* 是 native-device)。 */
 const HOST_CAPABILITIES = ['public-read', 'business-write', 'host-admin', 'native-device']
 
-const pairing = {
+const pairing: RemotePairingPayload = {
   v: 1,
   relay: 'https://ea.qdzwwqd.top',
   deviceId: 'device-1',
@@ -48,6 +55,25 @@ const pairing = {
   sig: 'sig',
   code: 'secret',
   exp: 1999999999,
+}
+
+const NO_KEY: RemoteAccessKeyStatus = {
+  present: false,
+  relaySupported: null,
+  createdAt: null,
+  lastUsedAt: null,
+}
+
+/** 访问钥匙的载荷:没有 exp(长期有效),kind 标明是钥匙。 */
+const keyPayload = {
+  v: 1,
+  relay: 'https://ea.qdzwwqd.top',
+  deviceId: 'device-1',
+  pub: 'pub',
+  eph: 'eph',
+  sig: 'sig',
+  code: 'key-secret',
+  kind: 'key',
 }
 
 function status(partial: Partial<RemoteAccessStatus> = {}): RemoteAccessStatus {
@@ -64,8 +90,27 @@ function status(partial: Partial<RemoteAccessStatus> = {}): RemoteAccessStatus {
     relayAuth: 'off',
     account: null,
     authIssue: null,
+    accessKey: NO_KEY,
+    controllerViaKey: false,
     ...partial,
   }
+}
+
+/** 已生成访问钥匙的在线状态。 */
+function withKey(
+  partial: Partial<RemoteAccessStatus> = {},
+  key: Partial<RemoteAccessKeyStatus> = {},
+): RemoteAccessStatus {
+  return status({
+    ...partial,
+    accessKey: {
+      present: true,
+      relaySupported: true,
+      createdAt: Date.parse('2026-12-05T10:00:00+08:00'),
+      lastUsedAt: null,
+      ...key,
+    },
+  })
 }
 
 function renderCenter(): void {
@@ -233,6 +278,137 @@ describe('RemoteAccessCenter', () => {
     const problem = await screen.findByTestId('remote-access-panel-error')
     expect(problem.textContent).toContain('正在自动重连')
     expect(problem.textContent).not.toContain('failed to ping')
+  })
+
+  describe('访问钥匙', () => {
+    const qrValue = () =>
+      screen
+        .getByRole('img', { name: 'QR code' })
+        .getAttribute('data-qr-value')
+
+    it('还没生成:点「生成访问钥匙」生成并直接出示二维码——长期有效,没有倒计时', async () => {
+      let current = status({ pairing, pairingExpiresAt: Date.now() + 60_000 })
+      api.status.mockImplementation(async () => current)
+      api.keyCreate.mockImplementation(async () => {
+        current = withKey({ state: 'pairing' })
+        return current
+      })
+      api.keyShow.mockResolvedValue(keyPayload)
+      renderCenter()
+      fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+      fireEvent.click(await screen.findByRole('button', { name: '生成访问钥匙' }))
+      await waitFor(() => expect(api.keyCreate).toHaveBeenCalledTimes(1))
+      await screen.findByTestId('remote-access-key-qr')
+      // 与一次性二维码同一个配对页:载荷放在 fragment 里,kind 标明是钥匙。
+      const value = qrValue()!
+      expect(value).toMatch(/^https:\/\/ea\.qdzwwqd\.top\/pair#/)
+      expect(JSON.parse(Buffer.from(new URL(value).hash.slice(1), 'base64url').toString())).toEqual(
+        keyPayload,
+      )
+      expect(screen.getAllByRole('img', { name: 'QR code' })).toHaveLength(1)
+      expect(screen.queryByTestId('remote-access-panel-countdown')).toBeNull()
+      expect(screen.getByTestId('remote-access-key-qr').textContent).toContain('作废后')
+      expect(screen.getByTestId('remote-access-key-qr').innerHTML).not.toContain('key-secret')
+    })
+
+    it('已生成:二维码按需出示、可收起;不出示时界面上没有它', async () => {
+      api.status.mockResolvedValue(withKey())
+      api.keyShow.mockResolvedValue(keyPayload)
+      renderCenter()
+      fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+      fireEvent.click(await screen.findByRole('button', { name: '显示二维码' }))
+      await screen.findByTestId('remote-access-key-qr')
+      expect(api.keyShow).toHaveBeenCalledTimes(1)
+      fireEvent.click(await screen.findByRole('button', { name: '收起二维码' }))
+      await waitFor(() => expect(screen.queryByTestId('remote-access-key-qr')).toBeNull())
+    })
+
+    it('钥匙二维码摆出来时一次性二维码让位;点「再生成」回到一次性二维码', async () => {
+      const paired = { state: 'pairing' as const, pairing, pairingExpiresAt: Date.now() + 60_000 }
+      api.status.mockResolvedValue(withKey(paired))
+      api.keyShow.mockResolvedValue(keyPayload)
+      api.pair.mockResolvedValue(withKey(paired))
+      renderCenter()
+      fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+      fireEvent.click(await screen.findByRole('button', { name: '显示二维码' }))
+      await screen.findByTestId('remote-access-key-qr')
+      expect(screen.queryByTestId('remote-access-panel-countdown')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '再生成' }))
+      await screen.findByTestId('remote-access-panel-countdown')
+      await waitFor(() => expect(screen.queryByTestId('remote-access-key-qr')).toBeNull())
+    })
+
+    it('作废要点两下:第一下只是改成「再点一次确认作废」,第二下才真作废并收起二维码', async () => {
+      let current = withKey()
+      api.status.mockImplementation(async () => current)
+      api.keyShow.mockResolvedValue(keyPayload)
+      api.keyRevoke.mockImplementation(async () => {
+        current = status({})
+        return current
+      })
+      renderCenter()
+      fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+      fireEvent.click(await screen.findByRole('button', { name: '显示二维码' }))
+      await screen.findByTestId('remote-access-key-qr')
+      fireEvent.click(screen.getByRole('button', { name: '作废' }))
+      expect(await screen.findByRole('button', { name: '再点一次确认作废' })).toBeTruthy()
+      expect(api.keyRevoke).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: '再点一次确认作废' }))
+      await waitFor(() => expect(api.keyRevoke).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(screen.queryByTestId('remote-access-key-qr')).toBeNull())
+      expect(await screen.findByRole('button', { name: '生成访问钥匙' })).toBeTruthy()
+    })
+
+    it('中继版本过旧:说明原因,不给生成按钮', async () => {
+      api.status.mockResolvedValue(status({ accessKey: { ...NO_KEY, relaySupported: false } }))
+      renderCenter()
+      fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+      const block = await screen.findByTestId('remote-access-key')
+      await waitFor(() => expect(block.textContent).toContain('中继版本过旧'))
+      expect(screen.queryByRole('button', { name: '生成访问钥匙' })).toBeNull()
+    })
+
+    it('远程访问没在跑时也能先生成钥匙,并提示开启后才能出示二维码', async () => {
+      const idle = { enabled: false, state: 'disabled' as const, connectionMode: 'offline' as const }
+      let current = status(idle)
+      api.status.mockImplementation(async () => current)
+      api.keyCreate.mockImplementation(async () => {
+        current = withKey(idle, { relaySupported: null })
+        return current
+      })
+      api.keyShow.mockResolvedValue(null)
+      renderCenter()
+      fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+      fireEvent.click(await screen.findByRole('button', { name: '生成访问钥匙' }))
+      const block = await screen.findByTestId('remote-access-key')
+      await waitFor(() => expect(block.textContent).toContain('开启远程访问后'))
+      expect(screen.queryByRole('img', { name: 'QR code' })).toBeNull()
+      expect((screen.getByRole('button', { name: '显示二维码' }) as HTMLButtonElement).disabled).toBe(
+        true,
+      )
+    })
+
+    it('凭钥匙连上的控制者:状态旁标明', async () => {
+      api.status.mockResolvedValue(
+        status({ state: 'controlled', controllerEpoch: 2, controllerViaKey: true }),
+      )
+      renderCenter()
+      fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+      expect(await screen.findByText('凭访问钥匙连接')).toBeTruthy()
+    })
+
+    it('「复制链接」把配对链接写进剪贴板', async () => {
+      const writeText = vi.fn(async (_text: string) => {})
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      api.status.mockResolvedValue(withKey())
+      api.keyShow.mockResolvedValue(keyPayload)
+      renderCenter()
+      fireEvent.click(screen.getByRole('button', { name: '远程控制' }))
+      fireEvent.click(await screen.findByRole('button', { name: '显示二维码' }))
+      fireEvent.click(await screen.findByRole('button', { name: '复制链接' }))
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+      expect(writeText.mock.calls[0]![0]).toBe(qrValue())
+    })
   })
 })
 

@@ -52,6 +52,11 @@ type Agent struct {
 	pairingExpires int64
 	// applyRequest 是在途的 apply.create 请求号(实验申请一次性链接)。
 	applyRequest string
+	// accessKey 是访问钥匙(材料 + 签好的载荷),由 Electron 的 keystore 交来;没有钥匙为 nil。
+	accessKey     *agentAccessKey
+	accessKeyUsed int64
+	// controllerViaKey:当前控制者是凭访问钥匙连上的(作废钥匙时要把它断开)。
+	controllerViaKey bool
 	// sendMu 把「密封 + 选通道 + 写出」串行化:d2c 帧的序号顺序等于写出顺序,
 	// 切换握手里的 ready 也才能保证是 WSS 上最后一条下行帧。d2cViaDC 由握手驱动。
 	sendMu   sync.Mutex
@@ -59,6 +64,27 @@ type Agent struct {
 }
 
 type ecdhPrivateKey = ecdh.PrivateKey
+
+// agentAccessKey 是 Agent 手里的访问钥匙:材料加签好的载荷。载荷只签一次——ECDSA 每次签名
+// 的结果都不一样,而二维码上的、发给中继登记的、手机校验的必须是同一份。
+type agentAccessKey struct {
+	material protocol.AccessKeyConfig
+	payload  protocol.RemotePairingPayload
+	since    int64
+}
+
+// newAgentAccessKey 校验材料并签出载荷。createdAt 是电脑端记下的生成时间(> 0 时沿用)。
+func newAgentAccessKey(deviceKey *ecdhPrivateKey, relayURL, deviceID string, material protocol.AccessKeyConfig) (*agentAccessKey, error) {
+	payload, err := protocol.NewAccessKeyPayload(deviceKey, relayURL, deviceID, material)
+	if err != nil {
+		return nil, errors.New("invalid access key")
+	}
+	since := material.CreatedAt
+	if since <= 0 {
+		since = time.Now().Unix()
+	}
+	return &agentAccessKey{material: material, payload: payload, since: since}, nil
+}
 
 func New(cfg protocol.AgentConfig, out io.Writer, logger *slog.Logger) (*Agent, error) {
 	relay, err := protocol.NormalizeRelayURL(cfg.RelayURL)
@@ -92,7 +118,15 @@ func New(cfg protocol.AgentConfig, out io.Writer, logger *slog.Logger) (*Agent, 
 	if cfg.AllowRelay != nil {
 		allowRelay = *cfg.AllowRelay
 	}
-	return &Agent{cfg: cfg, key: key, deviceID: id, origin: u2.Scheme + "://" + u2.Host, out: out, log: logger, allowRelay: allowRelay, status: protocol.AccessStatus{State: "starting", RelayURL: relay, DeviceID: id, ConnectionMode: "offline"}}, nil
+	agent := &Agent{cfg: cfg, key: key, deviceID: id, origin: u2.Scheme + "://" + u2.Host, out: out, log: logger, allowRelay: allowRelay, status: protocol.AccessStatus{State: "starting", RelayURL: relay, DeviceID: id, ConnectionMode: "offline"}}
+	if cfg.AccessKey != nil {
+		accessKey, err := newAgentAccessKey(key, relay, id, *cfg.AccessKey)
+		if err != nil {
+			return nil, err
+		}
+		agent.accessKey = accessKey
+	}
+	return agent, nil
 }
 
 func (a *Agent) event(event protocol.AgentEvent) {
@@ -119,6 +153,26 @@ func (a *Agent) setStatus(state, mode string, err error) {
 		a.status.PairingExpiresAt = 0
 	}
 	a.status.ControllerEpoch = a.epoch
+	a.decorateKeyStatusLocked()
+	status := a.status
+	a.mu.Unlock()
+	a.event(protocol.AgentEvent{Type: "status", Status: mustRaw(status)})
+}
+
+// decorateKeyStatusLocked 填上访问钥匙相关的两个只读字段(不改变连接状态)。
+func (a *Agent) decorateKeyStatusLocked() {
+	if a.accessKey != nil {
+		a.status.AccessKey = &protocol.AccessKeyStatus{CreatedAt: a.accessKey.since, LastUsedAt: a.accessKeyUsed}
+	} else {
+		a.status.AccessKey = nil
+	}
+	a.status.ControllerViaKey = a.controllerViaKey && a.epoch != 0
+}
+
+// publishStatus 按当前连接状态原样再发一次:钥匙信息变了、连接状态没变时用。
+func (a *Agent) publishStatus() {
+	a.mu.Lock()
+	a.decorateKeyStatusLocked()
 	status := a.status
 	a.mu.Unlock()
 	a.event(protocol.AgentEvent{Type: "status", Status: mustRaw(status)})
@@ -138,6 +192,13 @@ var stableSession = 30 * time.Second
 
 func (a *Agent) Run(ctx context.Context) error {
 	a.setStatus("online", "offline", nil)
+	// 启动时就带着钥匙:先把载荷回给 Electron(界面要拿它出二维码)。
+	a.mu.RLock()
+	key := a.accessKey
+	a.mu.RUnlock()
+	if key != nil {
+		a.event(protocol.AgentEvent{Type: "key", Key: mustRaw(key.payload)})
+	}
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {
@@ -204,7 +265,8 @@ func (a *Agent) session(parent context.Context) error {
 		return err
 	}
 	allowRelay := a.allowRelay
-	if err := wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "register", PublicKey: protocol.PublicKey(a.key), Proof: proof, DeviceName: a.cfg.DeviceName, AllowRelay: &allowRelay}); err != nil {
+	// Features 让中继知道这一版桌面端懂访问钥匙(不申报的旧版一注册,中继就清掉钥匙)。
+	if err := wsjson.WriteJSON(ctx, conn, protocol.ControlMessage{Type: "register", PublicKey: protocol.PublicKey(a.key), Proof: proof, DeviceName: a.cfg.DeviceName, AllowRelay: &allowRelay, Features: []string{protocol.FeatureAccessKey}}); err != nil {
 		return err
 	}
 	var registered protocol.ControlMessage
@@ -229,6 +291,8 @@ func (a *Agent) session(parent context.Context) error {
 	a.setStatus("online", "relay", nil)
 	a.log.Debug("device registered", "deviceId", a.deviceID)
 	go a.runTunnel(ctx, conn, registered.TunnelTicket)
+	// 每次注册后把钥匙状态同步给中继:中继重启后靠它恢复;没有钥匙就明确作废。
+	a.syncAccessKey()
 	// 心跳在独立 goroutine 里跑(见 wsjson.Heartbeat):下面的读循环只管读。
 	// 以前 ping 与 Read 在同一个循环里,而 Ping 要靠并发的 Reader 读回 pong——
 	// 上线超过一个心跳间隔后,处理完手里那条消息就停在 Ping 里,之后的消息再也不读。
@@ -335,7 +399,12 @@ func (a *Agent) control(ctx context.Context, conn *websocket.Conn, msg protocol.
 		if msg.Epoch <= a.currentEpoch() {
 			return nil
 		}
-		if err := a.activate(msg.Epoch, msg.ViewerPublicKey); err != nil {
+		if err := a.activate(msg.Epoch, msg.ViewerPublicKey, msg.ViaKey); err != nil {
+			if msg.ViaKey {
+				// 凭钥匙的会话激活不了(钥匙刚被作废):记一笔就好,不必为此拆掉整条控制连接。
+				a.log.Debug("key-based controller could not be activated")
+				return nil
+			}
 			return err
 		}
 		a.setStatus("controlled", "relay", nil)
@@ -352,6 +421,8 @@ func (a *Agent) control(ctx context.Context, conn *websocket.Conn, msg protocol.
 		} else {
 			a.setStatus("online", "offline", nil)
 		}
+	case "key.registered":
+		// 中继确认钥匙已登记;登记失败时中继回 error,与别的控制消息一样只进日志。
 	case "signal":
 		a.mu.RLock()
 		current := a.epoch
@@ -414,21 +485,44 @@ func (a *Agent) clearApplyRequest(requestID string) {
 	a.mu.Unlock()
 }
 
-func (a *Agent) activate(epoch uint64, viewer string) error {
+// errAccessKeyUnavailable:中继说这个会话是凭访问钥匙建立的,本机却没有钥匙(多半刚被作废)。
+var errAccessKeyUnavailable = errors.New("access key unavailable")
+
+// activate 为新的控制者建立会话密钥与通道状态。
+//
+// 一次性二维码(默认):用配对时的主机临时密钥,派生材料是配对码,配对码用后即焚。
+// 凭访问钥匙(viaKey):用钥匙的主机密钥,派生材料是主机公钥——钥匙的码不回给手机
+// (长期有效的秘密只在扫码那一刻出现一次),而且钥匙不消耗,可以一次又一次地配对。
+func (a *Agent) activate(epoch uint64, viewer string, viaKey bool) error {
 	a.mu.RLock()
 	pairing := a.pairing
 	oldLocal := a.local
 	oldPC := a.pc
 	hostPrivate := a.hostPrivateKey
+	accessKey := a.accessKey
 	a.mu.RUnlock()
-	if pairing == nil {
-		return errors.New("pairing unavailable")
+	var host *ecdhPrivateKey
+	var binding string
+	if viaKey {
+		if accessKey == nil {
+			return errAccessKeyUnavailable
+		}
+		var err error
+		if host, err = protocol.ParsePrivateKey(accessKey.material.HostPrivateKey); err != nil {
+			return err
+		}
+		binding = protocol.PublicKey(host)
+	} else {
+		if pairing == nil {
+			return errors.New("pairing unavailable")
+		}
+		var err error
+		if host, err = protocol.ParsePrivateKey(hostPrivate); err != nil {
+			return err
+		}
+		binding = pairing.Code
 	}
-	hostKey, err := protocol.ParsePrivateKey(hostPrivate)
-	if err != nil {
-		return err
-	}
-	key, err := protocol.DeriveKey(hostKey, viewer, a.deviceID, epoch, pairing.Code)
+	key, err := protocol.DeriveKey(host, viewer, a.deviceID, epoch, binding)
 	if err != nil {
 		return err
 	}
@@ -446,9 +540,14 @@ func (a *Agent) activate(epoch uint64, viewer string) error {
 	a.epoch = epoch
 	a.viewerPublic = viewer
 	a.cipher = cipher
-	a.hostPrivateKey = ""
-	a.pairing = nil
-	a.pairingExpires = 0
+	a.controllerViaKey = viaKey
+	if viaKey {
+		a.accessKeyUsed = time.Now().Unix()
+	} else {
+		a.hostPrivateKey = ""
+		a.pairing = nil
+		a.pairingExpires = 0
+	}
 	a.pendingICE = nil
 	a.mu.Unlock()
 	// 新纪元 = 新的密钥与通道状态:下行先回到 WSS,等下一次切换握手再上 DataChannel。
@@ -456,9 +555,62 @@ func (a *Agent) activate(epoch uint64, viewer string) error {
 	return nil
 }
 
-// hostPrivateKey is populated by pair.create and cleared after first claim.
-// It is protected by Agent.mu and never emitted or logged.
+// syncAccessKey 把钥匙状态告诉中继:有钥匙就登记(幂等),没有就作废。
+// 走 writeControl:可能与别的控制消息并发,按 Agent 的惯例串行化。
+func (a *Agent) syncAccessKey() {
+	a.mu.RLock()
+	key := a.accessKey
+	a.mu.RUnlock()
+	if key == nil {
+		_ = a.writeControl(protocol.ControlMessage{Type: "key.revoke"})
+		return
+	}
+	_ = a.writeControl(protocol.ControlMessage{Type: "key.register", RequestID: "sync", Payload: mustRaw(key.payload)})
+}
 
+// SetAccessKey 是 key.set 指令:收下 Electron 交来的钥匙材料,把二维码载荷(key 事件)回过去,
+// 并登记到中继。登记失败(中继离线 / 版本过旧)不影响载荷:下次注册时会再同步一遍。
+func (a *Agent) SetAccessKey(requestID string, material *protocol.AccessKeyConfig) error {
+	if material == nil {
+		return errors.New("access key required")
+	}
+	key, err := newAgentAccessKey(a.key, a.cfg.RelayURL, a.deviceID, *material)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.accessKey = key
+	a.accessKeyUsed = 0
+	a.mu.Unlock()
+	a.event(protocol.AgentEvent{Type: "key", RequestID: requestID, Key: mustRaw(key.payload)})
+	a.publishStatus()
+	a.syncAccessKey()
+	return nil
+}
+
+// RevokeAccessKey 是 key.revoke 指令:丢掉钥匙、让中继作废它。凭这把钥匙连着的控制者
+// 就地断开——不等中继的 key-revoked 通知,免得通知在路上丢了它还挂着。
+func (a *Agent) RevokeAccessKey(requestID string) error {
+	a.mu.Lock()
+	a.accessKey = nil
+	a.accessKeyUsed = 0
+	viaKey := a.controllerViaKey
+	a.mu.Unlock()
+	if viaKey {
+		a.deactivate()
+		a.mu.RLock()
+		mode := a.status.ConnectionMode
+		a.mu.RUnlock()
+		a.setStatus("online", mode, nil)
+	}
+	a.event(protocol.AgentEvent{Type: "key", RequestID: requestID, Key: json.RawMessage("null")})
+	a.publishStatus()
+	a.syncAccessKey()
+	return nil
+}
+
+// hostPrivateKey is populated by pair.create and cleared after the first one-time claim.
+// It is protected by Agent.mu and never emitted or logged.
 func (a *Agent) deactivate() {
 	a.mu.Lock()
 	local := a.local
@@ -469,6 +621,7 @@ func (a *Agent) deactivate() {
 	a.epoch = 0
 	a.cipher = nil
 	a.hostPrivateKey = ""
+	a.controllerViaKey = false
 	a.mu.Unlock()
 	a.setDownlinkDC(false)
 	if local != nil {
@@ -613,6 +766,13 @@ func (a *Agent) Commands(ctx context.Context, in io.Reader) error {
 				a.log.Debug("apply link command failed", "error", err)
 				a.event(protocol.AgentEvent{Type: "log", Message: "apply link command failed"})
 			}
+		case "key.set":
+			if err := a.SetAccessKey(cmd.RequestID, cmd.AccessKey); err != nil {
+				a.log.Debug("access key command failed", "error", err)
+				a.event(protocol.AgentEvent{Type: "log", Message: "access key command failed"})
+			}
+		case "key.revoke":
+			_ = a.RevokeAccessKey(cmd.RequestID)
 		case "shutdown":
 			return nil
 		}

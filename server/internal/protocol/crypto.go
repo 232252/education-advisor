@@ -123,12 +123,32 @@ type signedPairingPayload struct {
 	Expires int64  `json:"exp"`
 }
 
+// signedKeyPayload 是访问钥匙载荷的签名范围:只含公开字段。码是交给中继核对的一次性输入
+// (长期有效的秘密只在扫码那一刻出现一次,手机之后重新连接时手里没有它),所以码不进签名;
+// 钥匙没有有效期,exp 也不进。
+type signedKeyPayload struct {
+	V      int    `json:"v"`
+	Relay  string `json:"relay"`
+	Device string `json:"deviceId"`
+	Pub    string `json:"pub"`
+	Eph    string `json:"eph"`
+	Kind   string `json:"kind"`
+}
+
 func signedPayload(payload RemotePairingPayload) signedPairingPayload {
 	return signedPairingPayload{V: payload.V, Relay: payload.Relay, Device: payload.Device, Pub: payload.Pub, Eph: payload.Eph, Code: payload.Code, Expires: payload.Expires}
 }
 
+// signedMessage 按载荷种类选出被签名的字段。一次性载荷的范围与引入 kind 之前逐字节一致。
+func signedMessage(payload RemotePairingPayload) any {
+	if payload.Kind == AccessKeyKind {
+		return signedKeyPayload{V: payload.V, Relay: payload.Relay, Device: payload.Device, Pub: payload.Pub, Eph: payload.Eph, Kind: payload.Kind}
+	}
+	return signedPayload(payload)
+}
+
 func SignPayload(key *ecdh.PrivateKey, payload RemotePairingPayload) (string, error) {
-	canonical, err := CanonicalJSON(signedPayload(payload))
+	canonical, err := CanonicalJSON(signedMessage(payload))
 	if err != nil {
 		return "", err
 	}
@@ -145,12 +165,31 @@ func SignPayload(key *ecdh.PrivateKey, payload RemotePairingPayload) (string, er
 }
 
 func VerifyPayload(publicKey string, payload RemotePairingPayload) error {
-	canonical, err := CanonicalJSON(signedPayload(payload))
+	canonical, err := CanonicalJSON(signedMessage(payload))
 	if err != nil {
 		return err
 	}
 	hash := sha256.Sum256(canonical)
 	return VerifyHash(publicKey, hash[:], payload.Sig)
+}
+
+// AccessKeyBytes 是访问钥匙的码的长度(256 位随机)。
+const AccessKeyBytes = 32
+
+// NewAccessKeyPayload 用设备身份私钥签出访问钥匙载荷;二维码里装的就是它。
+// 调用方保证 deviceID 与 deviceKey 是同一台设备(Agent 自己算出来的)。
+func NewAccessKeyPayload(deviceKey *ecdh.PrivateKey, relayURL, deviceID string, key AccessKeyConfig) (RemotePairingPayload, error) {
+	raw, err := DecodeBytes(key.Code)
+	if err != nil || len(raw) != AccessKeyBytes {
+		return RemotePairingPayload{}, errors.New("invalid access key code")
+	}
+	host, err := ParsePrivateKey(key.HostPrivateKey)
+	if err != nil {
+		return RemotePairingPayload{}, err
+	}
+	p := RemotePairingPayload{V: Version, Relay: relayURL, Device: deviceID, Pub: PublicKey(deviceKey), Eph: PublicKey(host), Code: key.Code, Kind: AccessKeyKind}
+	p.Sig, err = SignPayload(deviceKey, p)
+	return p, err
 }
 
 func SignNonce(key *ecdh.PrivateKey, nonce string) (string, error) {

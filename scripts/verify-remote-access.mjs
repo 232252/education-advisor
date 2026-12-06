@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Real Electron + Go Relay/Agent probe: QR pairing without a click, relay-first with a
 // seamless P2P switch, controller replacement, relay-only (no WebRTC) environments,
-// account login on the relay, and the one-shot lab application link.
+// account login on the relay, the one-shot lab application link, and the access key
+// (scan once → resume after an agent restart, owner disconnect needs a tap, revoke is final).
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -76,10 +77,13 @@ try {
   if (!result) throw new Error(`Probe exited without result: ${JSON.stringify(exit)}`)
   if (exit.code !== 0 || result.status !== 'PASS') throw new Error(`Probe failed: ${JSON.stringify(result)}`)
   console.log(
-    '[remote-access-probe] PASS: QR pairing (no click), relay-first + P2P switch, replacement, relay-only, relay account login, one-shot lab application link',
+    '[remote-access-probe] PASS: QR pairing (no click), relay-first + P2P switch, replacement, relay-only, relay account login, one-shot lab application link, access key (scan once → resume after an agent restart, owner disconnect needs a tap, revoke is final)',
   )
   console.log(
     `[remote-access-probe] paired in ${JSON.stringify(result.pairedMs)}; P2P switch in ${result.p2p?.upgradeMs}ms; apply link TTL ${result.apply?.ttlSeconds}s`,
+  )
+  console.log(
+    `[remote-access-probe] access key: remembered=${result.accessKey?.remembered} resume-while-connected=${result.accessKey?.resumeBusy} auto-resume=${result.accessKey?.autoResumeMs}ms owner=${result.accessKey?.ownerReason} revoke=${result.accessKey?.revokedReason} resume-after-revoke=${result.accessKey?.resumeAfterRevoke}`,
   )
 } finally {
   if (child && child.exitCode === null) child.kill()

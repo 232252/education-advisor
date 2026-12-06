@@ -1,12 +1,19 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type {
+  RemoteBrowserSession,
+  RemoteSecureDirection,
+  RemoteSecureFrame,
+} from '@shared/remote-protocol'
 import {
   RemoteSecureChannel,
+  classifyRemoteClose,
   getRemotePageContext,
   isControlledDownloadPath,
   readRemoteBrowserSession,
   remoteBasePath,
-  type RemoteBrowserSession,
 } from '../../../src/renderer/lib/remote-transport'
 
 async function makeSession(): Promise<RemoteBrowserSession> {
@@ -142,5 +149,92 @@ describe('remote secure frame', () => {
     session.claim.epoch = 0
     sessionStorage.setItem('ea-remote-session', JSON.stringify(session))
     expect(readRemoteBrowserSession()).toBeNull()
+  })
+
+  /** 与 Agent(Go)共用的会话密钥派生夹具:同一组输入,两边必须算出同一把钥匙。 */
+  const kdf = JSON.parse(
+    readFileSync(join(import.meta.dirname, 'fixtures/remote-key-kdf.json'), 'utf8'),
+  ) as {
+    deviceId: string
+    epoch: number
+    viewerPrivateKey: JsonWebKey
+    hostEphemeralPublicKey: string
+    oneTimeCode: string
+    oneTimeKey: string
+    viaKeyKey: string
+  }
+
+  async function openWithFixtureKey(
+    frame: RemoteSecureFrame,
+    dir: RemoteSecureDirection,
+    keyBase64Url: string,
+  ): Promise<string> {
+    const aad = Buffer.alloc(20 + dir.length)
+    aad.writeUInt32LE(frame.v, 0)
+    aad.writeBigUInt64BE(BigInt(frame.epoch), 4)
+    aad.writeBigUInt64BE(BigInt(frame.seq), 12)
+    aad.write(dir, 20, 'latin1')
+    const key = await webcrypto.subtle.importKey(
+      'raw',
+      Buffer.from(keyBase64Url, 'base64url'),
+      'AES-GCM',
+      false,
+      ['decrypt'],
+    )
+    const plain = await webcrypto.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: Buffer.from(frame.iv, 'base64url'),
+        additionalData: aad,
+        tagLength: 128,
+      },
+      key,
+      Buffer.from(frame.data, 'base64url'),
+    )
+    return Buffer.from(plain).toString('utf8')
+  }
+
+  it('会话密钥与 Agent(Go)一致:一次性二维码用配对码、访问钥匙用主机公钥做派生材料', async () => {
+    for (const viaKey of [false, true]) {
+      const channel = await RemoteSecureChannel.create(
+        {
+          viewerPrivateKey: kdf.viewerPrivateKey,
+          claim: {
+            deviceId: kdf.deviceId,
+            epoch: kdf.epoch,
+            devicePublicKey: 'unused',
+            hostEphemeralPublicKey: kdf.hostEphemeralPublicKey,
+            hostSignature: 'unused',
+            // 钥匙的码不回给手机
+            pairingCode: viaKey ? '' : kdf.oneTimeCode,
+            viaKey,
+            expiresAt: Math.floor(Date.now() / 1000) + 60,
+            iceServers: [],
+            allowRelay: true,
+          },
+        },
+        webcrypto.subtle,
+        'c2d',
+      )
+      const frame = JSON.parse(
+        await channel.encode({ kind: 'rpc', payload: 'hello' }),
+      ) as RemoteSecureFrame
+      const want = viaKey ? kdf.viaKeyKey : kdf.oneTimeKey
+      await expect(openWithFixtureKey(frame, 'c2d', want)).resolves.toBe('{"kind":"rpc","payload":"hello"}')
+      // 两种会话的密钥互不相通:拿另一种的钥匙解不开。
+      const other = viaKey ? kdf.oneTimeKey : kdf.viaKeyKey
+      await expect(openWithFixtureKey(frame, 'c2d', other)).rejects.toThrow()
+    }
+  })
+
+  it('中继的关闭码翻成原因;断网、正常关闭、旧中继的 1008 不是明确原因', () => {
+    expect(classifyRemoteClose(4001)).toBe('replaced')
+    expect(classifyRemoteClose(4002)).toBe('owner')
+    expect(classifyRemoteClose(4003)).toBe('key-revoked')
+    expect(classifyRemoteClose(4004)).toBe('device-offline')
+    expect(classifyRemoteClose(4005)).toBe('session-ended')
+    for (const code of [1000, 1006, 1008, 1011, 4000, 4006, 0]) {
+      expect(classifyRemoteClose(code)).toBeNull()
+    }
   })
 })

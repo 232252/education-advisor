@@ -10,6 +10,9 @@ import {
   createRemoteTransport,
   getRemotePageContext,
   isControlledDownloadPath,
+  navigateToRemoteResume,
+  type RemoteCloseReason,
+  type RemoteTransport,
   readRemoteBrowserSession,
   remoteBasePath,
   type SocketLikeTransport,
@@ -56,6 +59,16 @@ interface IdempotentReplay {
 
 const INITIAL_RECONNECT_DELAY_MS = 500
 const MAX_RECONNECT_DELAY_MS = 30_000
+
+/**
+ * 中继恢复页的地址。连接被中继关闭后手机跳到这里:凭「记住这台手机」的凭据自动重新建立会话
+ * (device-offline / session-ended),或者先给人看一句话、等人点「重新连接」
+ * (replaced / owner / key-revoked)。页面本身由中继提供,见 server/internal/relay/web/resume.js。
+ */
+export function remoteResumeUrl(deviceId: string, reason: RemoteCloseReason | 'ended'): string {
+  const mapped = reason === 'session-ended' ? 'ended' : reason
+  return `/resume?deviceId=${encodeURIComponent(deviceId)}&reason=${mapped}`
+}
 
 function readToken(): string {
   const params = new URLSearchParams(window.location.search)
@@ -185,6 +198,49 @@ export function installWebBridge(): Promise<boolean> {
       }, delay)
     }
 
+    let resumeRequested = false
+    let probing = false
+    /**
+     * 连接被中继关闭:跳到中继的恢复页。那条会话已经不在了,留在应用里只会看到一串「连接已关闭」;
+     * 恢复页会自动重新建立会话(电脑离线 / 会话失效),或者先说明原因、等人点「重新连接」。
+     */
+    const goToResume = (reason: RemoteCloseReason | 'ended'): void => {
+      if (!remote || resumeRequested) return
+      resumeRequested = true
+      closed = true
+      if (!settled) {
+        settled = true
+        firstConnectionFailed = true
+        clearTimeout(timer)
+        resolve(false)
+      }
+      navigateToRemoteResume(remoteResumeUrl(remote.deviceId, reason))
+    }
+    /**
+     * 重连时握手都没成功:浏览器看不到 HTTP 状态码(只给 1006)。带会话 Cookie 探一下应用页,
+     * 分清是手机没网还是会话没了——网络错误照常退避重连;401 说明会话已失效,交给恢复页。
+     */
+    const probeRemoteSession = async (): Promise<void> => {
+      if (probing) return
+      probing = true
+      try {
+        const response = await fetch(remoteBasePath('/'), {
+          method: 'HEAD',
+          cache: 'no-store',
+          credentials: 'same-origin',
+        })
+        if (response.status === 401) {
+          goToResume('ended')
+          return
+        }
+      } catch {
+        /* 手机没网,或中继不通:照常重连 */
+      } finally {
+        probing = false
+      }
+      scheduleReconnect()
+    }
+
     const sendSubscription = (
       socket: SocketLikeTransport,
       channel: string,
@@ -276,7 +332,8 @@ export function installWebBridge(): Promise<boolean> {
       const currentSession = remote ? readRemoteBrowserSession() : null
       // terminal/revoke 后不得复用旧 session 自动重连抢回。
       if (remote && !currentSession) {
-        closed = true
+        // 会话已经不在了:交给恢复页(能凭「记住的手机」恢复就恢复,否则提示重新扫码)。
+        goToResume('ended')
         return
       }
       closed = false
@@ -284,10 +341,12 @@ export function installWebBridge(): Promise<boolean> {
         ? createRemoteTransport(currentSession)
         : new WebSocket(wsUrl)
       socket = ws
+      let opened = false
 
       ws.addEventListener('open', () => {
         // 首次握手超时/失败后迟到的 open 不得改变拒装结果。
         if (firstConnectionFailed) return
+        opened = true
         clearTimeout(timer)
         const reconnected = everOpened
         everOpened = true
@@ -385,7 +444,13 @@ export function installWebBridge(): Promise<boolean> {
         if (socket !== ws) return
         rejectPending()
         socket = null
-        scheduleReconnect()
+        const reason = (ws as RemoteTransport).closeReason
+        if (remote && reason) {
+          goToResume(reason)
+          return
+        }
+        if (remote && !opened && everOpened) void probeRemoteSession()
+        else scheduleReconnect()
       })
     }
 

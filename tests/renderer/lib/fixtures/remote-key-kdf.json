@@ -1,0 +1,16 @@
+{
+  "note": "手机端(TS,remote-transport.ts)与 Agent(Go,protocol.DeriveKey)对同一组输入必须算出同一把会话密钥。",
+  "deviceId": "device-vector",
+  "epoch": 5,
+  "viewerPrivateKey": {
+    "crv": "P-256",
+    "d": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+    "kty": "EC",
+    "x": "UVw9brnjlrkE0_7Kf1T9zQzB6Ze_N13KUVrQpsO0A18",
+    "y": "RTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q"
+  },
+  "hostEphemeralPublicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHxQBRr-xslH4T03b4NTNz9d6_ZhKlSDjV5QCH4MSu57smVoIsfp3BN89zAtQqWZSY_t3Eflfn4pEnFCW5HyJKw",
+  "oneTimeCode": "one-time-code",
+  "oneTimeKey": "eZGG0GLgAx1HOhkSqt4_7UbpHu83e35mFpNnAt5SPwU",
+  "viaKeyKey": "-vJEZcI_U8qZBEBWIN8fDku-TaZLKuQ7hLslLIAULhg"
+}

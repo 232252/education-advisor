@@ -1,7 +1,7 @@
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RemoteBrowserSession } from '../../../src/renderer/lib/remote-transport'
-import type { RemoteInnerMessage } from '../../../src/shared/remote-protocol'
+import type { RemoteCloseReason } from '../../../src/renderer/lib/remote-transport'
+import type { RemoteBrowserSession, RemoteInnerMessage } from '../../../src/shared/remote-protocol'
 import {
   RemoteSecureChannel,
   createRemoteTransport,
@@ -525,5 +525,53 @@ describe('remote transport', () => {
     await flush()
     expect(received).toBeUndefined()
     transport.close()
+  })
+
+  it('中继带着原因关闭(4001–4005):通道记下原因、这条会话终止——桥据此跳到恢复页', async () => {
+    const cases: Array<[number, RemoteCloseReason]> = [
+      [4001, 'replaced'], [4002, 'owner'], [4003, 'key-revoked'], [4004, 'device-offline'], [4005, 'session-ended'],
+    ]
+    for (const [code, reason] of cases) {
+      FakeSocket.instances = []
+      sessionStorage.clear()
+      const transport = createRemoteTransport(session)
+      await flush()
+      FakeSocket.instances[0].open()
+      FakeSocket.instances[0].remoteClose(code)
+      expect(transport.closeReason).toBe(reason)
+      expect(transport.readyState).toBe(3)
+      sessionStorage.setItem('ea-remote-session', JSON.stringify(session))
+      expect(readRemoteBrowserSession()).toBeNull()
+    }
+  })
+
+  it('断网(1006)不算中继的明确关闭:没有原因、会话不作废,桥照常用同一条会话重连', async () => {
+    const transport = createRemoteTransport(session)
+    await flush()
+    FakeSocket.instances[0].open()
+    FakeSocket.instances[0].remoteClose(1006)
+    expect(transport.closeReason).toBeNull()
+    expect(transport.readyState).toBe(3)
+    sessionStorage.setItem('ea-remote-session', JSON.stringify(session))
+    expect(readRemoteBrowserSession()).not.toBeNull()
+  })
+
+  it('旧中继的 1008 照旧当「已被撤销」,但不带原因(旧中继没有恢复页,桥不会乱跳)', async () => {
+    const transport = createRemoteTransport(session)
+    await flush()
+    FakeSocket.instances[0].open()
+    FakeSocket.instances[0].remoteClose(1008)
+    expect(transport.closeReason).toBeNull()
+    expect(transport.readyState).toBe(3)
+    expect(transport.error).toContain('controller session revoked')
+  })
+
+  it('中继的明文 controller.revoked 通知:按通知里的原因收尾(关闭帧可能没送到)', async () => {
+    const transport = createRemoteTransport(session)
+    await flush()
+    FakeSocket.instances[0].open()
+    FakeSocket.instances[0].message(JSON.stringify({ type: 'controller.revoked', epoch: 7, reason: 'key-revoked' }))
+    await vi.waitFor(() => expect(transport.readyState).toBe(3))
+    expect(transport.closeReason).toBe('key-revoked')
   })
 })

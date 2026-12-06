@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type {
+  RemoteAccessKeyPayload,
   RemoteAccessStatus,
   RemoteAgentCommand,
   RemoteAgentConfig,
@@ -23,6 +24,13 @@ import { settingsService } from '../settings-service'
 import { type GatewayHandle, startWebUiGateway } from '../webui/gateway'
 import { remoteWebSecurityHeaders } from '../webui/security'
 import {
+  createRemoteAccessKey,
+  deleteRemoteAccessKey,
+  loadRemoteAccessKey,
+  type RemoteAccessKey,
+  toAccessKeyMaterial,
+} from './access-key'
+import {
   deleteRemoteDeviceIdentity,
   getOrCreateRemoteDeviceIdentity,
   type RemoteDeviceIdentity,
@@ -32,6 +40,7 @@ import {
   loadRelayAccount,
   loginToRelay,
   probeRelayAuth,
+  probeRelayHealth,
   type RelayAccountCredentials,
   RelayAccountError,
   type RelayAccountIssue,
@@ -90,6 +99,7 @@ interface PendingReply<T> {
 
 type PendingPairing = PendingReply<RemotePairingPayload>
 type PendingApply = PendingReply<RemoteApplyPayload>
+type PendingKey = PendingReply<RemoteAccessKeyPayload>
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -124,6 +134,26 @@ function isConnectionMode(value: unknown): value is RemoteConnectionMode {
   return value === 'p2p' || value === 'turn' || value === 'relay' || value === 'offline'
 }
 
+/** 访问钥匙载荷没有 exp(长期有效),所以不沿用一次性二维码的校验。 */
+function isAccessKeyPayload(value: unknown): value is RemoteAccessKeyPayload {
+  return (
+    isRecord(value) &&
+    value.v === 1 &&
+    value.kind === 'key' &&
+    typeof value.relay === 'string' &&
+    typeof value.deviceId === 'string' &&
+    typeof value.pub === 'string' &&
+    typeof value.eph === 'string' &&
+    typeof value.sig === 'string' &&
+    typeof value.code === 'string'
+  )
+}
+
+/** Agent 的 createdAt / lastUsedAt 是 Unix 秒;兼容毫秒。 */
+function unixMillis(value: number): number {
+  return value < 1_000_000_000_000 ? value * 1000 : value
+}
+
 function pairingExpiryMillis(value: number): number {
   return value < 1_000_000_000_000 ? value * 1000 : value
 }
@@ -156,6 +186,14 @@ export class RemoteAccessService {
   private connectionMode: RemoteConnectionMode = 'offline'
   private pendingPairing: PendingPairing | null = null
   private pendingApply: PendingApply | null = null
+  private pendingKey: PendingKey | null = null
+  /** 访问钥匙:材料在 keystore 里(这里留一份只读副本),载荷(二维码内容)由 Agent 签好经 key 事件带回。 */
+  private accessKey: RemoteAccessKey | null = null
+  private accessKeyPayload: RemoteAccessKeyPayload | null = null
+  private accessKeyCreatedAt: number | null = null
+  private accessKeyLastUsedAt: number | null = null
+  private relaySupportsKey: boolean | null = null
+  private controllerViaKey = false
   private operation: Promise<void> = Promise.resolve()
   private lastStartKey: string | null = null
   private relayAuth: RemoteRelayAuth = 'unknown'
@@ -215,12 +253,20 @@ export class RemoteAccessService {
       relayAuth: this.relayAuth,
       account: this.account,
       authIssue: this.authIssue,
+      accessKey: {
+        present: this.accessKey !== null,
+        relaySupported: this.relaySupportsKey,
+        createdAt: this.accessKeyCreatedAt ?? this.accessKey?.createdAt ?? null,
+        lastUsedAt: this.accessKeyLastUsedAt,
+      },
+      controllerViaKey: this.controllerViaKey,
     }
   }
 
   async init(): Promise<void> {
     await this.enqueue(async () => {
       this.account = (await loadRelayAccount())?.username ?? null
+      this.accessKey = await loadRemoteAccessKey()
       await this.syncFromSettingsInner()
     })
   }
@@ -253,8 +299,10 @@ export class RemoteAccessService {
     await this.enqueue(async () => {
       await this.stopInner()
       await deleteRemoteDeviceIdentity()
-      // 「重置」是整体清空:中继账号与手里的 token 一起丢,不留给下一位使用者。
+      // 「重置」是整体清空:中继账号与手里的 token 一起丢,不留给下一位使用者;访问钥匙同理。
       await clearRelayAccount()
+      await deleteRemoteAccessKey()
+      this.forgetAccessKey()
       this.forgetAccountToken()
       this.account = null
       this.authIssue = null
@@ -427,10 +475,88 @@ export class RemoteAccessService {
       this.pairing = null
       this.pairingExpiresAt = null
       this.controllerEpoch = null
+      this.controllerViaKey = false
       this.connectionMode = 'offline'
       if (wasRunning) this.state = 'online'
       this.error = null
     })
+  }
+
+  /**
+   * 生成访问钥匙(已有则不换;要换先作废)。在跑的话把材料交给 Agent(key.set),等它回签好的
+   * 载荷——界面拿它出二维码。没在跑时只存进 keystore,下次启动 Agent 随配置带过去。
+   */
+  async keyCreate(): Promise<RemoteAccessStatus> {
+    await this.enqueue(async () => {
+      if (this.accessKey) return
+      this.accessKey = await createRemoteAccessKey()
+      this.accessKeyCreatedAt = this.accessKey.createdAt
+      this.accessKeyLastUsedAt = null
+      const active = this.agent
+      if (!active || !this.gateway) return
+      let resolve!: (payload: RemoteAccessKeyPayload) => void
+      let reject!: (error: Error) => void
+      const waited = new Promise<RemoteAccessKeyPayload>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      void waited.catch(() => {})
+      const requestId = randomUUID()
+      const timer = setTimeout(() => {
+        if (this.pendingKey?.requestId !== requestId) return
+        this.pendingKey = null
+        reject(new Error('Timed out waiting for the remote access key payload'))
+      }, STARTUP_TIMEOUT_MS)
+      timer.unref?.()
+      this.pendingKey = { requestId, resolve, reject, timer }
+      try {
+        this.sendCommand(active, {
+          type: 'key.set',
+          requestId,
+          accessKey: toAccessKeyMaterial(this.accessKey),
+        })
+      } catch (error) {
+        if (this.pendingKey?.requestId === requestId) this.pendingKey = null
+        clearTimeout(timer)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+      await waited
+    })
+    return this.getStatus()
+  }
+
+  /** 访问钥匙的载荷(二维码内容);没生成、或 Agent 还没回签好的载荷时为 null。 */
+  async keyShow(): Promise<RemoteAccessKeyPayload | null> {
+    return this.accessKeyPayload
+  }
+
+  /**
+   * 作废访问钥匙:从 keystore 删掉,让 Agent 通知中继作废(凭这把钥匙连着的手机随之断开、
+   * 以后不能再凭它恢复)。一次性二维码不受影响。
+   */
+  async keyRevoke(): Promise<RemoteAccessStatus> {
+    await this.enqueue(async () => {
+      this.rejectPendingKey(new Error('Access key revoked'))
+      await deleteRemoteAccessKey()
+      this.forgetAccessKey()
+      const active = this.agent
+      if (active && this.gateway) {
+        try {
+          this.sendCommand(active, { type: 'key.revoke', requestId: randomUUID() })
+        } catch (error) {
+          log('warn', 'remote-access', `key revoke command failed: ${this.safeMessage(error)}`)
+        }
+      }
+      this.controllerViaKey = false
+    })
+    return this.getStatus()
+  }
+
+  private forgetAccessKey(): void {
+    this.accessKey = null
+    this.accessKeyPayload = null
+    this.accessKeyCreatedAt = null
+    this.accessKeyLastUsedAt = null
   }
 
   private requireAgent(): ActiveAgent {
@@ -482,8 +608,10 @@ export class RemoteAccessService {
    * 不开网关、不起 Agent。/health 探测不到时不拦:交给 Agent 自己重试与 401 上报。
    */
   private async prepareAccountToken(relay: NormalizedRemoteRelay): Promise<string> {
-    const auth = await probeRelayAuth(relay.url)
+    const health = await probeRelayHealth(relay.url)
+    const auth = health.auth
     if (auth !== 'unknown') this.relayAuth = auth
+    if (health.accessKey !== null) this.relaySupportsKey = health.accessKey
     if (this.relayAuth === 'off') {
       this.forgetAccountToken()
       this.authIssue = null
@@ -515,6 +643,9 @@ export class RemoteAccessService {
     this.pairing = null
     this.pairingExpiresAt = null
     this.controllerEpoch = null
+    this.controllerViaKey = false
+    this.accessKeyLastUsedAt = null
+    this.accessKeyPayload = null
     this.connectionMode = 'offline'
     this.state = 'starting'
     const bridgeToken = randomBytes(32).toString('base64url')
@@ -564,6 +695,8 @@ export class RemoteAccessService {
         allowRelay,
         // 中继没开登录时不带这个键:Agent 配置里不出现空的登录态字段。
         ...(accountToken ? { accountToken } : {}),
+        // 已生成访问钥匙:Agent 每次注册后向中继登记(中继重启后靠它恢复)。
+        ...(this.accessKey ? { accessKey: toAccessKeyMaterial(this.accessKey) } : {}),
       }
       const processHandle = spawn(agentPath, ['agent'], {
         shell: false,
@@ -697,7 +830,7 @@ export class RemoteAccessService {
     }
     if (
       !isRecord(event) ||
-      !['status', 'pairing', 'log', 'auth', 'apply'].includes(String(event.type))
+      !['status', 'pairing', 'log', 'auth', 'apply', 'key'].includes(String(event.type))
     )
       return
     if (event.type === 'log') {
@@ -708,6 +841,30 @@ export class RemoteAccessService {
     }
     if (event.type === 'auth') {
       this.handleAgentAuthRejection(active)
+      return
+    }
+    if (event.type === 'key') {
+      // 作废的应答:载荷随之作废。
+      if (event.key === null) {
+        this.accessKeyPayload = null
+        const pending = this.pendingKey
+        if (pending && pending.requestId === event.requestId) {
+          this.pendingKey = null
+          clearTimeout(pending.timer)
+          pending.reject(new Error('Access key revoked while it was being created'))
+        }
+        return
+      }
+      // 只认本机设备的、形状完整的载荷:中继发来的别的一律不理。
+      if (!isAccessKeyPayload(event.key) || event.key.deviceId !== this.identity?.deviceId) return
+      this.accessKeyPayload = event.key
+      const pending = this.pendingKey
+      // Agent 启动时回的载荷不带请求号;只要正有生成请求在等,就用它交差。
+      if (pending && (event.requestId === undefined || pending.requestId === event.requestId)) {
+        this.pendingKey = null
+        clearTimeout(pending.timer)
+        pending.resolve(event.key)
+      }
       return
     }
     if (event.type === 'apply') {
@@ -766,6 +923,17 @@ export class RemoteAccessService {
       typeof status.controllerEpoch === 'number' ? status.controllerEpoch : null
     if (isConnectionMode(status.connectionMode)) this.connectionMode = status.connectionMode
     this.error = typeof status.error === 'string' ? this.safeMessage(status.error) : null
+    // 访问钥匙的「上次使用」与「凭钥匙连接」同理:字段不在就是没有。
+    const accessKey = isRecord(status.accessKey) ? status.accessKey : null
+    this.accessKeyCreatedAt =
+      typeof accessKey?.createdAt === 'number' && accessKey.createdAt > 0
+        ? unixMillis(accessKey.createdAt)
+        : null
+    this.accessKeyLastUsedAt =
+      typeof accessKey?.lastUsedAt === 'number' && accessKey.lastUsedAt > 0
+        ? unixMillis(accessKey.lastUsedAt)
+        : null
+    this.controllerViaKey = status.controllerViaKey === true
     if (this.state === 'controlled' && this.controllerEpoch === null) this.state = 'online'
     if (this.state === 'pairing' && !this.pairing) this.state = 'online'
   }
@@ -813,6 +981,9 @@ export class RemoteAccessService {
       this.pairing = null
       this.pairingExpiresAt = null
       this.controllerEpoch = null
+      this.controllerViaKey = false
+      this.accessKeyLastUsedAt = null
+      this.accessKeyPayload = null
       this.connectionMode = 'offline'
       this.state = 'error'
       this.error = this.safeMessage(message)
@@ -823,6 +994,7 @@ export class RemoteAccessService {
   private async stopInner(): Promise<void> {
     this.rejectPendingPairing(new Error('Remote access stopped while pairing'))
     this.rejectPendingApply(new Error('Remote access stopped while creating an apply link'))
+    this.rejectPendingKey(new Error('Remote access stopped while creating the access key'))
     const active = this.agent
     this.agent = null
     const gateway = this.gateway
@@ -836,6 +1008,9 @@ export class RemoteAccessService {
       this.pairing = null
       this.pairingExpiresAt = null
       this.controllerEpoch = null
+      this.controllerViaKey = false
+      this.accessKeyLastUsedAt = null
+      this.accessKeyPayload = null
       this.connectionMode = 'offline'
       this.bridgeToken = ''
       this.state = 'disabled'
@@ -910,12 +1085,23 @@ export class RemoteAccessService {
     pending.reject(error)
   }
 
+  private rejectPendingKey(error: Error): void {
+    const pending = this.pendingKey
+    if (!pending) return
+    this.pendingKey = null
+    clearTimeout(pending.timer)
+    pending.reject(error)
+  }
+
   private secretValues(): string[] {
     const values = [
       this.bridgeToken,
       this.identity?.privateKey ?? '',
       this.pairing?.code ?? '',
       this.accountToken,
+      this.accessKey?.code ?? '',
+      this.accessKey?.hostPrivateKey ?? '',
+      this.accessKeyPayload?.code ?? '',
     ]
     return values.filter((value): value is string => Boolean(value))
   }

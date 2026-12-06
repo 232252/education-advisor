@@ -5,7 +5,7 @@
 - 基线：`origin/main` = `6efb4826`（release 3.3.7-beta.18）
 - 关联文档：[调研报告](../research/2026-12-06-remote-access-reliability-and-speed.md)（现象 → 根因 → 修法 → 验证清单，
   含 Cloudflare 线路实测）、[远程访问与 P2P 中继](../REMOTE_ACCESS.md)、[远程访问部署](../REMOTE_ACCESS_DEPLOYMENT.md)、
-  [ADR 0013](../decisions/0013-lab-applications-and-relay-login.md)
+  [ADR 0013](../decisions/0013-lab-applications-and-relay-login.md)、[ADR 0014](../decisions/0014-remote-access-key-and-resume.md)
 
 ---
 
@@ -17,7 +17,7 @@
 | 批次 | 内容 | 状态 |
 | --- | --- | --- |
 | 第 1 批 `fix/remote-heartbeat-deadlock` | 心跳死锁、隧道重连误关、退避归零、本机网关 RST 丢响应、报错残留与中文提示、重连帧序号 | 已实现（本计划的第一个 PR） |
-| 第 2 批 | 访问钥匙 + 断线自动重连 + 「不抢回」规则 | 待做 |
+| 第 2 批 `feat/remote-access-key` | 访问钥匙 + 断线自动重连 + 「不抢回」规则 | 已实现（叠在第 1 批上的第二个 PR；定稿见 [ADR 0014](../decisions/0014-remote-access-key-and-resume.md)） |
 | 第 3 批 | 哈希静态资源浏览器缓存 + 中继链路压缩 + 首屏字节量度量 | 待做 |
 
 **不在范围**：每台手机一把钥匙（设备列表；数据结构按可扩展设计，界面先做一把）、中继搬迁、Argo、Cloudflare 大陆机房
@@ -43,57 +43,71 @@
 
 ---
 
-## 2. 第 2 批：访问钥匙 + 断线自动重连
+## 2. 第 2 批：访问钥匙 + 断线自动重连（已实现）
+
+本节记的是**实际落地**的设计。与立项时的草案相比有四处改动，理由见 ADR 0014：
+
+- 手机端不再把钥匙码存进 `localStorage`。长期凭据改成中继发的 HttpOnly Cookie（「记住这台手机」），页面脚本读不到；
+  手机端只固定一条公开信息（设备身份公钥）。
+- 不做抢占式的 `ClaimRequest.OnlyIfVacant`。改为独立的恢复接口 `POST /app/<id>/resume`，另一台手机的控制通道还连着时回 409，
+  自动恢复永远不会把正在用的人挤下去。
+- 关闭原因不用「`BindController` 失败时细分字符串」，改为中继主动关闭手机控制通道时带状态码（4001–4005）。
+- IPC 定名 `remote:key-create` / `remote:key-show` / `remote:key-revoke`；一次性二维码的界面文案没有改称「临时二维码」。
 
 ### 2.1 模型
 
-电脑端生成一把**长期有效**的访问钥匙 = 256 位随机码 K + 一对主机 ECDH 密钥（P-256）。私钥材料存 keystore
-（`safeStorage`，沿用 `device-identity.ts` 的做法，键 `ea-remote-access-key-v1`），Agent 启动时经 stdin 配置拿到。
+电脑端生成一把**长期有效**的访问钥匙 = 256 位随机码 + 一对主机 P-256 密钥。材料只在电脑端：主进程存 keystore
+（`safeStorage`，键 `ea-remote-access-key-v1`），Agent 经启动配置拿到、只留内存；中继只存码的散列与公钥一半。
 
-- 手机扫一次后长期可连；「作废」或「重新生成」后旧钥匙立即失效。
-- 一次性二维码保留，用于临时分享（界面改称「临时二维码」）。
+- 手机扫一次后长期可连；「作废」后旧钥匙立即失效（要换新的，作废后重新生成）。
+- 一次性二维码保留，用于临时分享，路径逐字节不变。
 - 仍是每台电脑同一时刻只有一个控制者；新连接照旧提升 epoch、挤掉旧连接。
 
 ### 2.2 协议（`server/internal/protocol/protocol.go`、`src/shared/remote-protocol.ts`）
 
 | 增项 | 用途 |
 | --- | --- |
-| 配对载荷 `Kind: "key"` | 区分钥匙链接与一次性二维码；`exp` 对钥匙不生效 |
-| `ClaimRequest.OnlyIfVacant` | 已有控制者时回 409，防两台设备互相抢回 |
-| `ClaimResponse.ViaKey` / `controller.claimed.ViaKey` | 告诉手机与 Agent 这一会话是凭钥匙建立的 |
-| 控制消息 `key.register` / `key.revoke` | Agent 每次注册后重新登记钥匙（中继只存散列，内存即可，中继重启自动恢复） |
-| Agent 命令 `key.create` / `key.revoke`、`RemoteAgentConfig.AccessKey` | 电脑端生成、作废、携带钥匙 |
+| 配对载荷 `Kind: "key"`（`exp` 对钥匙不生效） | 区分钥匙链接与一次性二维码；签名只盖公开字段 `v, relay, deviceId, pub, eph, kind`，不盖码 |
+| `ClaimResponse.ViaKey` / `controller.claimed.ViaKey` | 这一会话是凭钥匙建立的：控制通道密钥的派生材料是主机公钥而不是配对码 |
+| 控制消息 `key.register` / `key.revoke`（应答 `key.registered` / `error`） | Agent 每次注册后重新登记钥匙（中继重启后靠它恢复） |
+| Agent 命令 `key.set` / `key.revoke`，事件 `key`，`RemoteAgentConfig.AccessKey` | 电脑端生成、作废、携带钥匙；二维码内容（载荷）按需回传 |
+| `register.Features: ["access-key"]`、`/health` 的 `"accessKey": true` | 中继向 Agent 的能力收敛：旧版桌面端一注册就清掉这台设备的钥匙；旧中继上桌面端标「中继版本过旧」 |
 
 ### 2.3 中继（`store.go`、`http.go`）
 
-- `Claim` 支持钥匙码且**不删除**；`OnlyIfVacant` 时已有控制者返回 `ErrBusy`（HTTP 409）。
-- 记录 `epochReason`（claimed / device-offline / expired / owner / key-revoked）；`BindController` 失败时的关闭原因细分为
-  `superseded` / `revoked` / `key-revoked` / `host-offline` / `expired` / `offline`。
-- `Revoke("owner")` 只清一次性码、保留钥匙；`key.revoke` 删除钥匙并挤掉凭它建立的控制者（原因 `key-revoked`）。
+- 钥匙可反复配对、**不消耗**；每次配对给手机发一枚「记住」令牌（只存散列，每台设备最多 8 枚，180 天，恢复时续期）。
+- `POST /app/<id>/resume` 凭记住凭据重新建立会话：409 不抢座、503 电脑离线、401 凭据无效、404 没有这台设备。
+- 关闭手机的控制通道时带状态码：4001 被替换、4002 电脑端断开、4003 钥匙作废、4004 电脑离线、4005 会话失效。
+- `Revoke("owner")` 只清一次性码、保留钥匙；`key.revoke` 删除钥匙、清空记住的手机，并断开凭它连着的控制者。
+- 没有有效会话的**页面导航**（`/app/<id>/…`）回落到恢复页；带有效记住凭据的请求不受未配对入口的限流。
 
 ### 2.4 Agent（`agent.go`）
 
-`activate()` 对 `ViaKey` 会话用钥匙的码与主机私钥派生会话密钥（不消耗）；一次性配对的路径不变。
+`activate()` 对 `ViaKey` 会话用钥匙的主机私钥派生会话密钥；一次性配对的路径不变。钥匙载荷每个进程只签一次（ECDSA 每次签名结果不同，
+二维码上的与中继存的那份必须是同一份）；重复登记同一把钥匙时中继以最新签名为准，记住的手机不受影响。
 
 ### 2.5 手机端
 
-- `web/pair.js`：钥匙载荷在抹掉 fragment 之前存入 `localStorage`。
-- 新增中继托管页 `web/resume.html|js`：对 `/app/<id>/` 的页面导航在会话无效或带 `?reconnect=1` 时返回它，自动用钥匙
-  重新配对（设备离线则退避重试并显示「正在等待电脑上线」；409 显示「另一台设备正在控制」；钥匙作废则清除并提示重扫）。
-- `remote-transport.ts` 按关闭原因区分「可自动恢复」与「终止」：被替换、被电脑端断开的不自动重连，后者给手动「重新连接」按钮。
-- `web-bridge.ts` 在远程页面缺少会话时转入恢复流程；重连带次数上限防循环。
+- `web/pair.js`：钥匙载荷验签、配对后把设备身份公钥固定下来（`localStorage['ea-remote-pins']`）。
+- 新增中继托管的恢复页 `web/resume.html|js`：电脑离线 / 会话失效自动重连（2 秒起退避到 15 秒）；电脑端断开 / 被替换先说明原因、
+  等人点「重新连接」；钥匙作废清掉固定的公钥并提示重扫；409 只给「重试」按钮。
+- `remote-transport.ts`：`classifyRemoteClose` 把关闭码翻成原因；凭钥匙的会话按主机公钥派生密钥；明文 `controller.revoked` 通知兜底。
+- `web-bridge.ts`：连接被中继明确关闭时整页跳到恢复页；重连时握手没成功则带会话 Cookie 发一个 `HEAD`，401 才交给恢复页，
+  没网 / 电脑隧道不通照常退避重连。
 
 ### 2.6 桌面 UI 与 IPC
 
-「访问钥匙」区块（[生成访问钥匙] [显示二维码] [复制链接] [作废]），生成时提示「持有这把钥匙的手机可随时连接，请只扫给
-自己的手机」。新 IPC `remote:keyCreate` / `remote:keyQr` / `remote:keyRevoke`，归入 `native-device` 能力。
+手机图标弹层与设置卡各有「访问钥匙」区块（共用的 `useAccessKey` 与 `AccessKeyQr`）：[生成访问钥匙] / [显示二维码 | 收起二维码] /
+[复制链接] / [作废]（要点两下）。钥匙二维码摆出来时一次性二维码让位。三个 IPC 归入 `native-device` 能力。
 
 ### 2.7 文档与测试
 
-ADR `docs/decisions/0014-…`（记录对 2026-12-02「二维码即一次性授权」的修订）、`REMOTE_ACCESS.md`、
-`REMOTE_ACCESS_DEPLOYMENT.md`、CHANGELOG。测试：`store_test.go` / `http_test.go`（钥匙多次配对、`OnlyIfVacant`、原因码、
-作废）、`agent_test.go`、`tests/main/remote-access-*.test.ts`、两个渲染层用例文件、`remote-transport-p2p.test.ts`；
-`verify:remote-access` 探针加三幕（断开 Agent 控制连接 → 手机自动恢复；电脑端断开 → 不自动重连；作废钥匙 → 提示重扫）。
+[ADR 0014](../decisions/0014-remote-access-key-and-resume.md)、`REMOTE_ACCESS.md`「访问钥匙与恢复」、`REMOTE_ACCESS_DEPLOYMENT.md`、CHANGELOG。
+测试：中继 `access_key_test.go` / `access_key_http_test.go`、Agent `access_key_test.go`、协议与两端共用的密钥派生夹具
+（`protocol/kdf_vector_test.go` + `remote-transport.test.ts`）与验签夹具（`web_test.go` + `key-signature.test.cjs`）；
+主进程 `remote-access-key.test.ts`、`remote-access-service.test.ts`、`remote-access-handlers.test.ts`；渲染层 transport / bridge / 面板 / 设置卡。
+`verify:remote-access` 探针加第四幕：钥匙扫码被记住 → 连着时恢复 409 → 电脑端进程被杀后自动恢复 → 电脑端断开不自动重连 → 作废钥匙彻底失效。
+变异检查 31 条全杀（其中 3 条测试是照着变异结果补强的，1 处测试助手的时序竞态顺手修掉）。
 
 ---
 
@@ -111,7 +125,7 @@ ADR `docs/decisions/0014-…`（记录对 2026-12-02「二维码即一次性授�
 ## 4. 兼容与部署顺序
 
 1. 合并 PR（触发 beta 发版）之前先把对应的中继二进制部署到线上：旧桌面 + 新中继行为不变。
-2. 每批中继重启一次（在线手机断几秒；第 2 批起会自动恢复）。
+2. 每批中继重启一次（在线手机断几秒；第 2 批起凭钥匙配对过的手机会自动恢复）。
 3. 新桌面 + 旧中继：钥匙功能显示「中继版本过旧」；第 1 批的修复在 Agent 侧不依赖中继。
 
 **合并、部署线上中继、拿开发构建连线上中继联调，都要用户先点头。**
@@ -124,7 +138,7 @@ ADR `docs/decisions/0014-…`（记录对 2026-12-02「二维码即一次性授�
 - 每批：`npm run verify:remote-access`、`npm run verify:webui:boot`、`npm test`（改动的渲染层测试另用
   `EA_SLOW_SCHEDULER_DELAY_MS=60` 各跑几遍）、`npm run typecheck`、`npm run lint`、`npm run ipc:contract`、
   `npm run test:drift:check`、`npm run doc:check`（新增文件后先 `npm run doc:stats`）。门禁输出重定向到文件再看退出码。
-- 真机：按调研报告第四节的手动清单逐项记录。
+- 真机：按调研报告第四、五节的手动清单逐项记录。
 
 ---
 
