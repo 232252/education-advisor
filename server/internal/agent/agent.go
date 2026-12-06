@@ -133,6 +133,9 @@ func (a *Agent) emitPairing(p *protocol.RemotePairingPayload, exp int64) {
 	a.setStatus("pairing", "relay", nil)
 }
 
+// stableSession 是「跑够了就算稳定」的会话时长:稳定过的会话结束后,重连退避从头再来。
+var stableSession = 30 * time.Second
+
 func (a *Agent) Run(ctx context.Context) error {
 	a.setStatus("online", "offline", nil)
 	backoff := time.Second
@@ -140,9 +143,14 @@ func (a *Agent) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		started := time.Now()
 		err := a.session(ctx)
 		if ctx.Err() != nil {
 			return nil
+		}
+		// 稳定跑过一段的会话结束后退避从头再来;否则掉线几次攒下的间隔会一直留到应用重启。
+		if time.Since(started) >= stableSession {
+			backoff = time.Second
 		}
 		a.log.Debug("relay control session ended", "error", err)
 		a.setStatus("online", "offline", err)
@@ -220,21 +228,33 @@ func (a *Agent) session(parent context.Context) error {
 	}()
 	a.setStatus("online", "relay", nil)
 	a.log.Debug("device registered", "deviceId", a.deviceID)
-	go a.runTunnel(ctx, registered.TunnelTicket)
-	heartbeat := time.NewTicker(time.Duration(registered.HeartbeatMS) * time.Millisecond)
-	defer heartbeat.Stop()
+	go a.runTunnel(ctx, conn, registered.TunnelTicket)
+	// 心跳在独立 goroutine 里跑(见 wsjson.Heartbeat):下面的读循环只管读。
+	// 以前 ping 与 Read 在同一个循环里,而 Ping 要靠并发的 Reader 读回 pong——
+	// 上线超过一个心跳间隔后,处理完手里那条消息就停在 Ping 里,之后的消息再也不读。
+	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
+	heartbeatDone := make(chan struct{})
+	var heartbeatErr error
+	go func() {
+		defer close(heartbeatDone)
+		heartbeatErr = wsjson.Heartbeat(heartbeatCtx, conn, time.Duration(registered.HeartbeatMS)*time.Millisecond)
+	}()
+	defer func() {
+		stopHeartbeat()
+		<-heartbeatDone
+	}()
 	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-heartbeat.C:
-			if err := conn.Ping(ctx); err != nil {
-				return err
-			}
-		default:
-		}
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			// 心跳超时关掉的连接,报「对端不回应」而不是「连接已关闭」。
+			stopHeartbeat()
+			<-heartbeatDone
+			if heartbeatErr != nil {
+				return heartbeatErr
+			}
 			return err
 		}
 		if typ != websocket.MessageText {
@@ -519,7 +539,9 @@ func (a *Agent) Revoke() error {
 	return a.writeControl(protocol.ControlMessage{Type: "revoke"})
 }
 
-func (a *Agent) runTunnel(ctx context.Context, ticket string) {
+// runTunnel 承载页面与文件的隧道。control 是这条隧道所属会话的控制连接:隧道断了要靠
+// 重连控制连接来换新票,只能动自己这一条。
+func (a *Agent) runTunnel(ctx context.Context, control *websocket.Conn, ticket string) {
 	u, _ := url.Parse(a.cfg.RelayURL)
 	u.Path = "/device/tunnel"
 	u.RawQuery = ""
@@ -537,7 +559,7 @@ func (a *Agent) runTunnel(ctx context.Context, ticket string) {
 	conn, _, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPHeader: hdr, CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		a.log.Debug("tunnel dial failed; reconnecting control for a fresh ticket", "error", err)
-		a.closeControlForTunnelRenewal()
+		a.closeControlForTunnelRenewal(control)
 		return
 	}
 	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
@@ -545,7 +567,7 @@ func (a *Agent) runTunnel(ctx context.Context, ticket string) {
 	if err != nil {
 		a.log.Debug("tunnel upgraded but smux setup failed; reconnecting control for a fresh ticket", "error", err)
 		netConn.Close()
-		a.closeControlForTunnelRenewal()
+		a.closeControlForTunnelRenewal(control)
 		return
 	}
 	a.log.Debug("smux tunnel established")
@@ -553,16 +575,18 @@ func (a *Agent) runTunnel(ctx context.Context, ticket string) {
 	a.log.Debug("smux tunnel closed; reconnecting control for a fresh ticket")
 	_ = session.Close()
 	_ = conn.CloseNow()
-	a.closeControlForTunnelRenewal()
+	a.closeControlForTunnelRenewal(control)
 }
 
-func (a *Agent) closeControlForTunnelRenewal() {
+func (a *Agent) closeControlForTunnelRenewal(control *websocket.Conn) {
 	// A consumed ticket cannot be reused. Closing the control connection
 	// forces registration and issuance of a fresh one-time ticket.
+	// 只关这条隧道所属会话的控制连接:旧会话的隧道协程可能在新会话注册之后才退出,
+	// 那时 a.conn 已经是别人的了。
 	a.mu.RLock()
-	control := a.conn
+	current := a.conn
 	a.mu.RUnlock()
-	if control != nil {
+	if current != nil && current == control {
 		control.CloseNow()
 	}
 }

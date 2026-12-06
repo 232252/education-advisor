@@ -192,6 +192,32 @@ describe('remote transport', () => {
     transport.close()
   })
 
+  it('同一条会话里信令断开重连:上行序号接着数,对端不会把重连后的帧当成重放丢掉', async () => {
+    const first = createRemoteTransport(session)
+    await flush()
+    const firstSocket = FakeSocket.instances[0]!
+    firstSocket.open()
+    first.send('{"id":"1"}')
+    first.send('{"id":"2"}')
+    const reader = wssReader(host)
+    await reader.await((frame) => rpcText(frame) === '{"id":"1"}', 'rpc 1')
+    await reader.await((frame) => rpcText(frame) === '{"id":"2"}', 'rpc 2')
+    const lastSeq = reader.frames.at(-1)!.seq
+    // 网络切换:信令断开(非终态)。桥稍后用同一份会话重建一条通道。
+    firstSocket.remoteClose(1006)
+    const second = createRemoteTransport(session)
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBe(2))
+    const secondSocket = FakeSocket.instances[1]!
+    secondSocket.open()
+    second.send('{"id":"3"}')
+    await vi.waitFor(() => expect(secondSocket.sent.length).toBeGreaterThan(0))
+    // 旧实现里新通道的序号从 1 重来,电脑端那边按重放拒绝——手机上表现为「点了没反应」。
+    const frame = JSON.parse(secondSocket.sent[0]!) as { seq: number }
+    expect(frame.seq).toBeGreaterThan(lastSeq)
+    await expect(host.decode(secondSocket.sent[0]!)).resolves.toEqual({ kind: 'rpc', payload: '{"id":"3"}' })
+    second.close()
+  })
+
   it('P2P 打通后经握手无感切换:offer → ready → go,暂存帧依序补发,WSS 上不再有上行', async () => {
     const transport = createRemoteTransport(session)
     const opens: unknown[] = []

@@ -67,3 +67,21 @@ export function remoteAuthIssueText(status: unknown, t: Translate): string | nul
   const [key, fallback] = AUTH_ISSUE_KEYS[issue]
   return t(key, fallback)
 }
+
+/**
+ * 要给教师看的问题说明(设置分区与手机图标弹层共用);没有问题时为 null。
+ *
+ * Agent 还在、只是连不上中继:说「正在重连」。这一段原因是 Go 的原始报错
+ * (如 failed to ping: …),教师看不懂也无从处理,只留在主进程日志里。
+ * 出错状态才显示主进程给的说明:登录类的本来就是中文,Agent 崩溃详情留给排查。
+ */
+export function remoteProblemText(status: unknown, t: Translate): string | null {
+  const authIssue = remoteAuthIssueText(status, t)
+  if (authIssue !== null) return authIssue
+  if (!status || typeof status !== 'object') return null
+  const remote = status as { state?: unknown; connectionMode?: unknown; error?: unknown }
+  if (remote.state === 'online' && remote.connectionMode === 'offline') {
+    return t('remote.problem.reconnecting', '与中继的连接中断，正在自动重连…')
+  }
+  return remote.state === 'error' && typeof remote.error === 'string' ? remote.error : null
+}

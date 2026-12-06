@@ -297,6 +297,38 @@ describe('RemoteAccessService', () => {
     })
   })
 
+  it('Agent 的状态是整份快照：Go 把零值字段整个省略，字段不在就是「没有」', async () => {
+    settings.general.remoteAccessEnabled = true
+    await service.start()
+    // 照 Go 侧 setStatus 的真实形状(omitempty):有值才带字段,绝不会发 null。
+    child.emitStdout({
+      type: 'status',
+      status: {
+        enabled: true,
+        state: 'online',
+        connectionMode: 'offline',
+        error: 'failed to ping: use of closed network connection',
+      },
+    })
+    expect(service.getStatus()).toMatchObject({
+      state: 'online',
+      connectionMode: 'offline',
+      error: 'failed to ping: use of closed network connection',
+    })
+    // 重连成功后的下一条状态里没有 error 字段:旧报错必须跟着消失。
+    child.emitStdout({ type: 'status', status: { enabled: true, state: 'online', connectionMode: 'relay' } })
+    expect(service.getStatus()).toMatchObject({ state: 'online', connectionMode: 'relay', error: null })
+
+    child.emitStdout({
+      type: 'status',
+      status: { enabled: true, state: 'controlled', controllerEpoch: 5, connectionMode: 'relay' },
+    })
+    expect(service.getStatus()).toMatchObject({ state: 'controlled', controllerEpoch: 5 })
+    // 控制者断开:epoch 回到 0,Go 不带这个字段——留着旧值的话「一键断开」按钮一直可点。
+    child.emitStdout({ type: 'status', status: { enabled: true, state: 'online', connectionMode: 'offline' } })
+    expect(service.getStatus()).toMatchObject({ state: 'online', controllerEpoch: null })
+  })
+
   it('pairing.exp 秒与毫秒统一为毫秒状态，过期后清除二维码', async () => {
     settings.general.remoteAccessEnabled = true
     await service.start()

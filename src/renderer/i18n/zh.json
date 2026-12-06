@@ -1324,6 +1324,7 @@
   "remote.mode.turn": "TURN 加密中继",
   "remote.mode.relay": "WSS 加密中继",
   "remote.mode.offline": "离线",
+  "remote.problem.reconnecting": "与中继的连接中断，正在自动重连…",
   "page.settings.webui.title": "本机 WebUI 与远程访问",
   "page.settings.webui.lanTitle": "局域网访问",
   "page.settings.webui.lanDesc": "同一局域网里的手机、电脑浏览器打开；外网访问请用下面的远程访问。",

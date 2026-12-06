@@ -13,6 +13,7 @@ import {
   isRemoteOnline,
   remoteAuthIssueText,
   remoteModeText,
+  remoteProblemText,
   remoteStateText,
 } from '../../../lib/remote-status-text'
 import { btnStyle, cn, INPUT_SM } from '../../../lib/ui-utils'
@@ -260,8 +261,8 @@ export function RemoteAccessSection({
         path="general.remoteStatus"
         label={t('remote.status', '远程状态')}
         description={
-          authIssue ||
-          status?.error ||
+          // 登录问题与「正在重连」都用本地化提示,不摆主进程转来的原始报错。
+          remoteProblemText(status, t) ||
           (online
             ? remoteModeText(status.connectionMode, t)
             : t('remote.notStarted', '尚未开始远程访问'))

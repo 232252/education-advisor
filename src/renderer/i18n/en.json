@@ -1325,6 +1325,7 @@
   "remote.mode.turn": "TURN encrypted relay",
   "remote.mode.relay": "WSS encrypted relay",
   "remote.mode.offline": "Offline",
+  "remote.problem.reconnecting": "Connection to the relay lost — reconnecting automatically…",
   "page.settings.webui.title": "Local Web UI & remote access",
   "page.settings.webui.lanTitle": "LAN access",
   "page.settings.webui.lanDesc": "Open from phones and browsers on the same network. For internet access, use remote access below.",

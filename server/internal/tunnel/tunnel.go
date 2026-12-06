@@ -3,6 +3,7 @@ package tunnel
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -192,7 +193,7 @@ func DialGateway(stream *smux.Stream, bridgeToken, gatewayURL string) error {
 	out.Host = u.Host
 	upgrade := strings.EqualFold(req.Header.Get("Upgrade"), "websocket")
 	out.Close = !upgrade
-	if err := out.Write(conn); err != nil {
+	if err := writeGatewayRequest(conn, out); err != nil {
 		conn.Close()
 		return fmt.Errorf("write gateway request: %w", err)
 	}
@@ -204,6 +205,29 @@ func DialGateway(stream *smux.Stream, bridgeToken, gatewayURL string) error {
 	_, _ = io.Copy(stream, conn)
 	_ = conn.Close()
 	return nil
+}
+
+// maxBufferedRequestBytes 以内的请求把请求头与正文攒成一次写出;更大的(上传)照旧边读边写。
+const maxBufferedRequestBytes = 32 << 10
+
+// writeGatewayRequest 把请求写给 loopback 网关。
+//
+// 小请求必须一次写完:网关读到请求头就可能应答并关闭连接,晚一步才到的正文留在内核
+// 接收缓冲里。Windows 关闭这种连接时发的是 RST 而不是 FIN,已经发回来的响应会随之
+// 被丢弃——Agent 这边读到 0 字节就报「连接被重置」,中继那头只能回 502
+// 「device tunnel unavailable」。带正文的小请求(提交、导入)因此会偶发失败。
+// 大请求的正文网关本来就要读完,不存在这个窗口。
+func writeGatewayRequest(conn net.Conn, out *http.Request) error {
+	if out.ContentLength < 0 || out.ContentLength > maxBufferedRequestBytes {
+		return out.Write(conn)
+	}
+	var buf bytes.Buffer
+	buf.Grow(int(out.ContentLength) + 1024)
+	if err := out.Write(&buf); err != nil {
+		return err
+	}
+	_, err := conn.Write(buf.Bytes())
+	return err
 }
 
 // HandleConnection is the Agent-side accept loop. Read-ahead is avoided here

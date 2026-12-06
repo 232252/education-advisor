@@ -181,6 +181,20 @@ go      控制端经 DataChannel 发出，是它上面的第一条；随后补�
   `<数据目录>/lab/applications.json`（主进程持有、原子写，**不写台账 `lab.json`**）。详见 [ADR 0013](decisions/0013-lab-applications-and-relay-login.md)。
 - 状态码给申请人的含义：410 链接已使用或过期、503 设备离线、409 正在提交或实验室已关闭、429 太频繁、400 内容不合规。
 
+## 心跳与重连
+
+- 控制通道的三条 WebSocket（电脑端 ↔ Relay 的 `/device`、手机 ↔ Relay 的 `/app/<id>/ws`、Relay 对设备的探测）都用
+  `wsjson.Heartbeat`：**心跳在独立 goroutine 里 ping，读循环只管读**。所用库 `coder/websocket` 的 `Ping` 自己不读连接，pong 要靠并发的
+  `Reader` 读回来；和 `Read` 放进同一个循环会互相等待（2026-12-06 之前即如此：上线 25 秒后处理完手里那条消息就停住）。
+- 每次 ping 带 2× 心跳间隔的超时；超时即 `CloseNow()`（`Close` 要先等对方回关闭帧，读循环占着读锁时白等 5 秒）。
+  Cloudflare 会关闭空闲约 100 秒的 WebSocket，25 秒的心跳同时满足这一条。
+- 电脑端掉线后按 1 秒起、翻倍到 30 秒退避重连；稳定跑过 30 秒的会话结束后退避归零。
+- 手机在同一会话内重连时上行序号接着上次的地方数（标签页 `sessionStorage` 的 `ea-remote-uplink-seq`），对端仍按 epoch 严格递增地防重放。
+- 电脑端 → 本机网关：32 KiB 以内的请求头与正文攒成一次写。分两次写时网关可能读完请求头就应答并关闭，晚到的正文留在内核接收缓冲里，
+  Windows 关闭这种连接发的是 RST，已经发回的响应随之为弃（Relay 回 502 `device tunnel unavailable`）。
+- Agent 的状态事件是整份快照：Go 的 `omitempty` 把零值字段整个省略，消费方按「字段不在 = 没有」理解（只在字段显式为 `null` 时才清空的话，
+  重连成功后旧报错会一直挂在界面上）。
+
 ## 安全与隐私
 
 - 控制通道：P2P 使用 DTLS；WSS 回退使用上述应用层加密。中继优先时首屏走的就是这条加密 WSS。

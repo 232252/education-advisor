@@ -236,7 +236,8 @@ func (s *Server) visitor(w http.ResponseWriter, req *http.Request, deviceID stri
 		return
 	}
 	conn.SetReadLimit(protocol.MaxSecureFrameBytes)
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	ctrl := &controlConnection{send: func(ctx context.Context, v any) error { return wsjson.WriteJSON(ctx, conn, v) }, close: func() { _ = conn.Close(websocket.StatusPolicyViolation, "controller replaced") }}
 	if err := s.Relay.BindController(deviceID, epoch, sessionID, ctrl); err != nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, "epoch rejected")
@@ -247,22 +248,15 @@ func (s *Server) visitor(w http.ResponseWriter, req *http.Request, deviceID stri
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 		s.Relay.UnbindController(deviceID, epoch, ctrl)
 	}()
-	heartbeat := time.NewTicker(s.Relay.cfg.Heartbeat)
-	defer heartbeat.Stop()
-	deadline := time.NewTimer(s.Relay.cfg.Heartbeat * 3)
-	defer deadline.Stop()
+	// 心跳在独立 goroutine 里跑(见 wsjson.Heartbeat),手机不回 pong 时由它关闭连接;
+	// 下面的读循环只管读。以前 ping 与 Read 在同一个循环里:路由完心跳到期后的第一帧
+	// 就停在 Ping 里,之后手机发来的帧再也不读。
+	go func() { _ = wsjson.Heartbeat(ctx, conn, s.Relay.cfg.Heartbeat) }()
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
 			return
 		}
-		if !deadline.Stop() {
-			select {
-			case <-deadline.C:
-			default:
-			}
-		}
-		deadline.Reset(s.Relay.cfg.Heartbeat * 3)
 		if typ != websocket.MessageText {
 			_ = conn.Close(websocket.StatusUnsupportedData, "text required")
 			return
@@ -270,13 +264,6 @@ func (s *Server) visitor(w http.ResponseWriter, req *http.Request, deviceID stri
 		if err := s.Relay.RouteSecure(deviceID, epoch, data, true); err != nil {
 			_ = conn.Close(websocket.StatusPolicyViolation, "routing rejected")
 			return
-		}
-		select {
-		case <-heartbeat.C:
-			if err := conn.Ping(ctx); err != nil {
-				return
-			}
-		default:
 		}
 	}
 }
@@ -401,19 +388,9 @@ func (s *Server) device(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *Server) deviceHeartbeat(ctx context.Context, conn *websocket.Conn) {
-	t := time.NewTicker(s.Relay.cfg.Heartbeat)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := conn.Ping(ctx); err != nil {
-				_ = conn.Close(websocket.StatusPolicyViolation, "heartbeat timeout")
-				return
-			}
-		}
-	}
+	// 设备端的读循环在 device() 里;这里只负责 ping,设备不回 pong 就把连接关掉。
+	// 以前 Ping 没有超时:设备不再读的时候这里永远等下去,那条连接也永远不被收尾。
+	_ = wsjson.Heartbeat(ctx, conn, s.Relay.cfg.Heartbeat)
 }
 
 func (s *Server) deviceTunnel(w http.ResponseWriter, req *http.Request) {
