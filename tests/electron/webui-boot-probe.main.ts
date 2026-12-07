@@ -1642,6 +1642,123 @@ async function probeRemoteFace(rendererRoot: string): Promise<Record<string, unk
 }
 
 /**
+ * 中继自己提供的三个入口页(配对 / 恢复 / 申请)在手机宽度下的布局。这几页不在应用里,应用页面的手机宽度扫描覆盖不到它们;
+ * 配对页曾整页横向溢出(输入框写死 cols=70)、内容贴着屏幕左缘(没套 <main>)、输入框是浏览器默认的 13px 等宽字
+ * (iOS 上聚焦会把整页放大)。这里经真中继取回这三页,按三种手机宽度各量一遍:不横向溢出;正文离屏幕左右边缘至少 12px;
+ * 输入控件字号不小于 16px;按钮与链接不小于 48px 高;实验标签不折成几行;viewport 带 viewport-fit=cover;关掉了下拉刷新;
+ * 页面没有控制台报错。
+ * 恢复页不带设备号时只有「去配对页」链接,申请页没有申请码时表单是隐藏的——量之前先把它们显示出来(只看布局,不走流程)。
+ */
+async function probeRelayEntryPages(relayOrigin: string): Promise<Record<string, unknown>> {
+  const entrySession = session.fromPartition(`ea-webui-probe-entry-${process.pid}`)
+  const sampleChoice = `(() => {
+    const label = document.createElement('label'); label.className = 'choice';
+    const box = document.createElement('input'); box.type = 'checkbox';
+    const text = document.createElement('span'); text.textContent = ${JSON.stringify('测绘小灯泡的伏安特性曲线（实验名称较长，用来检验换行）')};
+    const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = '电学';
+    label.append(box, text, tag);
+    document.getElementById('experiments').append(label);
+  })()`
+  const pages = [
+    { name: 'pair', route: '/pair', prepare: '' },
+    { name: 'resume', route: '/resume', prepare: `document.getElementById('retry').hidden = false` },
+    {
+      name: 'apply',
+      route: '/apply',
+      prepare: `document.getElementById('form').hidden = false; document.getElementById('catalogState').textContent = ''; ${sampleChoice}`,
+    },
+  ]
+  const viewports = [
+    [390, 844],
+    [375, 667],
+    [320, 568],
+  ]
+  const measure = `(() => {
+    const shown = (element) => { const rect = element.getBoundingClientRect(); return rect.width > 0 && rect.height > 0; };
+    const box = (element) => { const rect = element.getBoundingClientRect(); return { tag: element.tagName.toLowerCase() + (element.id ? '#' + element.id : ''), right: rect.right, height: rect.height, fontSize: parseFloat(getComputedStyle(element).fontSize) }; };
+    const documentElement = document.documentElement;
+    const mains = [...document.querySelectorAll('main')];
+    const main = mains.length === 1 ? mains[0] : null;
+    const mainStyle = main ? getComputedStyle(main) : null;
+    const wide = [...document.querySelectorAll('body *')]
+      .filter((element) => shown(element) && element.getBoundingClientRect().right > documentElement.clientWidth + 0.5)
+      .slice(0, 3)
+      .map(box);
+    const controls = [...document.querySelectorAll('input, textarea, select')]
+      .filter((element) => shown(element) && element.type !== 'checkbox' && element.type !== 'radio')
+      .map(box);
+    const taps = [...document.querySelectorAll('button, a')].filter(shown).map(box);
+    const tags = [...document.querySelectorAll('.tag')].filter(shown).map((element) => ({ height: element.getBoundingClientRect().height, lineHeight: parseFloat(getComputedStyle(element).lineHeight) }));
+    return {
+      viewportWidth: documentElement.clientWidth,
+      overflowX: Math.max(documentElement.scrollWidth, document.body.scrollWidth) - documentElement.clientWidth,
+      wide,
+      mains: mains.length,
+      inset: main ? Math.min(parseFloat(mainStyle.paddingLeft), parseFloat(mainStyle.paddingRight)) : 0,
+      minControlFontSize: controls.reduce((min, item) => Math.min(min, item.fontSize), Infinity),
+      minTapHeight: taps.reduce((min, item) => Math.min(min, item.height), Infinity),
+      wrappedTags: tags.filter((tag) => tag.height > tag.lineHeight + 1).length,
+      viewportFitCover: /viewport-fit\\s*=\\s*cover/.test((document.querySelector('meta[name="viewport"]') || { content: '' }).content),
+      overscrollContained: [documentElement, document.body].some((element) => getComputedStyle(element).overscrollBehaviorY === 'contain'),
+    };
+  })()`
+  type Measurement = {
+    viewportWidth: number
+    overflowX: number
+    wide: Array<{ tag: string; right: number }>
+    mains: number
+    inset: number
+    minControlFontSize: number
+    minTapHeight: number
+    wrappedTags: number
+    viewportFitCover: boolean
+    overscrollContained: boolean
+  }
+  const readable = (value: number) => (Number.isFinite(value) ? String(value) : '-')
+  const pagesSummary: Record<string, Record<string, string>> = {}
+  const problems: string[] = []
+  for (const [width, height] of viewports) {
+    // 每种宽度单开一个窗口:创建时给的内容尺寸是准的;建好再改尺寸,在 Windows 上会和页面加载抢先后。
+    const win = new BrowserWindow({
+      width,
+      height,
+      useContentSize: true,
+      show: false,
+      webPreferences: { preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true, session: entrySession, backgroundThrottling: false },
+    })
+    try {
+      let consoleErrors: string[] = []
+      // Electron 45 起 level 是字符串;旧版是数字(3 = error)。两种都认。
+      win.webContents.on('console-message', (event) => {
+        if (event.level === 'error' || event.level === 3) consoleErrors.push(String(event.message || '').slice(0, 200))
+      })
+      for (const page of pages) {
+        consoleErrors = []
+        await win.loadURL(`${relayOrigin}${page.route}`)
+        if (page.prepare) await win.webContents.executeJavaScript(page.prepare)
+        const measured = (await win.webContents.executeJavaScript(measure)) as Measurement
+        const label = `${page.name} ${width}x${height}`
+        pagesSummary[page.name] ??= {}
+        pagesSummary[page.name][`${width}x${height}`] = `overflow=${measured.overflowX} inset=${measured.inset} font=${readable(measured.minControlFontSize)} tap=${readable(measured.minTapHeight)}`
+        // 竖向滚动条占位时 clientWidth 会窄十几像素;只防「窗口根本不是手机宽度」。
+        if (measured.viewportWidth > width || measured.viewportWidth < width - 20) problems.push(`${label}: viewport is ${measured.viewportWidth}px wide, expected about ${width}`)
+        if (measured.overflowX > 0) problems.push(`${label}: page scrolls sideways by ${measured.overflowX}px (${measured.wide.map((item) => `${item.tag} to ${Math.round(item.right)}px`).join(', ')})`)
+        if (measured.mains !== 1 || measured.inset < 12) problems.push(`${label}: content is not inset from the screen edge (main=${measured.mains}, inset=${measured.inset})`)
+        if (measured.minControlFontSize < 16) problems.push(`${label}: a text control uses ${measured.minControlFontSize}px type (iOS zooms the whole page in below 16px)`)
+        if (measured.minTapHeight < 48) problems.push(`${label}: a button or link is only ${measured.minTapHeight}px tall`)
+        if (measured.wrappedTags > 0) problems.push(`${label}: ${measured.wrappedTags} experiment tag(s) wrap onto several lines`)
+        if (!measured.viewportFitCover) problems.push(`${label}: viewport meta lacks viewport-fit=cover`)
+        if (!measured.overscrollContained) problems.push(`${label}: pull-to-refresh is not disabled`)
+        if (consoleErrors.length) problems.push(`${label}: console errors ${JSON.stringify(consoleErrors)}`)
+      }
+    } finally {
+      if (!win.isDestroyed()) win.destroy()
+    }
+  }
+  return { status: problems.length ? 'FAIL' : 'PASS', problems, pages: pagesSummary }
+}
+
+/**
  * 远程面的连接中心(第二段):真实 Go 中继 + 真实 Agent 接在真远程网关前面。
  * 中继替身验的是网关这一侧的口径(洗头、外部前缀、可嵌入);这一段验的是接上真中继之后仍然成立——
  * 配对页换到中继会话、应用页面经隧道挂出来、设置里的连接中心经真隧道加载出面板。
@@ -1740,6 +1857,8 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     phoneSession.webRequest.onErrorOccurred((details) => {
       requestErrors.push(`${details.method} ${requestPath(details.url)} -> ${details.error}`)
     })
+    // 中继自己的入口页(配对 / 恢复 / 申请)先在手机宽度下量一遍:这几页不在应用里,应用页面的扫描看不到它们。
+    const entryPages = await probeRelayEntryPages(relayOrigin)
 
     relayWin = new BrowserWindow({
       width: 430,
@@ -1893,7 +2012,9 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
       storedAuthCookies: storedCookies.filter((item) => /^dsh-auth-/.test(item)),
       blockedMessages: consoleErrors.filter((message) => /Content Security Policy|frame-ancestors|X-Frame-Options/i.test(message)).slice(0, 10),
       consoleErrors: consoleErrors.slice(0, 10),
+      entryPages,
     }
+    assert.equal(entryPages.status, 'PASS', `relay entry pages at phone widths: ${JSON.stringify(entryPages)}`)
     assert.ok(String(ui.landedPath).startsWith(`${externalBasePath}/`), `phone did not land on the app through the relay: ${JSON.stringify(result)}`)
     assert.equal(result.relaySessionCookie, true, `relay session cookie missing after pairing: ${JSON.stringify(storedCookies)}`)
     assert.deepEqual(result.storedAuthCookies, [], `upstream login cookie leaked into the phone browser: ${JSON.stringify(storedCookies)}`)

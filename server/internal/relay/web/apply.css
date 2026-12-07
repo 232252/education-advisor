@@ -1,12 +1,20 @@
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
+/* 关掉手机浏览器的「下拉刷新」:申请码读过就从地址栏抹掉了,填到一半被下拉刷新,表单和链接一起没了。 */
+html, body { overscroll-behavior-y: contain; }
 body {
   margin: 0;
   font: 16px/1.6 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   background: #f6f7f9;
   color: #1f2933;
 }
-main { max-width: 34rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+/* 页面铺到屏幕边缘(viewport-fit=cover),刘海与 home 条让出来;没有这两样的设备上就是普通内边距。 */
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 1.25rem 1rem 3rem;
+  padding: max(1.25rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(3rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
 h1 { font-size: 1.4rem; margin: 0.5rem 0; }
 .lead, .fine, .muted { color: #52606d; }
 .fine { font-size: 0.78rem; margin-top: 1.5rem; }
@@ -29,6 +37,7 @@ legend { font-size: 0.9rem; padding: 0 0.3rem; }
   display: flex;
   align-items: flex-start;
   gap: 0.6rem;
+  min-height: 2.75rem;
   padding: 0.6rem 0.7rem;
   border: 1px solid #cbd2d9;
   border-radius: 0.5rem;
@@ -36,10 +45,12 @@ legend { font-size: 0.9rem; padding: 0 0.3rem; }
   cursor: pointer;
 }
 .choice input { width: 1.15rem; height: 1.15rem; margin: 0.25rem 0 0; flex: none; accent-color: #2563eb; }
-.choice .tag { font-size: 0.75rem; color: #52606d; }
+/* 标签不参与收缩:否则实验名一长,它会被挤成一字一行。 */
+.choice .tag { flex: none; white-space: nowrap; font-size: 0.75rem; color: #52606d; }
 button {
   margin-top: 1.25rem;
   width: 100%;
+  min-height: 3rem;
   font: inherit;
   font-weight: 600;
   padding: 0.8rem 1rem;
