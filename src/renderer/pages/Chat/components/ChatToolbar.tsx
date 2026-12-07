@@ -10,7 +10,7 @@ import { memo, type ReactNode, useState } from 'react'
 import { Button } from '../../../components/Button'
 import { ConfirmDialog } from '../../../components/ConfirmDialog'
 import { ModelSelector } from '../../../components/ModelSelector'
-import { useT } from '../../../i18n'
+import { tr, useT } from '../../../i18n'
 import { cn } from '../../../lib/ui-utils'
 
 interface ChatToolbarProps {
@@ -74,11 +74,8 @@ export const ChatToolbar = memo(function ChatToolbar({
   const { t } = useT()
   const allowed = reasoningLevels ?? THINKING_LEVELS
   const shownThinking = effectiveThinkingLevel(thinkingLevel, allowed)
-  const thinkingTitle =
-    shownThinking === thinkingLevel
-      ? t('page.chat.toolbar.thinkingLevel', '思考级别')
-      : t('page.chat.toolbar.thinkingUnsupported', '这个模型没有当前档，这一轮按关闭发送')
   const thinkingLabel = t('page.chat.thinking', '思考')
+  const thinkingLevelAria = t('page.chat.toolbar.thinkingLevel', '思考级别')
   const thinkingLabels: Record<(typeof THINKING_ORDER)[number], string> = {
     off: t('page.chat.toolbar.think.off', '关'),
     minimal: t('page.chat.toolbar.think.minimal', '最少'),
@@ -88,6 +85,18 @@ export const ChatToolbar = memo(function ChatToolbar({
     xhigh: t('page.chat.toolbar.think.xhigh', '最高'),
     max: t('page.chat.toolbar.think.max', '极限'),
   }
+  const levelName = (level: string) =>
+    thinkingLabels[level as (typeof THINKING_ORDER)[number]] ?? level
+  // 所选档该模型没有时，下拉显示实际会发的那一档，提示写明原选的是什么、这一轮按什么发。
+  // 不能关闭思考的模型（MiniMax-M3.1-Flash 等）没有「关」，最低可用档才是这一轮真正发出的。
+  const thinkingTitle =
+    shownThinking === thinkingLevel
+      ? thinkingLevelAria
+      : tr(
+          'page.chat.toolbar.thinkingUnsupported',
+          { wanted: levelName(thinkingLevel), actual: levelName(shownThinking) },
+          '这个模型没有「{wanted}」这一档，这一轮按「{actual}」发送',
+        )
   const modeLabels: Record<(typeof MODE_ORDER)[number], string> = {
     standard: t('page.chat.toolbar.mode.standard', '普通'),
     plan: t('page.chat.toolbar.mode.plan', '计划'),
@@ -124,6 +133,7 @@ export const ChatToolbar = memo(function ChatToolbar({
     <select
       value={shownThinking}
       onChange={onThinkingLevelChange}
+      aria-label={thinkingLevelAria}
       className={cn(
         SELECT_BASE,
         'px-2 py-1.5 focus:outline-none focus:border-blue-500 transition-colors',

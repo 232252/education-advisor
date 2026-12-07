@@ -1764,7 +1764,7 @@
   "page.chat.files.saveAs": "另存",
   "page.chat.files.saveAsFailed": "另存失败",
   "page.chat.slash.aria": "斜杠指令",
-  "page.chat.toolbar.thinkingUnsupported": "这个模型没有当前档，这一轮按关闭发送",
+  "page.chat.toolbar.thinkingUnsupported": "这个模型没有「{wanted}」这一档，这一轮按「{actual}」发送",
   "page.chat.toolbar.think.off": "关",
   "page.chat.toolbar.think.minimal": "最少",
   "page.chat.toolbar.think.low": "低",

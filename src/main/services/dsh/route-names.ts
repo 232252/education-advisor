@@ -8,6 +8,13 @@
 // 把映射表注入进来 —— 于是共享的是规则，不是设置读取。
 // =============================================================
 
+import {
+  effectiveThinkingLevel,
+  supportedThinkingLevels,
+  THINKING_LEVELS,
+  type ThinkingLevelMap,
+} from '@shared/thinking-levels'
+
 export interface DshRoute {
   /** 交给 initialize 的 provider（dsh 侧路由 key） */
   providerId: string
@@ -54,18 +61,23 @@ export function applyDshRoute(
  * reasoning_effort 字段上）。宿主看不到 dsh 的档位枚举，但目录就在 app 里 ——
  * 模型自带的 thinkingLevelMap 即权威来源。
  *
- * 所以：档位缺失、'off'、或该模型不给这一档 ⇒ 返回 undefined（省略该字段，退回
- * 模型默认档）。少一档比整轮打挂好；模型目录整个缺失（自定义模型）时按名字透传，
- * 因为没有任何依据可以否定它。
+ * 所选档该模型没有时，升到它之上最近的可用档（「关」没有就落到最低可用档），
+ * 与对话工具栏显示的是同一档。以前这里是省略字段 = 厂商默认档，而厂商默认往往是
+ * 最贵的最高档（MiniMax-M3.1-Flash 不能关闭思考，默认 max）。
+ * 「关」= 不带字段（dsh 的 initialize 不认 off）：模型支持关闭时 pi-ai 据此发关闭。
+ * 模型目录整个缺失（自定义模型）时按名字透传，因为没有任何依据可以否定它；
+ * 不认识的档位名与不推理的模型不带字段。
  */
 export function dshReasoningEffort(
-  thinkingLevelMap: Partial<Record<string, string | null>> | undefined,
+  thinkingLevelMap: ThinkingLevelMap | undefined,
   thinking: string | undefined,
+  opts: { reasoning?: boolean } = {},
 ): string | undefined {
-  if (!thinking || thinking === 'off') return undefined
-  if (thinkingLevelMap === undefined) return thinking
-  const mapped = thinkingLevelMap[thinking]
-  // 目录里显式给 null = 这一档该模型不走
-  if (mapped === null) return undefined
-  return mapped ?? undefined
+  if (!thinking || opts.reasoning === false) return undefined
+  // 没有目录（自定义模型）时按名字透传，但 initialize 不认 off：关闭就是不带字段
+  if (thinkingLevelMap === undefined) return thinking === 'off' ? undefined : thinking
+  if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) return undefined
+  const level = effectiveThinkingLevel(thinking, supportedThinkingLevels(thinkingLevelMap))
+  if (level === 'off') return undefined
+  return thinkingLevelMap[level] || level
 }

@@ -6,7 +6,7 @@ import type { Api, Model } from '@main/services/llm-contracts'
 
 import { getModel, getModels } from '@earendil-works/pi-ai/compat'
 import { catalogUsdPerMillionToPerToken } from '@shared/model-cost'
-import { visibleThinkingLevels } from '@shared/thinking-levels'
+import { supportedThinkingLevels } from '@shared/thinking-levels'
 import type { ModelInfo } from '@shared/types'
 import { errText } from '../../utils/err-text'
 // OLLAMA_OPENAI_BASE_URL 从 ollama/constants 导入(而非 ollama-service 单例入口):
@@ -146,7 +146,8 @@ export function buildStaticModelInfos(models: Model<Api>[]): ModelInfo[] {
     costCacheWrite: catalogUsdPerMillionToPerToken(m.cost.cacheWrite),
     supportsReasoning: m.reasoning,
     supportsImage: m.input.includes('image'),
-    reasoningLevels: m.thinkingLevelMap ? visibleThinkingLevels(m.thinkingLevelMap) : undefined,
+    // 不推理的模型只有「关」：pi-ai 对它一个思考参数都不发
+    reasoningLevels: m.reasoning ? supportedThinkingLevels(m.thinkingLevelMap) : ['off'],
     baseUrl: m.baseUrl,
   }))
 }

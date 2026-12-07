@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { catalogUsdPerMillionToPerToken } from '@shared/model-cost'
+import { supportedThinkingLevels, type ThinkingLevelMap } from '@shared/thinking-levels'
 
 export interface DshCatalogProvider {
   id: string
@@ -168,6 +169,7 @@ function toCatalogModel(raw: Record<string, unknown>): DshCatalogModel | null {
   const cost = (raw.cost && typeof raw.cost === 'object' ? raw.cost : {}) as Record<string, unknown>
   const input = Array.isArray(raw.input) ? raw.input.map((x) => String(x)) : ['text']
   const reasoning = raw.reasoning
+  const thinkingLevelMap = raw.thinkingLevelMap
   const supportsReasoning =
     reasoning === true || (reasoning !== false && reasoning != null && reasoning !== 'off')
   return {
@@ -178,9 +180,15 @@ function toCatalogModel(raw: Record<string, unknown>): DshCatalogModel | null {
     maxTokens: num(raw.maxTokens, 128000),
     input,
     supportsReasoning,
-    reasoningLevels: Array.isArray((raw as { reasoningLevels?: unknown }).reasoningLevels)
-      ? (raw as { reasoningLevels: unknown[] }).reasoningLevels.map((x) => String(x))
-      : undefined,
+    // 档位表在 pi-ai 的模型对象上叫 thinkingLevelMap（以前读的 reasoningLevels 字段并不存在，
+    // 于是永远为空，对话工具栏对每个目录模型都放开全部 7 档）。不推理的模型只有「关」。
+    reasoningLevels: supportsReasoning
+      ? supportedThinkingLevels(
+          thinkingLevelMap && typeof thinkingLevelMap === 'object'
+            ? (thinkingLevelMap as ThinkingLevelMap)
+            : undefined,
+        )
+      : ['off'],
     // batch97: 目录标价是美元/百万 token,须换算为每 token(与 pi-ai 同口径),
     // 否则界面 formatCost 乘回百万后 $0.30 显示 $300000。
     costPerInputToken: catalogUsdPerMillionToPerToken(num(cost.input, 0)),

@@ -223,7 +223,7 @@ describe('piAIService 流式后端选择', () => {
     expect(state.dshOpts).not.toHaveProperty('agentsHome')
   })
 
-  it('界面上选的推理档位随 initialize 定死进子进程；模型不支持的档省略', async () => {
+  it('界面上选的推理档位随 initialize 定死进子进程；模型没有的档升到最近的可用档', async () => {
     state.backend = 'dsh'
     const { piAIService } = await import('../../src/main/services/pi-ai-service')
     await drain(piAIService.chatStream({ ...request('deepseek', 'x'), thinking: 'high' }))
@@ -232,9 +232,10 @@ describe('piAIService 流式后端选择', () => {
     await drain(piAIService.chatStream({ ...request('deepseek', 'x'), thinking: 'low' }))
     expect(state.dshBuilt).toBe(2)
     expect((state.dshOpts as { reasoningEffort?: string }).reasoningEffort).toBe('low')
-    // 该模型目录里这一档显式为 null ⇒ 不发给 dsh（发出去整轮会被打挂）
+    // 该模型目录里这一档显式为 null ⇒ 升到它之上最近的可用档 high（发出去的仍是模型支持的值）。
+    // 以前这里是省略字段 = 厂商默认档，而厂商默认往往是最贵的最高档。
     await drain(piAIService.chatStream({ ...request('deepseek', 'x'), thinking: 'medium' }))
-    expect((state.dshOpts as { reasoningEffort?: string }).reasoningEffort).toBeUndefined()
+    expect((state.dshOpts as { reasoningEffort?: string }).reasoningEffort).toBe('high')
   })
 
   it('没传 maxTokens 时用设置和模型目录里较大的那个', async () => {

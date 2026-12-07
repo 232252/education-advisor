@@ -31,20 +31,48 @@ import { dshReasoningEffort } from '../route-names'
 
 describe('dshReasoningEffort（app 档位 → dsh initialize 值）', () => {
   const MAP = { high: 'high', low: 'low', medium: null } as const
+  // MiniMax（中国）目录里的 MiniMax-M3.1-Flash：思考不能关闭
+  const CANNOT_TURN_OFF = {
+    off: null,
+    minimal: null,
+    low: 'low',
+    medium: 'medium',
+    high: 'high',
+    xhigh: 'xhigh',
+    max: 'max',
+  }
   it('模型支持的档位取其目录里的映射值', () => {
     expect(dshReasoningEffort(MAP, 'high')).toBe('high')
     expect(dshReasoningEffort({ high: 'xhigh' }, 'high')).toBe('xhigh')
   })
-  it('off / 未给档位 / 目录显式 null ⇒ 省略字段而不是整轮打挂', () => {
+  it('「关」与未给档位不带字段：关闭就是不带参数，不整轮打挂', () => {
     expect(dshReasoningEffort(MAP, 'off')).toBeUndefined()
     expect(dshReasoningEffort(MAP, undefined)).toBeUndefined()
-    expect(dshReasoningEffort(MAP, 'medium')).toBeUndefined()
   })
-  it('目录里查不到这一档同样省略（宁缺勿炸）', () => {
-    expect(dshReasoningEffort(MAP, 'minimal')).toBeUndefined()
+  it('目录里没有这一档时升到它之上最近的可用档，不再退回厂商默认', () => {
+    // 缺陷形态：以前省略字段 = 厂商默认档，而厂商默认往往是最贵的最高档
+    expect(dshReasoningEffort(MAP, 'medium')).toBe('high')
+    expect(dshReasoningEffort(MAP, 'minimal')).toBe('low')
   })
-  it('无目录信息（自定义模型）时按名字透传，没有依据否定它', () => {
+  it('不能关闭思考的模型上选了「关」，发最低可用档（MiniMax-M3.1-Flash）', () => {
+    expect(dshReasoningEffort(CANNOT_TURN_OFF, 'off')).toBe('low')
+    expect(dshReasoningEffort(CANNOT_TURN_OFF, 'minimal')).toBe('low')
+  })
+  it('目录没写的基础档按原名发，「关」仍然是不带字段', () => {
+    expect(dshReasoningEffort({ xhigh: 'xhigh', max: 'max' }, 'medium')).toBe('medium')
+    expect(dshReasoningEffort({ xhigh: 'xhigh', max: 'max' }, 'off')).toBeUndefined()
+  })
+  it('不认识的档位名省略（宁缺勿炸）', () => {
+    expect(dshReasoningEffort(MAP, 'ultra')).toBeUndefined()
+  })
+  it('模型不推理时不带档位：dsh 对非推理模型只认 off，发了就是整轮失败', () => {
+    // azure/gpt-5-chat-latest 是 reasoning: false 却带着 {"off":null}
+    expect(dshReasoningEffort({ off: null }, 'medium', { reasoning: false })).toBeUndefined()
+    expect(dshReasoningEffort({ off: null }, 'off', { reasoning: false })).toBeUndefined()
+  })
+  it('无目录信息（自定义模型）时按名字透传，没有依据否定它；「关」例外——initialize 不认 off', () => {
     expect(dshReasoningEffort(undefined, 'high')).toBe('high')
+    expect(dshReasoningEffort(undefined, 'off')).toBeUndefined()
   })
 })
 describe('dshRouteFor', () => {
