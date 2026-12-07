@@ -56,6 +56,11 @@ ipcMain.on = ((channel: string, listener: (...args: any[]) => any) => {
 }) as typeof ipcMain.on
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+/**
+ * console-message 的 level:Electron 45 起是字符串('error'),旧版是数字(3 = error)。两种都认——
+ * 只比数字的那一版在 Electron 45 下永远不成立,「浏览器拦了东西 / 控制台报错」那几项检查一直在收集空列表。
+ */
+const isErrorLevel = (level: unknown): boolean => level === 'error' || level === 3
 async function withTimeout<T>(promise: Promise<T>, label: string, ms = 30_000): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   try {
@@ -454,7 +459,7 @@ async function probeHttpsBrowser(options: {
     assert.equal(browserWindow.webContents.getLastWebPreferences().preload, undefined)
     assert.equal(browserWindow.webContents.getLastWebPreferences().nodeIntegration, false)
     browserWindow.webContents.on('console-message', (event) => {
-      if (event.level === 3) browserErrors.push(String(event.message || ''))
+      if (isErrorLevel(event.level)) browserErrors.push(String(event.message || ''))
     })
     browserWindow.webContents.on('preload-error', (_event, _path, error) => {
       throw new Error(`${marker}: unexpected HTTPS preload error: ${error.message}`)
@@ -850,7 +855,7 @@ async function run(): Promise<Record<string, unknown>> {
   assert.equal(win.webContents.getLastWebPreferences().nodeIntegration, false)
   win.webContents.on('console-message', (event) => {
     const message = String(event.message || '')
-    if (event.level === 3) rendererErrors.push(message)
+    if (isErrorLevel(event.level)) rendererErrors.push(message)
   })
   win.webContents.on('preload-error', (_event, _path, error) => {
     throw new Error(`${marker}: unexpected preload error: ${error.message}`)
@@ -1565,7 +1570,7 @@ async function probeRemoteFace(rendererRoot: string): Promise<Record<string, unk
   const consoleAll: string[] = []
   phoneWin.webContents.on('console-message', (event) => {
     consoleAll.push(`${event.level}:${String(event.message || '').slice(0, 220)}`)
-    if (event.level === 3) consoleErrors.push(String(event.message || ''))
+    if (isErrorLevel(event.level)) consoleErrors.push(String(event.message || ''))
   })
   await phoneWin.loadURL(`${relayOrigin}${externalBasePath}/__probe-frame`)
 
@@ -1868,7 +1873,7 @@ async function probeRemoteFaceViaRelay(relayBin: string): Promise<Record<string,
     })
     const consoleErrors: string[] = []
     relayWin.webContents.on('console-message', (event) => {
-      if (event.level === 3) consoleErrors.push(String(event.message || '').slice(0, 300))
+      if (isErrorLevel(event.level)) consoleErrors.push(String(event.message || '').slice(0, 300))
     })
 
     const encoded = Buffer.from(JSON.stringify(pairing), 'utf8').toString('base64url')
