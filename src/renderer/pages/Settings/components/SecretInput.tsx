@@ -13,6 +13,10 @@ export interface SecretInputProps {
   placeholder?: string
   onBlur?: () => void
   inputClassName?: string
+  /** 输入框的 id(外面用 <label htmlFor>、探针按 id 找它时用) */
+  id?: string
+  /** 外层容器追加的类(要让输入框在父级的 flex 里撑开时用) */
+  className?: string
 }
 
 export function SecretInput({
@@ -21,12 +25,15 @@ export function SecretInput({
   placeholder,
   onBlur,
   inputClassName,
+  id,
+  className,
 }: SecretInputProps) {
   const { t } = useT()
   const [revealed, setRevealed] = useState(false)
   return (
-    <div className="flex items-center gap-1.5">
+    <div className={cn('flex items-center gap-1.5', className)}>
       <input
+        id={id}
         type={revealed ? 'text' : 'password'}
         value={value}
         placeholder={placeholder ?? t('common.unset', '未设置')}
@@ -40,7 +47,8 @@ export function SecretInput({
         <button
           type="button"
           onClick={() => setRevealed((r) => !r)}
-          className="text-[10px] text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 px-1.5 transition-colors"
+          // 窄屏(紧凑布局)下不低于 40px —— 手机上原样只有十几像素高,点不着(ADR 0015)
+          className="text-[10px] text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 px-1.5 transition-colors max-md:min-h-10 max-md:px-2.5"
         >
           {revealed
             ? t('page.settings.secret.hide', '隐藏')

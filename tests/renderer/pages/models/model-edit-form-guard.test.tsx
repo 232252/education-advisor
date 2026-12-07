@@ -21,9 +21,13 @@ const toastMocks = vi.hoisted(() => ({
   info: vi.fn(),
 }))
 
+vi.mock('../../../../src/renderer/lib/ipc-client', async () =>
+  (await import('../../helpers/models-api-mock')).mockIpcClient,
+)
 vi.mock('../../../../src/renderer/stores/toastStore', () => ({ toast: toastMocks }))
 
-import { ProviderCard } from '../../../../src/renderer/pages/Models/components/ProviderCard'
+import { resetModelsApiMocks } from '../../helpers/models-api-mock'
+import { ProviderEditor } from '../../../../src/renderer/pages/Models/components/ProviderEditor'
 
 const MODEL: ModelInfo = {
   id: 'my-model',
@@ -34,8 +38,11 @@ const MODEL: ModelInfo = {
   maxOutputTokens: 4096,
   costPerInputToken: 0,
   costPerOutputToken: 0,
+  costCacheRead: 0,
+  costCacheWrite: 0,
   supportsReasoning: false,
   supportsImage: false,
+  baseUrl: '',
   isCustom: true,
 }
 
@@ -49,13 +56,11 @@ const PROVIDER: ProviderInfo = {
 
 function mount(onUpdate = mocks.update) {
   render(
-    <ProviderCard
+    <ProviderEditor
       provider={PROVIDER}
-      expanded
       models={[MODEL]}
       modelsLoading={false}
       apiKeyInput=""
-      onExpand={() => {}}
       onApiKeyChange={() => {}}
       onTest={() => {}}
       onDeleteKey={() => {}}
@@ -72,13 +77,14 @@ function numberInputs(): HTMLInputElement[] {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetModelsApiMocks()
   mocks.update.mockResolvedValue(true)
 })
 afterEach(() => {
   cleanup()
 })
 
-describe('ProviderCard 模型编辑 — 防呆与失败保留', () => {
+describe('模型编辑(ProviderEditor → ModelTable)— 防呆与失败保留', () => {
   it('清空上下文窗口: 前端拒绝不发 IPC,编辑态保留', async () => {
     mount()
     fireEvent.change(numberInputs()[0], { target: { value: '' } })

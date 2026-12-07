@@ -18,6 +18,7 @@ import {
   dshCredentialEnvName,
   dshRouteKey,
   envKeyedProviders,
+  modelsSlice,
   providersWithKeys,
 } from './provider-patch'
 import {
@@ -45,6 +46,91 @@ function keyedProviderIds(): Set<string> {
   return new Set([...providersWithKeys(), ...envKeyedProviders()])
 }
 
+/** 应用自己存的一条自定义模型（settings.models.customModels[providerId] 的一项） */
+interface StoredCustomModel {
+  id: string
+  name?: string
+  contextWindow?: number
+  maxOutputTokens?: number
+  supportsReasoning?: boolean
+  supportsImage?: boolean
+  costPerInputToken?: number
+  costPerOutputToken?: number
+  api?: string
+  baseUrl?: string
+}
+
+/**
+ * 应用里给这家服务商存的自定义模型。它们存在 settings 里，只有被运行时「钉」进
+ * 官方 profile 之后才会出现在 profile 的模型行里——刚添加的那一会儿两边对不上。
+ * 设置文件是外部数据：不是对象、没有 id 的条目直接丢掉。
+ */
+function storedCustomModels(providerId: string): StoredCustomModel[] {
+  const entries = modelsSlice()?.customModels?.[providerId]
+  if (!Array.isArray(entries)) return []
+  return entries.filter(
+    (entry): entry is StoredCustomModel =>
+      !!entry &&
+      typeof entry === 'object' &&
+      typeof (entry as { id?: unknown }).id === 'string' &&
+      (entry as { id: string }).id.length > 0,
+  )
+}
+
+function profileModelIds(route: Record<string, unknown>): string[] {
+  const ids: string[] = []
+  if (Array.isArray(route.models)) {
+    for (const row of route.models) {
+      if (row && typeof row === 'object' && typeof (row as { id?: unknown }).id === 'string') {
+        ids.push((row as { id: string }).id)
+      }
+    }
+  }
+  if (route.modelOverrides && typeof route.modelOverrides === 'object') {
+    ids.push(...Object.keys(route.modelOverrides as Record<string, unknown>))
+  }
+  return ids
+}
+
+/**
+ * 设置里的自定义模型 → 模型信息。与 profile 行的口径一致：目录里没有的用保守默认
+ * （32768 / 4096）；id 与目录模型相同的字段缺省时沿用目录值。
+ */
+function storedCustomModelInfo(
+  entry: StoredCustomModel,
+  providerId: string,
+  catalog: DshCatalogModel[],
+  routeBase: string,
+): ModelInfo {
+  const base = catalog.find((m) => m.id === entry.id)
+  return {
+    id: entry.id,
+    name: entry.name || base?.name || entry.id,
+    providerId,
+    api: entry.api || base?.api || 'openai-completions',
+    contextWindow: positive(entry.contextWindow, base?.contextWindow ?? 32768),
+    maxOutputTokens: positive(entry.maxOutputTokens, base?.maxTokens ?? 4096),
+    costPerInputToken: nonNegative(entry.costPerInputToken, base?.costPerInputToken ?? 0),
+    costPerOutputToken: nonNegative(entry.costPerOutputToken, base?.costPerOutputToken ?? 0),
+    costCacheRead: base?.costCacheRead ?? 0,
+    costCacheWrite: base?.costCacheWrite ?? 0,
+    supportsReasoning: entry.supportsReasoning ?? false,
+    supportsImage: entry.supportsImage ?? false,
+    reasoningLevels: base?.reasoningLevels,
+    baseUrl: entry.baseUrl || base?.baseUrl || routeBase,
+    isCustom: true,
+  }
+}
+
+/** 设置里的数字是外部数据：不是正的有限数就用回退值 */
+function positive(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
+function nonNegative(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
+}
+
 export async function listDshProviders(): Promise<ProviderInfo[]> {
   const catalog = await ensureDshCatalogReady()
   const catalogProviders = catalog.listProviders()
@@ -59,7 +145,15 @@ export async function listDshProviders(): Promise<ProviderInfo[]> {
     const route = profile[id] ?? {}
     const models = Array.isArray(route.models) ? route.models.length : 0
     const catalogModels = catalog.listModels(id)
-    const count = modelCount || models || catalogModels.length
+    let count = modelCount || models || catalogModels.length
+    // 设置里的自定义模型还没被钉进 profile 时不在上面的数里，按 id 补进去
+    const counted = new Set([...catalogModels.map((m) => m.id), ...profileModelIds(route)])
+    for (const entry of storedCustomModels(id)) {
+      if (!counted.has(entry.id)) {
+        counted.add(entry.id)
+        count += 1
+      }
+    }
     const hasFree = catalogModels.some(
       (m) => m.costPerInputToken === 0 && m.costPerOutputToken === 0,
     )
@@ -84,6 +178,10 @@ export async function listDshProviders(): Promise<ProviderInfo[]> {
     const row = profile[id]
     const display = typeof row.displayName === 'string' && row.displayName ? row.displayName : id
     add(id, display, Array.isArray(row.models) ? row.models.length : 0)
+  }
+  // 只在设置里有自定义模型的服务商（目录和 profile 都还没有它）也列出来
+  for (const [id, entries] of Object.entries(modelsSlice()?.customModels ?? {})) {
+    if (Array.isArray(entries) && entries.length > 0) add(id, id, 0)
   }
   return out
 }
@@ -124,6 +222,13 @@ export async function listDshModels(providerId: string): Promise<ModelInfo[]> {
     )
     if (merged) byId.set(id, merged)
   }
+  // 应用里刚添加的自定义模型：要等运行时把它钉进 profile 才会有上面那些行。
+  // 不在这里补上，「添加模型」成功了表里却没有它，对话的下拉里也选不到。
+  // 只补还没有的 id——目录里的模型与已经钉进 profile 的行照旧。
+  for (const entry of storedCustomModels(providerId)) {
+    if (byId.has(entry.id)) continue
+    byId.set(entry.id, storedCustomModelInfo(entry, providerId, catalogModels, routeBase))
+  }
   return [...byId.values()]
 }
 
@@ -142,6 +247,9 @@ export function dshModelAcceptsImages(providerId: string, modelId: string): bool
     .listModels(providerId)
     .find((item) => item.id === modelId)
   if (model) return model.input.includes('image')
+  // 应用里存的自定义模型按教师声明的算（它还没被钉进 profile 时，profile 里没有这一行）
+  const stored = storedCustomModels(providerId).find((entry) => entry.id === modelId)
+  if (stored) return stored.supportsImage === true
   if (!sdkProfileDir) return false
   const route = readLlmProviders(sdkProfileDir)[providerId]
   const rows = Array.isArray(route?.models) ? (route.models as Record<string, unknown>[]) : []

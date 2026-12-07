@@ -108,11 +108,31 @@ describe('useModelsData', () => {
       // 已配置 provider 会触发批量模型加载
       expect(mocks.listModels).toHaveBeenCalledWith('openai')
 
-      // hidden 的 provider 进入 hiddenProviders,不参与分组
-      expect(result.current.hiddenProviders.map((p) => p.id)).toEqual(['hidden-one'])
-      // 按有无 API Key 分组(hidden-one 被排除在 visible 之外)
-      expect(result.current.configuredProviders.map((p) => p.id)).toEqual(['openai'])
-      expect(result.current.unconfiguredProviders.map((p) => p.id)).toEqual(['anthropic'])
+      // 一张列表:默认筛选下列出全部没隐藏的,已配置的排前面;已隐藏的不在这里
+      expect(result.current.filter).toBe('all')
+      expect(result.current.listedProviders.map((p) => p.id)).toEqual(['openai', 'anthropic'])
+      // 筛选条上的数字:已隐藏的不算进「全部」
+      expect(result.current.filterCounts).toEqual({ all: 2, configured: 1, unconfigured: 1, hidden: 1 })
+    })
+
+    it('setFilter: 已配置 / 未配置 / 已隐藏 各看各的', async () => {
+      const { result } = await renderLoaded()
+
+      act(() => {
+        result.current.setFilter('configured')
+      })
+      expect(result.current.listedProviders.map((p) => p.id)).toEqual(['openai'])
+
+      act(() => {
+        result.current.setFilter('unconfigured')
+      })
+      expect(result.current.listedProviders.map((p) => p.id)).toEqual(['anthropic'])
+
+      // 已隐藏的只在「已隐藏」里出现
+      act(() => {
+        result.current.setFilter('hidden')
+      })
+      expect(result.current.listedProviders.map((p) => p.id)).toEqual(['hidden-one'])
     })
 
     it('listProviders 失败时 toast.error 且 loading=false', async () => {
@@ -521,34 +541,37 @@ describe('useModelsData', () => {
   })
 
   describe('搜索与输入', () => {
-    it('setSearchTerm 按 name/id 过滤(hidden provider 永不出现)', async () => {
+    it('setSearchTerm 按 name/id 过滤;已隐藏的只在「已隐藏」筛选里出现', async () => {
       const { result } = await renderLoaded()
 
       // 名称子串匹配(大小写不敏感)
       act(() => {
         result.current.setSearchTerm('open')
       })
-      expect(result.current.configuredProviders.map((p) => p.id)).toEqual(['openai'])
-      expect(result.current.unconfiguredProviders).toEqual([])
+      expect(result.current.listedProviders.map((p) => p.id)).toEqual(['openai'])
 
       act(() => {
         result.current.setSearchTerm('ANTHROPIC')
       })
-      expect(result.current.configuredProviders).toEqual([])
-      expect(result.current.unconfiguredProviders.map((p) => p.id)).toEqual(['anthropic'])
+      expect(result.current.listedProviders.map((p) => p.id)).toEqual(['anthropic'])
 
-      // id 匹配,但 provider 已被隐藏 → 两分组均为空
+      // id 匹配,但 provider 已被隐藏 → 「全部」里不列
       act(() => {
         result.current.setSearchTerm('hidden-one')
       })
-      expect(result.current.configuredProviders).toEqual([])
-      expect(result.current.unconfiguredProviders).toEqual([])
+      expect(result.current.listedProviders).toEqual([])
+
+      // 搜索词与筛选叠加:同一个词,切到「已隐藏」才出现
+      act(() => {
+        result.current.setFilter('hidden')
+      })
+      expect(result.current.listedProviders.map((p) => p.id)).toEqual(['hidden-one'])
 
       act(() => {
+        result.current.setFilter('all')
         result.current.setSearchTerm('no-match-xyz')
       })
-      expect(result.current.configuredProviders).toEqual([])
-      expect(result.current.unconfiguredProviders).toEqual([])
+      expect(result.current.listedProviders).toEqual([])
     })
 
     it('handleApiKeyChange 更新 apiKeyInputs', async () => {

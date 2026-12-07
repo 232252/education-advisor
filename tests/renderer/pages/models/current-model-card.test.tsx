@@ -25,6 +25,11 @@ const mocks = vi.hoisted(() => ({
   settingsSet: vi.fn(),
 }))
 
+const layout = vi.hoisted(() => ({ compact: false }))
+vi.mock('../../../../src/renderer/hooks/useCompactLayout', () => ({
+  useCompactLayout: () => layout.compact,
+}))
+
 vi.mock('../../../../src/renderer/lib/ipc-client', () => ({
   errText: (err: unknown) => (err instanceof Error ? err.message : String(err)),
   getAPI: () => ({
@@ -42,7 +47,14 @@ vi.mock('../../../../src/renderer/stores/toastStore', async () =>
 )
 
 import { CurrentModelCard } from '../../../../src/renderer/pages/Models/components/CurrentModelCard'
+import { selectCurrentModel } from '../../../../src/renderer/pages/Models/hooks/useCurrentModel'
 import { useChatStore } from '../../../../src/renderer/stores/chat/store'
+
+/**
+ * dsh 当前模型的「真值」:getDshRoute 读它、selectDshRoute 写它。
+ * 写入成功后卡片是重新读 dsh 才显示新模型的,所以替身必须真的会写。
+ */
+let route: { provider: string; model: string } | null = null
 
 const PROVIDERS: ProviderInfo[] = [
   { id: 'minimax-cn', name: 'MiniMax（中国）', supportsOAuth: false, hasApiKey: true, modelCount: 1 },
@@ -94,8 +106,12 @@ const thinkingOptions = () => [...thinkingSelect().options].map((o) => o.textCon
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.getDshRoute.mockResolvedValue({ provider: 'minimax-cn', model: 'MiniMax-M3.1-Flash' })
-  mocks.selectDshRoute.mockImplementation(async (selection: { provider: string; model: string }) => selection)
+  route = { provider: 'minimax-cn', model: 'MiniMax-M3.1-Flash' }
+  mocks.getDshRoute.mockImplementation(async () => route)
+  mocks.selectDshRoute.mockImplementation(async (selection: { provider: string; model: string }) => {
+    route = selection
+    return selection
+  })
   mocks.listProviders.mockResolvedValue(PROVIDERS)
   mocks.listModels.mockImplementation(async (providerId: string) =>
     providerId === 'minimax-cn' ? [MINIMAX] : providerId === 'zai-coding-cn' ? [GLM] : [],
@@ -250,6 +266,17 @@ describe('CurrentModelCard — 更换模型', () => {
     expect(await screen.findByText('已保存')).toBeTruthy()
   })
 
+  it('别处把当前模型换了(服务商的模型表上「设为当前模型」) → 这张卡跟着换', async () => {
+    const { text } = mount()
+    await settled('MiniMax-M3.1-Flash')
+    await act(async () => {
+      await selectCurrentModel('zai-coding-cn', 'glm-5.3-flash')
+    })
+    await waitFor(() => expect(text()).toContain('GLM-5.3-Flash'))
+    expect(text()).not.toContain('MiniMax-M3.1-Flash')
+    expect(useChatStore.getState().currentModel).toBe('glm-5.3-flash')
+  })
+
   it('selectDshRoute 回 success:false:显示「保存失败」,当前模型不变', async () => {
     mocks.selectDshRoute.mockResolvedValue({ success: false, error: 'profile read-only' })
     const { text } = mount()
@@ -260,5 +287,37 @@ describe('CurrentModelCard — 更换模型', () => {
     expect(screen.queryByText('已保存')).toBeNull()
     expect(useChatStore.getState().currentModel).toBe('')
     expect(text()).toContain('MiniMax-M3.1-Flash')
+  })
+})
+
+// 紧凑布局(ADR 0015):手机上卡片是竖排的。这里只能钉住类名——真实排版靠端到端截图看过(12-07)
+describe('CurrentModelCard — 紧凑布局', () => {
+  beforeEach(() => {
+    // 存的档这个模型没有(不能关闭思考)→ 卡片出那句「实际按哪一档发送」的提示
+    mocks.settingsGet.mockResolvedValue({ models: {}, chat: { thinkingLevel: 'off' } })
+  })
+
+  it('手机上档位提示另起一行(留在下拉右边会被挤成一个字一行)', async () => {
+    layout.compact = true
+    try {
+      mount()
+      await settled('MiniMax-M3.1-Flash')
+      const note = await screen.findByText(/这个模型没有/)
+      expect(note.className.split(' ').sort()).toEqual(
+        expect.arrayContaining(['basis-full', 'text-gray-500', 'text-xs']),
+      )
+      expect(note.className).not.toContain('flex-1')
+    } finally {
+      layout.compact = false
+    }
+  })
+
+  it('桌面上提示与下拉同一行(占满剩余宽度)', async () => {
+    layout.compact = false
+    mount()
+    await settled('MiniMax-M3.1-Flash')
+    const note = await screen.findByText(/这个模型没有/)
+    expect(note.className).toContain('flex-1')
+    expect(note.className).not.toContain('basis-full')
   })
 })

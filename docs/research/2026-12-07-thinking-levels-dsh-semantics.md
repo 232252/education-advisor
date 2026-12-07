@@ -157,6 +157,19 @@ pi-ai 自己的缺省规则相反：基础五档缺键算可用，`xhigh` / `max
 「已配置 / 未配置两组卡片 + 已隐藏列表」改成一张列表：一行一家、一次只展开一张编辑卡（与 dsh 官方模型页同一姿态）；
 模型表加「思考档位」「设为当前模型」；手机上表格改堆叠卡片、编辑卡进全屏抽屉。
 
+实际落地（2026-12-07，决策补在 [ADR 0018](../decisions/0018-models-page-thin-ui-over-dsh-config.md) 第 9 条）：
+`ProviderCard` 拆成 `ProviderRow` / `ProviderEditor` / `ApiKeyField` / `ModelTable`，`ModelRow` 的编辑表单拆出 `CustomModelRow`，
+`ProviderGroup` 与 `HiddenProviderList` 删除；筛选条（全部 / 已配置 / 未配置 / 已隐藏）与搜索框叠加，逻辑是纯函数
+`lib/providers-filter.ts`。「设为当前模型」与「当前模型」卡的「更换模型」走同一个 `selectCurrentModel`：写 dsh、同步对话的店、
+通知页面上读当前模型的地方重读。代价：恢复一家隐藏的服务商比以前多两步（切到「已隐藏」→ 点开 → 取消隐藏）。
+
+实施时顺带查清的一件既有问题（自定义模型，12-07）：自定义模型存在 `settings.models.customModels` 里，而模型表读 dsh 的目录与 profile，
+新加的要等运行时把它钉进 profile 才出现——以前点「添加模型」提示成功、表里却什么都没多。这一版列模型时把设置里的自定义模型并进来
+（只补还没有的 id），添加后立刻可见。但官方目录里已有的服务商上，dsh 仍不认这些自定义模型：`dsh-llm-pi-ai` 的 `resolveRouteModels`
+对一条路由只认官方目录或一份完整的 `models` 清单，`modelOverrides` 只能改目录里已有的模型；应用对这类路由不写清单。实测把刚添加的
+自定义模型设为当前模型后发一轮对话，应用日志是 `pi-ai provider "minimax-cn" has no configured model "e2e-custom-model"`
+（证据留在本次工作的记录里）。要定的取舍见 ADR 0018「后果」。
+
 ---
 
 ## 五、手动验证清单
