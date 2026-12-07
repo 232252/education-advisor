@@ -158,6 +158,8 @@ Patch 层顺序（官方约定，以及本仓库 hardening 注释）：**bundle 
 
 **现状：** 「模型」页读写 profile 层的 `llm-pi-ai` 配置；路由声明由 sdk/web profile 承载，密钥仍只存在应用 keystore，启动子进程时注入环境变量。旧 `eaa-llm-providers` bundle 已退役，宿主不再把模型目录作为 `--patch` 事后补给 DSH。
 
+**界面只做 dsh 配置的薄界面（2026-12-07，[ADR 0018](./decisions/0018-models-page-thin-ui-over-dsh-config.md)）：** 当前模型只有一处来源——profile 的 `agent-default-model`。「模型」页顶部是一张「当前模型」卡（服务商 · 模型 · 能力 · 默认思考档位 · 更换模型），「高质量 / 低成本双槽位」这类 dsh 不认的平行配置不再出现在界面上。默认思考档位写应用的 `chat.thinkingLevel`（与对话工具栏、智能体同一个键；档位的语义见 [ADR 0017](./decisions/0017-thinking-levels-follow-dsh-semantics.md)），不写进 `agent-default-model.reasoningEffort`。批改不单独配置时跟随当前模型。dsh 路由映射收进折叠的「高级」。不嵌官方模型页，不新增 IPC 通道。
+
 **保留的约束：**
 
 - `deepseek` 仍映射官方 `deepseek-official`，不抢注册适配器。

@@ -17,6 +17,15 @@ interface ModelSelectorProps {
   onSelect: (providerId: string, modelId: string) => void
   /** 占满一行（紧凑布局的对话设置抽屉里用）；默认按内容宽、最宽 280px */
   fullWidth?: boolean
+  /** 触发按钮上的文字；缺省显示当前模型（模型页的「当前模型」卡标题已经写着模型名） */
+  label?: string
+  /**
+   * 没有选中项时要不要自动挑一个。对话页要（缺省）；模型页的「当前模型」卡不要——
+   * 没选就是没选，自动挑的那个还会被写成 dsh 的当前模型。
+   */
+  autoSelect?: boolean
+  /** 下拉面板贴按钮的哪一侧：按钮在卡片右上角时用 right，否则面板会伸出页面右缘 */
+  panelAlign?: 'left' | 'right'
 }
 
 export function ModelSelector({
@@ -24,6 +33,9 @@ export function ModelSelector({
   selectedModel,
   onSelect,
   fullWidth = false,
+  label,
+  autoSelect = true,
+  panelAlign = 'left',
 }: ModelSelectorProps) {
   const { t } = useT()
   const [open, setOpen] = useState(false)
@@ -42,6 +54,8 @@ export function ModelSelector({
   selectedProviderRef.current = selectedProvider
   const selectedModelRef = useRef(selectedModel)
   selectedModelRef.current = selectedModel
+  const autoSelectRef = useRef(autoSelect)
+  autoSelectRef.current = autoSelect
 
   useEffect(() => {
     if (selectedProvider) setViewingProvider(selectedProvider)
@@ -83,6 +97,14 @@ export function ModelSelector({
     [],
   )
 
+  // 选中项是挂载之后才到的(模型页的卡片先渲染、再读到 dsh 的当前模型):
+  // 这时把它那边的目录拉下来,打开面板就能直接看到当前模型在哪
+  useEffect(() => {
+    if (selectedProvider && !modelsRef.current[selectedProvider]) {
+      void loadModelsFor(selectedProvider)
+    }
+  }, [selectedProvider, loadModelsFor])
+
   useEffect(() => {
     let cancelled = false
     getAPI()
@@ -107,6 +129,7 @@ export function ModelSelector({
           await loadModelsFor(selectedProviderRef.current)
           return
         }
+        if (!autoSelectRef.current) return
 
         // 否则：尝试从 settings 读取保存的默认模型
         let defaultProv = ''
@@ -170,9 +193,11 @@ export function ModelSelector({
   const currentModel = models[selectedProvider]?.find((m) => m.id === selectedModel)
   const currentProvider = providers.find((p) => p.id === selectedProvider)
   const needsApiKey = currentProvider && !currentProvider.hasApiKey
-  const displayText = currentModel
-    ? `${currentProvider?.name ?? selectedProvider} / ${currentModel.name}${needsApiKey ? ` (${t('page.chat.modelSelector.needKey', '需配置 Key')})` : ''}`
-    : selectedModel || t('page.chat.modelSelector.placeholder', '选择模型...')
+  const displayText =
+    label ??
+    (currentModel
+      ? `${currentProvider?.name ?? selectedProvider} / ${currentModel.name}${needsApiKey ? ` (${t('page.chat.modelSelector.needKey', '需配置 Key')})` : ''}`
+      : selectedModel || t('page.chat.modelSelector.placeholder', '选择模型...'))
 
   return (
     <div className={fullWidth ? 'relative w-full' : 'relative'} ref={panelRef}>
@@ -219,9 +244,10 @@ export function ModelSelector({
       {open && (
         <div
           className={cn(
-            'absolute top-full left-0 mt-2 max-h-[400px] bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08]',
+            'absolute top-full mt-2 max-h-[400px] bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08]',
             'rounded-xl shadow-2xl overflow-hidden z-50',
             fullWidth ? 'w-full' : 'w-[480px] max-w-[calc(100vw-2rem)]',
+            panelAlign === 'right' ? 'right-0' : 'left-0',
           )}
         >
           <div className="flex h-[400px]">

@@ -129,7 +129,7 @@ export interface UnifiedSettings {
     enabled: boolean
     autoAnonymize: boolean
   }
-  // AI 批改作业子系统的模型配置(需视觉能力;空 = 跟随高质量模型)
+  // AI 批改作业子系统的模型配置(需视觉能力;空 = 跟随当前模型,即 dsh 的 agent-default-model)
   grading: {
     provider: string
     model: string

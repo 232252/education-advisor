@@ -118,10 +118,14 @@ export async function extractRubricFromSamples(
   const ids = resolveGradingModelIds(settingsService.getSettings())
   const model: Model<Api> | undefined = resolveModel(ids.providerId, ids.modelId)
   if (!model) {
-    throw new Error(`批改模型不存在: ${ids.providerId}/${ids.modelId}(请在设置→模型中配置)`)
+    throw new Error(
+      `批改模型不存在: ${ids.providerId}/${ids.modelId}(请在「模型」页的「批改作业模型」里配置)`,
+    )
   }
   if (!isVisionModel(model)) {
-    throw new Error(`模型 ${model.id} 不支持图像输入,请在设置→模型中选择视觉模型`)
+    throw new Error(
+      `模型 ${model.id} 不支持图像输入,请在「模型」页的「批改作业模型」里选一个支持图片的模型`,
+    )
   }
   const apiKey = apiKeyFor(ids.providerId)
   if (!apiKey) {

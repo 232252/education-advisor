@@ -31,6 +31,9 @@ export interface ChatState {
   /** batch129: 启动窗口内用户是否手选过档位 — initFromSettings 据此跳过恢复,
    *  显式标记覆盖「手选值恰与初值相同」的值比较盲区;随 setState 可重置。 */
   _thinkingLevelPicked: boolean
+  /** 用户手选模型的计数(每次 setModel +1)。initFromSettings 发起时记下,回来时变了
+   *  说明 await 期间手选过,迟到的当前模型不得覆盖手选。 */
+  _modelPickSeq: number
   lastUsage: TokenUsage | null
   lastCost: number
   /** 最近一次 agent 运行实际使用的模型(provider/id) — 降级可见性 */

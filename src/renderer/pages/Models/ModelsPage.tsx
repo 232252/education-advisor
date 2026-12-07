@@ -1,8 +1,9 @@
 // =============================================================
-// 模型管理中心页面 (编排层)
-// 展示 Provider 列表 → 展开查看模型详情 → API Key 管理
+// 模型与对话页面 (编排层)
+// 顶部「当前模型」卡(dsh 的当前模型 + 默认思考档位)→ 本地模型 → 批改作业模型
+// → 服务商列表(展开查看模型详情、管理 API Key)→ 折叠的「高级」(dsh 路由映射)
 // 数据/动作: hooks/useModelsData.ts
-// UI 块: components/ProviderGroup / HiddenProviderList
+// UI 块: components/CurrentModelCard / ProviderGroup / HiddenProviderList / AgentRuntimeConfig
 // =============================================================
 
 import { useCallback, useState } from 'react'
@@ -12,8 +13,8 @@ import { CardSkeleton } from '../../components/Skeleton'
 import { tr, useT } from '../../i18n'
 import { btnStyle, cn, INPUT_BASE } from '../../lib/ui-utils'
 import { AgentRuntimeConfig } from './components/AgentRuntimeConfig'
-import { DefaultModelConfig } from './components/DefaultModelConfig'
-import { GradingModelConfig } from './components/GradingModelConfig'
+import { CurrentModelCard } from './components/CurrentModelCard'
+import { GradingModelCard } from './components/GradingModelCard'
 import { HiddenProviderList } from './components/HiddenProviderList'
 import { ProviderGroup } from './components/ProviderGroup'
 import { useModelsData } from './hooks/useModelsData'
@@ -85,7 +86,7 @@ export function ModelsPage() {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder={t('page.models.searchPlaceholder', '搜索 Provider...')}
+              placeholder={t('page.models.searchPlaceholder', '搜索服务商…')}
               className={cn('w-full max-w-64', INPUT_BASE)}
             />
             <button
@@ -100,30 +101,24 @@ export function ModelsPage() {
         }
       />
       <div className="p-6">
-        <LocalModelsSection />
+        {/* 当前模型:只认 dsh 的当前模型;默认思考档位与对话工具栏同一个键 */}
+        <CurrentModelCard providers={providers} />
+
+        <div className="mt-6">
+          <LocalModelsSection />
+        </div>
 
         {loading ? (
-          <div className="space-y-2">
+          <div className="mt-6 space-y-2">
             {Array.from({ length: 4 }).map((_, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: 骨架屏静态元素，不会重排序
               <CardSkeleton key={`provider-${i}`} />
             ))}
           </div>
         ) : (
-          <div className="space-y-6">
-            {/* 默认模型配置面板 */}
-            <DefaultModelConfig
-              providers={providers}
-              modelsMap={modelsMap}
-              modelsLoading={modelsLoading}
-              onRefreshModels={refreshModels}
-            />
-
-            {/* DeepSeek Harness 说明 + dsh 路由映射 */}
-            <AgentRuntimeConfig />
-
-            {/* AI 批改作业的模型(视觉过滤) */}
-            <GradingModelConfig
+          <div className="mt-6 space-y-6">
+            {/* AI 批改作业的模型(视觉过滤);不单独选就跟随当前模型 */}
+            <GradingModelCard
               providers={providers}
               modelsMap={modelsMap}
               modelsLoading={modelsLoading}
@@ -192,6 +187,9 @@ export function ModelsPage() {
             {hiddenProviders.length > 0 && (
               <HiddenProviderList providers={hiddenProviders} onUnhide={handleUnhideProvider} />
             )}
+
+            {/* 高级:dsh 路由映射的逃生口,默认折叠;「pi 改回 dsh」的迁移在挂载时就做 */}
+            <AgentRuntimeConfig />
           </div>
         )}
       </div>

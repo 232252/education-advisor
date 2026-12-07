@@ -12,6 +12,8 @@ const mockSaveMessage = vi.fn().mockResolvedValue({ success: true, id: 1 })
 const mockLoadMessages = vi.fn().mockResolvedValue({ success: true, messages: [] })
 const mockListModels = vi.fn().mockResolvedValue([])
 const mockSettingsGet = vi.fn()
+/** dsh 的当前模型(agent-default-model);没配过时是 null */
+const mockGetDshRoute = vi.fn()
 
 vi.mock('../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({
@@ -24,7 +26,7 @@ vi.mock('../../../src/renderer/lib/ipc-client', () => ({
     },
     agent: { abort: vi.fn() },
     settings: { get: mockSettingsGet, set: vi.fn() },
-    ai: { listModels: mockListModels, setApiKey: vi.fn() },
+    ai: { listModels: mockListModels, setApiKey: vi.fn(), getDshRoute: mockGetDshRoute },
   }),
 }))
 
@@ -43,6 +45,7 @@ beforeEach(() => {
   flushStreamDeltas()
   pendingAgentOutputs.clear()
   mockSettingsGet.mockResolvedValue({ models: {}, chat: {} })
+  mockGetDshRoute.mockResolvedValue(null)
   useChatStore.setState({
     messages: [],
     isStreaming: false,
@@ -175,6 +178,33 @@ describe('model-slice', () => {
     await store().initFromSettings()
     expect(store().currentProvider).toBe('p')
     expect(store().currentModel).toBe('m')
+  })
+
+  // 缺陷形态: 对话页只在「店里还没有模型」时读 dsh 的当前模型,之后换模型
+  // (模型页、网页端)要重启应用才生效——工具栏显示的还是旧模型。
+  // 契约: 每次进对话页都以 dsh 的当前模型为准;路由没变就不动状态、不重拉模型信息。
+  it('initFromSettings: 店里已有模型、dsh 的当前模型换了 → 跟着换', async () => {
+    useChatStore.setState({ currentProvider: 'zai-coding-cn', currentModel: 'glm-5.3-flash' })
+    mockSettingsGet.mockResolvedValue({ models: {}, chat: {} })
+    mockGetDshRoute.mockResolvedValue({ provider: 'minimax-cn', model: 'MiniMax-M3.1-Flash' })
+    mockListModels.mockResolvedValue([{ id: 'MiniMax-M3.1-Flash', contextWindow: 1000000, maxOutputTokens: 512000, reasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'] }])
+    await store().initFromSettings()
+    expect(store().currentProvider).toBe('minimax-cn')
+    expect(store().currentModel).toBe('MiniMax-M3.1-Flash')
+    await vi.waitFor(() => expect(store().currentModelReasoningLevels).toEqual(['low', 'medium', 'high', 'xhigh', 'max']))
+  })
+
+  it('initFromSettings: dsh 的当前模型没变 → 不动状态、不重拉模型信息', async () => {
+    useChatStore.setState({
+      currentProvider: 'zai-coding-cn',
+      currentModel: 'glm-5.3-flash',
+      currentModelReasoningLevels: ['low', 'high', 'xhigh'],
+    })
+    mockSettingsGet.mockResolvedValue({ models: {}, chat: {} })
+    mockGetDshRoute.mockResolvedValue({ provider: 'zai-coding-cn', model: 'glm-5.3-flash' })
+    await store().initFromSettings()
+    expect(mockListModels).not.toHaveBeenCalled()
+    expect(store().currentModelReasoningLevels).toEqual(['low', 'high', 'xhigh'])
   })
 })
 
