@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.21] — 2026-12-07
+
+> **给教师的一页导读**：这一版专修模型页的一个报错：对 MiniMax（中国）这类**不能关闭思考**的模型点「测试连接」，以前报 `400 … requires adaptive thinking … (2013)`。原因在应用自己——它把「不能关闭」写成了「可以关闭」，探测请求于是带了「关闭思考」的参数，被服务商拒绝；同类模型在目录里有四百多条（OpenAI、Google、Anthropic 和各家中转站都有），这次一并修好。同一版让**对话里的思考档位说实话**：下拉只列当前模型真正支持的档，不能关闭思考的模型不再出现「关」，下拉显示的就是这一轮真正发出去的那一档。**升级后请做一件事**：打开「模型」页，在 MiniMax（中国）里确认 API Key 是有效的，点「测试连接」，应显示「连接成功」。根因与手动验证清单见 `docs/research/2026-12-07-thinking-levels-dsh-semantics.md`。
+
 ### Fixed
 
 - **MiniMax（中国）等「不能关闭思考」的模型，「测试连接」不再报 400**（`requires adaptive thinking … (2013)`）。
@@ -22,6 +26,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   所选的档这个模型没有时，自动改用它之上最近的可用档（选了「关」而模型不能关闭时用最低档），下拉显示的就是这一轮实际发送的档——
   以前显示「关」，实际按厂商默认发送——MiniMax 的默认正是最慢最贵的最高档。
   见 `docs/decisions/0017-thinking-levels-follow-dsh-semantics.md`。
+
+### Developer
+
+- 思考档位的翻译、可选档位、实际发送的档统一由 `src/shared/thinking-levels.ts` 一处计算；新增全目录扫描测试，对目录里每个推理模型按 dsh 的还原规则回推，档位集合必须与界面列出的一致。
+- DSH 目录侧以前读的是模型对象上不存在的 `reasoningLevels` 字段，对话工具栏于是对每个目录模型都放开全部 7 档；现在从 `thinkingLevelMap` 算。
+
+### Known issues
+
+- **MiniMax 上的最终确认要等你用有效的密钥实测**：修复后「测试连接」不再带错误的关闭参数，但手上没有有效的 MiniMax 密钥，没有实测到「连接成功」；如果仍然失败，把失败提示整段发给开发者。
+- 修复前被写成只剩「关」一档的四十多条，按 dsh 的校验代码它应当整条拒绝路由——这一条是读代码得出的，没有在真实环境里复现。
+- 模型页的界面重排（当前模型卡、报错说人话、服务商列表）在后面的两个版本里。
 
 ## [3.3.7-beta.20] — 2026-12-07
 
@@ -747,7 +762,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.20...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.21...HEAD
+[3.3.7-beta.21]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.20...v3.3.7-beta.21
 [3.3.7-beta.20]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.19...v3.3.7-beta.20
 [3.3.7-beta.19]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.18...v3.3.7-beta.19
 [3.3.7-beta.18]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.17...v3.3.7-beta.18
