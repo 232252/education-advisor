@@ -16,6 +16,17 @@
   pointer-events: none;
 }
 
+/* 紧凑布局 (ADR 0015): 贴屏幕右上角的 toast 正好压住外壳顶栏的按钮与标题, 而且宽度接近整屏。
+   挪到顶栏 (48px) 下面、两侧留边; --ea-vv-top 是页面被放大时可视视口的偏移。 */
+@media (max-width: 767px) {
+  .toast-container {
+    top: calc(var(--ea-vv-top, 0px) + 3.5rem);
+    right: 12px;
+    left: 12px;
+    max-width: none;
+  }
+}
+
 .toast {
   display: flex;
   align-items: center;

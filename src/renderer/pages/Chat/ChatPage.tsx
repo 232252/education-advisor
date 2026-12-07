@@ -1,15 +1,19 @@
 // =============================================================
 // 对话页面 — 纯 Agent 模式 (Agent 选择器 + 模型配置常驻显示)
 // 编排层：组合侧栏/工具栏/消息列表/输入区，持有状态与副作用
+// 紧凑布局（窄于 768px）：会话列表与工具栏收进两个全屏抽屉，对话区只剩消息与输入框
 // =============================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { Sheet } from '../../components/Sheet'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
 import { useAgentStore } from '../../stores/agent/store'
 import { useChatStore } from '../../stores/chat/store'
 import { toast } from '../../stores/toastStore'
+import { ChatCompactBar } from './components/ChatCompactBar'
 import { ChatToolbar } from './components/ChatToolbar'
 import { Composer } from './components/Composer'
 import { ContextStatusBar } from './components/ContextStatusBar'
@@ -105,6 +109,10 @@ export function ChatPage() {
   // 压缩触发余量(用户设置):上下文状态条阈值线须与主进程同口径
   const [reserveTokens, setReserveTokens] = useState(8000)
   const [showFiles, setShowFiles] = useState(false)
+  // 紧凑布局：会话列表与工具栏各在一个抽屉里
+  const compact = useCompactLayout()
+  const [sessionsOpen, setSessionsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   useEffect(() => {
     let alive = true
     getAPI()
@@ -387,6 +395,8 @@ export function ChatPage() {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      // 输入法正在组字时的回车是在确认拼音（keyCode 229），不是发送
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault()
         handleSend()
@@ -410,16 +420,40 @@ export function ChatPage() {
     }
   }, [selectedAgentId])
 
-  // Composer 占位文本(memo 配套: 引用稳定避免击穿)
+  // Composer 占位文本(memo 配套: 引用稳定避免击穿)。手机软键盘上回车键显示为「发送」，
+  // 占位里不再提 Enter。
+  const agentName = enabledAgents.find((a) => a.id === selectedAgentId)?.name ?? 'Agent'
   const composerPlaceholder = useMemo(
     () =>
       canSend
-        ? `${t('page.chat.input.sendTo', '向')} ${enabledAgents.find((a) => a.id === selectedAgentId)?.name ?? 'Agent'} ${t('page.chat.input.sendSuffix', '发送指令... (Enter 发送)')}`
+        ? `${t('page.chat.input.sendTo', '向')} ${agentName} ${
+            compact
+              ? t('page.chat.input.sendSuffixCompact', '发送指令...')
+              : t('page.chat.input.sendSuffix', '发送指令... (Enter 发送)')
+          }`
         : t('page.chat.input.loading', '正在加载...'),
-    [canSend, enabledAgents, selectedAgentId, t],
+    [canSend, compact, agentName, t],
   )
 
   const createSessionHandler = useCallback(() => createSession(), [createSession])
+  const currentSessionTitle = sessions.find((s) => s.id === sessionId)?.title ?? ''
+  const toolbar = (compactToolbar: boolean) => (
+    <ChatToolbar
+      compact={compactToolbar}
+      enabledAgents={enabledAgents}
+      selectedAgentId={selectedAgentId}
+      onSelectAgent={setSelectedAgent}
+      thinkingLevel={thinkingLevel}
+      reasoningLevels={reasoningLevels}
+      onThinkingLevelChange={handleThinkingLevelChange}
+      selectedProvider={currentProvider}
+      selectedModel={currentModel}
+      onModelSelect={handleModelSelect}
+      onClearMessages={clearMessages}
+      chatMode={chatMode}
+      onModeChange={handleModeChange}
+    />
+  )
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden animate-fade-in">
@@ -438,32 +472,30 @@ export function ChatPage() {
       >
         {t('page.chat.title')}
       </h1>
-      {/* 左侧会话列表 */}
-      <SessionSidebar
-        sessions={sessions}
-        currentSessionId={sessionId}
-        onCreateSession={createSessionHandler}
-        onSwitchSession={switchSession}
-        onRequestDelete={setPendingDeleteSessionId}
-      />
+      {/* 左侧会话列表（紧凑布局下在全屏抽屉里） */}
+      {!compact && (
+        <SessionSidebar
+          sessions={sessions}
+          currentSessionId={sessionId}
+          onCreateSession={createSessionHandler}
+          onSwitchSession={switchSession}
+          onRequestDelete={setPendingDeleteSessionId}
+        />
+      )}
 
       {/* 主对话区域 */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* 顶部工具栏 — 纯 Agent 模式: Agent 选择器 + 模型配置 + 思考级别 常驻显示 */}
-        <ChatToolbar
-          enabledAgents={enabledAgents}
-          selectedAgentId={selectedAgentId}
-          onSelectAgent={setSelectedAgent}
-          thinkingLevel={thinkingLevel}
-          reasoningLevels={reasoningLevels}
-          onThinkingLevelChange={handleThinkingLevelChange}
-          selectedProvider={currentProvider}
-          selectedModel={currentModel}
-          onModelSelect={handleModelSelect}
-          onClearMessages={clearMessages}
-          chatMode={chatMode}
-          onModeChange={handleModeChange}
-        />
+        {compact ? (
+          <ChatCompactBar
+            sessionTitle={currentSessionTitle}
+            onOpenSessions={() => setSessionsOpen(true)}
+            onCreateSession={createSessionHandler}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        ) : (
+          toolbar(false)
+        )}
 
         {/* 上下文状态条 - 显示当前模型 contextWindow / 已用 token / 压缩进度 */}
         <ContextStatusBar
@@ -491,7 +523,9 @@ export function ChatPage() {
           <button
             type="button"
             onClick={() => setShowFiles((v) => !v)}
-            className="w-full px-4 py-1.5 flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400 hover:bg-gray-100/60 dark:hover:bg-white/[0.04]"
+            className={`w-full px-4 flex items-center justify-between text-gray-500 dark:text-gray-400 hover:bg-gray-100/60 dark:hover:bg-white/[0.04] ${
+              compact ? 'py-2.5 text-xs' : 'py-1.5 text-[11px]'
+            }`}
           >
             <span>{t('page.chat.files.toggle', '会话产出文件')}</span>
             <span>{showFiles ? '▾' : '▸'}</span>
@@ -514,8 +548,44 @@ export function ChatPage() {
           onSend={handleSend}
           onStop={handleStop}
           queuedCount={queuedCount}
+          compact={compact}
         />
       </div>
+      {/* 紧凑布局：会话列表与对话设置各在一个全屏抽屉里 */}
+      {compact && (
+        <>
+          <Sheet
+            open={sessionsOpen}
+            title={t('page.chat.sessions.title', '对话列表')}
+            onClose={() => setSessionsOpen(false)}
+            scroll={false}
+            testId="chat-sessions-sheet"
+          >
+            <SessionSidebar
+              inSheet
+              sessions={sessions}
+              currentSessionId={sessionId}
+              onCreateSession={() => {
+                createSessionHandler()
+                setSessionsOpen(false)
+              }}
+              onSwitchSession={(id) => {
+                switchSession(id)
+                setSessionsOpen(false)
+              }}
+              onRequestDelete={setPendingDeleteSessionId}
+            />
+          </Sheet>
+          <Sheet
+            open={settingsOpen}
+            title={t('page.chat.toolbar.settingsTitle', '对话设置')}
+            onClose={() => setSettingsOpen(false)}
+            testId="chat-settings-sheet"
+          >
+            {toolbar(true)}
+          </Sheet>
+        </>
+      )}
       <ConfirmDialog
         open={pendingDeleteSessionId !== null}
         title={t('common.delete')}

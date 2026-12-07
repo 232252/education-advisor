@@ -22,6 +22,8 @@ interface StudentSidebarProps {
   classIdToName: Record<string, string>
   selectedStudent: string | null
   onSelectStudent: (name: string) => void
+  /** 紧凑布局: 整个组件放进「选学生」抽屉 (标题由抽屉出, 列表占满) */
+  inSheet?: boolean
 }
 
 export function StudentSidebar({
@@ -34,19 +36,28 @@ export function StudentSidebar({
   classIdToName,
   selectedStudent,
   onSelectStudent,
+  inSheet = false,
 }: StudentSidebarProps) {
   const { t } = useT()
 
   return (
-    <aside className="w-64 flex-shrink-0 border-r border-gray-200 dark:border-white/[0.06] bg-white dark:bg-surface-tertiary flex flex-col">
+    <aside
+      className={cn(
+        'flex-shrink-0 border-r border-gray-200 dark:border-white/[0.06] bg-white dark:bg-surface-tertiary flex flex-col',
+        inSheet ? 'w-full flex-1 min-h-0 min-w-0' : 'w-64',
+      )}
+      data-testid={inSheet ? 'academics-student-list-sheet-body' : undefined}
+    >
       <div className="p-3 border-b border-gray-200 dark:border-white/[0.06]">
-        <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2 flex items-center gap-1.5">
-          <Users size={16} className="text-gray-400 dark:text-gray-500" />
-          <span>{t('page.academics.sidebar.title', '学生列表')}</span>
-          <span className="ml-auto text-xs text-gray-400 dark:text-gray-500 font-normal">
-            {students.length}
-          </span>
-        </h2>
+        {!inSheet && (
+          <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2 flex items-center gap-1.5">
+            <Users size={16} className="text-gray-400 dark:text-gray-500" />
+            <span>{t('page.academics.sidebar.title', '学生列表')}</span>
+            <span className="ml-auto text-xs text-gray-400 dark:text-gray-500 font-normal">
+              {students.length}
+            </span>
+          </h2>
+        )}
         <div className="space-y-2">
           {/* 班级筛选 */}
           <select
@@ -99,7 +110,8 @@ export function StudentSidebar({
                 key={s.entity_id}
                 onClick={() => onSelectStudent(s.name)}
                 className={cn(
-                  'w-full text-left px-3 py-2 flex items-center gap-2 text-sm transition-colors border-l-2',
+                  'w-full text-left px-3 flex items-center gap-2 text-sm transition-colors border-l-2',
+                  inSheet ? 'py-3' : 'py-2',
                   selectedStudent === s.name
                     ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-500 text-blue-700 dark:text-blue-300 font-medium'
                     : 'border-transparent hover:bg-gray-50 dark:hover:bg-white/[0.04] text-gray-700 dark:text-gray-300',

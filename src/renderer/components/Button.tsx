@@ -87,6 +87,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         SIZE_CLASS[size],
         VARIANT_CLASS[variant],
         fullWidth && 'w-full',
+        // 紧凑布局下不低于 40px（globals.css）；xs 多用在密集行内，给 36px
+        size === 'xs' ? 'ea-btn ea-btn-xs' : 'ea-btn',
         className,
       )}
       disabled={disabled || loading}

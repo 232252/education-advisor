@@ -45,6 +45,19 @@ const storage = new Map<string, string>()
 const replaceState = vi.fn()
 let location = new URL('http://127.0.0.1:43210/index')
 
+/** 连通过之后桥会向界面通报连接状态 (window 事件), 并装「回到前台立刻重连」的监听: 最小 window 得有这几样 */
+function minimalWindow() {
+  return {
+    location,
+    history: { replaceState },
+    setTimeout,
+    clearTimeout,
+    dispatchEvent: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }
+}
+
 describe('installWebBridge loopback same-origin', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -56,11 +69,11 @@ describe('installWebBridge loopback same-origin', () => {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
     })
-    vi.stubGlobal('window', {
-      location,
-      history: { replaceState },
-      setTimeout,
-      clearTimeout,
+    vi.stubGlobal('window', minimalWindow())
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
     })
   })
 
@@ -86,7 +99,7 @@ describe('installWebBridge loopback same-origin', () => {
 
   it('?k= token 落 sessionStorage 并清理 URL 的查询参数', async () => {
     location = new URL('http://127.0.0.1:43210/index?k=FROM%20QUERY&x=1')
-    vi.stubGlobal('window', { location, history: { replaceState }, setTimeout, clearTimeout })
+    vi.stubGlobal('window', minimalWindow())
     const p = installWebBridge()
     expect(mocks.instances[0].url).toBe('ws://127.0.0.1:43210/ws?k=FROM%20QUERY')
     expect(storage.get('ea-webui-k')).toBe('FROM QUERY')

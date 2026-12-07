@@ -163,12 +163,12 @@ export const INPUT_SM =
 export const INPUT_INVALID =
   'rounded-lg border border-red-400 dark:border-red-500 bg-white dark:bg-surface-elevated text-sm text-gray-900 dark:text-gray-100 px-3 py-2 transition-all focus:outline-none focus:ring-2 focus:ring-red-500/60 focus:border-transparent'
 
-/** 统一按钮样式 (使用 focus-visible 提升无障碍体验) */
+/** 统一按钮样式 (使用 focus-visible 提升无障碍体验)。ea-btn: 紧凑布局下不低于 40px (globals.css) */
 export function btnStyle(
   variant: 'primary' | 'secondary' | 'danger' | 'ghost' = 'primary',
 ): string {
   const base =
-    'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-surface-primary disabled:opacity-50 disabled:cursor-not-allowed'
+    'ea-btn inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-surface-primary disabled:opacity-50 disabled:cursor-not-allowed'
   switch (variant) {
     case 'primary':
       return `${base} bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white focus-visible:ring-blue-500 active:scale-[0.97] shadow-sm hover:shadow`

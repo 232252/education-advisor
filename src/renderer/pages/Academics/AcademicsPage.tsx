@@ -16,15 +16,17 @@
 import { DEFAULT_EXAM_TYPES, DEFAULT_SUBJECTS } from '@shared/academic-defaults'
 import type { SubjectDef } from '@shared/types'
 import type { LucideIcon } from 'lucide-react'
-import { ArrowLeft, BarChart3, ClipboardList, PencilLine, TrendingUp } from 'lucide-react'
+import { ArrowLeft, BarChart3, ClipboardList, PencilLine, TrendingUp, Users } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/Button'
 import { EmptyState } from '../../components/EmptyState'
 import { LoadFailedBanner } from '../../components/LoadFailedBanner'
 import { PageHeader } from '../../components/PageHeader'
+import { Sheet } from '../../components/Sheet'
 import { CardSkeleton, PageSkeleton } from '../../components/Skeleton'
 import { Tabs } from '../../components/Tabs'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
 import { extractSemesters, filterStudents } from '../../lib/academics'
 import { CLASS_FILTER_ALL } from '../../lib/class-filter'
@@ -56,6 +58,9 @@ const OverviewTab = lazy(() =>
 
 export function AcademicsPage() {
   const { t } = useT()
+  // 紧凑布局: 左侧学生列表收进「选学生」抽屉, 内容区占满整宽
+  const compact = useCompactLayout()
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
 
   const TAB_LIST: Array<{ key: AcademicsTab; label: string; icon: LucideIcon }> = [
@@ -208,32 +213,49 @@ export function AcademicsPage() {
   return (
     <div className="flex h-full bg-canvas">
       {/* ===== 左侧: 学生列表 ===== */}
-      <StudentSidebar
-        students={filteredStudents}
-        classFilter={classFilter}
-        onClassFilterChange={setClassFilter}
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        activeClassList={activeClassList}
-        classIdToName={classIdToName}
-        selectedStudent={selectedStudent}
-        onSelectStudent={handleSelectStudent}
-      />
+      {!compact && (
+        <StudentSidebar
+          students={filteredStudents}
+          classFilter={classFilter}
+          onClassFilterChange={setClassFilter}
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          activeClassList={activeClassList}
+          classIdToName={classIdToName}
+          selectedStudent={selectedStudent}
+          onSelectStudent={handleSelectStudent}
+        />
+      )}
 
       {/* ===== 右侧: 学业详情 ===== */}
-      <main className="flex-1 overflow-y-auto">
+      <main className="min-w-0 flex-1 overflow-y-auto">
         {/* 头部 */}
         <PageHeader
           title={t('page.academics.title', '学业管理')}
           subtitle={
-            selectedStudentObj
-              ? `${t('page.academics.currentStudent', '当前学生: ')}${selectedStudentObj.name}`
-              : t('page.academics.selectStudentHint', '请从左侧选择学生')
+            compact
+              ? undefined
+              : selectedStudentObj
+                ? `${t('page.academics.currentStudent', '当前学生: ')}${selectedStudentObj.name}`
+                : t('page.academics.selectStudentHint', '请从左侧选择学生')
           }
           size="md"
           sticky
           actions={
             <>
+              {compact && (
+                <Button
+                  onClick={() => setPickerOpen(true)}
+                  icon={<Users size={14} />}
+                  data-testid="academics-pick-student"
+                  aria-label={t('page.academics.pickStudent', '选择学生')}
+                  className="max-w-full"
+                >
+                  <span className="truncate">
+                    {selectedStudentObj?.name ?? t('page.academics.pickStudent', '选择学生')}
+                  </span>
+                </Button>
+              )}
               {/* 学期筛选 */}
               <select
                 value={semesterFilter}
@@ -267,11 +289,11 @@ export function AcademicsPage() {
           onChange={setActiveTab}
           label={t('page.academics.title', '学业管理')}
           idPrefix="academics"
-          className="gap-1 px-6 py-2"
+          className={compact ? 'gap-1 px-4 py-2' : 'gap-1 px-6 py-2'}
         />
 
         {/* Tab 内容(tab chunk 加载窗口显示卡片骨架) */}
-        <div className="p-6">
+        <div className={compact ? 'p-4' : 'p-6'}>
           <LoadFailedBanner errors={initialErrors} onRetry={reload} />
           <Suspense
             fallback={
@@ -286,10 +308,24 @@ export function AcademicsPage() {
               <EmptyState
                 icon={<ArrowLeft size={28} />}
                 title={t('page.academics.toast.selectStudent', '请先选择学生')}
-                description={t(
-                  'page.academics.selectStudentFirstDesc',
-                  '从左侧学生列表中选择一个学生以查看学业详情',
-                )}
+                description={
+                  compact
+                    ? undefined
+                    : t(
+                        'page.academics.selectStudentFirstDesc',
+                        '从左侧学生列表中选择一个学生以查看学业详情',
+                      )
+                }
+                action={
+                  compact ? (
+                    <Button
+                      onClick={() => setPickerOpen(true)}
+                      data-testid="academics-pick-student-empty"
+                    >
+                      {t('page.academics.pickStudent', '选择学生')}
+                    </Button>
+                  ) : undefined
+                }
               />
             ) : activeTab === 'overview' ? (
               <OverviewTab
@@ -336,6 +372,32 @@ export function AcademicsPage() {
           </Suspense>
         </div>
       </main>
+      {/* 紧凑布局: 学生列表抽屉（选一个学生即关） */}
+      {compact && (
+        <Sheet
+          open={pickerOpen}
+          title={t('page.academics.sidebar.title', '学生列表')}
+          onClose={() => setPickerOpen(false)}
+          scroll={false}
+          testId="academics-student-sheet"
+        >
+          <StudentSidebar
+            inSheet
+            students={filteredStudents}
+            classFilter={classFilter}
+            onClassFilterChange={setClassFilter}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+            activeClassList={activeClassList}
+            classIdToName={classIdToName}
+            selectedStudent={selectedStudent}
+            onSelectStudent={(name) => {
+              handleSelectStudent(name)
+              setPickerOpen(false)
+            }}
+          />
+        </Sheet>
+      )}
     </div>
   )
 }

@@ -12,15 +12,18 @@ import type {
   LabImportPreview,
   LabItem,
 } from '@shared/api/lab'
-import { AlertTriangle, Beaker, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Beaker, MapPin, RefreshCw, Search } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../../components/Button'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { PageHeader } from '../../components/PageHeader'
+import { Sheet } from '../../components/Sheet'
 import { PageSkeleton } from '../../components/Skeleton'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
 import { saveAs } from '../../lib/dialog'
 import { getAPI } from '../../lib/ipc-client'
+import { cn, INPUT_BASE } from '../../lib/ui-utils'
 import { toast } from '../../stores/toastStore'
 import { ApplicationsPanel } from './ApplicationsPanel'
 import { ExperimentPanel } from './ExperimentPanel'
@@ -48,6 +51,9 @@ const HISTORY_LIMIT = 50
 
 export function LabPage() {
   const { t } = useT()
+  // 紧凑布局: 房间导航（楼栋 / 楼层 / 房间）收进「切换房间」抽屉, 搜索框常驻在页面顶部
+  const compact = useCompactLayout()
+  const [navigatorOpen, setNavigatorOpen] = useState(false)
   const [data, setData] = useState<LabData>(EMPTY_DATA)
   const [changes, setChanges] = useState<LabChangeSummary[]>([])
   const [loading, setLoading] = useState(true)
@@ -323,21 +329,54 @@ export function LabPage() {
     <div className="h-full overflow-y-auto bg-canvas">
       <PageHeader
         title={t('page.lab.title', '实验室管理')}
-        subtitle={t('page.lab.subtitle', '本地台账 · 器材维护 · 实验缺口核对')}
+        subtitle={
+          compact ? undefined : t('page.lab.subtitle', '本地台账 · 器材维护 · 实验缺口核对')
+        }
         actions={
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />}
-            onClick={() => void reload()}
-            loading={loading}
-            disabled={busy}
-          >
-            {t('common.refresh', '刷新')}
-          </Button>
+          <>
+            {compact && data.rooms.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<MapPin className="h-4 w-4 flex-shrink-0" />}
+                onClick={() => setNavigatorOpen(true)}
+                className="max-w-[60vw]"
+                data-testid="lab-open-navigator"
+                aria-label={t('page.lab.navigator.title', '切换房间')}
+              >
+                <span className="truncate">
+                  {selectedRoom?.name ?? t('page.lab.navigator.title', '切换房间')}
+                </span>
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />}
+              onClick={() => void reload()}
+              loading={loading}
+              disabled={busy}
+            >
+              {t('common.refresh', '刷新')}
+            </Button>
+          </>
         }
       />
       <div className="mx-auto max-w-[1480px] space-y-4 p-4 sm:p-6">
+        {compact && data.rooms.length > 0 && (
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <input
+              className={cn(INPUT_BASE, 'pl-9')}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={t('page.lab.search.placeholder', '搜索房间、器材或规格')}
+              aria-label={t('page.lab.search.placeholder', '搜索房间、器材或规格')}
+              data-testid="lab-compact-search"
+              type="search"
+            />
+          </label>
+        )}
         {error && (
           <div
             role="alert"
@@ -369,23 +408,26 @@ export function LabPage() {
         </div>
         <div className="grid items-start gap-4 xl:grid-cols-[260px_minmax(0,1fr)_360px]">
           {data.buildings.length > 0 && data.floors.length > 0 && data.rooms.length > 0 ? (
-            <LabNavigator
-              buildings={data.buildings}
-              floors={floors}
-              rooms={rooms}
-              units={data.units}
-              buildingId={buildingId}
-              floorId={floorId}
-              roomId={selectedRoom?.id ?? ''}
-              search={search}
-              onBuildingChange={setBuildingId}
-              onFloorChange={setFloorId}
-              onRoomChange={(id) => {
-                setRoomId(id)
-                setEditor(null)
-              }}
-              onSearchChange={setSearch}
-            />
+            // 紧凑布局下导航在抽屉里, 这一列不占位
+            !compact && (
+              <LabNavigator
+                buildings={data.buildings}
+                floors={floors}
+                rooms={rooms}
+                units={data.units}
+                buildingId={buildingId}
+                floorId={floorId}
+                roomId={selectedRoom?.id ?? ''}
+                search={search}
+                onBuildingChange={setBuildingId}
+                onFloorChange={setFloorId}
+                onRoomChange={(id) => {
+                  setRoomId(id)
+                  setEditor(null)
+                }}
+                onSearchChange={setSearch}
+              />
+            )
           ) : (
             <section className="rounded-2xl border border-dashed border-gray-200 dark:border-white/10 bg-white dark:bg-surface-tertiary p-6 text-center">
               <Beaker className="mx-auto h-9 w-9 text-gray-300 dark:text-gray-600" />
@@ -471,6 +513,43 @@ export function LabPage() {
           </div>
         </div>
       </div>
+      {compact && (
+        <Sheet
+          open={navigatorOpen}
+          title={t('page.lab.navigator.title', '切换房间')}
+          onClose={() => setNavigatorOpen(false)}
+          testId="lab-navigator-sheet"
+        >
+          {data.buildings.length > 0 && data.floors.length > 0 && data.rooms.length > 0 ? (
+            <LabNavigator
+              inSheet
+              buildings={data.buildings}
+              floors={floors}
+              rooms={rooms}
+              units={data.units}
+              buildingId={buildingId}
+              floorId={floorId}
+              roomId={selectedRoom?.id ?? ''}
+              search={search}
+              onBuildingChange={setBuildingId}
+              onFloorChange={setFloorId}
+              onRoomChange={(id) => {
+                setRoomId(id)
+                setEditor(null)
+                setNavigatorOpen(false)
+              }}
+              onSearchChange={setSearch}
+            />
+          ) : (
+            <p className="rounded-xl border border-dashed border-gray-200 px-3 py-5 text-center text-xs text-gray-400 dark:border-white/10">
+              {t(
+                'page.lab.empty.hint',
+                '先初始化本地台账，再通过右侧 JSON 导入房间、柜体和实验清单。',
+              )}
+            </p>
+          )}
+        </Sheet>
+      )}
       <ConfirmDialog
         open={deletingItem !== null}
         title={t('page.lab.delete.title', '删除器材')}

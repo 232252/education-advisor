@@ -10,6 +10,7 @@
 // =============================================================
 
 import { PageHeader } from '../../components/PageHeader'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
 import { btnStyle } from '../../lib/ui-utils'
 import { AddEntityCard } from './components/AddEntityCard'
@@ -21,6 +22,7 @@ import { usePrivacyData } from './hooks/usePrivacyData'
 
 export function PrivacyPage() {
   const { t } = useT()
+  const compact = useCompactLayout()
   const {
     password,
     setPassword,
@@ -72,7 +74,8 @@ export function PrivacyPage() {
         }
       />
 
-      <div className="p-6 space-y-6">
+      {/* 紧凑布局: 留白收窄 (卡片本身是流式布局, 不写死宽度) */}
+      <div className={compact ? 'space-y-4 p-4' : 'p-6 space-y-6'}>
         {/* 初始化引导（首次使用） */}
         {!isInitialized && (
           <PrivacyInitCard

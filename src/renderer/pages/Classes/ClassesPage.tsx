@@ -13,11 +13,13 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
 import { TableSkeleton } from '../../components/Skeleton'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useCtxMenuAction } from '../../hooks/useCtxMenuAction'
 import { useLocateTarget } from '../../hooks/useLocateTarget'
 import { tr, useT } from '../../i18n'
-import { btnStyle } from '../../lib/ui-utils'
+import { btnStyle, cn } from '../../lib/ui-utils'
 import { ClassProfile } from './ClassProfile'
+import { ClassCard } from './components/ClassCard'
 import { ClassFormDialog } from './components/ClassFormDialog'
 import { ClassTable } from './components/ClassTable'
 import { useClassActions } from './hooks/useClassActions'
@@ -26,6 +28,8 @@ import { useClassForm } from './hooks/useClassForm'
 
 export function ClassesPage() {
   const { t } = useT()
+  // 紧凑布局: 一次只显示一栏 — 选了班级就整屏看详情, 返回键回到列表
+  const compact = useCompactLayout()
   const { classes, allStudents, counts, loading, ready, loadClasses } = useClassesData()
   const [selectedClass, setSelectedClass] = useState<ClassEntity | null>(null)
   const [showArchived, setShowArchived] = useState(false)
@@ -166,35 +170,65 @@ export function ClassesPage() {
 
       {/* 内容区：左侧班级列表 + 右侧班级详情（点击行打开） */}
       <div className="flex-1 flex overflow-hidden">
-        <div
-          className={`overflow-auto px-6 py-4 transition-all duration-300 ${selectedClass ? 'w-[45%] border-r border-gray-200 dark:border-white/[0.06]' : 'w-full'}`}
-        >
-          {loading ? (
-            <TableSkeleton rows={6} cols={4} />
-          ) : visibleClasses.length === 0 ? (
-            <EmptyState
-              icon={<School className="h-6 w-6" />}
-              title={t('page.classes.empty')}
-              description={t('page.classes.emptyDesc')}
-            />
-          ) : (
-            <ClassTable
-              classes={visibleClasses}
-              counts={counts}
-              selectedClassId={selectedClass?.id}
-              buildCtxMenu={buildClassCtxMenu}
-              onSelect={setSelectedClass}
-              onEdit={openEdit}
-              onArchive={handleArchive}
-              onRestore={handleRestore}
-              onDelete={handleDelete}
-            />
-          )}
-        </div>
+        {(!compact || !selectedClass) && (
+          <div
+            className={cn(
+              'overflow-auto transition-all duration-300 min-w-0',
+              compact
+                ? 'w-full py-3'
+                : selectedClass
+                  ? 'w-[45%] border-r border-gray-200 dark:border-white/[0.06] px-6 py-4'
+                  : 'w-full px-6 py-4',
+            )}
+            data-testid={compact ? 'class-list-pane' : undefined}
+          >
+            {loading ? (
+              <TableSkeleton rows={6} cols={4} />
+            ) : visibleClasses.length === 0 ? (
+              <EmptyState
+                icon={<School className="h-6 w-6" />}
+                title={t('page.classes.empty')}
+                description={t('page.classes.emptyDesc')}
+              />
+            ) : compact ? (
+              // 手机上 7 列加三个行内按钮放不下: 一行一张卡片
+              <div data-testid="class-card-list">
+                {visibleClasses.map((c) => (
+                  <ClassCard
+                    key={c.id}
+                    classEntity={c}
+                    counts={counts}
+                    buildCtxMenu={buildClassCtxMenu}
+                    onSelect={setSelectedClass}
+                    onEdit={openEdit}
+                    onArchive={handleArchive}
+                    onRestore={handleRestore}
+                    onDelete={handleDelete}
+                  />
+                ))}
+              </div>
+            ) : (
+              <ClassTable
+                classes={visibleClasses}
+                counts={counts}
+                selectedClassId={selectedClass?.id}
+                buildCtxMenu={buildClassCtxMenu}
+                onSelect={setSelectedClass}
+                onEdit={openEdit}
+                onArchive={handleArchive}
+                onRestore={handleRestore}
+                onDelete={handleDelete}
+              />
+            )}
+          </div>
+        )}
 
         {/* 右侧：班级详情面板 */}
         {selectedClass && (
-          <div className="w-[55%] flex flex-col overflow-hidden">
+          <div
+            className={cn('flex flex-col overflow-hidden min-w-0', compact ? 'w-full' : 'w-[55%]')}
+            data-testid={compact ? 'class-profile-pane' : undefined}
+          >
             <ClassProfile
               key={selectedClass.id}
               classEntity={selectedClass}

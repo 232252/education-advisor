@@ -86,7 +86,7 @@ export function ModelsPage() {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={t('page.models.searchPlaceholder', '搜索 Provider...')}
-              className={cn('w-64', INPUT_BASE)}
+              className={cn('w-full max-w-64', INPUT_BASE)}
             />
             <button
               type="button"

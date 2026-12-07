@@ -10,7 +10,9 @@
 import type { LabRoom, LabUnit } from '@shared/api/lab'
 import { Search } from 'lucide-react'
 import { useMemo } from 'react'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
+import { cn } from '../../lib/ui-utils'
 
 interface GlobalSearchResultsProps {
   query: string
@@ -24,6 +26,7 @@ const MAX_HITS = 50
 
 export function GlobalSearchResults({ query, rooms, units, onJump }: GlobalSearchResultsProps) {
   const { t } = useT()
+  const compact = useCompactLayout()
   const trimmed = query.trim().toLocaleLowerCase()
 
   const hits = useMemo(() => {
@@ -94,13 +97,16 @@ export function GlobalSearchResults({ query, rooms, units, onJump }: GlobalSearc
       <p className="mb-2 text-xs font-medium text-gray-600 dark:text-gray-300">
         {t('page.lab.search.globalHits', '全台账命中 {n} 条').replace('{n}', String(hits.length))}
       </p>
-      <ul className="max-h-56 space-y-1 overflow-auto">
+      <ul className="ea-scroll-box max-h-56 space-y-1 overflow-auto">
         {hits.map((hit) => (
           <li key={hit.key}>
             <button
               type="button"
               onClick={() => onJump(hit.roomId, hit.unitId)}
-              className="flex w-full flex-wrap items-baseline gap-x-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-gray-100 dark:hover:bg-white/[0.05]"
+              className={cn(
+                'flex w-full flex-wrap items-baseline gap-x-2 rounded-lg px-2 text-left transition-colors hover:bg-gray-100 dark:hover:bg-white/[0.05]',
+                compact ? 'min-h-11 py-2' : 'py-1.5',
+              )}
             >
               <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
                 {hit.itemName}

@@ -8,6 +8,7 @@
 
 import type { LucideIcon } from 'lucide-react'
 import type { KeyboardEvent } from 'react'
+import { useCompactLayout } from '../hooks/useCompactLayout'
 import { cn } from '../lib/ui-utils'
 
 export interface TabItem<K extends string> {
@@ -42,6 +43,8 @@ export function Tabs<K extends string>({
   size = 'md',
   className,
 }: TabsProps<K>) {
+  // 紧凑布局（窄于 768px）下页签横向可滚、不折行：四五个页签在手机上放不下一行
+  const compact = useCompactLayout()
   const focusTab = (key: K) => {
     document.getElementById(`${idPrefix}-tab-${key}`)?.focus()
   }
@@ -65,6 +68,7 @@ export function Tabs<K extends string>({
       onKeyDown={handleKeyDown}
       className={cn(
         'flex flex-shrink-0 border-b border-gray-200 dark:border-white/[0.06]',
+        compact && 'overflow-x-auto',
         className,
       )}
     >
@@ -83,6 +87,7 @@ export function Tabs<K extends string>({
             onClick={() => onChange(tb.key)}
             className={cn(
               'border-b-2 transition-colors',
+              compact && 'shrink-0 whitespace-nowrap',
               size === 'sm' ? 'px-3 py-2.5 text-xs font-medium' : 'px-4 py-2.5 text-sm',
               selected
                 ? 'border-blue-500 dark:border-blue-400 text-blue-600 dark:text-blue-400 font-medium'

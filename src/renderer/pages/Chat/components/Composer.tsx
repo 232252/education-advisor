@@ -6,6 +6,7 @@ import { Paperclip } from 'lucide-react'
 import { memo, type RefObject, useEffect } from 'react'
 import { Button } from '../../../components/Button'
 import { useT } from '../../../i18n'
+import { cn } from '../../../lib/ui-utils'
 import type { UploadedFile } from '../lib/chat-message'
 import { SlashCommandMenu } from './SlashCommandMenu'
 
@@ -24,6 +25,8 @@ interface ComposerProps {
   onStop: () => void
   /** P2-7: 排队待发消息数(运行中发送时入队) */
   queuedCount: number
+  /** 紧凑布局：左右留白收窄（外面还有顶栏与底部标签栏） */
+  compact?: boolean
 }
 
 /** 底部输入区：文件上传 + 多行输入 + 发送/停止按钮 */
@@ -41,6 +44,7 @@ export const Composer = memo(function Composer({
   onSend,
   onStop,
   queuedCount,
+  compact = false,
 }: ComposerProps) {
   const { t } = useT()
   // 输入框自动增高：1→6 行平滑增长，超过 6 行才滚动（发送后清空也会复位）
@@ -54,7 +58,12 @@ export const Composer = memo(function Composer({
   }, [input])
 
   return (
-    <div className="border-t border-gray-200/60 dark:border-white/[0.06] px-6 py-4 bg-white/80 dark:bg-surface-tertiary/80 backdrop-blur-sm">
+    <div
+      className={cn(
+        'border-t border-gray-200/60 dark:border-white/[0.06] bg-white/80 dark:bg-surface-tertiary/80 backdrop-blur-sm',
+        compact ? 'px-3 py-2' : 'px-6 py-4',
+      )}
+    >
       {!canSend && (
         <div className="text-xs text-amber-500 dark:text-amber-400 mb-2 text-center">
           {t('page.chat.composer.loadingAgents', '正在加载 Agent 列表...')}
@@ -127,6 +136,7 @@ export const Composer = memo(function Composer({
               placeholder={placeholder}
               rows={1}
               ref={inputRef}
+              enterKeyHint="send"
               className="flex-1 bg-transparent border-0 text-sm leading-relaxed focus:outline-none placeholder-gray-400 dark:placeholder-gray-500 resize-none max-h-40 overflow-y-auto py-1 transition-[height] duration-100"
               disabled={!canSend}
             />

@@ -7,6 +7,7 @@ import { memo } from 'react'
 import { Button } from '../../../components/Button'
 import { EmptyState } from '../../../components/EmptyState'
 import { useT } from '../../../i18n'
+import { cn } from '../../../lib/ui-utils'
 import type { ChatSession } from '../../../stores/chat/types'
 import { formatTime } from '../lib/format'
 
@@ -17,6 +18,11 @@ interface SessionSidebarProps {
   onSwitchSession: (id: string) => void
   /** 请求删除会话（弹出确认框），由页面持有确认状态 */
   onRequestDelete: (id: string) => void
+  /**
+   * 放在全屏抽屉里（紧凑布局）：占满、去掉右边线；删除按钮不用悬停也可见，
+   * 触屏上没有悬停，按钮也加大到 40px。
+   */
+  inSheet?: boolean
 }
 
 /** 左侧会话列表侧栏(memo: 流式 flush 期间 props 稳定即短路,避免每次重 map 会话条目) */
@@ -26,11 +32,19 @@ export const SessionSidebar = memo(function SessionSidebar({
   onCreateSession,
   onSwitchSession,
   onRequestDelete,
+  inSheet = false,
 }: SessionSidebarProps) {
   const { t } = useT()
 
   return (
-    <div className="w-64 flex-shrink-0 min-h-0 border-r border-gray-200/60 dark:border-white/[0.06] flex flex-col bg-gray-50/80 dark:bg-surface-tertiary">
+    <div
+      data-testid={inSheet ? 'session-sidebar-sheet-body' : 'session-sidebar'}
+      className={
+        inSheet
+          ? 'w-full flex-1 min-h-0 flex flex-col'
+          : 'w-64 flex-shrink-0 min-h-0 border-r border-gray-200/60 dark:border-white/[0.06] flex flex-col bg-gray-50/80 dark:bg-surface-tertiary'
+      }
+    >
       {/* 顶部操作区 */}
       <div className="p-3 border-b border-gray-200/60 dark:border-white/[0.06]">
         <Button variant="primary" fullWidth onClick={onCreateSession}>
@@ -79,7 +93,12 @@ export const SessionSidebar = memo(function SessionSidebar({
                   e.stopPropagation()
                   onRequestDelete(session.id)
                 }}
-                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ml-2 w-6 h-6 flex items-center justify-center text-gray-400 hover:text-red-500 transition-all text-xs"
+                className={cn(
+                  'ml-2 flex-shrink-0 items-center justify-center text-gray-400 hover:text-red-500 transition-all text-xs',
+                  inSheet
+                    ? 'h-10 w-10 text-base opacity-100'
+                    : 'w-6 h-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                )}
                 title={t('common.delete')}
                 aria-label={t('page.chat.session.delete', '删除对话')}
               >

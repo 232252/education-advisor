@@ -10,6 +10,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
 import { TableSkeleton } from '../../components/Skeleton'
 import { useAutoDismiss } from '../../hooks/useAutoDismiss'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { tr, useT } from '../../i18n'
 import { cn, TABLE_STICKY_HEAD, TABLE_TH } from '../../lib/ui-utils'
 import {
@@ -17,6 +18,7 @@ import {
   ExcelImportDialog,
   ExportMenu,
   ImportMenu,
+  StudentCard,
   StudentRow,
   StudentsToolbar,
 } from './components'
@@ -29,6 +31,7 @@ import { StudentProfile } from './StudentProfile'
 
 export function StudentsPage() {
   const { t } = useT()
+  const compact = useCompactLayout()
   const [search, setSearch] = useState('')
   // R2+(流畅度): 搜索防抖 — 此前每击键全量 filter+sort+diff
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -101,155 +104,188 @@ export function StudentsPage() {
       ]),
     [t],
   )
+  const closeProfile = () => {
+    setSelectedStudent(null)
+    setProfileTab(undefined)
+  }
+  const openProfile = (s: EAAStudent) => {
+    setProfileTab(undefined)
+    setSelectedStudent(s)
+  }
+  // 紧凑布局: 一次只显示一栏 — 选了学生就整屏看档案, 关掉再回到列表
+  const showProfile = Boolean(selectedStudent)
+  const showList = !compact || !showProfile
   return (
     <div className="h-full flex">
       {/* 左侧：学生列表 */}
-      <div
-        className={`flex flex-col transition-all duration-300 ${selectedStudent ? 'w-[45%]' : 'w-full'}`}
-      >
-        <PageHeader
-          size="md"
-          title={`${t('page.students.title', '学生管理')} (${students.length})`}
-          subtitle={
-            archivedHiddenCount > 0 && !showArchivedClass
-              ? tr('page.students.archivedHidden', { 0: archivedHiddenCount })
-              : undefined
-          }
-          actions={
-            <>
-              <Button
-                onClick={() => setAddingStudent(!addingStudent)}
-                icon={<Plus size={14} strokeWidth={2.5} />}
-                aria-label={t('page.students.addStudent.aria', '添加学生')}
-              >
-                {t('page.students.add', '添加')}
-              </Button>
-              <ImportMenu
-                onImportJson={actions.handleImport}
-                onImportExcel={actions.handleImportExcel}
-                onDownloadTemplate={actions.handleDownloadExcelTemplate}
-              />
-              <ExportMenu formats={exportFormats} onExport={actions.handleExport} />
-              <Button
-                variant="secondary"
-                onClick={refreshStudents}
-                aria-label={t('common.refresh')}
-              >
-                {t('common.refresh')}
-              </Button>
-            </>
-          }
-        />
-        {/* 筛选与批量操作工具栏 */}
-        <StudentsToolbar
-          classFilter={classFilter}
-          onClassFilterChange={setClassFilter}
-          search={search}
-          onSearchChange={setSearch}
-          archivedHiddenCount={archivedHiddenCount}
-          showArchivedClass={showArchivedClass}
-          onShowArchivedClassChange={setShowArchivedClass}
-          activeClassList={activeClassList}
-          selectMode={selection.selectMode}
-          onEnterSelectMode={() => selection.setSelectMode(true)}
-          selectedCount={selection.selectedNames.size}
-          batchAssignTarget={selection.batchAssignTarget}
-          onBatchAssignTargetChange={selection.setBatchAssignTarget}
-          batchAssigning={selection.batchAssigning}
-          batchDeleting={selection.batchDeleting}
-          onBatchAssign={actions.handleBatchAssign}
-          onBatchDelete={actions.handleBatchDelete}
-          onExitSelectMode={selection.exitSelectMode}
-        />
-        {actionMessage && (
-          <div className="px-4 py-2 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-300 text-xs border-b border-blue-100 dark:border-blue-900/30 animate-slide-up">
-            {actionMessage}
-          </div>
-        )}
-        {/* 添加学生表单 (班级必填) */}
-        {addingStudent && (
-          <AddStudentForm
-            activeClassList={activeClassList}
-            newStudentName={newStudentName}
-            onNewStudentNameChange={setNewStudentName}
-            newStudentClassId={newStudentClassId}
-            onNewStudentClassIdChange={setNewStudentClassId}
-            onConfirm={actions.handleAddStudent}
-            onCancel={() => {
-              setAddingStudent(false)
-              setNewStudentClassId('')
-            }}
+      {showList && (
+        <div
+          className={cn(
+            'flex flex-col transition-all duration-300 min-w-0',
+            showProfile ? 'w-[45%]' : 'w-full',
+          )}
+          data-testid={compact ? 'student-list-pane' : undefined}
+        >
+          <PageHeader
+            size="md"
+            title={`${t('page.students.title', '学生管理')} (${students.length})`}
+            subtitle={
+              archivedHiddenCount > 0 && !showArchivedClass
+                ? tr('page.students.archivedHidden', { 0: archivedHiddenCount })
+                : undefined
+            }
+            actions={
+              <>
+                <Button
+                  onClick={() => setAddingStudent(!addingStudent)}
+                  icon={<Plus size={14} strokeWidth={2.5} />}
+                  aria-label={t('page.students.addStudent.aria', '添加学生')}
+                >
+                  {t('page.students.add', '添加')}
+                </Button>
+                <ImportMenu
+                  onImportJson={actions.handleImport}
+                  onImportExcel={actions.handleImportExcel}
+                  onDownloadTemplate={actions.handleDownloadExcelTemplate}
+                />
+                <ExportMenu formats={exportFormats} onExport={actions.handleExport} />
+                <Button
+                  variant="secondary"
+                  onClick={refreshStudents}
+                  aria-label={t('common.refresh')}
+                >
+                  {t('common.refresh')}
+                </Button>
+              </>
+            }
           />
-        )}
-        {/* 双轴滚动兜底: 档案面板打开时左侧仅约 430px,9 列表格需横向滚动而非挤压换行 */}
-        <div className="flex-1 overflow-auto">
-          {loading ? (
-            <TableSkeleton rows={8} cols={8} />
-          ) : sorted.length === 0 ? (
-            <EmptyState
-              icon={<Users size={28} />}
-              title={t('page.students.empty')}
-              description={t('page.students.emptyHint', '尝试调整筛选条件或添加新学生')}
+          {/* 筛选与批量操作工具栏 */}
+          <StudentsToolbar
+            classFilter={classFilter}
+            onClassFilterChange={setClassFilter}
+            search={search}
+            onSearchChange={setSearch}
+            archivedHiddenCount={archivedHiddenCount}
+            showArchivedClass={showArchivedClass}
+            onShowArchivedClassChange={setShowArchivedClass}
+            activeClassList={activeClassList}
+            selectMode={selection.selectMode}
+            onEnterSelectMode={() => selection.setSelectMode(true)}
+            selectedCount={selection.selectedNames.size}
+            batchAssignTarget={selection.batchAssignTarget}
+            onBatchAssignTargetChange={selection.setBatchAssignTarget}
+            batchAssigning={selection.batchAssigning}
+            batchDeleting={selection.batchDeleting}
+            onBatchAssign={actions.handleBatchAssign}
+            onBatchDelete={actions.handleBatchDelete}
+            onExitSelectMode={selection.exitSelectMode}
+          />
+          {actionMessage && (
+            <div className="px-4 py-2 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-300 text-xs border-b border-blue-100 dark:border-blue-900/30 animate-slide-up">
+              {actionMessage}
+            </div>
+          )}
+          {/* 添加学生表单 (班级必填) */}
+          {addingStudent && (
+            <AddStudentForm
+              activeClassList={activeClassList}
+              newStudentName={newStudentName}
+              onNewStudentNameChange={setNewStudentName}
+              newStudentClassId={newStudentClassId}
+              onNewStudentClassIdChange={setNewStudentClassId}
+              onConfirm={actions.handleAddStudent}
+              onCancel={() => {
+                setAddingStudent(false)
+                setNewStudentClassId('')
+              }}
             />
-          ) : (
-            <table className="w-full text-sm min-w-[680px]">
-              <thead className={TABLE_STICKY_HEAD}>
-                <tr>
-                  {selection.selectMode && (
-                    <th className={cn(TABLE_TH, 'w-10 text-center')}>
-                      <input
-                        type="checkbox"
-                        checked={selection.allVisibleSelected}
-                        onChange={selection.toggleSelectAll}
-                        className="accent-blue-500 cursor-pointer"
-                        title={t('page.students.batch.selectAll')}
-                      />
-                    </th>
-                  )}
-                  <th className={TABLE_TH}>{t('page.students.col.name')}</th>
-                  <th className={TABLE_TH}>{t('page.students.col.class', '班级')}</th>
-                  <th className={cn(TABLE_TH, 'text-right')}>{t('page.students.col.score')}</th>
-                  <th className={cn(TABLE_TH, 'text-right')}>{t('page.students.col.change')}</th>
-                  <th className={cn(TABLE_TH, 'text-center')}>{t('page.students.col.risk')}</th>
-                  <th className={cn(TABLE_TH, 'text-center')}>{t('page.students.col.events')}</th>
-                  <th className={TABLE_TH}>{t('page.students.col.group')}</th>
-                  <th className={cn(TABLE_TH, 'text-center')}>{t('page.students.col.action')}</th>
-                </tr>
-              </thead>
-              <tbody>
+          )}
+          {/* 双轴滚动兜底: 档案面板打开时左侧仅约 430px,9 列表格需横向滚动而非挤压换行 */}
+          <div className="flex-1 overflow-auto">
+            {loading ? (
+              <TableSkeleton rows={8} cols={8} />
+            ) : sorted.length === 0 ? (
+              <EmptyState
+                icon={<Users size={28} />}
+                title={t('page.students.empty')}
+                description={t('page.students.emptyHint', '尝试调整筛选条件或添加新学生')}
+              />
+            ) : compact ? (
+              // 手机上 9 列表格放不下: 一行一张卡片
+              <div className="py-3" data-testid="student-card-list">
                 {sorted.map((s) => (
-                  <StudentRow
+                  <StudentCard
                     key={s.entity_id}
                     student={s}
-                    isSelected={selectedStudent?.entity_id === s.entity_id}
                     isSelectMode={selection.selectMode}
                     isChecked={selection.selectedNames.has(s.name)}
                     classNameLabel={s.class_id ? (classIdToName[s.class_id] ?? null) : null}
                     ctxMenuJson={studentCtxMenu}
-                    onSelect={(s) => {
-                      setProfileTab(undefined)
-                      setSelectedStudent(s)
-                    }}
+                    onSelect={openProfile}
                     onToggleCheck={selection.toggleSelect}
-                    onDelete={actions.handleDeleteStudent}
                   />
                 ))}
-              </tbody>
-            </table>
-          )}
+              </div>
+            ) : (
+              <table className="w-full text-sm min-w-[680px]">
+                <thead className={TABLE_STICKY_HEAD}>
+                  <tr>
+                    {selection.selectMode && (
+                      <th className={cn(TABLE_TH, 'w-10 text-center')}>
+                        <input
+                          type="checkbox"
+                          checked={selection.allVisibleSelected}
+                          onChange={selection.toggleSelectAll}
+                          className="accent-blue-500 cursor-pointer"
+                          title={t('page.students.batch.selectAll')}
+                        />
+                      </th>
+                    )}
+                    <th className={TABLE_TH}>{t('page.students.col.name')}</th>
+                    <th className={TABLE_TH}>{t('page.students.col.class', '班级')}</th>
+                    <th className={cn(TABLE_TH, 'text-right')}>{t('page.students.col.score')}</th>
+                    <th className={cn(TABLE_TH, 'text-right')}>{t('page.students.col.change')}</th>
+                    <th className={cn(TABLE_TH, 'text-center')}>{t('page.students.col.risk')}</th>
+                    <th className={cn(TABLE_TH, 'text-center')}>{t('page.students.col.events')}</th>
+                    <th className={TABLE_TH}>{t('page.students.col.group')}</th>
+                    <th className={cn(TABLE_TH, 'text-center')}>{t('page.students.col.action')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sorted.map((s) => (
+                    <StudentRow
+                      key={s.entity_id}
+                      student={s}
+                      isSelected={selectedStudent?.entity_id === s.entity_id}
+                      isSelectMode={selection.selectMode}
+                      isChecked={selection.selectedNames.has(s.name)}
+                      classNameLabel={s.class_id ? (classIdToName[s.class_id] ?? null) : null}
+                      ctxMenuJson={studentCtxMenu}
+                      onSelect={openProfile}
+                      onToggleCheck={selection.toggleSelect}
+                      onDelete={actions.handleDeleteStudent}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
-      </div>
+      )}
       {/* 右侧：学生档案（多选项卡详情） */}
       {selectedStudent && (
-        <div className="w-[55%] border-l border-gray-200 dark:border-white/[0.06] flex flex-col overflow-hidden animate-slide-in-right">
+        <div
+          className={cn(
+            'border-l border-gray-200 dark:border-white/[0.06] flex flex-col overflow-hidden min-w-0',
+            compact ? 'w-full animate-none' : 'w-[55%] animate-slide-in-right',
+          )}
+          data-testid={compact ? 'student-profile-pane' : undefined}
+        >
           <StudentProfile
             key={selectedStudent.entity_id}
             student={selectedStudent}
             initialTab={profileTab}
-            onClose={() => {
-              setSelectedStudent(null)
-              setProfileTab(undefined)
-            }}
+            onClose={closeProfile}
             onRefresh={loadStudents}
           />
         </div>

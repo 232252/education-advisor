@@ -5,6 +5,8 @@
 // =============================================================
 
 import type { Skill } from '@shared/types'
+import { BackButton } from '../../../components/BackButton'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { tr, useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
 import { btnStyle, cn, INPUT_BASE } from '../../../lib/ui-utils'
@@ -26,6 +28,8 @@ interface SkillEditorProps {
   onDelete: (name: string) => void
   /** 重命名成功后刷新列表(原 loadSkills) */
   reloadSkills: () => void
+  /** 紧凑布局: 编辑器整屏, 标题左侧的返回键 (桌面左右分栏, 不传) */
+  onBack?: () => void
 }
 
 export function SkillEditor({
@@ -43,13 +47,23 @@ export function SkillEditor({
   onSave,
   onDelete,
   reloadSkills,
+  onBack,
 }: SkillEditorProps) {
   const { t } = useT()
+  const compact = useCompactLayout()
   return (
     <>
-      {/* 编辑器头部 */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-white/[0.06] bg-gray-50/50 dark:bg-surface-tertiary/50">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* 编辑器头部（紧凑布局下按钮换到第二行, 不挤标题） */}
+      <div
+        className={cn(
+          'border-b border-gray-200 dark:border-white/[0.06] bg-gray-50/50 dark:bg-surface-tertiary/50',
+          compact
+            ? 'flex flex-wrap items-center gap-2 px-2 py-2'
+            : 'flex items-center justify-between px-4 py-3',
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {onBack && <BackButton onClick={onBack} testId="skill-back" />}
           {editingName && selected.source === 'user' ? (
             <input
               value={editNameValue}
@@ -118,7 +132,7 @@ export function SkillEditor({
             </span>
           )}
         </div>
-        <div className="flex gap-2 flex-shrink-0">
+        <div className={cn('flex gap-2', compact ? 'w-full' : 'flex-shrink-0')}>
           {selected.source === 'user' && (
             <button
               type="button"

@@ -6,6 +6,7 @@
 
 import { computeAdaptiveReserve } from '@shared/compaction'
 import { memo } from 'react'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { useT } from '../../../i18n'
 import { fmtK } from '../lib/format'
 
@@ -35,6 +36,7 @@ export const ContextStatusBar = memo(function ContextStatusBar({
   lastModel,
 }: ContextStatusBarProps) {
   const { t } = useT()
+  const compact = useCompactLayout()
   // 压缩阈值与主进程 compaction-helper 共用自适应公式(含用户 reserveTokens),
   // 旧实现 max(4096,ctx*0.1) 忽略用户值,阈值线与实际压缩时机背离
   const reserve = modelContext > 0 ? computeAdaptiveReserve(reserveTokens, modelContext) : 0
@@ -49,7 +51,9 @@ export const ContextStatusBar = memo(function ContextStatusBar({
   // 颜色: <60% 绿, 60-90% 黄, >90% 红(即将压缩)
   const barColor = pct < 60 ? 'bg-green-500' : pct < thresholdPct ? 'bg-yellow-500' : 'bg-red-500'
   return (
-    <div className="px-6 py-2 border-b border-gray-200/60 dark:border-white/[0.06] bg-gray-50/50 dark:bg-surface-tertiary/50 min-w-0">
+    <div
+      className={`${compact ? 'px-3 py-1.5' : 'px-6 py-2'} border-b border-gray-200/60 dark:border-white/[0.06] bg-gray-50/50 dark:bg-surface-tertiary/50 min-w-0`}
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500 dark:text-gray-400 min-w-0">
         <div className="flex items-center gap-1.5">
           <span className="font-medium text-gray-700 dark:text-gray-300">
