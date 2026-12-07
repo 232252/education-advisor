@@ -6,10 +6,13 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { createWindowApi } from '../main/preload/api/create-window-api'
 import { App } from './App'
+import { startViewportMarker } from './hooks/useCompactLayout'
 import { initHtmlLang, startHealWatcher } from './i18n'
+import { renderConnectingScreen } from './lib/connecting-screen'
 import { setWebApiOverride } from './lib/ipc-client'
 import { withRemoteAccessApi } from './lib/remote-api'
-import { installWebBridge } from './lib/web-bridge'
+import { getRemotePageContext, navigateToRemoteResume } from './lib/remote-transport'
+import { installWebBridge, remoteResumeUrl } from './lib/web-bridge'
 import type { WindowAPI } from './lib/window-api'
 // Inter Variable(西文/数字主字体) — 必须在 globals.css 之前加载，
 // 使 --font-sans 首位的 "Inter Variable" @font-face 就绪；CJK 仍走系统字体。
@@ -30,32 +33,8 @@ import './styles/globals.css'
 
 initHtmlLang()
 startHealWatcher()
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => {
-    const entities: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;',
-    }
-    return entities[char]
-  })
-}
-
-function renderConnecting(
-  message: string,
-  hint = '请从桌面应用设置或托盘菜单打开带访问令牌的地址。',
-): void {
-  const rootEl = document.getElementById('root')
-  if (!rootEl) throw new Error('Root element #root not found')
-  rootEl.innerHTML = `<div style="font-family:system-ui,sans-serif;max-width:36rem;margin:20vh auto;padding:1.5rem;line-height:1.6">
-    <h1 style="font-size:1.25rem;margin:0 0 .75rem">Education Advisor WebUI</h1>
-    <p>${escapeHtml(message)}</p>
-    <p style="color:#666;font-size:.9rem">${escapeHtml(hint)}</p>
-  </div>`
-}
+// 给 <html> 打上紧凑 / 常规布局的标记 (ADR 0015)
+startViewportMarker()
 
 function renderApp(): void {
   const rootEl = document.getElementById('root')
@@ -82,15 +61,27 @@ async function boot(): Promise<void> {
     renderApp()
     return
   }
+  // 远程访问的页面:除了「重试」, 还能去中继的恢复页 —— 记住过这台手机的话会自动恢复, 不用重新扫码
+  const remote = getRemotePageContext()
+  const onResume = remote
+    ? () => navigateToRemoteResume(remoteResumeUrl(remote.deviceId, 'ended'))
+    : undefined
   if (remoteError) {
-    renderConnecting(remoteError, '请在运行应用的电脑上检查远程访问设置，然后刷新页面或重新扫码。')
+    renderConnectingScreen({
+      message: remoteError,
+      hint: '请在运行应用的电脑上检查远程访问设置，然后重试或重新连接。',
+      onResume,
+    })
     return
   }
-  renderConnecting(
-    window.location.protocol !== 'https:' && window.location.protocol !== 'http:'
-      ? '请使用桌面应用给出的访问地址。'
-      : '无法连上本机 WebUI。请先确认桌面应用正在运行，且 WebUI 已设为「长期开启」或处在定时时段；然后用桌面应用设置里带访问令牌的地址重新打开（换过令牌或清过浏览器数据后需要重新扫码）。',
-  )
+  renderConnectingScreen({
+    message:
+      window.location.protocol !== 'https:' && window.location.protocol !== 'http:'
+        ? '请使用桌面应用给出的访问地址。'
+        : '无法连上本机 WebUI。请先确认桌面应用正在运行，且 WebUI 已设为「长期开启」或处在定时时段；然后用桌面应用设置里带访问令牌的地址重新打开（换过令牌或清过浏览器数据后需要重新扫码）。',
+    hint: onResume ? '也可以点「重新连接」回到远程访问的恢复页。' : undefined,
+    onResume,
+  })
 }
 
 void boot()

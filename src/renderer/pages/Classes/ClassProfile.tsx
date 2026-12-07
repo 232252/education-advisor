@@ -8,6 +8,7 @@ import type { ClassEntity, EAAStudent } from '@shared/types'
 import { useMemo, useState } from 'react'
 import { PageHeader } from '../../components/PageHeader'
 import { Tabs } from '../../components/Tabs'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { tr, useT } from '../../i18n'
 import { btnStyle } from '../../lib/ui-utils'
 import { AssignTab } from './components/AssignTab'
@@ -36,6 +37,8 @@ export function ClassProfile({
   onRefresh,
 }: ClassProfileProps) {
   const { t } = useT()
+  // 紧凑布局: 详情整屏显示, 右上的关闭按钮换成标题左侧的返回
+  const compact = useCompactLayout()
   const [tab, setTab] = useState<TabId>('overview')
 
   const classStudents = useMemo(() => {
@@ -67,6 +70,7 @@ export function ClassProfile({
         title={classEntity.name}
         subtitle={`${classEntity.class_id} · ${tr('page.classes.profile.studentCount', { 0: String(classStudents.length) })}`}
         size="sm"
+        onBack={compact ? onClose : undefined}
         actions={
           <>
             {classEntity.archived && (
@@ -74,14 +78,16 @@ export function ClassProfile({
                 {t('page.classes.status.archived')}
               </span>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t('common.close')}
-              className={btnStyle('ghost')}
-            >
-              ×
-            </button>
+            {!compact && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t('common.close')}
+                className={btnStyle('ghost')}
+              >
+                ×
+              </button>
+            )}
           </>
         }
       />

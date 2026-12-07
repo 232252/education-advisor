@@ -6,6 +6,7 @@
 import type { ClassEntity } from '@shared/types'
 import { CheckSquare } from 'lucide-react'
 import { Button } from '../../../components/Button'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { tr, useT } from '../../../i18n'
 import { cn, INPUT_BASE } from '../../../lib/ui-utils'
 
@@ -58,14 +59,21 @@ export function StudentsToolbar({
   onExitSelectMode,
 }: StudentsToolbarProps) {
   const { t } = useT()
+  const compact = useCompactLayout()
 
   return (
-    <div className="flex items-center gap-2 flex-wrap px-6 py-3 border-b border-gray-200 dark:border-white/[0.06] bg-gray-50/50 dark:bg-surface-tertiary/30">
+    <div
+      className={cn(
+        'flex items-center gap-2 flex-wrap border-b border-gray-200 dark:border-white/[0.06] bg-gray-50/50 dark:bg-surface-tertiary/30',
+        compact ? 'px-4 py-2' : 'px-6 py-3',
+      )}
+      data-testid="students-toolbar"
+    >
       {/* 班级筛选下拉 */}
       <select
         value={classFilter}
         onChange={(e) => onClassFilterChange(e.target.value)}
-        className="bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500"
+        className="max-w-full bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500"
         title={t('page.students.toolbar.filterByClass', '按班级筛选')}
       >
         <option value="__ALL__">{t('page.students.toolbar.allClasses', '全部班级')}</option>
@@ -81,7 +89,8 @@ export function StudentsToolbar({
         value={search}
         onChange={(e) => onSearchChange(e.target.value)}
         placeholder={t('page.students.search.placeholder', '搜索姓名/分组/角色...')}
-        className={cn(INPUT_BASE, 'w-48 px-3 py-1.5 text-sm')}
+        className={cn(INPUT_BASE, compact ? 'min-w-0 flex-1' : 'w-48', 'px-3 py-1.5 text-sm')}
+        aria-label={t('page.students.search.placeholder', '搜索姓名/分组/角色...')}
       />
       {archivedHiddenCount > 0 && (
         <label className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 cursor-pointer select-none">
@@ -103,7 +112,7 @@ export function StudentsToolbar({
           <select
             value={batchAssignTarget}
             onChange={(e) => onBatchAssignTargetChange(e.target.value)}
-            className="bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-blue-500"
+            className="max-w-full bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-blue-500"
             title={t('page.students.toolbar.selectTargetClass', '选择目标班级')}
           >
             <option value="">{t('page.students.toolbar.assignTarget', '调入班级...')}</option>

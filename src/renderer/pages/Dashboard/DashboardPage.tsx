@@ -16,9 +16,11 @@ import { useNavigate } from 'react-router-dom'
 import { LoadFailedBanner } from '../../components/LoadFailedBanner'
 import { PageHeader } from '../../components/PageHeader'
 import { PageSkeleton } from '../../components/Skeleton'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useLocalStorage } from '../../hooks/useLocalStorage'
 import { useT } from '../../i18n'
 import { CLASS_FILTER_ALL } from '../../lib/class-filter'
+import { cn } from '../../lib/ui-utils'
 import { AcademicDashboardBody } from './components/AcademicDashboardBody'
 import { ClassComparisonPanel } from './components/ClassComparisonPanel'
 import { DashboardCardSkeleton } from './components/DashboardCardSkeleton'
@@ -44,6 +46,8 @@ import { useDashboardFilters } from './hooks/useDashboardFilters'
 export function DashboardPage() {
   const { t } = useT()
   const navigate = useNavigate()
+  // 紧凑布局: 网格本来就会堆成单列, 只把留白收窄 (工具栏由 PageHeader 换到标题下方)
+  const compact = useCompactLayout()
   const [storedLens, setStoredLens] = useLocalStorage<string>(DASHBOARD_LENS_KEY, 'conduct')
   const lens = parseDashboardLens(storedLens)
   const isGrades = lens === 'grades'
@@ -168,7 +172,7 @@ export function DashboardPage() {
           />
         }
       />
-      <div className="p-6 space-y-6">
+      <div className={cn('space-y-6', compact && 'space-y-4 p-4', !compact && 'p-6')}>
         <LoadFailedBanner errors={allErrors} onRetry={handleRefresh} />
 
         {isGrades ? (

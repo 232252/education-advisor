@@ -88,7 +88,9 @@ export function TaskCreateDialog({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className={`${CARD_BASE} shadow-xl max-h-[85vh] w-[34rem] overflow-y-auto p-5`}>
+      <div
+        className={`${CARD_BASE} shadow-xl max-h-[85vh] w-[34rem] max-w-[calc(100vw-2rem)] overflow-y-auto p-5`}
+      >
         <h2 className="mb-4 text-sm font-semibold">{t('page.grading.create.title')}</h2>
         <div className="space-y-3">
           <div>

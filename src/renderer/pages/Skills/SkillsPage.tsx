@@ -6,7 +6,9 @@ import { lazy, Suspense } from 'react'
 import { PageHeader } from '../../components/PageHeader'
 import { CardSkeleton } from '../../components/Skeleton'
 import { useLocalStorage } from '../../hooks'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
+import { cn } from '../../lib/ui-utils'
 
 // 3 个选项卡懒加载: 同一时刻仅渲染一个 tab,静态全量打包使 SkillsPage
 // 达 44KB;lazy 后首开只载当前 tab
@@ -19,6 +21,7 @@ type TabKey = 'skills' | 'mcp' | 'plugins'
 export function SkillsPage() {
   const { t } = useT()
   const [tab, setTab] = useLocalStorage<TabKey>('skills.activeTab', 'skills')
+  const compact = useCompactLayout()
 
   const tabs: Array<{ key: TabKey; label: string }> = [
     { key: 'skills', label: t('page.skills.tab.skills') },
@@ -44,7 +47,7 @@ export function SkillsPage() {
     <section className="h-full flex flex-col" aria-label={t('page.skills.title')}>
       <PageHeader
         title={t('page.skills.title')}
-        subtitle={t('page.skills.subtitle', '技能 / MCP / 插件管理')}
+        subtitle={compact ? undefined : t('page.skills.subtitle', '技能 / MCP / 插件管理')}
         size="md"
         sticky
       />
@@ -53,7 +56,10 @@ export function SkillsPage() {
         role="tablist"
         aria-label={t('page.skills.title')}
         onKeyDown={handleTabKeyDown}
-        className="flex border-b border-gray-200 dark:border-white/[0.06] flex-shrink-0 px-6"
+        className={cn(
+          'flex border-b border-gray-200 dark:border-white/[0.06] flex-shrink-0',
+          compact ? 'px-1' : 'px-6',
+        )}
       >
         {tabs.map((tb) => (
           <button
@@ -65,12 +71,13 @@ export function SkillsPage() {
             aria-controls="skills-tabpanel"
             tabIndex={tab === tb.key ? 0 : -1}
             onClick={() => setTab(tb.key)}
-            className={`px-4 py-2 text-sm transition-colors
-              ${
-                tab === tb.key
-                  ? 'text-blue-500 dark:text-blue-400 border-b-2 border-blue-500 dark:border-blue-400'
-                  : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'
-              }`}
+            className={cn(
+              'px-4 text-sm transition-colors',
+              compact ? 'min-h-11 py-2.5' : 'py-2',
+              tab === tb.key
+                ? 'text-blue-500 dark:text-blue-400 border-b-2 border-blue-500 dark:border-blue-400'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300',
+            )}
           >
             {tb.label}
           </button>

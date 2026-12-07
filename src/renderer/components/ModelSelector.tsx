@@ -8,15 +8,23 @@ import type { ModelInfo, ProviderInfo } from '@shared/types'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useT } from '../i18n'
 import { getAPI } from '../lib/ipc-client'
+import { cn } from '../lib/ui-utils'
 import { toast } from '../stores/toastStore'
 
 interface ModelSelectorProps {
   selectedProvider: string
   selectedModel: string
   onSelect: (providerId: string, modelId: string) => void
+  /** 占满一行（紧凑布局的对话设置抽屉里用）；默认按内容宽、最宽 280px */
+  fullWidth?: boolean
 }
 
-export function ModelSelector({ selectedProvider, selectedModel, onSelect }: ModelSelectorProps) {
+export function ModelSelector({
+  selectedProvider,
+  selectedModel,
+  onSelect,
+  fullWidth = false,
+}: ModelSelectorProps) {
   const { t } = useT()
   const [open, setOpen] = useState(false)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
@@ -167,12 +175,16 @@ export function ModelSelector({ selectedProvider, selectedModel, onSelect }: Mod
     : selectedModel || t('page.chat.modelSelector.placeholder', '选择模型...')
 
   return (
-    <div className="relative" ref={panelRef}>
+    <div className={fullWidth ? 'relative w-full' : 'relative'} ref={panelRef}>
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-lg px-3 py-1.5
-                   text-xs text-gray-600 dark:text-gray-300 hover:border-gray-400 dark:hover:border-gray-500 transition-colors max-w-[280px] truncate"
+        className={cn(
+          'flex items-center gap-1.5 bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-lg px-3 py-1.5',
+          'text-xs text-gray-600 dark:text-gray-300 hover:border-gray-400 dark:hover:border-gray-500 transition-colors',
+          fullWidth ? 'w-full py-2' : 'max-w-[280px]',
+          'truncate',
+        )}
       >
         <svg
           className="w-4 h-4 flex-shrink-0 text-gray-500 dark:text-gray-400"
@@ -206,8 +218,11 @@ export function ModelSelector({ selectedProvider, selectedModel, onSelect }: Mod
 
       {open && (
         <div
-          className="absolute top-full left-0 mt-2 w-[480px] max-h-[400px] bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08]
-                        rounded-xl shadow-2xl overflow-hidden z-50"
+          className={cn(
+            'absolute top-full left-0 mt-2 max-h-[400px] bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08]',
+            'rounded-xl shadow-2xl overflow-hidden z-50',
+            fullWidth ? 'w-full' : 'w-[480px] max-w-[calc(100vw-2rem)]',
+          )}
         >
           <div className="flex h-[400px]">
             {/* 左侧 Provider 列表 */}

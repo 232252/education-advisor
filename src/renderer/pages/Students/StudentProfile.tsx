@@ -25,9 +25,10 @@ import { useStudentPrintData } from '../../components/print/useStudentPrintData'
 import { CardSkeleton } from '../../components/Skeleton'
 import { Tabs } from '../../components/Tabs'
 import { useAutoDismiss } from '../../hooks/useAutoDismiss'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useTheme } from '../../hooks/useTheme'
 import { useT } from '../../i18n'
-import { riskColor } from '../../lib/ui-utils'
+import { cn, riskColor } from '../../lib/ui-utils'
 import { AddEventInline } from './components'
 import { useAgentAnalysis } from './hooks/useAgentAnalysis'
 import { useStudentProfileData } from './hooks/useStudentProfileData'
@@ -116,6 +117,8 @@ export function StudentProfile({ student, onClose, onRefresh, initialTab }: Stud
   const [dateEnd, setDateEnd] = useState('')
   const theme = useTheme()
   const isDark = theme === 'dark'
+  // 紧凑布局: 档案整屏显示, 右上的关闭按钮换成标题左侧的返回
+  const compact = useCompactLayout()
 
   // 过滤: 分数方向 + 时间范围（纯函数提取至 lib/event-filters）
   const filteredEvents = useMemo(
@@ -131,6 +134,7 @@ export function StudentProfile({ student, onClose, onRefresh, initialTab }: Stud
       <PageHeader
         size="sm"
         title={student.name}
+        onBack={compact ? onClose : undefined}
         actions={
           <>
             <Button
@@ -174,19 +178,26 @@ export function StudentProfile({ student, onClose, onRefresh, initialTab }: Stud
                 ? t('page.students.printLoading', '加载中…')
                 : t('page.students.printReport', '打印报告')}
             </Button>
-            <Button
-              variant="ghost"
-              onClick={onClose}
-              className="text-2xl"
-              aria-label={t('common.close', '关闭')}
-            >
-              &times;
-            </Button>
+            {!compact && (
+              <Button
+                variant="ghost"
+                onClick={onClose}
+                className="text-2xl"
+                aria-label={t('common.close', '关闭')}
+              >
+                &times;
+              </Button>
+            )}
           </>
         }
       />
       {/* 学生概要信息条 */}
-      <div className="flex items-center gap-2 px-6 py-2 text-xs text-gray-500 dark:text-gray-400 bg-gray-50/50 dark:bg-surface-tertiary/50">
+      <div
+        className={cn(
+          'flex items-center gap-2 py-2 text-xs text-gray-500 dark:text-gray-400 bg-gray-50/50 dark:bg-surface-tertiary/50',
+          compact ? 'px-4' : 'px-6',
+        )}
+      >
         <span className={riskColor(student.risk)}>
           {t('page.students.riskLabel', '风险')}: {student.risk}
         </span>
