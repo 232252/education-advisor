@@ -190,7 +190,7 @@ function routeOverrides(): Record<string, string> | undefined {
 }
 
 /** settings.models 切片；读不到按「没有路由级覆盖」处理 */
-function modelsSlice(): DshModelsSettingsSlice | undefined {
+export function modelsSlice(): DshModelsSettingsSlice | undefined {
   try {
     return credentialSource?.modelsSettings?.()
   } catch (err) {

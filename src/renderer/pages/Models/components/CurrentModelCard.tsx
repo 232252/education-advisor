@@ -14,13 +14,12 @@ import { ModelSelector } from '../../../components/ModelSelector'
 import { useAutoDismiss } from '../../../hooks/useAutoDismiss'
 import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { tr, useT } from '../../../i18n'
-import type { ModelSelection } from '../../../lib/current-model'
 import { getAPI } from '../../../lib/ipc-client'
 import { useThinkingLevelNames } from '../../../lib/thinking-level-names'
 import { cn, INPUT_BASE } from '../../../lib/ui-utils'
 import { useChatStore } from '../../../stores/chat/store'
 import { toast } from '../../../stores/toastStore'
-import { useCurrentModel, useModelInfo } from '../hooks/useCurrentModel'
+import { selectCurrentModel, useCurrentModel, useModelInfo } from '../hooks/useCurrentModel'
 import { formatCost } from '../lib/format'
 
 interface CurrentModelCardProps {
@@ -46,10 +45,8 @@ export const CurrentModelCard = memo(function CurrentModelCard({
   const levelName = useThinkingLevelNames()
   const compact = useCompactLayout()
   const { current, loaded } = useCurrentModel()
-  /** 教师在这张卡里换了模型之后,以换成的为准 */
-  const [picked, setPicked] = useState<ModelSelection | null>(null)
-  const { provider, model } = picked ?? current
-  const { info, ready } = useModelInfo({ provider, model })
+  const { provider, model } = current
+  const { info, ready } = useModelInfo(current)
   const [savedLevel, setSavedLevel] = useState(DEFAULT_THINKING_LEVEL)
   const [saveToast, setSaveToast] = useState('')
   const setSaveToastAuto = useAutoDismiss<string>(setSaveToast, '', 3000)
@@ -101,35 +98,17 @@ export const CurrentModelCard = memo(function CurrentModelCard({
 
   const handleSelect = useCallback(
     async (providerId: string, modelId: string) => {
-      try {
-        const result = (await getAPI().ai.selectDshRoute({
-          provider: providerId,
-          model: modelId,
-        })) as { success?: boolean; error?: string }
-        // batch110 同型:主进程把失败折成 {success:false} 信封,不抛错——不查就会显示「已保存」
-        if (result.success === false) {
-          console.warn('[CurrentModelCard] selectDshRoute rejected:', result.error)
-          setSaveToastAuto('error', 3000)
-          toast.error(
-            tr(
-              'page.models.current.saveFailed',
-              { err: result.error ?? '' },
-              '当前模型没有保存上：{err}',
-            ),
-          )
-          return
-        }
-        setPicked({ provider: providerId, model: modelId })
-        setSaveToastAuto('ok', 2000)
-        // 同步到对话的店:回到对话页就是新模型
-        useChatStore.getState().setModel(providerId, modelId)
-      } catch (err) {
-        console.error('[CurrentModelCard] Failed to select model:', err)
+      // 写 dsh 的当前模型、同步进对话的店、让读当前模型的地方重新读,都在 selectCurrentModel 里
+      const result = await selectCurrentModel(providerId, modelId)
+      if (!result.ok) {
+        console.warn('[CurrentModelCard] selectDshRoute rejected:', result.error)
         setSaveToastAuto('error', 3000)
         toast.error(
-          tr('page.models.current.saveFailed', { err: String(err) }, '当前模型没有保存上：{err}'),
+          tr('page.models.current.saveFailed', { err: result.error }, '当前模型没有保存上：{err}'),
         )
+        return
       }
+      setSaveToastAuto('ok', 2000)
     },
     [setSaveToastAuto],
   )
@@ -278,7 +257,13 @@ export const CurrentModelCard = memo(function CurrentModelCard({
           ))}
         </select>
         {levelNote && (
-          <span className="min-w-0 flex-1 text-xs text-gray-500 dark:text-gray-400">
+          // 手机上这句话单独占一行:留在下拉右边只剩几十像素,会被挤成一个字一行(12-07 真实窗口截图看到的)
+          <span
+            className={cn(
+              'text-xs text-gray-500 dark:text-gray-400',
+              compact ? 'basis-full' : 'min-w-0 flex-1',
+            )}
+          >
             {levelNote}
           </span>
         )}

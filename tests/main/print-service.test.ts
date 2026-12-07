@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import fsp from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { paperSpecById, paperSpecToPdfPageSize } from '@shared/grading-geometry'
@@ -37,8 +38,10 @@ vi.mock('electron', () => ({
       print: state.print,
       printToPDF: state.printToPDF,
     }
+    // 同步读：替身的 did-finish-load 在微任务里就到，服务端打印完立刻删临时目录——
+    // 异步读要跟清理赛跑，慢机器（macOS runner）上读到空串（12-03、12-05、12-07 各红一次）
     loadFile = vi.fn(async (filePath: string) => {
-      state.html = await fsp.readFile(filePath, 'utf8')
+      state.html = readFileSync(filePath, 'utf8')
     })
     isDestroyed = () => state.destroyed
     destroy = () => { state.destroyed = true }

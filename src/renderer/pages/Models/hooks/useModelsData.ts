@@ -9,7 +9,7 @@ import { useIpcQuery } from '../../../hooks/useIpcQuery'
 import { tr } from '../../../i18n'
 import { errText, getAPI } from '../../../lib/ipc-client'
 import { toast } from '../../../stores/toastStore'
-import { getHiddenProviders, getVisibleProviders, partitionByApiKey } from '../lib/providers-filter'
+import { countProviders, filterProviders, type ProviderFilter } from '../lib/providers-filter'
 import { useProviderModelsCache } from './useProviderModelsCache'
 
 // 稳定空数组引用,避免加载前每次渲染产生新引用
@@ -56,6 +56,7 @@ export function useModelsData() {
   const [apiKeyInputs, setApiKeyInputs] = useState<Record<string, string>>({})
   const [testResults, setTestResults] = useState<Record<string, ProviderTestState>>({})
   const [searchTerm, setSearchTerm] = useState('')
+  const [filter, setFilter] = useState<ProviderFilter>('all')
 
   // Ref mirror of apiKeyInputs so handleTestConnection can stay stable (deps: [])
   const apiKeyInputsRef = useRef(apiKeyInputs)
@@ -325,19 +326,13 @@ export function useModelsData() {
     setApiKeyInputs((prev) => ({ ...prev, [providerId]: value }))
   }, [])
 
-  // 过滤有模型的 Provider（使用 useMemo 稳定引用，减少子组件不必要重渲染）
-  const visibleProviders = useMemo(
-    () => getVisibleProviders(providers, searchTerm),
-    [providers, searchTerm],
+  // 一张列表:显示谁由筛选条 + 搜索词决定(已配置的排前面,已隐藏的只在「已隐藏」里出现)
+  const listedProviders = useMemo(
+    () => filterProviders(providers, searchTerm, filter),
+    [providers, searchTerm, filter],
   )
-
-  const hiddenProviders = useMemo(() => getHiddenProviders(providers), [providers])
-
-  // 按有/无 API Key 分组
-  const { configuredProviders, unconfiguredProviders } = useMemo(
-    () => partitionByApiKey(visibleProviders),
-    [visibleProviders],
-  )
+  // 筛选条上的数字不看搜索词
+  const filterCounts = useMemo(() => countProviders(providers), [providers])
 
   return {
     providers,
@@ -351,9 +346,10 @@ export function useModelsData() {
     testResults,
     searchTerm,
     setSearchTerm,
-    configuredProviders,
-    unconfiguredProviders,
-    hiddenProviders,
+    filter,
+    setFilter,
+    filterCounts,
+    listedProviders,
     loadProviders,
     handleExpand,
     handleTestConnection,

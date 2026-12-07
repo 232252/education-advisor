@@ -208,6 +208,8 @@ export function ModelSelector({
           'flex items-center gap-1.5 bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-lg px-3 py-1.5',
           'text-xs text-gray-600 dark:text-gray-300 hover:border-gray-400 dark:hover:border-gray-500 transition-colors',
           fullWidth ? 'w-full py-2' : 'max-w-[280px]',
+          // 窄屏(紧凑布局)下不低于 40px:这个触发按钮不走 btnStyle,原来只有 30px 上下(ADR 0015)
+          'max-md:min-h-10',
           'truncate',
         )}
       >

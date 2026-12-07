@@ -1,27 +1,36 @@
 // =============================================================
 // 模型与对话页面 (编排层)
-// 顶部「当前模型」卡(dsh 的当前模型 + 默认思考档位)→ 本地模型 → 批改作业模型
-// → 服务商列表(展开查看模型详情、管理 API Key)→ 折叠的「高级」(dsh 路由映射)
+// 顶部「当前模型」卡(dsh 的当前模型 + 默认思考档位)→ 服务商(筛选条 + 一张列表,
+// 一次只展开一张编辑卡;手机上编辑卡进全屏抽屉)→ 本地模型 → 批改作业模型
+// → 折叠的「高级」(dsh 路由映射)
 // 数据/动作: hooks/useModelsData.ts
-// UI 块: components/CurrentModelCard / ProviderGroup / HiddenProviderList / AgentRuntimeConfig
+// UI 块: components/CurrentModelCard / ProviderFilterBar / ProviderRow / ProviderEditor / GradingModelCard / AgentRuntimeConfig
 // =============================================================
 
-import { useCallback, useState } from 'react'
+import type { ProviderInfo } from '@shared/types'
+import { Fragment, useCallback, useState } from 'react'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
+import { Sheet } from '../../components/Sheet'
 import { CardSkeleton } from '../../components/Skeleton'
-import { tr, useT } from '../../i18n'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
+import { useT } from '../../i18n'
 import { btnStyle, cn, INPUT_BASE } from '../../lib/ui-utils'
 import { AgentRuntimeConfig } from './components/AgentRuntimeConfig'
 import { CurrentModelCard } from './components/CurrentModelCard'
 import { GradingModelCard } from './components/GradingModelCard'
-import { HiddenProviderList } from './components/HiddenProviderList'
-import { ProviderGroup } from './components/ProviderGroup'
+import { ProviderEditor } from './components/ProviderEditor'
+import { ProviderFilterBar } from './components/ProviderFilterBar'
+import { ProviderRow } from './components/ProviderRow'
+import { useCurrentModel } from './hooks/useCurrentModel'
 import { useModelsData } from './hooks/useModelsData'
 import { LocalModelsSection } from './LocalModelsSection'
 
 export function ModelsPage() {
   const { t } = useT()
+  const compact = useCompactLayout()
+  const { current } = useCurrentModel()
   const {
     providers,
     loading,
@@ -34,9 +43,10 @@ export function ModelsPage() {
     testResults,
     searchTerm,
     setSearchTerm,
-    configuredProviders,
-    unconfiguredProviders,
-    hiddenProviders,
+    filter,
+    setFilter,
+    filterCounts,
+    listedProviders,
     loadProviders,
     handleExpand,
     handleTestConnection,
@@ -75,6 +85,32 @@ export function ModelsPage() {
     setPendingDelete(null)
   }, [pendingDelete, handleDeleteApiKey, handleDeleteCustomModel])
 
+  /** 展开的那一家的编辑卡(桌面贴在行下面;手机上由调用处放进全屏抽屉) */
+  const renderEditor = (p: ProviderInfo) => (
+    <ProviderEditor
+      provider={p}
+      models={modelsMap[p.id] ?? []}
+      modelsLoading={modelsLoading[p.id] ?? false}
+      apiKeyInput={apiKeyInputs[p.id] ?? ''}
+      testResult={testResults[p.id]}
+      refreshTime={refreshTime[p.id] ?? 0}
+      compact={compact}
+      onApiKeyChange={handleApiKeyChange}
+      onTest={handleTestConnection}
+      onDeleteKey={confirmDeleteApiKey}
+      onOAuthLogin={handleOAuthLogin}
+      onRefreshModels={refreshModels}
+      onHideProvider={handleHideProvider}
+      onUnhideProvider={handleUnhideProvider}
+      onAddCustomModel={handleAddCustomModel}
+      onUpdateCustomModel={handleUpdateCustomModel}
+      onDeleteCustomModel={confirmDeleteCustomModel}
+    />
+  )
+
+  /** 展开的那一家(要还在列表里才谈得上展开:被搜索词 / 筛选筛掉时编辑卡不画) */
+  const expanded = listedProviders.find((p) => p.id === expandedProvider) ?? null
+
   return (
     <div className="h-full overflow-y-auto animate-fade-in">
       <PageHeader
@@ -89,11 +125,12 @@ export function ModelsPage() {
               placeholder={t('page.models.searchPlaceholder', '搜索服务商…')}
               className={cn('w-full max-w-64', INPUT_BASE)}
             />
+            {/* 搜索框占满剩余宽度时,不挤这个按钮——否则「刷新」两个字会竖着排(12-07 真实窗口截图看到的) */}
             <button
               type="button"
               onClick={loadProviders}
               aria-label={t('common.refresh', '刷新')}
-              className={btnStyle('secondary')}
+              className={cn(btnStyle('secondary'), 'shrink-0 whitespace-nowrap')}
             >
               {t('common.refresh', '刷新')}
             </button>
@@ -104,10 +141,6 @@ export function ModelsPage() {
         {/* 当前模型:只认 dsh 的当前模型;默认思考档位与对话工具栏同一个键 */}
         <CurrentModelCard providers={providers} />
 
-        <div className="mt-6">
-          <LocalModelsSection />
-        </div>
-
         {loading ? (
           <div className="mt-6 space-y-2">
             {Array.from({ length: 4 }).map((_, i) => (
@@ -117,6 +150,68 @@ export function ModelsPage() {
           </div>
         ) : (
           <div className="mt-6 space-y-6">
+            {/* 服务商:筛选条 + 一张列表,一次只展开一家 */}
+            <section aria-label={t('page.models.list.title', '服务商')}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-medium text-gray-500 dark:text-gray-400">
+                  {t('page.models.list.title', '服务商')}
+                </h2>
+                <ProviderFilterBar counts={filterCounts} filter={filter} onChange={setFilter} />
+              </div>
+              {listedProviders.length === 0 ? (
+                <EmptyState
+                  icon="🔍"
+                  title={t('page.models.list.empty', '没有匹配的服务商')}
+                  className="rounded-xl border border-gray-200 dark:border-white/[0.06]"
+                  action={
+                    (searchTerm || filter !== 'all') && (
+                      <button
+                        type="button"
+                        className={btnStyle('secondary')}
+                        onClick={() => {
+                          setSearchTerm('')
+                          setFilter('all')
+                        }}
+                      >
+                        {t('page.models.list.clearSearch', '清空搜索与筛选')}
+                      </button>
+                    )
+                  }
+                />
+              ) : (
+                <>
+                  <div className="divide-y divide-gray-200 overflow-hidden rounded-xl border border-gray-200 bg-gray-50 dark:divide-white/[0.06] dark:border-white/[0.06] dark:bg-surface-elevated">
+                    {listedProviders.map((p) => (
+                      <Fragment key={p.id}>
+                        <ProviderRow
+                          provider={p}
+                          expanded={expandedProvider === p.id}
+                          isCurrentProvider={current.provider === p.id}
+                          onExpand={handleExpand}
+                        />
+                        {/* 桌面:编辑卡贴在这一行下面 */}
+                        {!compact && expandedProvider === p.id && renderEditor(p)}
+                      </Fragment>
+                    ))}
+                  </div>
+                  {/* 手机:编辑卡进全屏抽屉(ADR 0015),表格在这里改成堆叠的卡片。
+                      抽屉放在列表外面——列表的 divide-y 会给它画一条分隔线 */}
+                  {compact && expanded && (
+                    <Sheet
+                      open
+                      title={expanded.name}
+                      onClose={() => handleExpand(expanded.id)}
+                      testId="provider-editor-sheet"
+                    >
+                      {renderEditor(expanded)}
+                    </Sheet>
+                  )}
+                </>
+              )}
+            </section>
+
+            <LocalModelsSection />
+
             {/* AI 批改作业的模型(视觉过滤);不单独选就跟随当前模型 */}
             <GradingModelCard
               providers={providers}
@@ -124,69 +219,6 @@ export function ModelsPage() {
               modelsLoading={modelsLoading}
               onRefreshModels={refreshModels}
             />
-
-            {/* 已配置的 Providers */}
-            {configuredProviders.length > 0 && (
-              <ProviderGroup
-                title={tr(
-                  'page.models.section.configured',
-                  { count: String(configuredProviders.length) },
-                  '已配置 ({count})',
-                )}
-                titleClassName="text-green-500 dark:text-green-400"
-                providers={configuredProviders}
-                expandedProvider={expandedProvider}
-                modelsMap={modelsMap}
-                modelsLoading={modelsLoading}
-                apiKeyInputs={apiKeyInputs}
-                testResults={testResults}
-                refreshTime={refreshTime}
-                onExpand={handleExpand}
-                onApiKeyChange={handleApiKeyChange}
-                onTest={handleTestConnection}
-                onDeleteKey={confirmDeleteApiKey}
-                onOAuthLogin={handleOAuthLogin}
-                onRefreshModels={refreshModels}
-                onHideProvider={handleHideProvider}
-                onAddCustomModel={handleAddCustomModel}
-                onUpdateCustomModel={handleUpdateCustomModel}
-                onDeleteCustomModel={confirmDeleteCustomModel}
-              />
-            )}
-
-            {/* 未配置的 Providers */}
-            {unconfiguredProviders.length > 0 && (
-              <ProviderGroup
-                title={tr(
-                  'page.models.section.unconfigured',
-                  { count: String(unconfiguredProviders.length) },
-                  '未配置 ({count})',
-                )}
-                titleClassName="text-gray-500 dark:text-gray-400"
-                providers={unconfiguredProviders}
-                expandedProvider={expandedProvider}
-                modelsMap={modelsMap}
-                modelsLoading={modelsLoading}
-                apiKeyInputs={apiKeyInputs}
-                testResults={testResults}
-                refreshTime={refreshTime}
-                onExpand={handleExpand}
-                onApiKeyChange={handleApiKeyChange}
-                onTest={handleTestConnection}
-                onDeleteKey={confirmDeleteApiKey}
-                onOAuthLogin={handleOAuthLogin}
-                onRefreshModels={refreshModels}
-                onHideProvider={handleHideProvider}
-                onAddCustomModel={handleAddCustomModel}
-                onUpdateCustomModel={handleUpdateCustomModel}
-                onDeleteCustomModel={confirmDeleteCustomModel}
-              />
-            )}
-
-            {/* 已隐藏的 Providers */}
-            {hiddenProviders.length > 0 && (
-              <HiddenProviderList providers={hiddenProviders} onUnhide={handleUnhideProvider} />
-            )}
 
             {/* 高级:dsh 路由映射的逃生口,默认折叠;「pi 改回 dsh」的迁移在挂载时就做 */}
             <AgentRuntimeConfig />

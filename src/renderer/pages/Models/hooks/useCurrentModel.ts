@@ -1,22 +1,70 @@
 // =============================================================
-// useCurrentModel / useModelInfo — 模型页两张卡(当前模型、批改模型)共用的取数
+// useCurrentModel / useModelInfo / selectCurrentModel
+// 模型页里凡是读写「当前模型」的地方(当前模型卡、批改模型卡、服务商的模型表)共用的取数与写入。
 // 当前模型只认 dsh 的 agent-default-model(ai.getDshRoute),没有时回落到旧设置;
 // 模型信息取自目录(ai.listModels)。不新增 IPC 通道。
 // =============================================================
 
 import type { ModelInfo } from '@shared/types'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { type ModelSelection, pickCurrentModel } from '../../../lib/current-model'
 import { getAPI } from '../../../lib/ipc-client'
+import { useChatStore } from '../../../stores/chat/store'
 
 const NONE: ModelSelection = { provider: '', model: '' }
 
-/** dsh 的当前模型(没有时回落到旧设置);loaded 表示初次读取已结束 */
+/** 当前模型被换过的次数:换了之后,所有读当前模型的地方重新读一遍 */
+let currentModelRevision = 0
+const revisionListeners = new Set<() => void>()
+
+function notifyCurrentModelChanged(): void {
+  currentModelRevision += 1
+  for (const listener of revisionListeners) listener()
+}
+
+function subscribeCurrentModel(listener: () => void): () => void {
+  revisionListeners.add(listener)
+  return () => {
+    revisionListeners.delete(listener)
+  }
+}
+
+/**
+ * 把一个模型设成当前模型:写 dsh 的 agent-default-model,成功后同步进对话的店,
+ * 并通知所有读当前模型的地方重新读。
+ */
+export async function selectCurrentModel(
+  providerId: string,
+  modelId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const result = (await getAPI().ai.selectDshRoute({
+      provider: providerId,
+      model: modelId,
+    })) as { success?: boolean; error?: string }
+    // batch110 同型:主进程把失败折成 {success:false} 信封,不抛错——不查就会显示「已保存」
+    if (result.success === false) return { ok: false, error: result.error ?? '' }
+  } catch (err) {
+    return { ok: false, error: String(err) }
+  }
+  // 回到对话页就是新模型
+  useChatStore.getState().setModel(providerId, modelId)
+  notifyCurrentModelChanged()
+  return { ok: true }
+}
+
+/** dsh 的当前模型(没有时回落到旧设置);loaded 表示初次读取已结束。换过当前模型会重新读。 */
 export function useCurrentModel(): { current: ModelSelection; loaded: boolean } {
   const [state, setState] = useState<{ current: ModelSelection; loaded: boolean }>({
     current: NONE,
     loaded: false,
   })
+  const revision = useSyncExternalStore(
+    subscribeCurrentModel,
+    () => currentModelRevision,
+    () => 0,
+  )
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision 是触发器——当前模型换过就重读
   useEffect(() => {
     let cancelled = false
     const readRoute = async () => {
@@ -41,7 +89,7 @@ export function useCurrentModel(): { current: ModelSelection; loaded: boolean } 
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [revision])
   return state
 }
 

@@ -172,4 +172,129 @@ describe('dsh-model-settings', () => {
     expect(m?.contextWindow).toBe(128000)
     expect(m?.maxOutputTokens).toBe(16000)
   })
+
+  describe('应用里存的自定义模型（settings.models.customModels）', () => {
+    const MY_VL = {
+      id: 'my-vl-model',
+      name: 'My VL Model',
+      contextWindow: 64000,
+      maxOutputTokens: 8000,
+      supportsReasoning: true,
+      supportsImage: true,
+      costPerInputToken: 0.5,
+      costPerOutputToken: 1.5,
+      api: 'openai-completions',
+      baseUrl: 'https://gw.example/v1',
+    }
+    /** 重装凭据源：带上 settings.models 这一片 */
+    function withCustomModels(customModels: Record<string, unknown[]>) {
+      configureDshCredentials({
+        listProviders: () => ['zai-coding-cn'],
+        getApiKey: () => 'sk-test',
+        modelsSettings: () => ({ customModels }) as never,
+      })
+    }
+
+    it('刚添加、还没被钉进 profile 的自定义模型也列出来，标成自定义', async () => {
+      withCustomModels({ 'zai-coding-cn': [MY_VL] })
+      const models = await listDshModels('zai-coding-cn')
+      expect(models.find((m) => m.id === 'my-vl-model')).toMatchObject({
+        providerId: 'zai-coding-cn',
+        isCustom: true,
+        name: 'My VL Model',
+        api: 'openai-completions',
+        contextWindow: 64000,
+        maxOutputTokens: 8000,
+        supportsReasoning: true,
+        supportsImage: true,
+        costPerInputToken: 0.5,
+        costPerOutputToken: 1.5,
+        baseUrl: 'https://gw.example/v1',
+      })
+      // 目录里的模型照旧，没有被挤掉
+      expect(models.map((m) => m.id).sort()).toEqual(['glm-5.3-flash', 'my-vl-model'])
+      expect(models.find((m) => m.id === 'glm-5.3-flash')?.isCustom).toBeUndefined()
+    })
+
+    it('同一个模型已经被运行时钉进 profile 时不重复列出', async () => {
+      mergeUncataloguedRouteModel(dir, 'zai-coding-cn', { id: 'my-vl-model' })
+      withCustomModels({ 'zai-coding-cn': [MY_VL] })
+      const models = await listDshModels('zai-coding-cn')
+      expect(models.filter((m) => m.id === 'my-vl-model')).toHaveLength(1)
+    })
+
+    it('和目录模型同一条的自定义条目不盖目录（目录优先，行为不变）', async () => {
+      withCustomModels({ 'zai-coding-cn': [{ ...MY_VL, id: 'glm-5.3-flash', contextWindow: 1 }] })
+      const models = await listDshModels('zai-coding-cn')
+      expect(models.filter((m) => m.id === 'glm-5.3-flash')).toHaveLength(1)
+      expect(models.find((m) => m.id === 'glm-5.3-flash')?.contextWindow).toBe(128000)
+    })
+
+    it('缺字段或数字不合法的自定义条目用保守默认；没有 id 的条目丢掉', async () => {
+      withCustomModels({
+        'zai-coding-cn': [
+          { id: 'bare-model' },
+          {
+            id: 'bad-numbers',
+            contextWindow: 0,
+            maxOutputTokens: -5,
+            costPerInputToken: Number.NaN,
+          },
+          { name: 'no id' },
+          null as never,
+          'junk' as never,
+        ],
+      })
+      const models = await listDshModels('zai-coding-cn')
+      expect(models.map((m) => m.id).sort()).toEqual(['bad-numbers', 'bare-model', 'glm-5.3-flash'])
+      expect(models.find((m) => m.id === 'bare-model')).toMatchObject({
+        name: 'bare-model',
+        contextWindow: 32768,
+        maxOutputTokens: 4096,
+        supportsImage: false,
+        isCustom: true,
+      })
+      expect(models.find((m) => m.id === 'bad-numbers')).toMatchObject({
+        contextWindow: 32768,
+        maxOutputTokens: 4096,
+        costPerInputToken: 0,
+      })
+    })
+
+    it('设置读不到时照旧只列目录与 profile', async () => {
+      configureDshCredentials({
+        listProviders: () => ['zai-coding-cn'],
+        getApiKey: () => 'sk-test',
+        modelsSettings: () => {
+          throw new Error('settings unreadable')
+        },
+      })
+      const models = await listDshModels('zai-coding-cn')
+      expect(models.map((m) => m.id)).toEqual(['glm-5.3-flash'])
+    })
+
+    it('只在自定义模型里出现的服务商也列出来；模型数把自定义的算进去', async () => {
+      withCustomModels({
+        'zai-coding-cn': [MY_VL],
+        'my-gateway': [{ id: 'a' }, { id: 'b' }],
+      })
+      const providers = await listDshProviders()
+      expect(providers.find((p) => p.id === 'my-gateway')).toMatchObject({
+        name: 'my-gateway',
+        modelCount: 2,
+        hasApiKey: false,
+      })
+      expect(providers.find((p) => p.id === 'zai-coding-cn')?.modelCount).toBe(2)
+      const models = await listDshModels('my-gateway')
+      expect(models.map((m) => m.id).sort()).toEqual(['a', 'b'])
+    })
+
+    it('批改问「收不收图片」时，还没钉进 profile 的自定义模型按设置里声明的算', () => {
+      withCustomModels({ 'zai-coding-cn': [MY_VL, { id: 'plain-custom' }] })
+      expect(dshModelAcceptsImages('zai-coding-cn', 'my-vl-model')).toBe(true)
+      expect(dshModelAcceptsImages('zai-coding-cn', 'plain-custom')).toBe(false)
+      // 目录模型仍然只认官方目录
+      expect(dshModelAcceptsImages('zai-coding-cn', 'glm-5.3-flash')).toBe(false)
+    })
+  })
 })
