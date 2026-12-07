@@ -32,6 +32,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     currentModelReasoningLevels: null,
     thinkingLevel: 'off',
     _thinkingLevelPicked: false,
+    _modelPickSeq: 0,
     lastUsage: null,
     lastCost: 0,
     lastModel: '',

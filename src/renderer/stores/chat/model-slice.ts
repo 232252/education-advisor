@@ -4,6 +4,7 @@
 // =============================================================
 
 import { debugLog } from '@shared/debug'
+import { pickCurrentModel } from '../../lib/current-model'
 import { getAPI } from '../../lib/ipc-client'
 import type { ChatGet, ChatSet, ChatState } from './types'
 
@@ -20,6 +21,8 @@ export function createModelSlice(
         currentProvider: provider,
         currentModel: model,
         currentModelReasoningLevels: null,
+        // 手选计数 +1:initFromSettings 据此认出「await 期间用户手选过」
+        _modelPickSeq: get()._modelPickSeq + 1,
       })
       // 异步拉模型的 contextWindow
       void get().fetchModelInfo(provider, model)
@@ -27,11 +30,16 @@ export function createModelSlice(
     setModelContext: (contextWindow, maxOutput) =>
       set({ currentModelContext: contextWindow, currentModelMaxOutput: maxOutput }),
     /**
-     * 启动时从 settings 同步当前模型(provider + model)
+     * 进对话页时从 dsh 的当前模型 + settings 同步当前模型(provider + model)。
+     * 每次进页面都同步:当前模型只有一份(agent-default-model),在模型页、网页端换了之后,
+     * 这里的工具栏要跟着换。以前只在「店里还没有模型」时读一次,换模型要重启才生效。
      * 修复 Bug-1: chatStore 初始化时 currentProvider/currentModel 是空串,
-     *              不主动从 settings 拉, UI 永远显示"未设置"
+     *              不主动拉, UI 永远显示"未设置"
      */
     initFromSettings: async () => {
+      // 竞态守卫: await 期间用户可能已手选模型(setModel),迟到的设置不得覆盖手选
+      // (与 fetchModelInfo 守卫同语义)。记下发起时的手选计数,回来时变了就是手选过。
+      const pickSeq = get()._modelPickSeq
       try {
         const s = await getAPI().settings.get()
         // DSH 当前路由优先；接口缺失或失败时回落到 settings，不能把已选模型丢掉
@@ -41,20 +49,21 @@ export function createModelSlice(
         } catch (err) {
           console.warn('[chatStore] getDshRoute failed, falling back to settings:', err)
         }
-        const provider = route?.provider || s.models?.defaultProvider || ''
-        const model =
-          route?.model ||
-          s.models?.defaultModel ||
-          s.models?.highQualityModel ||
-          s.models?.lowCostModel ||
-          ''
-        // 竞态守卫: 启动窗口内用户可能已手选模型(setModel),
-        // 迟到的 settings 不得覆盖手选(与 fetchModelInfo 守卫同语义)。
-        const userPicked = get().currentProvider !== '' || get().currentModel !== ''
-        if ((provider || model) && !userPicked) {
-          set({ currentProvider: provider, currentModel: model })
-          if (provider && model) {
-            void get().fetchModelInfo(provider, model)
+        // 与模型页的「当前模型」卡、批改模型卡同一条取法:三处显示的必须是同一个模型
+        const next = pickCurrentModel(route, s.models)
+        const { provider, model } = next
+        const current = get()
+        if ((provider || model) && current._modelPickSeq === pickSeq) {
+          // 没变就不动状态:免得每次进页面都清掉档位、把模型信息重拉一遍
+          if (provider !== current.currentProvider || model !== current.currentModel) {
+            set({
+              currentProvider: provider,
+              currentModel: model,
+              currentModelReasoningLevels: null,
+            })
+            if (provider && model) {
+              void get().fetchModelInfo(provider, model)
+            }
           }
         }
         // C-1 修复: 从 settings 恢复 thinkingLevel 到 UI

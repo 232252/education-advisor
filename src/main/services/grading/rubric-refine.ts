@@ -146,7 +146,9 @@ export async function refineRubricStandards(
   const ids = resolveGradingModelIds(settingsService.getSettings())
   const model: Model<Api> | undefined = resolveModel(ids.providerId, ids.modelId)
   if (!model) {
-    throw new Error(`批改模型不存在: ${ids.providerId}/${ids.modelId}(请在设置→模型中配置)`)
+    throw new Error(
+      `批改模型不存在: ${ids.providerId}/${ids.modelId}(请在「模型」页的「批改作业模型」里配置)`,
+    )
   }
   const apiKey = apiKeyFor(ids.providerId)
   if (!apiKey) {

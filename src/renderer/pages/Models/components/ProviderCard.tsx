@@ -12,6 +12,7 @@ import { toast } from '../../../stores/toastStore'
 import type { ProviderTestState } from '../hooks/useModelsData'
 import { modelCostEditFields, modelCostUpdatesFromEdit } from '../lib/format'
 import { ModelRow } from './ModelRow'
+import { ProviderError } from './ProviderError'
 
 // 空表单常量(供 ModelRow 非编辑行传参用,避免每次 render 新建对象导致 memo 失效)
 const EMPTY_EDIT_FORM: Record<string, string> = {}
@@ -180,10 +181,15 @@ export const ProviderCard = memo(function ProviderCard({
                 </button>
               )}
             </div>
-            {testResult && (
-              <div className={`text-xs ${TEST_TONE[testResult.kind]}`}>
-                {tr(testResult.key, testResult.vars ?? {})}
-              </div>
+            {testResult?.kind === 'error' && testResult.key === 'page.models.test.fail' ? (
+              // 连接测试失败:厂商原文是一大段 JSON,先归类成一句人话,原文折叠在「详情」里
+              <ProviderError error={String(testResult.vars?.err ?? '')} />
+            ) : (
+              testResult && (
+                <div className={`text-xs ${TEST_TONE[testResult.kind]}`}>
+                  {tr(testResult.key, testResult.vars ?? {})}
+                </div>
+              )
             )}
           </div>
 

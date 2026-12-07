@@ -70,8 +70,8 @@ export function useProviderModelsCache() {
     [fetchModels],
   )
 
-  // 强制刷新指定 Provider 的模型列表 (DefaultModelConfig / ProviderCard 的刷新按钮)
-  // 使用 useCallback 稳定引用，避免 DefaultModelConfig.useEffect([onRefreshModels]) 无限循环
+  // 强制刷新指定 Provider 的模型列表 (批改作业模型卡 / ProviderCard 的刷新按钮)
+  // 使用 useCallback 稳定引用，避免以 onRefreshModels 为依赖的 effect 无限循环
   const refresh = useCallback(
     (providerId: string) => fetchModels(providerId, { skipCached: false, force: true }),
     [fetchModels],

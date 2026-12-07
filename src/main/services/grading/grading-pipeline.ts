@@ -32,6 +32,7 @@ import { invalidateOnExamsWrite, invalidateOnGradesWrite } from '../../ipc/acade
 import { sendToRenderer } from '../../ipc/broadcast'
 import { errText } from '../../utils/err-text'
 import { log } from '../../utils/logger'
+import { getDshCurrentRoute } from '../dsh/dsh-model-settings'
 import { keystoreService } from '../keystore-service'
 import { KEYLESS_PROVIDERS } from '../ollama/constants'
 import { resolveModel } from '../pi-ai/model-utils'
@@ -124,14 +125,23 @@ export function isVisionModel(model: Model<Api>): boolean {
 
 /**
  * 解析批改用的 provider/model:
- * settings.grading 显式配置优先;否则跟随 高质量模型 → 默认模型。
+ * settings.grading 显式配置优先;否则跟随当前模型(dsh 的 agent-default-model,
+ * 对话选择器与模型页写入的都是它);没有当前模型时才退回旧设置的高质量模型 → 默认模型。
+ * 以前这条回退链只看旧设置的双槽位:教师换了当前模型之后批改仍用旧的「高质量模型」。
  */
-export function resolveGradingModelIds(settings: Pick<UnifiedSettings, 'grading' | 'models'>): {
+export function resolveGradingModelIds(
+  settings: Pick<UnifiedSettings, 'grading' | 'models'>,
+  currentRoute: { provider?: string; model?: string } | null = getDshCurrentRoute(),
+): {
   providerId: string
   modelId: string
 } {
   if (settings.grading?.provider && settings.grading?.model) {
     return { providerId: settings.grading.provider, modelId: settings.grading.model }
+  }
+  // 只写了一半的路由不算(对话那边同样不认)
+  if (currentRoute?.provider && currentRoute.model) {
+    return { providerId: currentRoute.provider, modelId: currentRoute.model }
   }
   const m = settings.models
   return {
@@ -372,7 +382,7 @@ export async function gradePaperByStrategy(
   }
   if (strategy === 'dual') {
     if (!model2 || !apiKey2) {
-      throw new Error('双评模式未配置第二模型(设置→模型→批改模型)')
+      throw new Error('双评模式未配置第二模型(「模型」页的「批改作业模型」)')
     }
     // 双评共享一次 locate 与页缓存: 几何定位/读盘不是评分判断,共享不损
     // 双评独立性;两个模型各自的 grade/transcribe 调用照常独立计数。
@@ -431,10 +441,14 @@ function resolveGradingExecution(task: GradingTask) {
   const ids = resolveGradingModelIds(settings)
   const model = resolveModel(ids.providerId, ids.modelId)
   if (!model) {
-    throw new Error(`批改模型不存在: ${ids.providerId}/${ids.modelId}(请在设置→模型中配置)`)
+    throw new Error(
+      `批改模型不存在: ${ids.providerId}/${ids.modelId}(请在「模型」页的「批改作业模型」里配置)`,
+    )
   }
   if (!isVisionModel(model)) {
-    throw new Error(`模型 ${model.id} 不支持图像输入,请在设置→模型中选择视觉模型批改`)
+    throw new Error(
+      `模型 ${model.id} 不支持图像输入,请在「模型」页的「批改作业模型」里选一个支持图片的模型`,
+    )
   }
   const apiKey = apiKeyFor(ids.providerId)
   if (!apiKey) {
@@ -443,7 +457,7 @@ function resolveGradingExecution(task: GradingTask) {
   const strategy = normalizeGradingStrategy(task.gradingStrategy)
   const secondIds = strategy === 'dual' ? resolveSecondaryGradingModelIds(settings) : null
   if (strategy === 'dual' && !secondIds) {
-    throw new Error('双评模式未配置第二模型(设置→模型→批改模型)')
+    throw new Error('双评模式未配置第二模型(「模型」页的「批改作业模型」)')
   }
   const model2 = secondIds ? resolveModel(secondIds.providerId, secondIds.modelId) : undefined
   if (secondIds && !model2) {

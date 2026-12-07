@@ -5,7 +5,7 @@
 
 import { settingsService } from '../settings-service'
 
-export const DUAL_MODEL_MISSING = '双评模式未配置第二模型(设置→模型→批改模型)'
+export const DUAL_MODEL_MISSING = '双评模式未配置第二模型(「模型」页的「批改作业模型」)'
 
 /** strategy 不是 dual 时直接返回。dual 且没有第二模型则抛 DUAL_MODEL_MISSING。 */
 export function assertDualModelConfigured(strategy: string | undefined): void {

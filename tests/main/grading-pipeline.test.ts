@@ -8,7 +8,7 @@
 // =============================================================
 
 import { fileTmpDir } from './helpers/temp-dir'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // pipeline → logger → utils/log/state 在模块加载期读 app.getPath('userData')
 const mocks = vi.hoisted(() => {
@@ -85,25 +85,59 @@ describe('isVisionModel', () => {
 })
 
 describe('resolveGradingModelIds', () => {
-  it('显式配置优先', () => {
-    const ids = resolveGradingModelIds({
-      grading: { provider: 'anthropic', model: 'claude-sonnet-4' },
-      models: { defaultProvider: 'openai', highQualityModel: 'gpt-5', defaultModel: '', lowCostModel: '', enabledModels: [], transport: 'auto', cacheRetention: 'none', retry: { enabled: true, maxRetries: 3, baseDelayMs: 1, providerTimeoutMs: 1 }, providerBlacklist: [], customModels: {} },
-    } as never)
+  /** 旧设置里的双槽位(模型页已经不暴露,只当没有当前模型时的回退) */
+  const LEGACY = {
+    defaultProvider: 'openai',
+    highQualityModel: 'gpt-5',
+    defaultModel: 'gpt-4o-mini',
+    lowCostModel: '',
+  }
+  const NO_GRADING = { grading: { provider: '', model: '' } }
+
+  it('显式配置优先(即使另有当前模型)', () => {
+    const ids = resolveGradingModelIds(
+      {
+        grading: { provider: 'anthropic', model: 'claude-sonnet-4' },
+        models: { defaultProvider: 'openai', highQualityModel: 'gpt-5', defaultModel: '', lowCostModel: '', enabledModels: [], transport: 'auto', cacheRetention: 'none', retry: { enabled: true, maxRetries: 3, baseDelayMs: 1, providerTimeoutMs: 1 }, providerBlacklist: [], customModels: {} },
+      } as never,
+      { provider: 'minimax-cn', model: 'MiniMax-M3.1-Flash' },
+    )
     expect(ids).toEqual({ providerId: 'anthropic', modelId: 'claude-sonnet-4' })
   })
 
-  it('未配置时跟随 高质量模型 → 默认模型', () => {
-    const base = { grading: { provider: '', model: '' } }
-    const hq = resolveGradingModelIds({
-      ...base,
-      models: { defaultProvider: 'openai', highQualityModel: 'gpt-5', defaultModel: 'gpt-4o-mini' },
-    } as never)
+  it('未单独配置批改模型时跟随当前模型(dsh 的 agent-default-model)', () => {
+    // 缺陷形态: 回退链只看旧设置的双槽位。教师换了当前模型之后,批改仍用旧的
+    // 「高质量模型」;双槽位从界面拿掉以后更是没处可改。
+    expect(
+      resolveGradingModelIds(
+        { ...NO_GRADING, models: LEGACY } as never,
+        { provider: 'minimax-cn', model: 'MiniMax-M3.1-Flash' },
+      ),
+    ).toEqual({ providerId: 'minimax-cn', modelId: 'MiniMax-M3.1-Flash' })
+  })
+
+  it('当前模型只写了一半不算,仍走旧设置的回退', () => {
+    expect(
+      resolveGradingModelIds({ ...NO_GRADING, models: LEGACY } as never, {
+        provider: 'minimax-cn',
+        model: '',
+      }),
+    ).toEqual({ providerId: 'openai', modelId: 'gpt-5' })
+    expect(
+      resolveGradingModelIds({ ...NO_GRADING, models: LEGACY } as never, {
+        provider: '',
+        model: 'MiniMax-M3.1-Flash',
+      }),
+    ).toEqual({ providerId: 'openai', modelId: 'gpt-5' })
+  })
+
+  it('没有当前模型时跟随 高质量模型 → 默认模型(回归锚)', () => {
+    const hq = resolveGradingModelIds({ ...NO_GRADING, models: LEGACY } as never, null)
     expect(hq).toEqual({ providerId: 'openai', modelId: 'gpt-5' })
-    const fallback = resolveGradingModelIds({
-      ...base,
-      models: { defaultProvider: 'openai', highQualityModel: '', defaultModel: 'gpt-4o-mini' },
-    } as never)
+    const fallback = resolveGradingModelIds(
+      { ...NO_GRADING, models: { ...LEGACY, highQualityModel: '' } } as never,
+      null,
+    )
     expect(fallback).toEqual({ providerId: 'openai', modelId: 'gpt-4o-mini' })
   })
 })

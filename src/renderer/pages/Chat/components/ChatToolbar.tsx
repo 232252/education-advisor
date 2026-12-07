@@ -11,6 +11,7 @@ import { Button } from '../../../components/Button'
 import { ConfirmDialog } from '../../../components/ConfirmDialog'
 import { ModelSelector } from '../../../components/ModelSelector'
 import { tr, useT } from '../../../i18n'
+import { useThinkingLevelNames } from '../../../lib/thinking-level-names'
 import { cn } from '../../../lib/ui-utils'
 
 interface ChatToolbarProps {
@@ -33,7 +34,7 @@ interface ChatToolbarProps {
   compact?: boolean
 }
 
-/** 思考档的显示顺序；只列出当前模型接受的那几档。文案在组件里用 t() 取 (见 thinkingLabels)。 */
+/** 思考档的显示顺序；只列出当前模型接受的那几档。文案在 lib/thinking-level-names 里用 t() 取。 */
 const THINKING_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
 /** 对话模式 — DSH 行开关预设：普通 / 计划评审 / 代码编排 */
@@ -76,17 +77,8 @@ export const ChatToolbar = memo(function ChatToolbar({
   const shownThinking = effectiveThinkingLevel(thinkingLevel, allowed)
   const thinkingLabel = t('page.chat.thinking', '思考')
   const thinkingLevelAria = t('page.chat.toolbar.thinkingLevel', '思考级别')
-  const thinkingLabels: Record<(typeof THINKING_ORDER)[number], string> = {
-    off: t('page.chat.toolbar.think.off', '关'),
-    minimal: t('page.chat.toolbar.think.minimal', '最少'),
-    low: t('page.chat.toolbar.think.low', '低'),
-    medium: t('page.chat.toolbar.think.medium', '中'),
-    high: t('page.chat.toolbar.think.high', '高'),
-    xhigh: t('page.chat.toolbar.think.xhigh', '最高'),
-    max: t('page.chat.toolbar.think.max', '极限'),
-  }
-  const levelName = (level: string) =>
-    thinkingLabels[level as (typeof THINKING_ORDER)[number]] ?? level
+  // 档位文案与模型页的「当前模型」卡共用一份
+  const levelName = useThinkingLevelNames()
   // 所选档该模型没有时，下拉显示实际会发的那一档，提示写明原选的是什么、这一轮按什么发。
   // 不能关闭思考的模型（MiniMax-M3.1-Flash 等）没有「关」，最低可用档才是这一轮真正发出的。
   const thinkingTitle =
@@ -143,7 +135,7 @@ export const ChatToolbar = memo(function ChatToolbar({
     >
       {THINKING_ORDER.filter((value) => allowed.includes(value)).map((value) => (
         <option key={value} value={value}>
-          {thinkingLabel} {thinkingLabels[value]}
+          {thinkingLabel} {levelName(value)}
         </option>
       ))}
     </select>
