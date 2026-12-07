@@ -2,6 +2,7 @@
 // 主布局 — 侧边栏导航 + 内容区
 // M22 瘦身: bootstrap 上移 App.tsx; 快捷键 → useGlobalShortcuts;
 //          Agent 状态列表 → AgentStatusBar; 折叠持久化 → useLocalStorage
+// 视口窄于 768px（手机、窄窗口）时改走 CompactShell：顶栏 + 底部标签栏（ADR 0015）
 // =============================================================
 
 import { PanelLeft, PanelLeftClose, Search } from 'lucide-react'
@@ -12,11 +13,13 @@ import { usePaletteHotkey } from '../components/command-palette/use-palette-hotk
 import { ConnectionCenter } from '../components/connection-center/ConnectionCenter'
 import { RemoteAccessCenter } from '../components/connection-center/RemoteAccessCenter'
 import { ErrorBoundary } from '../components/ErrorBoundary'
+import { HostConnectionBanner } from '../components/HostConnectionBanner'
 import { NotificationCenter } from '../components/notification/NotificationCenter'
 import { useNotificationListener } from '../components/notification/useNotificationListener'
 import { OnboardingWizard } from '../components/onboarding/OnboardingWizard'
 import { ThemeToggle } from '../components/ThemeToggle'
 import { isNavItemEnabled, NAV_ITEMS } from '../config/nav-items'
+import { useCompactLayout } from '../hooks/useCompactLayout'
 import { useGlobalShortcuts } from '../hooks/useGlobalShortcuts'
 import { useLocalStorage } from '../hooks/useLocalStorage'
 import { useT } from '../i18n'
@@ -34,6 +37,7 @@ const LazyCommandPalette = lazy(() =>
 )
 
 import { AgentStatusBar } from './AgentStatusBar'
+import { CompactShell } from './CompactShell'
 
 /** localStorage key for sidebar collapsed state */
 const SIDEBAR_COLLAPSED_KEY = 'ea.sidebar.collapsed'
@@ -57,6 +61,9 @@ export function MainLayout() {
   const chatStreaming = useChatStore((s) => s.isStreaming)
   // 实验室管理总开关:关闭时那一项不渲染;map 仍按原始数组走,快捷键编号不变
   const labEnabled = useLabSwitchStore((s) => s.labEnabled)
+  // 紧凑布局(视口窄于 768px):外壳换成顶栏 + 底部标签栏,不渲染侧边栏。
+  // 桌面窗口最窄 1024px 走不到这里,下面的桌面写法逐字节不变(ADR 0015)。
+  const compact = useCompactLayout()
 
   // 可折叠侧边栏: 状态持久化到 localStorage, 折叠后只显示图标列
   // (历史值可能为明文 '1'/'0' 解析出的 1/0,Boolean 归一保证语义)
@@ -84,6 +91,48 @@ export function MainLayout() {
   const errorCount = agents.filter((a) => a.status === 'error').length
   // Logo 状态点反映全局 agent 状态: 有错误→红, 有运行→蓝脉冲, 否则→绿
   const logoStatus = errorCount > 0 ? 'error' : runningCount > 0 ? 'running' : 'idle'
+
+  const pageOutlet = (
+    <main className="flex-1 min-h-0 overflow-hidden">
+      <ErrorBoundary resetKey={location.pathname}>
+        <div className="h-full min-h-0 page-enter">
+          <Outlet />
+        </div>
+      </ErrorBoundary>
+    </main>
+  )
+  const globalOverlays = (
+    <>
+      {/* ── 全局搜索命令面板 (Ctrl+K,首次唤起时按需加载) ── */}
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <LazyCommandPalette />
+        </Suspense>
+      )}
+
+      {/* ── 浏览器 WebUI / 远程访问: 与电脑断开时的提示 (Electron 里不显示) ── */}
+      <HostConnectionBanner />
+
+      {/* ── 首次使用引导向导(检测: 无班级且未完成引导) ── */}
+      <OnboardingWizard />
+    </>
+  )
+
+  if (compact) {
+    return (
+      <>
+        <CompactShell
+          logoStatus={logoStatus}
+          agents={agents}
+          chatStreaming={chatStreaming}
+          onOpenPalette={togglePalette}
+        >
+          {pageOutlet}
+        </CompactShell>
+        {globalOverlays}
+      </>
+    )
+  }
 
   return (
     <div className="flex h-screen bg-canvas text-gray-900 dark:text-gray-100">
@@ -256,23 +305,10 @@ export function MainLayout() {
       </aside>
 
       {/* ── 内容区 ── */}
-      <main className="flex-1 min-h-0 overflow-hidden">
-        <ErrorBoundary resetKey={location.pathname}>
-          <div className="h-full min-h-0 page-enter">
-            <Outlet />
-          </div>
-        </ErrorBoundary>
-      </main>
+      {pageOutlet}
 
-      {/* ── 全局搜索命令面板 (Ctrl+K,首次唤起时按需加载) ── */}
-      {paletteOpen && (
-        <Suspense fallback={null}>
-          <LazyCommandPalette />
-        </Suspense>
-      )}
-
-      {/* ── 首次使用引导向导(检测: 无班级且未完成引导) ── */}
-      <OnboardingWizard />
+      {/* ── 全局搜索命令面板、首次使用引导向导（与紧凑布局共用同一份） ── */}
+      {globalOverlays}
     </div>
   )
 }

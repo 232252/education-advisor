@@ -155,7 +155,7 @@ export const GradingModelConfig = memo(function GradingModelConfig({
           <select
             value={provider}
             onChange={(e) => handleProviderChange(e.target.value)}
-            className={cn(INPUT_BASE, 'w-80')}
+            className={cn(INPUT_BASE, 'w-full max-w-80')}
           >
             <option value="">{t('page.grading.model.follow', '跟随高质量模型')}</option>
             {configuredProviders.map((p) => (
@@ -194,7 +194,7 @@ export const GradingModelConfig = memo(function GradingModelConfig({
                 value={model}
                 onChange={(e) => handleModelChange(e.target.value)}
                 disabled={visionModels.length === 0}
-                className={cn(INPUT_BASE, 'w-80')}
+                className={cn(INPUT_BASE, 'w-full max-w-80')}
               >
                 <option value="">{t('common.select', '请选择...')}</option>
                 {visionModels.map((m) => (
@@ -239,7 +239,7 @@ export const GradingModelConfig = memo(function GradingModelConfig({
               <select
                 value={provider2}
                 onChange={(e) => handleProvider2Change(e.target.value)}
-                className={cn(INPUT_BASE, 'w-80')}
+                className={cn(INPUT_BASE, 'w-full max-w-80')}
               >
                 <option value="">{t('page.grading.model.secondNone', '不配置（禁用双评）')}</option>
                 {configuredProviders.map((p) => (
@@ -277,7 +277,7 @@ export const GradingModelConfig = memo(function GradingModelConfig({
                     value={model2}
                     onChange={(e) => handleModel2Change(e.target.value)}
                     disabled={visionModels2.length === 0}
-                    className={cn(INPUT_BASE, 'w-80')}
+                    className={cn(INPUT_BASE, 'w-full max-w-80')}
                   >
                     <option value="">{t('common.select', '请选择...')}</option>
                     {visionModels2.map((m) => (

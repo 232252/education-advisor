@@ -30,18 +30,18 @@ export function LocalModelsSection() {
 
   return (
     <div className="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-gray-800 dark:to-gray-800/50 border border-indigo-200 dark:border-white/[0.06] rounded-xl overflow-hidden mb-6">
-      {/* 标题栏 */}
-      <div className="px-5 py-4 border-b border-indigo-200 dark:border-white/[0.06]/60 flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      {/* 标题栏 — 放不下时右侧的状态与按钮整组换到下一行, 不逐字折行 (窄屏 / 手机, ADR 0015) */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-indigo-200 px-5 py-4 dark:border-white/[0.06]/60">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-lg">🖥️</span>
-          <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
+          <h2 className="whitespace-nowrap text-sm font-semibold text-gray-800 dark:text-gray-100">
             {t('page.models.local.title', '本地模型')}
           </h2>
-          <span className="text-[10px] text-gray-400 dark:text-gray-500">
+          <span className="whitespace-nowrap text-[10px] text-gray-400 dark:text-gray-500">
             {t('page.models.local.ollamaDesc', 'Ollama · CPU 推理 · 免登录免费')}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-shrink-0 items-center gap-2 whitespace-nowrap">
           <span
             className={`w-2 h-2 rounded-full ${
               serveRunning
@@ -62,7 +62,7 @@ export function LocalModelsSection() {
             <button
               type="button"
               onClick={() => getAPI().ollama.stopServe()}
-              className="text-[10px] px-2 py-1 rounded-lg border border-gray-300 dark:border-white/[0.08] text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/[0.04] transition-colors"
+              className="min-h-9 whitespace-nowrap rounded-lg border border-gray-300 px-3 py-1.5 text-xs dark:border-white/[0.08] text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/[0.04] transition-colors"
             >
               {t('page.models.local.stop')}
             </button>
@@ -71,7 +71,7 @@ export function LocalModelsSection() {
               type="button"
               onClick={handleStartServe}
               disabled={!available}
-              className="text-[10px] px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 disabled:opacity-50 transition-colors"
+              className="min-h-9 whitespace-nowrap rounded-lg bg-indigo-500/10 px-3 py-1.5 text-xs border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 disabled:opacity-50 transition-colors"
             >
               {t('page.models.local.start')}
             </button>

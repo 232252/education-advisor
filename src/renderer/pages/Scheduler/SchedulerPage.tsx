@@ -9,10 +9,12 @@ import { useEffect, useState } from 'react'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
+import { Sheet } from '../../components/Sheet'
 import { Skeleton } from '../../components/Skeleton'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
-import { btnStyle } from '../../lib/ui-utils'
+import { btnStyle, cn } from '../../lib/ui-utils'
 import { toast } from '../../stores/toastStore'
 import { ToggleSwitch } from '../Settings/components/ToggleSwitch'
 import { ExecutionLogPanel } from './components/ExecutionLogPanel'
@@ -22,6 +24,10 @@ import { useSchedulerData } from './hooks/useSchedulerData'
 
 export function SchedulerPage() {
   const { t } = useT()
+  // 紧凑布局: 右侧执行日志收进抽屉 (卡片展开处 / 顶部「全部日志」打开), 任务列表占满整宽
+  const compact = useCompactLayout()
+  // 抽屉里看哪个任务的日志; null 表示全部。外层为 null 表示抽屉没开。
+  const [logSheet, setLogSheet] = useState<{ taskId: string | null } | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   // CONCERN 修复: 编辑任务模式 — 当 editingTaskId 非空时,表单填充该任务数据
@@ -140,6 +146,16 @@ export function SchedulerPage() {
             <button type="button" onClick={reload} className={btnStyle('secondary')}>
               {t('common.refresh', '刷新')}
             </button>
+            {compact && (
+              <button
+                type="button"
+                onClick={() => setLogSheet({ taskId: null })}
+                className={btnStyle('secondary')}
+                data-testid="scheduler-all-logs"
+              >
+                {t('page.scheduler.log.all', '全部日志')}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -202,7 +218,13 @@ export function SchedulerPage() {
       ) : (
         <div className="flex-1 flex overflow-hidden">
           {/* 左侧：任务列表 */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-2 border-r border-gray-200 dark:border-white/[0.06]">
+          <div
+            className={cn(
+              'flex-1 overflow-y-auto p-4 space-y-2 min-w-0',
+              !compact && 'border-r border-gray-200 dark:border-white/[0.06]',
+            )}
+            data-testid={compact ? 'scheduler-task-list' : undefined}
+          >
             {tasks.length === 0 ? (
               <EmptyState
                 icon={<Clock size={28} />}
@@ -227,14 +249,27 @@ export function SchedulerPage() {
                     setEditingTaskId(id)
                     setShowForm(true)
                   }}
+                  onShowLogs={compact ? () => setLogSheet({ taskId: task.id }) : undefined}
                 />
               ))
             )}
           </div>
 
           {/* 右侧：执行日志 */}
-          <ExecutionLogPanel logs={logs} selectedTaskId={selectedTaskId} />
+          {!compact && <ExecutionLogPanel logs={logs} selectedTaskId={selectedTaskId} />}
         </div>
+      )}
+
+      {compact && (
+        <Sheet
+          open={logSheet !== null}
+          title={t('page.scheduler.log.title', '执行日志')}
+          onClose={() => setLogSheet(null)}
+          scroll={false}
+          testId="scheduler-log-sheet"
+        >
+          <ExecutionLogPanel logs={logs} selectedTaskId={logSheet?.taskId ?? null} fullWidth />
+        </Sheet>
       )}
 
       <ConfirmDialog

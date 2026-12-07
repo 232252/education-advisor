@@ -61,7 +61,10 @@ export function HistoryPanel({ changes, busy, onUndo, onExport }: HistoryPanelPr
           {t('page.lab.history.empty', '还没有任何变更')}
         </p>
       ) : (
-        <ul className="max-h-64 space-y-1.5 overflow-auto" data-testid="lab-history-list">
+        <ul
+          className="ea-scroll-box max-h-64 space-y-1.5 overflow-auto"
+          data-testid="lab-history-list"
+        >
           {changes.map((change) => {
             const isUndone = change.undoneBy !== null
             const canUndo = undoable?.id === change.id

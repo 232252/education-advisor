@@ -7,6 +7,9 @@
 //   2. 带 [data-ctx-menu] 属性的元素 → 读取 data-ctx-* 自定义菜单项
 //   3. 其他区域 → 静默禁用浏览器默认菜单 (不弹出任何菜单)
 //
+// 触屏（主输入是粗指针，即手机）上没有右键:带 [data-ctx-menu] 的元素改为长按呼出同一份菜单;
+// 输入框与正文既不拦也不替换,留给系统的长按菜单 (粘贴、选择、复制)。
+//
 // 自定义菜单项用法 (在需要右键菜单的元素上添加):
 //   <div data-ctx-menu='[
 //     {"label":"查看详情","action":"view"},
@@ -34,7 +37,16 @@ interface MenuState {
   y: number
   items: MenuItem[]
   target: HTMLElement | null
+  /** 触屏上呼出的 (长按): 菜单项加高到 44px */
+  touch?: boolean
 }
+
+/** 长按多久算「右键」 */
+const LONG_PRESS_MS = 450
+/** 长按期间手指移动超过这个距离就是在滚动, 不弹菜单 */
+const LONG_PRESS_SLOP = 10
+/** 长按弹菜单之后, 这段时间里的 click 是松手补出来的, 不让它再去触发这一行的点击 */
+let suppressClickUntil = 0
 
 const INPUT_TAGS = new Set(['INPUT', 'TEXTAREA'])
 
@@ -65,6 +77,18 @@ function isEditable(el: Element | null): boolean {
 function hasSelection(): boolean {
   const sel = window.getSelection()
   return !!sel && sel.toString().length > 0
+}
+
+/**
+ * 主输入是触屏 (手机、平板)。事件发生时才问, 不在模块加载时定死。
+ * jsdom 等没有 matchMedia 的环境按桌面处理。
+ */
+function isTouchPrimary(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
+  )
 }
 
 /** 解析元素上的 data-ctx-menu 属性, 返回菜单项列表 */
@@ -162,6 +186,23 @@ async function executeEditAction(action: string, target: HTMLElement | null) {
   }
 }
 
+/**
+ * 在 anchor 旁边打开 itemEl 的菜单。触屏上右键和长按都不容易发现,
+ * 给卡片之类的元素配一个「更多」按钮, 点了从这条走 (派发一个冒泡的 contextmenu,
+ * 与右键、长按同一条路: 同样按 pointer: coarse 决定行高)。
+ */
+export function openContextMenuFor(itemEl: HTMLElement, anchor: HTMLElement): void {
+  const rect = anchor.getBoundingClientRect()
+  itemEl.dispatchEvent(
+    new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.right,
+      clientY: rect.bottom,
+    }),
+  )
+}
+
 export function ContextMenu() {
   const { t } = useT()
   const [menu, setMenu] = useState<MenuState | null>(null)
@@ -178,21 +219,33 @@ export function ContextMenu() {
   }, [])
 
   const handleContextMenu = useCallback((e: MouseEvent) => {
-    // 始终阻止浏览器默认右键菜单
-    e.preventDefault()
-
     const target = e.target as HTMLElement
     const tt = tRef.current
+    const touch = isTouchPrimary()
 
     // 优先级 1: 查找最近的带 [data-ctx-menu] 的祖先元素 → 自定义菜单
     const customEl = target.closest('[data-ctx-menu]') as HTMLElement | null
     if (customEl) {
       const items = parseCustomMenu(customEl)
       if (items.length > 0) {
-        setMenu({ x: e.clientX, y: e.clientY, items, target: customEl })
+        // 始终阻止浏览器默认右键菜单
+        e.preventDefault()
+        // 触屏长按已经把菜单弹出来了 (Android 长按还会再补一个 contextmenu): 不重开
+        if (!(touch && menuRefState.current)) {
+          setMenu({ x: e.clientX, y: e.clientY, items, target: customEl, touch })
+        }
         return
       }
     }
+
+    // 触屏: 输入框与正文交给系统的长按菜单 (粘贴、选择、复制), 我们既不拦也不替换
+    if (touch) {
+      setMenu(null)
+      return
+    }
+
+    // 始终阻止浏览器默认右键菜单
+    e.preventDefault()
 
     // 优先级 2: 输入框/文本域 → 编辑菜单 (复制/剪切/粘贴/全选)
     if (isEditable(target)) {
@@ -253,6 +306,66 @@ export function ContextMenu() {
     return () => document.removeEventListener('contextmenu', handleContextMenu, true)
   }, [handleContextMenu])
 
+  // 触屏长按: iOS 的 Safari 不派发 contextmenu, 得自己计时。只对带 [data-ctx-menu] 的元素生效;
+  // 手指一移动 (滚动) 或抬起就作废。
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('ontouchstart' in window)) return
+    let timer: number | null = null
+    let startX = 0
+    let startY = 0
+    const cancel = (): void => {
+      if (timer !== null) {
+        window.clearTimeout(timer)
+        timer = null
+      }
+    }
+    const onTouchStart = (e: TouchEvent): void => {
+      cancel()
+      const touchPoint = e.touches[0]
+      const customEl = (e.target as HTMLElement | null)?.closest?.(
+        '[data-ctx-menu]',
+      ) as HTMLElement | null
+      if (!touchPoint || !customEl) return
+      const items = parseCustomMenu(customEl)
+      if (items.length === 0) return
+      startX = touchPoint.clientX
+      startY = touchPoint.clientY
+      timer = window.setTimeout(() => {
+        timer = null
+        suppressClickUntil = Date.now() + 600
+        setMenu({ x: startX, y: startY, items, target: customEl, touch: true })
+      }, LONG_PRESS_MS)
+    }
+    const onTouchMove = (e: TouchEvent): void => {
+      const touchPoint = e.touches[0]
+      if (timer === null || !touchPoint) return
+      if (Math.hypot(touchPoint.clientX - startX, touchPoint.clientY - startY) > LONG_PRESS_SLOP) {
+        cancel()
+      }
+    }
+    const onClickCapture = (e: MouseEvent): void => {
+      if (Date.now() >= suppressClickUntil) return
+      suppressClickUntil = 0
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true })
+    document.addEventListener('touchmove', onTouchMove, { passive: true, capture: true })
+    document.addEventListener('touchend', cancel, { passive: true, capture: true })
+    document.addEventListener('touchcancel', cancel, { passive: true, capture: true })
+    document.addEventListener('scroll', cancel, true)
+    document.addEventListener('click', onClickCapture, true)
+    return () => {
+      cancel()
+      document.removeEventListener('touchstart', onTouchStart, true)
+      document.removeEventListener('touchmove', onTouchMove, true)
+      document.removeEventListener('touchend', cancel, true)
+      document.removeEventListener('touchcancel', cancel, true)
+      document.removeEventListener('scroll', cancel, true)
+      document.removeEventListener('click', onClickCapture, true)
+    }
+  }, [])
+
   // 关闭菜单: 点击/滚动/Escape/窗口失焦
   useEffect(() => {
     if (!menu) return
@@ -285,9 +398,11 @@ export function ContextMenu() {
 
   if (!menu) return null
 
-  // 边界检测: 防止菜单超出视口
-  const menuWidth = 180
-  const menuHeight = menu.items.length * 36 + 8
+  // 边界检测: 防止菜单超出视口。触屏上每一项 44px 高, 手指才点得中
+  const touch = Boolean(menu.touch)
+  const menuWidth = touch ? 200 : 180
+  const rowHeight = touch ? 44 : 36
+  const menuHeight = menu.items.length * rowHeight + 8
   const adjustedX = Math.min(menu.x, window.innerWidth - menuWidth - 4)
   const adjustedY = Math.min(menu.y, window.innerHeight - menuHeight - 4)
 
@@ -308,7 +423,7 @@ export function ContextMenu() {
             role="menuitem"
             disabled={isDisabled}
             onClick={() => !isDisabled && handleMenuItemClick(item)}
-            className={`w-full text-left px-3 py-1.5 text-xs transition-colors flex items-center gap-2 ${
+            className={`w-full text-left px-3 ${touch ? 'py-3 text-sm' : 'py-1.5 text-xs'} transition-colors flex items-center gap-2 ${
               isDisabled
                 ? 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
                 : isDanger

@@ -378,6 +378,10 @@ body {
 /* ─── 页面路由切换入场 ─── */
 .page-enter {
   animation: slide-up 0.2s ease-out both;
+  /* 入场动画的末帧 (transform) 在动画结束后仍然保留, 这一层因此是页面里 fixed 定位后代的包含块:
+     紧凑布局下页面自己打开的全屏抽屉 (Sheet) 铺满内容区, 盖不到外壳的顶栏与底部标签栏 (ADR 0015)。
+     这里显式写出来, 不靠动画细节撑着。 */
+  transform: translateY(0);
 }
 
 /* ─── 无障碍：减少动画 ─── */
@@ -388,6 +392,78 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ─── 紧凑布局（视口窄于 768px：手机经远程访问、窄窗口里的浏览器）───
+ * 断点与 hooks/useCompactLayout、verify:webui:boot 的判据是同一条，改要三处一起改。
+ * 桌面窗口最窄 1024px，走不到这段（ADR 0015）。本段不在 @layer 里，盖得过 Tailwind 的工具类。 */
+@media (max-width: 767px) {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* 禁掉浏览器的下拉刷新：应用内部各管各的滚动 */
+  html,
+  body,
+  #root {
+    overscroll-behavior: none;
+  }
+  /* 轻点不用等双击判定 */
+  button,
+  a,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="switch"],
+  label,
+  select {
+    touch-action: manipulation;
+  }
+  /* 输入控件 16px：iOS 上字号小于 16px 的输入框一聚焦就放大整个页面 */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
+    [type="file"]
+  ):not([type="button"]):not([type="submit"]):not([type="reset"]),
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+  /* 输入框与下拉的高度也不低于 40px（INPUT_SM 那类小号下拉原本只有 30px 左右） */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
+    [type="file"]
+  ):not([type="button"]):not([type="submit"]):not([type="reset"]),
+  select {
+    min-height: 40px;
+  }
+  /* 统一按钮（Button 组件与 btnStyle）在手机上不低于 40px */
+  .ea-btn {
+    min-height: 40px;
+  }
+  /* xs 按钮多用在密集行内（器材行、申请卡片的编辑 / 删除）：36px，原来只有 24px */
+  .ea-btn.ea-btn-xs {
+    min-height: 36px;
+    min-width: 36px;
+  }
+  /* 面板里自己滚动的列表（实验申请、变更历史、导入预览、搜索命中）：窄屏上跟整页滚，不套娃 */
+  .ea-scroll-box {
+    max-height: none;
+    overflow: visible;
+  }
+  /* 紧凑外壳顶栏里的图标按钮（连接中心、通知）原本是 32px */
+  .compact-topbar button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  /* 设置行上下堆叠后，写死宽度的控件不能超出这一行 */
+  .setting-row-control > * {
+    max-width: 100%;
+  }
+  /* 长按呼出自定义菜单的行：别让系统的选择 / 放大镜菜单同时冒出来 */
+  [data-ctx-menu] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
 }
 

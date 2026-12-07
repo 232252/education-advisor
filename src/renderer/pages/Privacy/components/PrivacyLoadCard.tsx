@@ -28,19 +28,20 @@ export function PrivacyLoadCard({
   return (
     <Card padding="md" className="bg-gray-50 dark:bg-surface-tertiary">
       <h2 className="font-semibold mb-3">{t('page.privacy.load.title', '加密映射表')}</h2>
-      <div className="flex gap-3 items-center">
+      {/* 窄屏上放不下就换行; 按钮不参与收缩 (会被压成一个字一行) */}
+      <div className="flex flex-wrap items-center gap-3">
         <input
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder={t('page.privacy.load.passwordPlaceholder', '输入隐私密码...')}
-          className={cn('flex-1', INPUT_BASE)}
+          className={cn('min-w-[10rem] flex-1', INPUT_BASE)}
         />
         <button
           type="button"
           onClick={onLoad}
           aria-label={t('page.privacy.load.ariaLoad', '加载映射表')}
-          className={btnStyle('primary')}
+          className={cn(btnStyle('primary'), 'shrink-0 whitespace-nowrap')}
         >
           {t('page.privacy.load.action', '加载映射表')}
         </button>
@@ -49,7 +50,7 @@ export function PrivacyLoadCard({
           onClick={onBackup}
           disabled={!isLoaded}
           aria-label={t('page.privacy.load.ariaBackup', '备份映射表')}
-          className={btnStyle('secondary')}
+          className={cn(btnStyle('secondary'), 'shrink-0 whitespace-nowrap')}
         >
           {t('page.privacy.load.backup', '备份')}
         </button>

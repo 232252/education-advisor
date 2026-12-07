@@ -82,7 +82,11 @@ for (const rel of entryFiles) {
 }
 
 // ---- 4) entry JS 总量上限 ----
-const ENTRY_JS_BYTES_LIMIT = 400_000
+// 400_000 → 415_000 (2026-12-06, 紧凑布局 ADR 0015): 外壳、抽屉 / 返回按钮、断线横幅、
+// 连接失败页、触屏长按与回到前台立即重连的逻辑都在入口静态图里, 共 +13.9KB (386.5 → 400.1KB)。
+// 没有把紧凑外壳改成懒加载: 桌面 (最窄 1024px) 用不到它, 但手机首屏要多等一次经中继的往返,
+// 省的是桌面不在乎的体积, 付代价的是手机。余量约 5KB, 与调整前 (4KB) 同一量级。
+const ENTRY_JS_BYTES_LIMIT = 415_000
 let total = 0
 for (const rel of entryFiles) {
   if (rel.endsWith('.js')) total += statSync(join(ROOT, 'dist', 'renderer', rel)).size

@@ -9,6 +9,7 @@ import { Check, ClipboardList, Share2, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '../../components/Button'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
 import { cn } from '../../lib/ui-utils'
@@ -33,6 +34,8 @@ function formatTime(iso: string): string {
 
 export function ApplicationsPanel() {
   const { t } = useT()
+  // 紧凑布局: 审批按钮带上文字; 列表高度由 globals.css 的 .ea-scroll-box 放开
+  const compact = useCompactLayout()
   // 签发申请链接要经本机的远程访问 Agent:只有桌面端有 native-device 能力。
   const canShare = useWebUiCapability('native-device')
   const [applications, setApplications] = useState<LabApplication[]>([])
@@ -198,7 +201,10 @@ export function ApplicationsPanel() {
                 : t('page.lab.applications.empty', '这里还没有申请')}
             </p>
           ) : (
-            <ul className="max-h-72 space-y-1.5 overflow-auto" data-testid="lab-applications-list">
+            <ul
+              className="ea-scroll-box max-h-72 space-y-1.5 overflow-auto"
+              data-testid="lab-applications-list"
+            >
               {visible.map((application) => {
                 const experiments = [
                   ...application.experimentNames,
@@ -249,7 +255,7 @@ export function ApplicationsPanel() {
                         )}
                       </div>
                       {application.status === 'pending' ? (
-                        <div className="flex flex-shrink-0 gap-1">
+                        <div className={cn('flex flex-shrink-0 gap-1', compact && 'flex-col')}>
                           <Button
                             variant="ghost"
                             size="xs"
@@ -259,6 +265,7 @@ export function ApplicationsPanel() {
                             data-testid="lab-application-approve"
                           >
                             <Check className="h-3.5 w-3.5" />
+                            {compact && t('page.lab.applications.approve', '通过')}
                           </Button>
                           <Button
                             variant="ghost"
@@ -269,6 +276,7 @@ export function ApplicationsPanel() {
                             data-testid="lab-application-reject"
                           >
                             <X className="h-3.5 w-3.5" />
+                            {compact && t('page.lab.applications.reject', '退回')}
                           </Button>
                         </div>
                       ) : (
