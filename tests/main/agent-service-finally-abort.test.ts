@@ -124,13 +124,15 @@ const agentMockState = {
 vi.mock('@earendil-works/pi-ai/compat', () => ({
   getEnvApiKey: vi.fn(() => 'test-key'),
   streamSimple: vi.fn(),
+  // 推理模型：下面的用例要断言「界面选的档位随 initialize 定死进子进程」；
+  // 不推理的模型 dsh 只认 off，应用不会给它带档位（见 route-names.ts）。
   getModel: vi.fn(() => ({
     id: 'test-model',
     name: 'Test',
     api: 'openai-completions',
     provider: 'test-provider',
     baseUrl: '',
-    reasoning: false,
+    reasoning: true,
     input: ['text'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 32000,
@@ -143,7 +145,7 @@ vi.mock('@earendil-works/pi-ai/compat', () => ({
       api: 'openai-completions',
       provider: 'test-provider',
       baseUrl: '',
-      reasoning: false,
+      reasoning: true,
       input: ['text'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 32000,

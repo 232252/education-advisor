@@ -179,7 +179,9 @@ class PiAIService {
   }): DshRuntime {
     const route = dshRouteFor(params.providerId, params.modelId)
     const model = resolveModel(params.providerId, params.modelId)
-    const reasoningEffort = dshReasoningEffort(model?.thinkingLevelMap, params.thinking)
+    const reasoningEffort = dshReasoningEffort(model?.thinkingLevelMap, params.thinking, {
+      reasoning: model?.reasoning,
+    })
     const maxTokens = resolveChatMaxTokens(params.maxTokens, model?.maxTokens)
     const configFingerprint = dshRouteFingerprint(params.providerId)
     const key = dshPinnedKey({

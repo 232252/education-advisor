@@ -1765,7 +1765,7 @@
   "page.chat.files.saveAs": "Save as",
   "page.chat.files.saveAsFailed": "Save as failed",
   "page.chat.slash.aria": "Slash commands",
-  "page.chat.toolbar.thinkingUnsupported": "This model does not have the selected level. This turn is sent as off.",
+  "page.chat.toolbar.thinkingUnsupported": "This model has no \"{wanted}\" level. This turn is sent as \"{actual}\".",
   "page.chat.toolbar.think.off": "Off",
   "page.chat.toolbar.think.minimal": "Minimal",
   "page.chat.toolbar.think.low": "Low",

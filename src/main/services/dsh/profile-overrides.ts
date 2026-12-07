@@ -17,7 +17,7 @@
 // 本模块纯函数、不依赖 electron：dsh/* 的单测跑在无 electron 的 node 项目里。
 // =============================================================
 
-import { THINKING_LEVELS as DSH_THINKING_LEVELS } from '@shared/thinking-levels'
+import { dshReasoningEfforts, type ThinkingLevelMap } from '@shared/thinking-levels'
 
 /** settings.models 里本模块实际读的那几项（结构类型，避免把 settings 类型拖进 dsh 模块图） */
 export interface DshModelsSettingsSlice {
@@ -134,7 +134,12 @@ export interface DshRouteModelSource {
   contextWindow?: number
   maxTokens?: number
   input?: readonly string[]
-  thinkingLevelMap?: Record<string, string | null | undefined>
+  /**
+   * 该模型是否推理。dsh 的规则是「声明了 reasoningEfforts 就是推理模型」，所以目录说
+   * 不推理的模型不声明档位，否则一份档位表会把它变成「不能关闭的推理模型」。
+   */
+  reasoning?: boolean
+  thinkingLevelMap?: ThinkingLevelMap
   /**
    * 该模型走的线协议（pi 的 api，如 openai-completions）。dsh 侧它是**路由级**字段
    * 而不是模型级：installed catalog 不认这条路由时（自建/本地端点）不给 api 就会被拒
@@ -165,15 +170,9 @@ export function dshRouteModelEntry(
   if (maxTokens) entry.maxTokens = maxTokens
   const input = src.input?.filter((m): m is 'text' | 'image' => m === 'text' || m === 'image')
   if (input && input.length > 0) entry.input = [...new Set(input)]
-  const efforts: Record<string, string | null> = {}
-  for (const level of DSH_THINKING_LEVELS) {
-    const v = src.thinkingLevelMap?.[level]
-    // 实测：dsh 只允许 'off' 这一档留空（null），其它档给 null 会被整条路由拒掉
-    // —— `reasoningEfforts.medium needs the wire value dispatch should send`。
-    // pi 目录里的 null 意思是「该模型不走这档」，在 dsh 侧的正确写法就是不写这一档。
-    if (typeof v === 'string' && v) efforts[level] = v
-    else if (v === null && level === 'off') efforts[level] = null
-  }
-  if (Object.keys(efforts).length > 0) entry.reasoningEfforts = efforts
+  // 档位表按 dsh 的语义翻译（目录里的 null 一律不写，off 也不例外）：两边各写各的，
+  // 就会把「不能关闭思考」写成「可以关闭」，不带档位的请求于是被发成 thinking: disabled。
+  const efforts = src.reasoning === false ? undefined : dshReasoningEfforts(src.thinkingLevelMap)
+  if (efforts) entry.reasoningEfforts = efforts
   return entry
 }

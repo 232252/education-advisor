@@ -388,9 +388,11 @@ async function executeAgentRunInner(
     // 推理档位在 dsh 路径走 initialize：
     // 不带过去就等于用户在界面选的思考档位对 16 个 agent 全部失效。
     // 只有该模型目录真支持的档位才发出去（发错值 dsh 会让整轮失败，不是降级）。
+    const routeModel = resolveModel(String(model.provider), model.id)
     const reasoningEffort = dshReasoningEffort(
-      resolveModel(String(model.provider), model.id)?.thinkingLevelMap,
+      routeModel?.thinkingLevelMap,
       settingsService.getSettings().chat?.thinkingLevel ?? 'medium',
+      { reasoning: routeModel?.reasoning },
     )
     // 对话模式（standard/plan/ptc）：一份行开关 patch，排在加固层之后覆盖。
     // standard 返回 null＝不带这层，与既往行为逐字一致。

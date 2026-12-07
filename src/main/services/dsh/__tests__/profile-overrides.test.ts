@@ -156,15 +156,45 @@ describe('dshRouteModelEntry（钉住的路由要自带模型条目）', () => {
       contextWindow: 200000,
       maxTokens: 8192,
       input: ['text', 'image'],
-      // 目录里的 null = 该模型不走这档 ⇒ dsh 侧的正确写法是不写这一档
-      reasoningEfforts: { high: 'high', low: 'low' },
+      // 目录里的 null = 该模型不走这档 ⇒ dsh 侧的正确写法是不写这一档；
+      // 目录没写 off = 可以关闭 ⇒ off: null（dsh 的写法：关闭就是不带参数）
+      reasoningEfforts: { off: null, high: 'high', low: 'low' },
     })
   })
 
-  it('null 只有 off 一档可以带（真子进程实测：medium: null 会让整条路由被拒）', () => {
+  it('目录里的 null 一律不写，off 也不例外（off: null 在 dsh 那头是「可以关闭」）', () => {
+    // 缺陷形态：MiniMax-M3.1-Flash 的 off 是 null（不能关闭思考），以前被写成 off: null，
+    // dsh 读成「可以关闭」，不带档位的请求于是发了 thinking: {type: "disabled"} → 400 / 2013。
     expect(
-      dshRouteModelEntry({ id: 'm', thinkingLevelMap: { off: null, medium: null, low: 'low' } }),
-    ).toEqual({ id: 'm', reasoningEfforts: { off: null, low: 'low' } })
+      dshRouteModelEntry({
+        id: 'MiniMax-M3.1-Flash',
+        thinkingLevelMap: {
+          off: null,
+          minimal: null,
+          low: 'low',
+          medium: null,
+          high: 'high',
+          xhigh: null,
+          max: null,
+        },
+      }),
+    ).toEqual({ id: 'MiniMax-M3.1-Flash', reasoningEfforts: { low: 'low', high: 'high' } })
+  })
+
+  it('目录没写的基础档按 dsh 认的原名补上，minimal / xhigh / max 没写不补', () => {
+    expect(
+      dshRouteModelEntry({
+        id: 'claude-on-bedrock',
+        thinkingLevelMap: { xhigh: 'xhigh', max: 'max' },
+      })?.reasoningEfforts,
+    ).toEqual({
+      off: null,
+      low: 'low',
+      medium: 'medium',
+      high: 'high',
+      xhigh: 'xhigh',
+      max: 'max',
+    })
   })
 
   it('max 是 dsh 0.2.1 的合法档，目录里有就要带上', () => {
@@ -173,7 +203,7 @@ describe('dshRouteModelEntry（钉住的路由要自带模型条目）', () => {
         id: 'deepseek-flash',
         thinkingLevelMap: { low: 'low', high: 'high', max: 'max', medium: null },
       })?.reasoningEfforts,
-    ).toEqual({ low: 'low', high: 'high', max: 'max' })
+    ).toEqual({ off: null, low: 'low', high: 'high', max: 'max' })
   })
 
   it('只发 dsh 认得的档位名，目录里的其它键不带上（发错值是整轮失败）', () => {
@@ -181,7 +211,24 @@ describe('dshRouteModelEntry（钉住的路由要自带模型条目）', () => {
       id: 'm',
       thinkingLevelMap: { ultra: 'ultra', low: 'low', bogus: 'x' },
     })
-    expect(entry?.reasoningEfforts).toEqual({ low: 'low' })
+    expect(entry?.reasoningEfforts).toEqual({
+      off: null,
+      low: 'low',
+      medium: 'medium',
+      high: 'high',
+    })
+  })
+
+  it('目录说它不推理时不声明档位，不让一份档位表把它变成推理模型', () => {
+    // dsh 的规则：声明了 reasoningEfforts 就是推理模型。azure/gpt-5-chat-latest 是
+    // reasoning: false 却带着 {"off":null}，原样翻译会让它变成「不能关闭的推理模型」。
+    expect(
+      dshRouteModelEntry({
+        id: 'gpt-5-chat-latest',
+        reasoning: false,
+        thinkingLevelMap: { off: null },
+      }),
+    ).toEqual({ id: 'gpt-5-chat-latest' })
   })
 
   it('空 id / 非正数 / 非模态值都不产出坏字段', () => {
@@ -197,8 +244,7 @@ describe('dshRouteModelEntry（钉住的路由要自带模型条目）', () => {
     ).toEqual({ id: 'm', input: ['image'] })
   })
 
-  it('没有任何档位可发时省略 reasoningEfforts（而不是发 false）', () => {
-    expect(dshRouteModelEntry({ id: 'm', thinkingLevelMap: { bogus: 'x' } })).toEqual({ id: 'm' })
+  it('没有目录时省略 reasoningEfforts（而不是发 false）', () => {
     expect(dshRouteModelEntry({ id: 'm' })).toEqual({ id: 'm' })
   })
 })
