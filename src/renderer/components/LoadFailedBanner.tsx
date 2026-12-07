@@ -24,9 +24,9 @@ export function LoadFailedBanner({
   return (
     <div
       role="status"
-      className="flex items-center justify-between gap-3 rounded-lg border border-amber-300/60 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 px-4 py-2.5"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300/60 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 px-4 py-2.5"
     >
-      <div className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
+      <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
         <AlertTriangle className="h-4 w-4 shrink-0" />
         <span>
           {tr('common.partialLoadFailed', { n: failed.length }, '{n} 项数据加载失败')}:
@@ -38,6 +38,7 @@ export function LoadFailedBanner({
         size="sm"
         icon={<RotateCw className="h-3.5 w-3.5" />}
         onClick={onRetry}
+        className="shrink-0 whitespace-nowrap"
       >
         {t('common.retry', '重试')}
       </Button>

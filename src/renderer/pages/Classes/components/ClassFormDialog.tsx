@@ -54,7 +54,7 @@ export function ClassFormDialog({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className={`${CARD_BASE} animate-scale-in shadow-xl w-96 p-5`}>
+      <div className={`${CARD_BASE} animate-scale-in shadow-xl w-96 max-w-[calc(100vw-2rem)] p-5`}>
         <h2 className="text-sm font-semibold mb-4">
           {editingId ? t('page.classes.edit') : t('page.classes.add')}
         </h2>

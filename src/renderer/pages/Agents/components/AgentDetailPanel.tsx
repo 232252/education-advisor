@@ -4,6 +4,7 @@
 
 import type { AgentDetail } from '@shared/types'
 import { memo, useState } from 'react'
+import { BackButton } from '../../../components/BackButton'
 import { useT } from '../../../i18n'
 import { getAgentStatusLabel, getModelTierLabel } from '../lib/agent-display'
 import type { AgentUpdatePatch, TabKey } from '../types'
@@ -19,6 +20,8 @@ interface DetailPanelProps {
   onSaveSoul: (id: string, content: string) => Promise<void>
   onSaveRules: (id: string, content: string) => Promise<void>
   onUpdate: (id: string, patch: AgentUpdatePatch) => Promise<void>
+  /** 紧凑布局: 详情整屏, 标题左侧的返回键 (桌面左右分栏, 不传) */
+  onBack?: () => void
 }
 
 export const AgentDetailPanel = memo(function AgentDetailPanel({
@@ -28,6 +31,7 @@ export const AgentDetailPanel = memo(function AgentDetailPanel({
   onSaveSoul,
   onSaveRules,
   onUpdate,
+  onBack,
 }: DetailPanelProps) {
   const { t } = useT()
   const [tab, setTab] = useState<TabKey>('run')
@@ -48,7 +52,10 @@ export const AgentDetailPanel = memo(function AgentDetailPanel({
       {/* 头部 */}
       <div className="p-4 border-b border-gray-200 dark:border-white/[0.06]">
         <div className="flex items-center gap-3">
-          <h2 className="text-xl font-bold">{detail.name}</h2>
+          {onBack && <BackButton onClick={onBack} testId="agent-back" className="-ml-2" />}
+          <h2 className="min-w-0 truncate text-xl font-bold" title={detail.name}>
+            {detail.name}
+          </h2>
           <span
             className={`text-xs px-2 py-0.5 rounded ${
               detail.status === 'running'

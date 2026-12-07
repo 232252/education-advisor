@@ -2,6 +2,7 @@ import type { LabItem, LabUnit } from '@shared/api/lab'
 import { Archive, Box, ChevronDown, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '../../components/Button'
+import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useT } from '../../i18n'
 import { cn } from '../../lib/ui-utils'
 import { ItemForm } from './ItemForm'
@@ -34,6 +35,8 @@ export function UnitPanel({
   onDelete,
 }: UnitPanelProps) {
   const { t } = useT()
+  // 紧凑布局: 编辑/删除按钮与柜体切换按钮加高到手指点得中
+  const compact = useCompactLayout()
   const selected = units.find((unit) => unit.id === selectedUnitId) ?? units[0]
   const query = search.trim().toLocaleLowerCase()
   const [showMissing, setShowMissing] = useState(false)
@@ -81,7 +84,8 @@ export function UnitPanel({
                 type="button"
                 onClick={() => onSelect(unit.id)}
                 className={cn(
-                  'shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+                  'shrink-0 rounded-lg px-3 text-xs font-medium transition-colors',
+                  compact ? 'min-h-10' : 'py-1.5',
                   selected?.id === unit.id
                     ? 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
                     : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-white/[0.05]',
@@ -111,7 +115,10 @@ export function UnitPanel({
                       onClick={() => setShowMissing((value) => !value)}
                       aria-expanded={showMissing}
                       data-testid="lab-missing-toggle"
-                      className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-600 dark:text-amber-400"
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2.5 text-[11px] text-amber-600 dark:text-amber-400',
+                        compact ? 'min-h-9' : 'py-1',
+                      )}
                     >
                       {t('page.lab.missingFields', '待补 {n} 项').replace(
                         '{n}',

@@ -2,10 +2,13 @@
 // 浏览器 WebUI — WS/WSS 传输,组装与 Electron 相同的 window.api
 // 令牌来自 ?k= 或 sessionStorage;两处都没有时凭网关种的 Cookie 连(batch247)
 // 首次连接保持原语义;成功连接后断线自动指数退避重连。
+// 断线与恢复经 ea:host-connection 通报给界面(host-connection.ts);
+// 手机回到前台或网络恢复时不等退避计时,立刻重连。
 // =============================================================
 
 import { encodeIpcArgs } from '@shared/ipc-args'
 import { type IpcEventScope, type IpcInvokeOptions, setIpcRuntime } from '@shared/ipc-runtime'
+import { announceHostConnection } from './host-connection'
 import {
   createRemoteTransport,
   getRemotePageContext,
@@ -59,6 +62,25 @@ interface IdempotentReplay {
 
 const INITIAL_RECONNECT_DELAY_MS = 500
 const MAX_RECONNECT_DELAY_MS = 30_000
+/** 回到前台后敲一下连接,这么久没有任何回音就当它断了 */
+const STALE_PROBE_MS = 8_000
+
+/**
+ * 「立刻重连」的唤醒入口。页面级只装一次监听,转给最近一次连通的那个桥 ——
+ * 手机浏览器把后台标签页的计时器冻住,回到前台时退避计时可能还剩二三十秒,
+ * 没必要干等;网络从断到通(online 事件)同理。
+ * 参数 probeStale:回到前台时顺便敲一下看起来还开着的连接(见 probeStaleSocket)。
+ */
+let wakeActiveBridge: ((probeStale: boolean) => void) | null = null
+let wakeListenersInstalled = false
+function installWakeListeners(): void {
+  if (wakeListenersInstalled) return
+  wakeListenersInstalled = true
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') wakeActiveBridge?.(true)
+  })
+  window.addEventListener('online', () => wakeActiveBridge?.(false))
+}
 
 /**
  * 中继恢复页的地址。连接被中继关闭后手机跳到这里:凭「记住这台手机」的凭据自动重新建立会话
@@ -157,6 +179,8 @@ export function installWebBridge(): Promise<boolean> {
     let socket: SocketLikeTransport | null = null
     let everOpened = false
     let reconnectTimer: number | null = null
+    // 断线后、下一次连上之前为真:唤醒入口据此判断要不要插队
+    let reconnecting = false
     let reconnectDelay = INITIAL_RECONNECT_DELAY_MS
     const pending = new Map<string, PendingInvoke>()
     // 断线时所有调用方都会立即收到 reject;仅显式幂等的帧保留到重连后重放。
@@ -188,8 +212,9 @@ export function installWebBridge(): Promise<boolean> {
     }
 
     const scheduleReconnect = (): void => {
-      if (!everOpened || reconnectTimer !== null) return
+      if (!everOpened || reconnectTimer !== null || socket) return
       if (remote && !readRemoteBrowserSession()) return
+      reconnecting = true
       const delay = reconnectDelay
       reconnectDelay = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
       reconnectTimer = window.setTimeout(() => {
@@ -198,8 +223,52 @@ export function installWebBridge(): Promise<boolean> {
       }, delay)
     }
 
+    /**
+     * 回到前台时连接看着还开着,但可能早断了:手机休眠时基站 / 路由器会把空闲连接悄悄丢掉,
+     * 不发 FIN,浏览器要等到自己发包失败才知道。主动敲一下 (ping),电脑端活着就会回 pong
+     * (gateway.ts 收到 ping 回 pong);规定时间里一点消息都没有,就关掉它走重连。
+     */
+    let staleProbeTimer: number | null = null
+    const probeStaleSocket = (): void => {
+      const ws = socket
+      if (!ws || staleProbeTimer !== null || ws.readyState !== 1) return
+      try {
+        ws.send(JSON.stringify({ type: 'ping', at: Date.now() }))
+      } catch {
+        return
+      }
+      staleProbeTimer = window.setTimeout(() => {
+        staleProbeTimer = null
+        if (socket === ws) ws.close()
+      }, STALE_PROBE_MS)
+    }
+    const clearStaleProbe = (): void => {
+      if (staleProbeTimer === null) return
+      window.clearTimeout(staleProbeTimer)
+      staleProbeTimer = null
+    }
+
+    /** 回到前台 / 网络恢复:正在等退避计时就取消计时马上连。没网时不取消,让计时照常走。 */
+    const reconnectNow = (probeStale = false): void => {
+      if (navigator.onLine === false) return
+      if (!reconnecting) {
+        if (probeStale) probeStaleSocket()
+        return
+      }
+      if (reconnectTimer === null) {
+        // 没有计时:多半是远程页正在探会话。探测可能挂在坏掉的网络上,打断它直接连。
+        if (!probing) return
+        probeController?.abort()
+      } else {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+      connect()
+    }
+
     let resumeRequested = false
     let probing = false
+    let probeController: AbortController | null = null
     /**
      * 连接被中继关闭:跳到中继的恢复页。那条会话已经不在了,留在应用里只会看到一串「连接已关闭」;
      * 恢复页会自动重新建立会话(电脑离线 / 会话失效),或者先说明原因、等人点「重新连接」。
@@ -223,11 +292,15 @@ export function installWebBridge(): Promise<boolean> {
     const probeRemoteSession = async (): Promise<void> => {
       if (probing) return
       probing = true
+      reconnecting = true
+      const controller = new AbortController()
+      probeController = controller
       try {
         const response = await fetch(remoteBasePath('/'), {
           method: 'HEAD',
           cache: 'no-store',
           credentials: 'same-origin',
+          signal: controller.signal,
         })
         if (response.status === 401) {
           goToResume('ended')
@@ -237,6 +310,7 @@ export function installWebBridge(): Promise<boolean> {
         /* 手机没网,或中继不通:照常重连 */
       } finally {
         probing = false
+        probeController = null
       }
       scheduleReconnect()
     }
@@ -337,6 +411,7 @@ export function installWebBridge(): Promise<boolean> {
         return
       }
       closed = false
+      reconnecting = false
       const ws: SocketLikeTransport = currentSession
         ? createRemoteTransport(currentSession)
         : new WebSocket(wsUrl)
@@ -352,12 +427,18 @@ export function installWebBridge(): Promise<boolean> {
         everOpened = true
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS
         closed = false
+        reconnecting = false
         setWebUiRuntime(true)
         // 重连后重新安装 runtime;监听器与退订函数继续使用同一份映射。
         setIpcRuntime({ ...runtime })
         flushSubscriptions(ws)
         resolve(true)
+        announceHostConnection('online')
         if (reconnected) window.dispatchEvent(new CustomEvent('ea:host-reconnected'))
+        // 连通过一次才有「重连」可言:从现在起,回到前台 / 网络恢复可以叫它立刻重连
+        wakeActiveBridge = reconnectNow
+        installWakeListeners()
+        clearStaleProbe()
         const replays = replayQueue.splice(0)
         for (const replay of replays) {
           // 重放没有原始调用方等待结果:调用方已在断线时收到明确 reject。
@@ -371,6 +452,8 @@ export function installWebBridge(): Promise<boolean> {
       })
 
       ws.addEventListener('message', (ev) => {
+        // 电脑端还有回音 (任何消息都算):连接是活的
+        clearStaleProbe()
         let msg: RpcResult
         try {
           msg = JSON.parse(String(ev.data)) as RpcResult
@@ -442,6 +525,7 @@ export function installWebBridge(): Promise<boolean> {
       ws.addEventListener('close', () => {
         // 忽略已被新连接替换的旧 socket 事件,避免旧 close 拒绝新请求。
         if (socket !== ws) return
+        clearStaleProbe()
         rejectPending()
         socket = null
         const reason = (ws as RemoteTransport).closeReason
@@ -449,6 +533,8 @@ export function installWebBridge(): Promise<boolean> {
           goToResume(reason)
           return
         }
+        // 首次连接就失败的不算「断线」:那是拒装,由启动页去说
+        if (everOpened) announceHostConnection('reconnecting')
         if (remote && !opened && everOpened) void probeRemoteSession()
         else scheduleReconnect()
       })

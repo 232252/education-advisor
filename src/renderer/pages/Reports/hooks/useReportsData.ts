@@ -36,6 +36,8 @@ export function useReportsData() {
   selectedNameRef.current = selectedName
   // select 竞态令牌:快速 A→B 时 A 晚到响应不得覆盖 B 内容
   const selectReqRef = useRef(0)
+  // 用户在紧凑布局里退回了列表 (见 closePreview)
+  const browsingRef = useRef(false)
   // batch102: 延迟刷新定时器纳入清理 — 原裸 setTimeout 卸载后仍发 IPC
   // (P2-6 同型,useSchedulerData 已修对照)。
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -70,7 +72,12 @@ export function useReportsData() {
         setLoadError(null)
         // 默认选中最新一份;选中项被外部删除(不在列表)时重选首项 —
         // 原 `cur ?? list[0]` 对非空 cur 恒返回原值,永不重选,预览停留已删报告。
-        if (list.length > 0 && !list.some((e) => e.name === selectedNameRef.current)) {
+        // 紧凑布局下用户主动退回了列表 (browsing) 就不再替他选中, 直到再点开一份。
+        if (
+          list.length > 0 &&
+          !browsingRef.current &&
+          !list.some((e) => e.name === selectedNameRef.current)
+        ) {
           setSelectedName(list[0]?.name ?? null)
         }
       },
@@ -79,6 +86,7 @@ export function useReportsData() {
   const entries = entriesData ?? EMPTY_ENTRIES
 
   const select = useCallback(async (name: string) => {
+    browsingRef.current = false
     const reqId = ++selectReqRef.current
     setSelectedName(name)
     setContentLoading(true)
@@ -103,6 +111,14 @@ export function useReportsData() {
   useEffect(() => {
     if (selectedName) void select(selectedName)
   }, [selectedName, select])
+
+  /** 紧凑布局: 从预览退回列表。作废在途的读取, 并让列表刷新时不替用户重新选中。 */
+  const closePreview = useCallback(() => {
+    browsingRef.current = true
+    selectReqRef.current++
+    setSelectedName(null)
+    setContentLoading(false)
+  }, [])
 
   const generateNow = useCallback(async () => {
     // 开始新一次生成就清掉上一次的失败(进行中不挂着旧错);这次再失败会重新设
@@ -156,6 +172,7 @@ export function useReportsData() {
     generating,
     downloading,
     select,
+    closePreview,
     fetchList,
     generateNow,
     downloadSelected,

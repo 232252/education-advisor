@@ -147,6 +147,20 @@ export function useSkillsData() {
     setEditingName(false)
   }
 
+  /** 紧凑布局: 编辑器的返回键回到列表。有未保存编辑时与切换技能走同一道确认。 */
+  const closeEditor = () => {
+    if (dirty) {
+      ask(t('page.skills.switchConfirm'), () => {
+        setSelected(null)
+        setDirty(false)
+        setEditingName(false)
+        setConfirmState((s) => ({ ...s, open: false }))
+      })
+      return
+    }
+    setSelected(null)
+  }
+
   const doCreate = async (name: string, content: string) => {
     try {
       // 防呆: save 失败返回 {success:false,error} 信封(不抛异常),
@@ -271,6 +285,7 @@ export function useSkillsData() {
     userMenuJson,
     loadSkills,
     handleSelect,
+    closeEditor,
     handleSave,
     handleDelete,
     handleCreate,

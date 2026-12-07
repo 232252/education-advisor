@@ -16,6 +16,11 @@ interface LabNavigatorProps {
   onFloorChange: (id: string) => void
   onRoomChange: (id: string) => void
   onSearchChange: (value: string) => void
+  /**
+   * 紧凑布局: 整个导航放进「切换房间」抽屉。抽屉里不重复放搜索框
+   * （页面上另有一个常驻的), 楼层按钮加高到手指点得中。
+   */
+  inSheet?: boolean
 }
 
 export function LabNavigator({
@@ -31,6 +36,7 @@ export function LabNavigator({
   onFloorChange,
   onRoomChange,
   onSearchChange,
+  inSheet = false,
 }: LabNavigatorProps) {
   const { t } = useT()
   const query = search.trim().toLocaleLowerCase()
@@ -53,7 +59,13 @@ export function LabNavigator({
   })
 
   return (
-    <aside className="rounded-2xl border border-gray-200/80 dark:border-white/[0.07] bg-white dark:bg-surface-tertiary p-4 space-y-4">
+    <aside
+      className={cn(
+        'space-y-4 bg-white dark:bg-surface-tertiary',
+        inSheet ? '' : 'rounded-2xl border border-gray-200/80 dark:border-white/[0.07] p-4',
+      )}
+      data-testid={inSheet ? 'lab-navigator-body' : undefined}
+    >
       <div>
         <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
           <Building2 className="h-3.5 w-3.5" />
@@ -85,7 +97,8 @@ export function LabNavigator({
                 key={floor.id}
                 type="button"
                 className={cn(
-                  'rounded-lg border px-2.5 py-1.5 text-xs transition-colors',
+                  'rounded-lg border px-2.5 text-xs transition-colors',
+                  inSheet ? 'min-h-9 py-1.5' : 'py-1.5',
                   floor.id === floorId
                     ? 'border-cyan-500/60 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
                     : 'border-gray-200 dark:border-white/10 text-gray-500 hover:bg-gray-50 dark:hover:bg-white/[0.04]',
@@ -133,16 +146,18 @@ export function LabNavigator({
           )}
         </div>
       </div>
-      <label className="relative block">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-        <input
-          className={cn(INPUT_BASE, 'pl-9')}
-          value={search}
-          onChange={(event) => onSearchChange(event.target.value)}
-          placeholder={t('page.lab.search.placeholder', '搜索房间、器材或规格')}
-          aria-label={t('page.lab.search.placeholder', '搜索房间、器材或规格')}
-        />
-      </label>
+      {!inSheet && (
+        <label className="relative block">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input
+            className={cn(INPUT_BASE, 'pl-9')}
+            value={search}
+            onChange={(event) => onSearchChange(event.target.value)}
+            placeholder={t('page.lab.search.placeholder', '搜索房间、器材或规格')}
+            aria-label={t('page.lab.search.placeholder', '搜索房间、器材或规格')}
+          />
+        </label>
+      )}
     </aside>
   )
 }

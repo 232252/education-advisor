@@ -6,6 +6,7 @@
 // =============================================================
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { useCompactLayout } from '../hooks/useCompactLayout'
 import { useT } from '../i18n'
 import { cn } from '../lib/ui-utils'
 
@@ -50,6 +51,7 @@ export function SplitPane({
   children,
 }: SplitPaneProps) {
   const { t } = useT()
+  const compact = useCompactLayout()
   const [ratio, setRatio] = useState(() => loadRatio(storageKey, defaultRatio, minRatio, maxRatio))
   const [dragging, setDragging] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -95,6 +97,21 @@ export function SplitPane({
       // 隐私模式等写入失败可忽略
     }
   }, [dragging, ratio, storageKey])
+
+  // 紧凑布局（窄于 768px）：左右分栏放不下，也拖不动——改成上下堆叠、整页滚动
+  if (compact) {
+    return (
+      <div
+        ref={containerRef}
+        data-testid="split-pane-stacked"
+        className={cn('flex min-w-0 flex-col overflow-y-auto overscroll-contain', className)}
+      >
+        <div className="min-w-0 shrink-0">{children[0]}</div>
+        <div className="h-1.5 w-full shrink-0 bg-gray-200 dark:bg-white/[0.08]" />
+        <div className="min-w-0 shrink-0">{children[1]}</div>
+      </div>
+    )
+  }
 
   return (
     <div ref={containerRef} className={cn('flex min-w-0 overflow-hidden', className)}>

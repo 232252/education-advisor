@@ -5,7 +5,9 @@
 
 import type { McpServerStatus } from '@shared/types'
 import { Button } from '../../../components/Button'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { useT } from '../../../i18n'
+import { cn } from '../../../lib/ui-utils'
 
 interface McpServerListProps {
   servers: McpServerStatus[]
@@ -23,8 +25,18 @@ export function McpServerList({
   onFromTemplate,
 }: McpServerListProps) {
   const { t } = useT()
+  // 紧凑布局: 列表占满整宽 (选中后列表让位, 详情整屏带返回); 行加高到手指点得中
+  const compact = useCompactLayout()
   return (
-    <div className="w-72 flex-shrink-0 border-r border-gray-200 dark:border-white/[0.06] flex flex-col bg-gray-50/30 dark:bg-surface-tertiary/30">
+    <div
+      className={cn(
+        'flex flex-col bg-gray-50/30 dark:bg-surface-tertiary/30',
+        compact
+          ? 'w-full min-w-0'
+          : 'w-72 flex-shrink-0 border-r border-gray-200 dark:border-white/[0.06]',
+      )}
+      data-testid={compact ? 'mcp-list-pane' : undefined}
+    >
       <div className="p-3 border-b border-gray-200 dark:border-white/[0.06] space-y-2">
         <Button variant="primary" size="md" className="w-full" onClick={onAdd}>
           + {t('page.mcp.add')}
@@ -32,7 +44,10 @@ export function McpServerList({
         <button
           type="button"
           onClick={onFromTemplate}
-          className="w-full px-3 py-1.5 text-sm rounded border border-gray-300 dark:border-white/[0.08] hover:bg-gray-100 dark:hover:bg-white/[0.06]"
+          className={cn(
+            'w-full px-3 text-sm rounded border border-gray-300 dark:border-white/[0.08] hover:bg-gray-100 dark:hover:bg-white/[0.06]',
+            compact ? 'min-h-10 py-2' : 'py-1.5',
+          )}
         >
           ⚡ {t('page.mcp.addFromTemplate')}
         </button>
@@ -50,9 +65,11 @@ export function McpServerList({
                 <button
                   type="button"
                   onClick={() => onSelect(s.id)}
-                  className={`w-full text-left px-3 py-2 text-sm border-b border-gray-100 dark:border-white/[0.04] hover:bg-gray-100 dark:hover:bg-white/[0.04] ${
-                    selectedId === s.id ? 'bg-blue-50 dark:bg-blue-900/20' : ''
-                  }`}
+                  className={cn(
+                    'w-full text-left px-3 text-sm border-b border-gray-100 dark:border-white/[0.04] hover:bg-gray-100 dark:hover:bg-white/[0.04]',
+                    compact ? 'py-3' : 'py-2',
+                    selectedId === s.id && 'bg-blue-50 dark:bg-blue-900/20',
+                  )}
                 >
                   <div className="flex items-center gap-2">
                     <span

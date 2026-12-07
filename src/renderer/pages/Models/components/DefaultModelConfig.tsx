@@ -223,7 +223,7 @@ export const DefaultModelConfig = memo(function DefaultModelConfig({
           <select
             value={defaultProvider}
             onChange={(e) => handleProviderChange(e.target.value)}
-            className={cn(INPUT_BASE, 'w-80')}
+            className={cn(INPUT_BASE, 'w-full max-w-80')}
           >
             <option value="">{t('common.select', '请选择...')}</option>
             {configuredProviders.map((p) => (
@@ -342,7 +342,7 @@ function ModelSlotField({
           value={dropdownValue}
           onChange={(e) => onSelect(e.target.value)}
           disabled={currentModels.length === 0}
-          className="bg-white dark:bg-surface-tertiary border border-gray-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm w-80
+          className="bg-white dark:bg-surface-tertiary border border-gray-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm w-full max-w-80
                      focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-shadow disabled:opacity-50"
         >
           <option value="">{t('page.models.default.pickPlaceholder', '请选择...')}</option>
@@ -382,7 +382,7 @@ function ModelSlotField({
             }
           }}
           placeholder={placeholder}
-          className={cn(INPUT_BASE, 'text-xs w-80')}
+          className={cn(INPUT_BASE, 'text-xs w-full max-w-80')}
         />
       </div>
     </div>
