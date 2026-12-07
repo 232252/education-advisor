@@ -12,6 +12,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.22] — 2026-12-07
+
+> **给教师的一页导读**：这一版把「模型」页改成「**模型与对话**」，页面最上面是一张**「当前模型」卡**：现在用的是哪家的哪个模型、上下文多大、收不收图片、每百万 token 多少钱，一眼看完；旁边就是「更换模型」和**「默认思考档位」**（在这里选好，新开对话就用这一档，和对话工具栏里改的是同一个设置）。以前那块「默认模型配置」（默认 Provider、高质量模型、低成本模型、两个自定义模型 ID 输入框）拿掉了——应用其实只认一个当前模型，要加自定义模型仍然在各家服务商里加。**换了当前模型马上生效**，不用重启。另外两处顺带修好：批改不再死认旧的「高质量模型」，改为跟随当前模型；「测试连接」失败时先给一句原因（比如「API Key 无效或已过期」）和下一步怎么办，厂商的原文要点「详情」才展开。**升级后请看一眼**：「当前模型」卡上显示的是不是你平时用的那个模型，不是就点「更换模型」。
+
 ### Changed
 
 - **「模型」页改叫「模型与对话」，顶部是一张「当前模型」卡**：服务商 · 模型 · 上下文 / 最大输出 / 支不支持图片 / 价格，
@@ -33,7 +37,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **批改的「跟随高质量模型」其实不跟当前模型**：没单独配置批改模型时，批改仍用旧设置里的「高质量模型」，换了当前模型也不变。
   现在跟随当前模型。
 
-见 `docs/decisions/0018-models-page-thin-ui-over-dsh-config.md`。
+### Developer
+
+- 模型页只读写 dsh 那一份模型配置（ADR `docs/decisions/0018-models-page-thin-ui-over-dsh-config.md`）：当前模型 = `ai.getDshRoute` / `ai.selectDshRoute`；`DefaultModelConfig` 删除，`models.highQualityModel / lowCostModel` 只作没有 dsh 路由时的回退；默认思考档位写 `chat.thinkingLevel`，不写 dsh 的 `agent-default-model.reasoningEffort`（应用每次 `initialize` 都自带档位）。
+- 渲染层取当前模型统一经 `src/renderer/lib/current-model.ts` 的 `pickCurrentModel`；对话店的 `initFromSettings` 改按手选计数判断是否被教师手选过，每次进对话页都重新以 dsh 的当前模型为准。
+- 主进程 `resolveGradingModelIds` 的回退链：显式配置的批改模型 → dsh 的当前模型 → 旧设置。
+- 报错归类是纯函数 `src/shared/provider-errors.ts`（状态码 / 错误码 / 厂商说明 / 类别），`ProviderError` 组件只负责展示；没见过的形态归 `unknown`，厂商说明直接摆在第二行。
+- `ModelSelector` 新增三个可选 prop（`label`、`autoSelect`、`panelAlign`），缺省即原行为。
+- zh / en 字典新增约 60 个键、删掉 11 个只被双槽位用到的键，两本键集合一致。
+
+### Known issues
+
+- **界面改动只有自动化测试和启动探针验证**（jsdom 用例、紧凑布局逐页扫描、隔离实例里走了一遍），没有在真实窗口里逐个点过；「更换模型」下拉的位置、手机上的排版要人眼再看一遍。
+- **MiniMax 上「连接成功」仍未实测到**：手头的测试密钥被服务商拒绝（HTTP 401）。用有效的密钥点一次「测试连接」，如果仍然失败，把提示整段（点「详情」后的原文）发给开发者。
+- 服务商列表的重排（一行一家、一次只展开一张编辑卡、「思考档位」与「设为当前模型」两列、手机布局）在下一个版本里。
 
 ## [3.3.7-beta.21] — 2026-12-07
 
@@ -785,7 +802,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.21...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.22...HEAD
+[3.3.7-beta.22]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.21...v3.3.7-beta.22
 [3.3.7-beta.21]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.20...v3.3.7-beta.21
 [3.3.7-beta.20]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.19...v3.3.7-beta.20
 [3.3.7-beta.19]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.18...v3.3.7-beta.19
