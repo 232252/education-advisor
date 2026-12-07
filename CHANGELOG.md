@@ -12,6 +12,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [3.3.7-beta.23] — 2026-12-07
+
+> **给教师的一页导读**：这一版把「模型与对话」页的**服务商改成一张列表**：一行一家，点开哪家就在哪一行下面展开设置（API Key、测试连接、模型表），
+> 一次只开一家；配好密钥的排在最前面；「已隐藏」从页面底部的一张单独列表，改成列表上面的一个筛选。模型表多了**「思考档位」**和**「设为当前模型」**——
+> 想换当前模型，在那一行点一下就行，不用回页面顶上去找。手机上看这一页时，点开一家是整屏的设置卡，返回键回到列表。
+> **两处要知道**：① 自定义模型现在**添加后马上出现在表里**（以前要重启才看得见）；② 但在**官方目录里已有的服务商（MiniMax、智谱……）上添加的自定义模型，
+> 对话里暂时还用不了**，添加的地方已经写明——自建网关上的不受这一条影响（这一种没有实测）。上一版「当前模型」卡在手机上有一句提示被挤成一个字一行，这一版修好了。
+
 ### Changed
 
 - **「模型与对话」页的服务商改成一张列表**：一行一家（名称、有没有配密钥、几个模型），点开就在这一行下面展开编辑卡，一次只展开一家；
@@ -25,9 +33,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 - **刚添加的自定义模型立刻出现在模型表和对话的下拉里**。以前点「添加模型」提示成功，表里却什么都没多——自定义模型存在应用自己的设置里，
   而模型表读的是 dsh 的目录与配置，新加的要等它被用一次或重启应用才看得见。
-- **手机宽度下的三处排版**（真实窗口截图看到的）：「当前模型」卡里档位旁边的那句提示被挤成一个字一行；页头的「刷新」按钮被搜索框挤成竖排两行；
-  密钥框旁的「显示 / 隐藏」、「更换模型」这几颗按钮不到 40px 高、不好点。
+- **手机宽度下的四处排版**（真实窗口截图看到的）：「当前模型」卡里档位旁边的那句提示被挤成一个字一行；页头的「刷新」按钮被搜索框挤成竖排两行；
+  自定义模型编辑表单里「推理」一格的两个控件挤在一行；密钥框旁的「显示 / 隐藏」、「更换模型」这几颗按钮不到 40px 高、不好点。
 - macOS 的 CI 上偶发红的打印测试（「静默打印 B5」读到空串）：测试替身改成同步读，不再和「打印完立刻删临时目录」赛跑。
+
+### Developer
+
+- 决策补在 ADR `docs/decisions/0018-models-page-thin-ui-over-dsh-config.md` 第 9、10 条。`ProviderCard`（约 380 行）拆成 `ProviderRow` / `ProviderEditor` /
+  `ApiKeyField` / `ModelTable`，`ModelRow` 的编辑表单拆出 `CustomModelRow`；`ProviderGroup`、`HiddenProviderList` 删除。「显示谁」是纯函数 `lib/providers-filter.ts`。
+- 「设为当前模型」与「当前模型」卡的「更换模型」走同一个 `selectCurrentModel`：写 dsh、同步对话的店、通知页面上读当前模型的地方重读。
+- 手机上的抽屉放在列表容器外面；`SecretInput` 多了 `id` / `className` 两个可选 prop；窄屏下几颗不走 `btnStyle` 的按钮补了 40px 最小高度。
+- 主进程 `listDshModels` / `listDshProviders` 把 `settings.models.customModels` 并进来（只补还没有的 id；数字不合法用保守默认），
+  `dshModelAcceptsImages` 认设置里的声明。没有新增 IPC 通道，没有改 dsh 配置的形状。
+- zh / en 字典各 2559 个键（新增 13、删 3、改 1 条文案）。
 
 ### Known issues
 
@@ -36,6 +54,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `pi-ai provider "…" has no configured model "…"`。自建网关（不在官方目录里的服务商）走的是另一条声明路径，按代码不受影响，但没有实测。
   要不要由应用接管「带自定义模型的服务商」的模型清单，是个要定的取舍，定下来之前编辑卡里先写明。
 - **自定义模型被用过一次之后，再在表里编辑或删除它，dsh 那边的旧记录不会跟着变。** 这一条是读代码得出的（写入时只补缺的 id，不更新已有的；删除不碰 dsh 的配置），没有复现。
+- **MiniMax 上「连接成功」仍未实测到**（沿用上一版）：手头的测试密钥被服务商拒绝（HTTP 401）。用有效的密钥点一次「测试连接」，
+  如果仍然失败，把提示整段（点「详情」后的原文）发给开发者。
 - 本地模型那一块（不在这次改动里）的「下载 / 手动下载」按钮在手机上仍然偏矮。
 - 深色模式下没有人眼看过；这次的真实窗口截图只有浅色。
 
@@ -829,7 +849,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.22...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.23...HEAD
+[3.3.7-beta.23]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.22...v3.3.7-beta.23
 [3.3.7-beta.22]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.21...v3.3.7-beta.22
 [3.3.7-beta.21]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.20...v3.3.7-beta.21
 [3.3.7-beta.20]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.19...v3.3.7-beta.20
