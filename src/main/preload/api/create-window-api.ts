@@ -23,6 +23,7 @@ import { officeKitApi } from './office-kit'
 import { ollamaApi } from './ollama'
 import { privacyApi } from './privacy'
 import { profileApi } from './profile'
+import { remoteAccessEventsApi } from './remote-access'
 import { reportsApi } from './reports'
 import { settingsApi } from './settings'
 import { skillApi } from './skill'
@@ -59,6 +60,7 @@ export function createWindowApi() {
     lab: labApi,
     memory: memoryApi,
     teacherConfirm: teacherConfirmApi,
+    remoteAccessEvents: remoteAccessEventsApi,
     agentQuestion: agentQuestionApi,
     workspace: workspaceApi,
   }

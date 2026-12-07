@@ -4,6 +4,7 @@
 // =============================================================
 
 import type { AgentTool } from '@main/services/llm-contracts'
+import { appManageTools, appReadTools } from '../../agent/app-tools'
 import { examGradesTool, examsTool, studentGradesTool } from './academic-tools'
 import { deleteExamTool, setGradeTool } from './academic-write-tools'
 import {
@@ -22,6 +23,7 @@ import {
   gradingPublishTool,
   gradingSetStrategyTool,
 } from './grading-write-tools'
+import { labDecideApplicationTool, labListApplicationsTool } from './lab-application-tools'
 import {
   labCheckExperimentTool,
   labFillGapsTool,
@@ -179,8 +181,17 @@ export function getToolsByCapability(capabilities: string[]): AnyAgentTool[] {
       gradingPublishTool,
     ],
     // 实验室是独立授权域：read/all 不隐含 lab_read，lab_read 也不隐含写入。
-    lab_read: [labListRoomsTool, labGetUnitTool, labSearchItemsTool, labCheckExperimentTool],
-    lab_write: [labImportSourceTool, labFillGapsTool, labUpsertItemTool],
+    lab_read: [
+      labListRoomsTool,
+      labGetUnitTool,
+      labSearchItemsTool,
+      labCheckExperimentTool,
+      labListApplicationsTool,
+    ],
+    lab_write: [labImportSourceTool, labFillGapsTool, labUpsertItemTool, labDecideApplicationTool],
+    // 应用管理同样是独立授权域,只授予 main:读(app_status)不含写,写(app_manage)也不含读。
+    app_read: [...appReadTools],
+    app_manage: [...appManageTools],
   }
 
   for (const cap of capSet) {

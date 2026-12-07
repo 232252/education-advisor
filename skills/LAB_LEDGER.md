@@ -1,7 +1,7 @@
 ---
 name: LAB_LEDGER
-description: 实验室台账与实验器材核对手册 — 查房间/柜体/器材、核对实验缺口、导入台账和确认写入；适用于“烧杯在哪”“明天做什么实验缺什么”“入库酒精灯”等任务。
-tools: [lab_list_rooms, lab_get_unit, lab_search_items, lab_check_experiment, lab_import_source, lab_fill_gaps, lab_upsert_item]
+description: 实验室台账与实验器材核对手册 — 查房间/柜体/器材、核对实验缺口、导入台账和确认写入，也管实验申请的查询与审批；适用于“烧杯在哪”“明天做什么实验缺什么”“入库酒精灯”“有几条申请待批”等任务。
+tools: [lab_list_rooms, lab_get_unit, lab_search_items, lab_check_experiment, lab_import_source, lab_fill_gaps, lab_upsert_item, lab_list_applications, lab_decide_application]
 ---
 
 # 实验室台账与实验器材核对（技能）
@@ -26,6 +26,13 @@ tools: [lab_list_rooms, lab_get_unit, lab_search_items, lab_check_experiment, la
 - 外部绝对路径必须来自 WebUI 受控上传目录；工具会在教师确认后复制到 `lab-imports/`。
 - 导入先预览计划，再按 `baseRevision` 原子应用；版本冲突时重新预览，不覆盖新修改。
 - 不使用 `@file` 语法，不读取任意主机文件。
+
+## 实验申请
+
+- **查**：`lab_list_applications(status?, limit?)`。不传 `status` 返回全部，结果里带 `pending`（待审批数量）。工具不返回申请人的联系方式——那是线下联络用的，审批用不上，也不要去别处找。
+- **批**：`lab_decide_application(id, decision, note?)`，`decision` 只能是 `approved` 或 `rejected`。工具会弹教师确认，确认框里写明申请人、班级、使用时间、实验；不要替教师做决定，不要传 `confirm`，不要声称教师已经确认。已处理过的申请不能再次审批，要改结论请教师在「实验室管理 → 实验申请」里处理。
+- 审批前先把申请内容复述给教师看（谁、哪个班、什么时候、做什么实验、备注里有没有要特别交代的），再调用工具。
+- 申请里出现的申请人姓名、班级、时间只用于这次审批，不写进别处。
 
 ## 标准库与安全
 

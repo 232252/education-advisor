@@ -5,6 +5,7 @@
 // 实现已拆分至 ./eaa/tools/(纯重构,逻辑逐字搬移,契约不变)
 // =============================================================
 
+export { AGENT_WRITABLE_SETTING_PATHS } from './agent/agent-setting-allowlist'
 export { examGradesTool, examsTool, studentGradesTool } from './eaa/tools/academic-tools'
 export { deleteExamTool, setGradeTool } from './eaa/tools/academic-write-tools'
 export {
@@ -22,6 +23,10 @@ export {
   gradingPublishTool,
   gradingSetStrategyTool,
 } from './eaa/tools/grading-write-tools'
+export {
+  labDecideApplicationTool,
+  labListApplicationsTool,
+} from './eaa/tools/lab-application-tools'
 export {
   labCheckExperimentTool,
   labFillGapsTool,

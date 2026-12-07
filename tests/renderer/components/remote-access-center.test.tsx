@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   keyCreate: vi.fn(),
   keyShow: vi.fn(),
   keyRevoke: vi.fn(),
+  onShowPanel: vi.fn(),
 }))
 const navigate = vi.fn()
 
@@ -30,7 +31,15 @@ vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
   return { ...actual, useNavigate: () => navigate }
 })
-vi.mock('../../../src/renderer/lib/ipc-client', () => ({ getAPI: () => ({ remoteAccess: api }) }))
+vi.mock('../../../src/renderer/lib/ipc-client', () => ({
+  getAPI: () => ({
+    remoteAccess: api,
+    remoteAccessEvents: {
+      onShowPanel: (callback: (payload: { reason: 'pair' | 'key' }) => void) =>
+        api.onShowPanel(callback as never) as () => void,
+    },
+  }),
+}))
 vi.mock('../../../src/renderer/stores/toastStore', () => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }))
@@ -408,6 +417,107 @@ describe('RemoteAccessCenter', () => {
       fireEvent.click(await screen.findByRole('button', { name: '复制链接' }))
       await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
       expect(writeText.mock.calls[0]![0]).toBe(qrValue())
+    })
+  })
+  describe('对话工具触发出示二维码(remote:show-panel,ADR 0016)', () => {
+    type Show = (payload: { reason: 'pair' | 'key' }) => void
+    let show: Show | null = null
+    let unsubscribe: ReturnType<typeof vi.fn>
+
+    beforeEach(() => {
+      show = null
+      unsubscribe = vi.fn()
+      api.onShowPanel.mockImplementation((callback: Show) => {
+        show = callback
+        return unsubscribe
+      })
+    })
+
+    /** 侧栏底部那一处入口:只有它响应主进程的出示请求 */
+    function renderTarget(): void {
+      render(
+        <MemoryRouter>
+          <RemoteAccessCenter showPanelRequests />
+        </MemoryRouter>,
+      )
+    }
+
+    it('配对:收到通知就弹开面板,配对二维码(与倒计时)直接在面板里', async () => {
+      api.status.mockResolvedValue(
+        status({ state: 'pairing', pairing, pairingExpiresAt: Date.now() + 60_000 }),
+      )
+      renderTarget()
+      expect(screen.queryByTestId('remote-access-panel-countdown')).toBeNull()
+      await waitFor(() => expect(api.onShowPanel).toHaveBeenCalledTimes(1))
+      act(() => show?.({ reason: 'pair' }))
+      await screen.findByTestId('remote-access-panel-countdown')
+      expect(screen.getByRole('img', { name: 'QR code' }).getAttribute('data-qr-value')).toMatch(
+        /^https:\/\/ea\.qdzwwqd\.top\/pair#/,
+      )
+    })
+
+    it('生成访问钥匙:面板弹开并直接出示钥匙二维码,不用再点一下', async () => {
+      api.status.mockResolvedValue(withKey())
+      api.keyShow.mockResolvedValue(keyPayload)
+      renderTarget()
+      await waitFor(() => expect(api.onShowPanel).toHaveBeenCalledTimes(1))
+      act(() => show?.({ reason: 'key' }))
+      await screen.findByTestId('remote-access-key-qr')
+      expect(api.keyShow).toHaveBeenCalledTimes(1)
+    })
+
+    it('钥匙还没在状态里到位:等轮询拿到再出示,只出示一次', async () => {
+      let current = status({})
+      api.status.mockImplementation(async () => current)
+      api.keyShow.mockResolvedValue(keyPayload)
+      renderTarget()
+      await waitFor(() => expect(api.onShowPanel).toHaveBeenCalledTimes(1))
+      act(() => show?.({ reason: 'key' }))
+      await screen.findByRole('button', { name: '生成访问钥匙' })
+      expect(api.keyShow).not.toHaveBeenCalled()
+      act(() => {
+        current = withKey()
+      })
+      await screen.findByTestId('remote-access-key-qr')
+      await waitFor(() => expect(api.status).toHaveBeenCalled())
+      expect(api.keyShow).toHaveBeenCalledTimes(1)
+    })
+
+    it('配对的通知不会顺手出示访问钥匙', async () => {
+      api.status.mockResolvedValue(
+        withKey({ state: 'pairing', pairing, pairingExpiresAt: Date.now() + 60_000 }),
+      )
+      renderTarget()
+      await waitFor(() => expect(api.onShowPanel).toHaveBeenCalledTimes(1))
+      act(() => show?.({ reason: 'pair' }))
+      await screen.findByTestId('remote-access-panel-countdown')
+      expect(api.keyShow).not.toHaveBeenCalled()
+    })
+
+    it('设置卡 / 连接中心里的那两处入口不订阅:三处都响应就会各弹一个面板', async () => {
+      api.status.mockResolvedValue(status({}))
+      renderCenter()
+      await waitFor(() => expect(api.status).toHaveBeenCalled())
+      expect(api.onShowPanel).not.toHaveBeenCalled()
+    })
+
+    it('没有 native-device 能力(手机 / 局域网浏览器)时不订阅', async () => {
+      act(() => setWebUiCapabilities(['public-read', 'business-write', 'host-admin']))
+      renderTarget()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(api.onShowPanel).not.toHaveBeenCalled()
+    })
+
+    it('入口卸载时取消订阅', async () => {
+      api.status.mockResolvedValue(status({}))
+      const rendered = render(
+        <MemoryRouter>
+          <RemoteAccessCenter showPanelRequests />
+        </MemoryRouter>,
+      )
+      await waitFor(() => expect(api.onShowPanel).toHaveBeenCalledTimes(1))
+      rendered.unmount()
+      expect(unsubscribe).toHaveBeenCalledTimes(1)
     })
   })
 })

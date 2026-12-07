@@ -292,7 +292,7 @@ export function MainLayout() {
             collapsed ? 'p-2 flex flex-col items-center gap-1' : 'p-3 flex items-center gap-2',
           )}
         >
-          <RemoteAccessCenter />
+          <RemoteAccessCenter showPanelRequests />
           <ConnectionCenter />
           <NotificationCenter />
           {!collapsed && (

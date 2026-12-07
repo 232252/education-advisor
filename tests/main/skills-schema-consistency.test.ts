@@ -36,6 +36,10 @@ vi.mock('../../src/main/services/settings-service', () => ({
 
 const { allEAATools } = await import('../../src/main/services/eaa/tools/registry')
 const { labReadTools, labWriteTools } = await import('../../src/main/services/eaa/tools/lab-tools')
+const { labDecideApplicationTool, labListApplicationsTool } = await import(
+  '../../src/main/services/eaa/tools/lab-application-tools'
+)
+const { appManageTools, appReadTools } = await import('../../src/main/services/agent/app-tools')
 const { allFileTools } = await import('../../src/main/services/file-tools')
 const { allUtilityTools } = await import('../../src/main/services/utility-tools')
 const { createMemoryTool } = await import('../../src/main/services/agent/memory-tool')
@@ -56,6 +60,10 @@ const catalog = [
   ...allEAATools,
   ...labReadTools,
   ...labWriteTools,
+  labListApplicationsTool,
+  labDecideApplicationTool,
+  ...appReadTools,
+  ...appManageTools,
   ...allFileTools,
   ...allUtilityTools,
   createMemoryTool('consistency-test'),

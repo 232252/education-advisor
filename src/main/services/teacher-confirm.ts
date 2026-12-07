@@ -9,7 +9,12 @@
 import { randomUUID } from 'node:crypto'
 import { getCurrentHostCallContext } from '../ipc/handle'
 
-export type TeacherConfirmKind = 'extreme-grading' | 'delete-exam' | 'lab-write'
+export type TeacherConfirmKind =
+  | 'extreme-grading'
+  | 'delete-exam'
+  | 'lab-write'
+  | 'settings-write'
+  | 'remote-control'
 
 export interface TeacherConfirmRequest {
   id: string
@@ -59,6 +64,8 @@ export function resetTeacherConfirmForTests(): void {
 function cancelledMessage(kind: TeacherConfirmKind): string {
   if (kind === 'extreme-grading') return '教师取消了极致 AI 模式，未创建或更改任务'
   if (kind === 'lab-write') return '教师取消了实验室写入，实验室台账未更改'
+  if (kind === 'settings-write') return '教师取消了修改设置，设置未更改'
+  if (kind === 'remote-control') return '教师取消了远程访问操作，没有做任何更改'
   return '教师取消了删除考试，未删除'
 }
 

@@ -324,6 +324,8 @@ export const IPC_REMOTE_ACCESS_LOGOUT = 'remote:logout'
 export const IPC_REMOTE_ACCESS_KEY_CREATE = 'remote:key-create'
 export const IPC_REMOTE_ACCESS_KEY_SHOW = 'remote:key-show'
 export const IPC_REMOTE_ACCESS_KEY_REVOKE = 'remote:key-revoke'
+/** 主 → 桌面端事件：对话工具触发了配对 / 生成访问钥匙，请电脑端弹出「远程控制」面板出示二维码 */
+export const IPC_REMOTE_ACCESS_SHOW_PANEL = 'remote:show-panel'
 
 /** 对话工具等待教师点击确认（主→渲染） */
 export const IPC_TEACHER_CONFIRM_REQUEST = 'teacher-confirm:request'

@@ -14,6 +14,7 @@ import * as IPC from '@shared/ipc-channels'
 import { THINKING_LEVELS } from '@shared/thinking-levels'
 import type { UnifiedSettings } from '@shared/types'
 import { app, type BrowserWindow } from 'electron'
+import { isAgentWritableSettingPath } from '../services/agent/agent-setting-allowlist'
 import { channelKeystoreKey, channelManager } from '../services/channels/manager'
 import { cronService } from '../services/cron-service'
 import { TtlLruCache } from '../services/eaa-cache'
@@ -166,6 +167,128 @@ export function validateSettingValue(path: string, value: unknown): Rejection | 
 
 const feishuChannel = managedChannel('feishu')
 
+/** 落盘之后「改了就要联动」的动作,每种路径一处。模块级:设置界面与对话工具的写入走同一条路径。 */
+async function applySettingSideEffects(path: string, value: unknown): Promise<void> {
+  // 开机启动:同步到系统登录项
+  if (path === 'general.autoStart' && typeof value === 'boolean') {
+    app.setLoginItemSettings({ openAtLogin: value })
+  }
+
+  // 托盘:实时创建/销毁(原版只启动时读一次,改了不生效)
+  if (path === 'general.minimizeToTray' && typeof value === 'boolean') {
+    updateTray(value)
+  }
+
+  // 飞书 appId 新旧两条路径互为镜像:出站集成读 feishu.*,统一频道链路读 channels.feishu.*(M4)。
+  // 保存即重连长连接(appSecret 从 keystore 读取)
+  if (path === 'feishu.appId') {
+    if (typeof value === 'string') {
+      settingsService.update('channels.feishu.appId', value)
+      settingsGetCache.clear()
+    }
+    if (feishuChannel) await reconnectChannel(feishuChannel)
+    return
+  }
+  if (path === 'channels.feishu.appId' || path === 'channels.feishu.domain') {
+    const s = settingsService.getSettings()
+    settingsService.update('feishu.appId', s.channels.feishu.appId)
+    settingsService.update('feishu.domain', s.channels.feishu.domain)
+    settingsGetCache.clear()
+    // appId 变了要重连;domain 只影响镜像(连接建立时读的是 channels.feishu.*)
+    if (path === 'channels.feishu.appId' && feishuChannel) await reconnectChannel(feishuChannel)
+    return
+  }
+
+  // 其余渠道:开关 / 身份字段 / 群聊策略变了就重连(哪条路径对应哪个渠道见 settings-channels)
+  await reconnectFor(path)
+
+  // T5: 日志级别:实时切换
+  if (path === 'general.logLevel' && typeof value === 'string') {
+    setLogLevel(value as 'debug' | 'info' | 'warn' | 'error' | 'off')
+    log('info', 'settings', `logLevel changed to ${value}`)
+  }
+
+  // 适配 Electron 33/36: 主题变化时同步到 nativeTheme,
+  // 让原生 UI (托盘菜单/系统对话框) 实时跟随
+  if (path === 'general.theme') {
+    syncNativeTheme()
+  }
+
+  // T5: 对话日志开关变化
+  if (path === 'chat.conversationLogging' && typeof value === 'boolean') {
+    log('info', 'settings', `chat.conversationLogging changed to ${value}`)
+  }
+
+  // F2 修复: bitableSync 开关/间隔变化后联动 cron 任务(保存即生效,无需重启)。
+  // registerBitableSync 已改为幂等 upsert: enabled → 按当前 syncInterval 重建;
+  // disabled → 移除既有 __feishu__ 任务。cron-service 不 import 本文件,无循环依赖。
+  if (path === 'feishu.bitableSync.enabled' || path === 'feishu.bitableSync.syncInterval') {
+    cronService.registerBitableSync()
+  }
+
+  // M33: 定时自动备份开关/cron 表达式变化后联动 cron 任务(照抄 bitableSync 联动模式)。
+  // registerAutoBackup 幂等 upsert: enabled → 按当前 autoBackupCron 重建(改表达式重绑);
+  // disabled → 移除既有 auto-backup 任务(关闭开关任务消失)。
+  if (path === 'backup.autoBackupEnabled' || path === 'backup.autoBackupCron') {
+    cronService.registerAutoBackup()
+  }
+
+  if (WEBUI_SYNC_PATHS.has(path)) {
+    void webUiService.syncFromSettings()
+  }
+  if (REMOTE_SYNC_PATHS.has(path)) {
+    await remoteAccessService.syncFromSettings()
+  }
+}
+
+/**
+ * 设置落盘的正规写入路径:中继地址归一化 → 取值校验 → 落盘 → 联动。
+ * 设置界面与对话工具(app_set_setting,只认 AGENT_WRITABLE_SETTING_PATHS 里的键)都走这里,
+ * 校验或联动规则改了两边同时生效。返回拒绝原因;null 表示已写入。
+ */
+async function writeSetting(path: string, value: unknown): Promise<Rejection | null> {
+  // Bug R28-1 修复: 枚举字段与网页服务字段的取值校验,拒绝非法值
+  if (path === 'general.remoteRelayUrl' && typeof value === 'string') {
+    value = value.trim()
+    const normalized = normalizeRemoteRelayUrl(value, remoteRelayValidationOptions())
+    if (normalized) value = normalized.url
+  }
+  const rejection = validateSettingValue(path, value)
+  if (rejection) return rejection
+
+  // 插件没接管的渠道:secret 同样进 keystore,设置文件里只留空串
+  const localSecret = localChannelSecretPath(path)
+  if (localSecret && typeof value === 'string') {
+    if (value === SECRET_PLACEHOLDER) return null
+    const key = channelKeystoreKey(localSecret.id, localSecret.field)
+    if (value.length === 0) keystoreService.deleteSecret(key)
+    else keystoreService.setSecret(key, value)
+    settingsService.update(path, '')
+    settingsGetCache.clear()
+    await applyLocalChannel(localSecret.id)
+    return null
+  }
+
+  settingsService.update(path, value)
+  // PERF: set 后让 get 缓存失效,下次 get 重新读取最新值
+  settingsGetCache.clear()
+  const localChannel = /^channels\.([a-z0-9-]+)\./.exec(path)
+  if (localChannel && !isDshImChannel(localChannel[1])) {
+    await applyLocalChannel(localChannel[1])
+  }
+
+  await applySettingSideEffects(path, value)
+  return null
+}
+
+/** app_set_setting 的入口:先过白名单(表在 agent-setting-allowlist),再走与设置界面同一条写入路径。 */
+export async function writeAgentSetting(path: string, value: unknown): Promise<Rejection | null> {
+  if (!isAgentWritableSettingPath(path)) {
+    return { success: false, error: `对话工具不能修改设置项 ${path}` }
+  }
+  return writeSetting(path, value)
+}
+
 export function registerSettingsHandlers(_win: BrowserWindow) {
   // 启动时同步 autoStart 设置到系统
   const currentSettings = settingsService.getSettings()
@@ -196,80 +319,6 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
     return remote
   })
 
-  /** 落盘之后「改了就要联动」的动作,每种路径一处 */
-  const applySideEffects = async (path: string, value: unknown): Promise<void> => {
-    // 开机启动:同步到系统登录项
-    if (path === 'general.autoStart' && typeof value === 'boolean') {
-      app.setLoginItemSettings({ openAtLogin: value })
-    }
-
-    // 托盘:实时创建/销毁(原版只启动时读一次,改了不生效)
-    if (path === 'general.minimizeToTray' && typeof value === 'boolean') {
-      updateTray(value)
-    }
-
-    // 飞书 appId 新旧两条路径互为镜像:出站集成读 feishu.*,统一频道链路读 channels.feishu.*(M4)。
-    // 保存即重连长连接(appSecret 从 keystore 读取)
-    if (path === 'feishu.appId') {
-      if (typeof value === 'string') {
-        settingsService.update('channels.feishu.appId', value)
-        settingsGetCache.clear()
-      }
-      if (feishuChannel) await reconnectChannel(feishuChannel)
-      return
-    }
-    if (path === 'channels.feishu.appId' || path === 'channels.feishu.domain') {
-      const s = settingsService.getSettings()
-      settingsService.update('feishu.appId', s.channels.feishu.appId)
-      settingsService.update('feishu.domain', s.channels.feishu.domain)
-      settingsGetCache.clear()
-      // appId 变了要重连;domain 只影响镜像(连接建立时读的是 channels.feishu.*)
-      if (path === 'channels.feishu.appId' && feishuChannel) await reconnectChannel(feishuChannel)
-      return
-    }
-
-    // 其余渠道:开关 / 身份字段 / 群聊策略变了就重连(哪条路径对应哪个渠道见 settings-channels)
-    await reconnectFor(path)
-
-    // T5: 日志级别:实时切换
-    if (path === 'general.logLevel' && typeof value === 'string') {
-      setLogLevel(value as 'debug' | 'info' | 'warn' | 'error' | 'off')
-      log('info', 'settings', `logLevel changed to ${value}`)
-    }
-
-    // 适配 Electron 33/36: 主题变化时同步到 nativeTheme,
-    // 让原生 UI (托盘菜单/系统对话框) 实时跟随
-    if (path === 'general.theme') {
-      syncNativeTheme()
-    }
-
-    // T5: 对话日志开关变化
-    if (path === 'chat.conversationLogging' && typeof value === 'boolean') {
-      log('info', 'settings', `chat.conversationLogging changed to ${value}`)
-    }
-
-    // F2 修复: bitableSync 开关/间隔变化后联动 cron 任务(保存即生效,无需重启)。
-    // registerBitableSync 已改为幂等 upsert: enabled → 按当前 syncInterval 重建;
-    // disabled → 移除既有 __feishu__ 任务。cron-service 不 import 本文件,无循环依赖。
-    if (path === 'feishu.bitableSync.enabled' || path === 'feishu.bitableSync.syncInterval') {
-      cronService.registerBitableSync()
-    }
-
-    // M33: 定时自动备份开关/cron 表达式变化后联动 cron 任务(照抄 bitableSync 联动模式)。
-    // registerAutoBackup 幂等 upsert: enabled → 按当前 autoBackupCron 重建(改表达式重绑);
-    // disabled → 移除既有 auto-backup 任务(关闭开关任务消失)。
-    if (path === 'backup.autoBackupEnabled' || path === 'backup.autoBackupCron') {
-      cronService.registerAutoBackup()
-    }
-
-    if (WEBUI_SYNC_PATHS.has(path)) {
-      void webUiService.syncFromSettings()
-    }
-    if (REMOTE_SYNC_PATHS.has(path)) {
-      await remoteAccessService.syncFromSettings()
-    }
-  }
-
   // H-9 修复: 加顶层 try-catch,确保任何异常都返回结构化错误
   handleIpc(
     IPC.IPC_SETTINGS_SET,
@@ -286,38 +335,9 @@ export function registerSettingsHandlers(_win: BrowserWindow) {
         return { success: true }
       }
 
-      // Bug R28-1 修复: 枚举字段与网页服务字段的取值校验,拒绝非法值
-      if (path === 'general.remoteRelayUrl' && typeof value === 'string') {
-        value = value.trim()
-        const normalized = normalizeRemoteRelayUrl(value, remoteRelayValidationOptions())
-        if (normalized) value = normalized.url
-      }
-      const rejection = validateSettingValue(path, value)
-      if (rejection) return rejection
-
-      // 插件没接管的渠道:secret 同样进 keystore,设置文件里只留空串
-      const localSecret = localChannelSecretPath(path)
-      if (localSecret && typeof value === 'string') {
-        if (value === SECRET_PLACEHOLDER) return { success: true }
-        const key = channelKeystoreKey(localSecret.id, localSecret.field)
-        if (value.length === 0) keystoreService.deleteSecret(key)
-        else keystoreService.setSecret(key, value)
-        settingsService.update(path, '')
-        settingsGetCache.clear()
-        await applyLocalChannel(localSecret.id)
-        return { success: true }
-      }
-
-      settingsService.update(path, value)
-      // PERF: set 后让 get 缓存失效,下次 get 重新读取最新值
-      settingsGetCache.clear()
-      const localChannel = /^channels\.([a-z0-9-]+)\./.exec(path)
-      if (localChannel && !isDshImChannel(localChannel[1])) {
-        await applyLocalChannel(localChannel[1])
-      }
-
-      await applySideEffects(path, value)
-      return { success: true }
+      // 归一化 → 校验 → 落盘 → 联动 (与对话工具里的 app_set_setting 同一条路径)
+      const rejection = await writeSetting(path, value)
+      return rejection ?? { success: true }
     },
     {
       onError: (msg) => ({ success: false, error: msg }),

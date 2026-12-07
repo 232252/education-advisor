@@ -4,7 +4,9 @@
 # capabilities 映射: score, add_event, history, search, list,
 #   ranking, stats, codes, summary, add_student, range, class,
 #   read (= 只读工具集), write (= 写入工具集), all / *
-#   lab_read (= 实验室只读), lab_write (= 实验室写入,需教师确认)
+#   lab_read (= 实验室只读,含实验申请列表), lab_write (= 实验室写入与审批实验申请,需教师确认)
+#   app_read (= 查看应用开关与远程访问状态), app_manage (= 修改少数几个应用设置、
+#              开关 / 断开远程访问、配对、访问钥匙;每次都要教师点击确认;仅 main)
 #   escalate (= 获得 escalate_to_main 紧急上报工具,仅安全类角色)
 # schedule.cron 条目支持两种形态(向后兼容):
 #   - 字符串: "0 6 * * *"
@@ -48,8 +50,11 @@ agents:
       - import_students # 花名册批量导入（与 add_student 叠加，显式授权）
       - import_grades # 成绩表导入（excel_path；考号≠学号按姓名匹配）
       - grading # 对话里按流程策略建批改任务、改策略并发布成绩
-      - lab_read # 实验室房间/柜体/器材查询与实验缺口核对（只读）
-      - lab_write # 实验室资料导入、补齐缺口、器材写入（均需教师点击确认）
+      - lab_read # 实验室房间/柜体/器材查询与实验缺口核对（只读）,实验申请列表
+      - lab_write # 实验室资料导入、补齐缺口、器材写入、审批实验申请（均需教师点击确认）
+      - app_read # 查看实验室总开关、远程访问状态与几个可改设置的当前值（只读,不含配对码 / 钥匙）
+      - app_manage # 改实验室总开关与远程访问的开关 / 中继地址,开关 / 断开远程访问,配对,访问钥匙
+      #             （每次都要教师点击确认;配对码与钥匙只显示在电脑端,不进对话;ADR 0016）
     schedule:
       cron: []
     risk_thresholds:

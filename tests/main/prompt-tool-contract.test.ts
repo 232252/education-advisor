@@ -28,6 +28,11 @@ vi.mock('../../src/main/services/settings-service', () => ({
 import yaml from 'yaml'
 import { getToolsByCapability } from '../../src/main/services/eaa/tools/registry'
 import { labReadTools, labWriteTools } from '../../src/main/services/eaa/tools/lab-tools'
+import {
+  labDecideApplicationTool,
+  labListApplicationsTool,
+} from '../../src/main/services/eaa/tools/lab-application-tools'
+import { appManageTools, appReadTools } from '../../src/main/services/agent/app-tools'
 import type { AgentTool } from '@main/services/llm-contracts'
 
 const ROOT = path.resolve(__dirname, '../..')
@@ -97,6 +102,9 @@ describe('提示词声明的 eaa_* 工具必须真实可用（R2-02）', () => {
       ...getToolsByCapability(['all', 'delete']).map((t) => (t as AgentTool).name as string),
       ...labReadTools.map((t) => t.name),
       ...labWriteTools.map((t) => t.name),
+      ...[labListApplicationsTool, labDecideApplicationTool].map((t) => t.name),
+      ...appReadTools.map((t) => t.name),
+      ...appManageTools.map((t) => t.name),
       'read_file',
       'read_excel',
       'read_image',
