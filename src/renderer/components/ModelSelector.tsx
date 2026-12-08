@@ -259,7 +259,7 @@ export function ModelSelector({
                 Providers
               </div>
               {providers.length === 0 && (
-                <div className="px-3 py-4 text-center text-xs text-gray-400 dark:text-gray-500">
+                <div className="px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400">
                   {t('page.chat.modelSelector.noProviders', '无可用 Provider')}
                 </div>
               )}
@@ -270,7 +270,7 @@ export function ModelSelector({
                   onClick={() => handleProviderClick(p.id)}
                   className={`w-full text-left px-3 py-2 text-sm transition-colors ${
                     viewingProvider === p.id
-                      ? 'bg-blue-600/20 text-blue-600 dark:text-blue-400 border-l-2 border-blue-500'
+                      ? 'bg-blue-600/20 text-blue-800 dark:text-blue-300 border-l-2 border-blue-500'
                       : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/[0.06]'
                   }`}
                 >
@@ -280,7 +280,7 @@ export function ModelSelector({
                     />
                     <span className="truncate">{p.name}</span>
                   </div>
-                  <span className="text-[10px] text-gray-400 dark:text-gray-500 ml-3.5">
+                  <span className="text-[10px] text-gray-600 dark:text-gray-400 ml-3.5">
                     {p.modelCount} models
                     {!p.hasApiKey ? t('page.chat.modelSelector.notConfigured') : ''}
                   </span>
@@ -294,7 +294,7 @@ export function ModelSelector({
                 Models
               </div>
               {loading ? (
-                <div className="p-4 text-center text-gray-400 dark:text-gray-500 text-sm">
+                <div className="p-4 text-center text-gray-500 dark:text-gray-400 text-sm">
                   {t('page.chat.modelSelector.loading')}
                 </div>
               ) : viewingProvider && models[viewingProvider] ? (
@@ -305,7 +305,7 @@ export function ModelSelector({
                     onClick={() => handleModelClick(viewingProvider, m.id)}
                     className={`w-full text-left px-3 py-2 transition-colors border-b border-gray-100 dark:border-white/[0.04] ${
                       selectedProvider === viewingProvider && selectedModel === m.id
-                        ? 'bg-blue-600/20 text-blue-600 dark:text-blue-400'
+                        ? 'bg-blue-600/20 text-blue-800 dark:text-blue-300'
                         : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/[0.04]'
                     }`}
                   >
@@ -313,20 +313,20 @@ export function ModelSelector({
                       <span className="text-sm font-medium truncate">{m.name}</span>
                       <div className="flex items-center gap-2 flex-shrink-0">
                         {m.supportsReasoning && (
-                          <span className="text-[10px] bg-blue-500/20 text-blue-500 dark:text-blue-400 px-1 rounded">
+                          <span className="text-[10px] bg-blue-500/20 text-blue-800 dark:text-blue-300 px-1 rounded">
                             R
                           </span>
                         )}
-                        <span className="text-[10px] text-gray-400 dark:text-gray-500 font-mono">
+                        <span className="text-[10px] text-gray-600 dark:text-gray-400 font-mono">
                           {(m.contextWindow / 1000).toFixed(0)}K
                         </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-3 mt-0.5">
-                      <span className="text-[10px] text-gray-400 dark:text-gray-500 font-mono">
+                      <span className="text-[10px] text-gray-600 dark:text-gray-400 font-mono">
                         {m.api}
                       </span>
-                      <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                      <span className="text-[10px] text-gray-600 dark:text-gray-400">
                         {isSubscriptionSku(m) &&
                         m.costPerInputToken === 0 &&
                         m.costPerOutputToken === 0
@@ -337,7 +337,7 @@ export function ModelSelector({
                   </button>
                 ))
               ) : (
-                <div className="p-4 text-center text-gray-400 dark:text-gray-500 text-sm">
+                <div className="p-4 text-center text-gray-500 dark:text-gray-400 text-sm">
                   {t('page.chat.modelSelector.selectProvider', '选择一个 Provider 查看模型')}
                 </div>
               )}

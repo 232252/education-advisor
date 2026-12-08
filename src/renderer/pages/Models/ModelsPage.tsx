@@ -26,6 +26,7 @@ import { ProviderRow } from './components/ProviderRow'
 import { useCurrentModel } from './hooks/useCurrentModel'
 import { useModelsData } from './hooks/useModelsData'
 import { LocalModelsSection } from './LocalModelsSection'
+import { READABLE_PLACEHOLDER } from './lib/ui'
 
 export function ModelsPage() {
   const { t } = useT()
@@ -123,7 +124,7 @@ export function ModelsPage() {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={t('page.models.searchPlaceholder', '搜索服务商…')}
-              className={cn('w-full max-w-64', INPUT_BASE)}
+              className={cn('w-full max-w-64', INPUT_BASE, READABLE_PLACEHOLDER)}
             />
             {/* 搜索框占满剩余宽度时,不挤这个按钮——否则「刷新」两个字会竖着排(12-07 真实窗口截图看到的) */}
             <button

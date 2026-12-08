@@ -52,7 +52,7 @@ export const ModelRow = memo(function ModelRow({
       : '—'
   const setLabel = t('page.models.provider.setCurrent', '设为当前模型')
   const setCurrent = isCurrent ? (
-    <span className="inline-flex items-center rounded-full bg-blue-500/20 px-2 py-0.5 text-xs whitespace-nowrap text-blue-600 dark:text-blue-400">
+    <span className="inline-flex items-center rounded-full bg-blue-500/20 px-2 py-0.5 text-xs whitespace-nowrap text-blue-800 dark:text-blue-300">
       {t('page.models.provider.isCurrent', '当前模型')}
     </span>
   ) : onSetCurrent ? (
@@ -69,17 +69,17 @@ export const ModelRow = memo(function ModelRow({
     <>
       {m.supportsReasoning ? (
         <span
-          className="text-blue-500 dark:text-blue-400"
+          className="text-blue-700 dark:text-blue-300"
           title={t('page.models.row.reasoningTitle', '支持推理')}
         >
           R
         </span>
       ) : (
-        <span className="text-gray-400 dark:text-gray-600">-</span>
+        <span className="text-gray-600 dark:text-gray-400">-</span>
       )}
       {m.supportsImage && (
         <span
-          className="text-purple-500 dark:text-purple-400"
+          className="text-purple-700 dark:text-purple-300"
           title={t('page.models.row.visionTitle', '接受图片输入')}
         >
           V
@@ -100,18 +100,18 @@ export const ModelRow = memo(function ModelRow({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="break-words font-medium text-gray-700 dark:text-gray-200">{m.name}</div>
-            <div className="break-all font-mono text-[10px] text-gray-400 dark:text-gray-500">
+            <div className="break-all font-mono text-[10px] text-gray-600 dark:text-gray-400">
               {m.id}
             </div>
             {m.isCustom && (
-              <span className="rounded bg-amber-500/20 px-1 text-[9px] text-amber-600 dark:text-amber-400">
+              <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-800 dark:text-amber-300">
                 {t('page.models.row.custom', '自定义')}
               </span>
             )}
           </div>
           {setCurrent}
         </div>
-        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
           <dt>{t('page.models.provider.thThinking', '思考档位')}</dt>
           <dd className="text-right text-gray-700 dark:text-gray-300">{thinkingText}</dd>
           <dt>{t('page.models.provider.thContext', '上下文')}</dt>
@@ -170,10 +170,10 @@ export const ModelRow = memo(function ModelRow({
     >
       <td className="px-3 py-2">
         <div className="font-medium text-gray-700 dark:text-gray-200">{m.name}</div>
-        <div className="text-gray-400 dark:text-gray-500 font-mono text-[10px]">{m.id}</div>
-        <div className="text-gray-400 dark:text-gray-500 font-mono text-[10px]">{m.api}</div>
+        <div className="text-gray-600 dark:text-gray-400 font-mono text-[10px]">{m.id}</div>
+        <div className="text-gray-600 dark:text-gray-400 font-mono text-[10px]">{m.api}</div>
         {m.isCustom && (
-          <span className="text-[9px] bg-amber-500/20 text-amber-600 dark:text-amber-400 px-1 rounded">
+          <span className="text-[10px] bg-amber-500/20 text-amber-800 dark:text-amber-300 px-1 rounded">
             {t('page.models.row.custom', '自定义')}
           </span>
         )}
@@ -204,7 +204,7 @@ export const ModelRow = memo(function ModelRow({
               <button
                 type="button"
                 onClick={onStartEdit}
-                className="text-blue-500 hover:text-blue-400 text-[10px] transition-colors"
+                className="text-xs text-blue-700 hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200 transition-colors"
                 title={t('page.models.row.editPropsTitle', '编辑属性')}
               >
                 {t('page.models.row.edit', '编辑')}
@@ -214,7 +214,7 @@ export const ModelRow = memo(function ModelRow({
               <button
                 type="button"
                 onClick={onDelete}
-                className="text-red-500 hover:text-red-400 text-[10px] transition-colors"
+                className="text-xs text-red-700 hover:text-red-800 dark:text-red-300 dark:hover:text-red-200 transition-colors"
                 title={t('page.models.row.delete', '删除')}
               >
                 {t('page.models.row.delete', '删除')}

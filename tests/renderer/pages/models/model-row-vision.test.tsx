@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModelInfo } from '../../../../src/shared/types'
 import { CustomModelRow } from '../../../../src/renderer/pages/Models/components/CustomModelRow'
-import { ModelRow } from '../../../../src/renderer/pages/Models/components/ModelRow'
+import { MODEL_TABLE_COLUMNS, ModelRow } from '../../../../src/renderer/pages/Models/components/ModelRow'
 
 const CUSTOM: ModelInfo = {
   id: 'vl-model',
@@ -117,7 +117,71 @@ describe('ModelRow 视觉能力编辑', () => {
     expect(card?.querySelector('table')).toBeNull()
     expect(card?.textContent).toContain('Base URL')
     expect(card?.textContent).toContain('上下文')
-    // 手机上字段是竖排的，勾选框写全称（桌面有「推理」表头，才只写一个 V）
+    // 字段是竖排的、各自带标签，勾选框写全称（两种布局都不靠表头说明这一格是什么）
     expect(card?.textContent).toContain('接受图片输入')
+  })
+
+  // 桌面:编辑表单不再跟着表格的列宽摆格子。列宽由展示行决定(「操作」列只放得下「编辑 删除」),
+  // 编辑时 API / 推理两个下拉被截字、「保存」「取消」折成两行(2026-12-07 真实窗口截图看到的)。
+  describe('自定义模型编辑表单(桌面)— 占满一整行、自带标签', () => {
+    const EDIT: Record<string, string> = {
+      name: 'VL Model',
+      api: 'openai-completions',
+      contextWindow: '32768',
+      maxOutputTokens: '4096',
+      supportsReasoning: 'false',
+      supportsImage: 'false',
+      baseUrl: '',
+    }
+    function mountDesktop(): HTMLElement {
+      const { container } = render(
+        <table>
+          <tbody>
+            <CustomModelRow
+              model={CUSTOM}
+              editForm={EDIT}
+              onChange={() => {}}
+              onCancel={() => {}}
+              onSave={() => {}}
+            />
+          </tbody>
+        </table>,
+      )
+      return container.querySelector('tbody') as HTMLElement
+    }
+
+    it('只有一行、一个跨全部列的单元格(不按列摆格子)', () => {
+      const body = mountDesktop()
+      const rows = body.querySelectorAll('tr')
+      expect(rows.length).toBe(1)
+      const cells = rows[0].querySelectorAll('td')
+      expect(cells.length).toBe(1)
+      expect(cells[0].getAttribute('colspan')).toBe(String(MODEL_TABLE_COLUMNS))
+    })
+
+    it('每个字段都有看得见的标签(不靠表头)', () => {
+      const text = mountDesktop().textContent ?? ''
+      for (const label of [
+        'API',
+        '上下文',
+        '最大输出',
+        '输入成本',
+        '输出成本',
+        '推理',
+        '接受图片输入',
+        'Base URL',
+      ]) {
+        expect(text).toContain(label)
+      }
+    })
+
+    it('「保存」「取消」走统一按钮样式、不折行', () => {
+      mountDesktop()
+      for (const name of ['保存', '取消']) {
+        const button = screen.getByRole('button', { name })
+        expect(button.className).toContain('ea-btn')
+        expect(button.className).toContain('whitespace-nowrap')
+      }
+    })
   })
 })

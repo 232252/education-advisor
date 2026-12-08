@@ -13,6 +13,7 @@ import { btnStyle, cn, INPUT_BASE } from '../../../lib/ui-utils'
 import { toast } from '../../../stores/toastStore'
 import { selectCurrentModel, useCurrentModel } from '../hooks/useCurrentModel'
 import { modelCostEditFields, modelCostUpdatesFromEdit } from '../lib/format'
+import { READABLE_PLACEHOLDER } from '../lib/ui'
 import { CustomModelRow } from './CustomModelRow'
 import { ModelRow } from './ModelRow'
 
@@ -158,7 +159,7 @@ export function ModelTable({
         {t('page.models.provider.modelList')}
       </div>
       {modelsLoading ? (
-        <div className="text-sm text-gray-400 dark:text-gray-500 py-3 text-center">
+        <div className="text-sm text-gray-500 dark:text-gray-400 py-3 text-center">
           {t('page.models.provider.loadingModels')}
         </div>
       ) : models.length === 0 ? (
@@ -170,7 +171,7 @@ export function ModelTable({
         <div className="bg-gray-100 dark:bg-surface-tertiary rounded-lg overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
-              <tr className="border-b border-gray-200 dark:border-white/[0.06] text-gray-500 dark:text-gray-400">
+              <tr className="border-b border-gray-200 dark:border-white/[0.06] text-gray-600 dark:text-gray-400">
                 <th className="text-left px-3 py-2 font-medium">
                   {t('page.models.provider.thModel')}
                 </th>
@@ -221,7 +222,12 @@ export function ModelTable({
               }
             }}
             placeholder={t('page.models.provider.customModelPlaceholder')}
-            className={cn(INPUT_BASE, 'flex-1 text-xs px-3 py-1.5', compact && 'w-full')}
+            className={cn(
+              INPUT_BASE,
+              'flex-1 text-xs px-3 py-1.5',
+              READABLE_PLACEHOLDER,
+              compact && 'w-full',
+            )}
           />
           <button
             type="button"
@@ -240,7 +246,7 @@ export function ModelTable({
       {/* 官方目录里已有的服务商:自定义模型会列在这里,但 dsh 只在整条路由的模型清单里认模型,
           而应用对这类路由不写清单(怕把官方目录冻住)——所以对话里用不了。写明白,不留暗坑。 */}
       {onAddCustomModel && p.hasApiKey && models.some((m) => !m.isCustom) && (
-        <p className="text-[10px] text-gray-400 dark:text-gray-500">
+        <p className="text-[10px] text-gray-500 dark:text-gray-400">
           {t(
             'page.models.provider.customModelNotice',
             '在官方目录里已有的服务商上添加的自定义模型，对话里暂时用不了。',
