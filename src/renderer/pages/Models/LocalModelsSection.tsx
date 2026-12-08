@@ -1,7 +1,7 @@
 // =============================================================
 // LocalModelsSection — 本地模型(Ollama)管理区 (编排层)
 // 显示 Ollama 状态、推荐模型列表(一键下载)、已安装模型、下载进度。
-// 放置在模型页顶部,独立于云端 provider 管理。
+// 在「模型与对话」页排在服务商列表下面(2026-12-08 之前在页面顶部),独立于云端服务商管理。
 // 数据/动作: hooks/useLocalModels.ts
 // UI 块: components/RecommendedModelCard / InstalledModelList
 // =============================================================
@@ -29,7 +29,7 @@ export function LocalModelsSection() {
   const [expandedManual, setExpandedManual] = useState<string | null>(null)
 
   return (
-    <div className="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-gray-800 dark:to-gray-800/50 border border-indigo-200 dark:border-white/[0.06] rounded-xl overflow-hidden mb-6">
+    <div className="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-gray-800 dark:to-gray-800/50 border border-indigo-200 dark:border-white/[0.06] rounded-xl overflow-hidden">
       {/* 标题栏 — 放不下时右侧的状态与按钮整组换到下一行, 不逐字折行 (窄屏 / 手机, ADR 0015) */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-indigo-200 px-5 py-4 dark:border-white/[0.06]/60">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

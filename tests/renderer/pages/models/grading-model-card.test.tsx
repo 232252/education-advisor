@@ -6,10 +6,13 @@
 //     当前模型不收图片 → 醒目提示,让教师在这里单独选一个;
 //  ② 已经单独配置时不显示跟随说明;
 //  ③ 显式选服务商 + 视觉模型:写 grading.provider / grading.model(行为不变),只列支持图片的模型。
+//  ④ 这张卡不等服务商列表加载完就画:单独配置了服务商而列表还在加载时写「加载模型中...」,
+//     不闪「暂无已知视觉模型」; 加载完还没有才提示。
 // =============================================================
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ComponentProps } from 'react'
 import type { ModelInfo, ProviderInfo } from '@shared/types'
 
 const mocks = vi.hoisted(() => ({
@@ -51,16 +54,19 @@ const VISION: ModelInfo = {
 }
 const TEXT_ONLY: ModelInfo = { ...VISION, id: 'text-only', name: 'Text Only', supportsImage: false }
 
-function mount() {
-  const utils = render(
-    <GradingModelCard
-      providers={PROVIDERS}
-      modelsMap={{ 'minimax-cn': [VISION, TEXT_ONLY] }}
-      modelsLoading={{}}
-      onRefreshModels={vi.fn(async () => {})}
-    />,
-  )
-  return { ...utils, text: () => utils.container.textContent ?? '' }
+type CardProps = ComponentProps<typeof GradingModelCard>
+
+function mount(overrides: Partial<CardProps> = {}) {
+  const props: CardProps = {
+    providers: PROVIDERS,
+    modelsMap: { 'minimax-cn': [VISION, TEXT_ONLY] },
+    modelsLoading: {},
+    providersLoading: false,
+    onRefreshModels: vi.fn(async () => {}),
+    ...overrides,
+  }
+  const utils = render(<GradingModelCard {...props} />)
+  return { ...utils, props, text: () => utils.container.textContent ?? '' }
 }
 
 /** 等「跟随当前模型」那一行读完 dsh 的当前模型与目录 */
@@ -138,5 +144,54 @@ describe('GradingModelCard — 单独配置(行为不变)', () => {
     await waitFor(() =>
       expect(mocks.settingsSet).toHaveBeenLastCalledWith('grading.model', 'MiniMax-M3.1-Flash'),
     )
+  })
+})
+
+describe('GradingModelCard — 服务商列表还在加载的时候', () => {
+  it('单独配置了服务商: 写「加载模型中...」, 不闪「暂无已知视觉模型」; 加载完还没有才提示', async () => {
+    // 主模型和双评的第二模型都单独配了服务商
+    mocks.settingsGet.mockResolvedValue({
+      grading: { provider: 'minimax-cn', model: '', provider2: 'minimax-cn', model2: '' },
+    })
+    const { rerender, props, text } = mount({ providersLoading: true, modelsMap: {} })
+    await waitFor(() =>
+      expect((screen.getByLabelText('服务商') as HTMLSelectElement).value).toBe('minimax-cn'),
+    )
+    const count = (needle: string) => text().split(needle).length - 1
+    expect(count('加载模型中...')).toBe(2)
+    expect(count('该服务商暂无已知视觉模型')).toBe(0)
+    // 「刷新模型列表」这时候不能点(点了也是白拉)
+    for (const button of screen.getAllByLabelText('刷新模型列表') as HTMLButtonElement[]) {
+      expect(button.disabled).toBe(true)
+    }
+
+    rerender(<GradingModelCard {...props} providersLoading={false} />)
+    await waitFor(() => expect(count('该服务商暂无已知视觉模型')).toBe(2))
+    expect(count('加载模型中...')).toBe(0)
+  })
+})
+
+// 排布的高矮宽窄 jsdom 量不出来,这里只钉类名;真实窗口里 390 宽看过截图(见 QUALITY_LOOP batch 284)
+describe('GradingModelCard — 窄屏下「标签 + 下拉」的排布(类名)', () => {
+  it('放不下时下拉整行换行,标签不被挤成一个字一行', async () => {
+    mocks.settingsGet.mockResolvedValue({
+      grading: { provider: 'minimax-cn', model: '', provider2: 'minimax-cn', model2: '' },
+    })
+    mount()
+    // 第二模型的下拉,读屏的名字带着「第二模型的」,看得见的标签仍是「视觉模型」
+    const rows: Array<[name: string, label: string]> = [
+      ['服务商', '服务商'],
+      ['视觉模型', '视觉模型'],
+      ['第二模型的服务商', '第二模型的服务商'],
+      ['第二模型的视觉模型', '视觉模型'],
+    ]
+    for (const [name, labelText] of rows) {
+      const select = await screen.findByLabelText(name)
+      const row = select.parentElement as HTMLElement
+      expect(row.className, `${name} 这一行要能换行`).toMatch(/\bflex-wrap\b/)
+      const label = row.querySelector('span') as HTMLElement
+      expect(label.textContent?.trim()).toBe(labelText)
+      expect(label.className, `${name} 的标签不许被挤窄`).toMatch(/\bshrink-0\b/)
+    }
   })
 })

@@ -2156,6 +2156,8 @@
   "page.models.list.title": "Providers",
   "page.models.list.empty": "No providers match",
   "page.models.list.clearSearch": "Clear search and filters",
+  "page.models.list.unconfiguredFold": "Providers not set up ({count})",
+  "page.models.list.slow": "The provider list has been loading for {seconds} s.",
   "page.models.provider.thThinking": "Thinking",
   "page.models.provider.thCurrent": "Current",
   "page.models.provider.setCurrent": "Set as current",

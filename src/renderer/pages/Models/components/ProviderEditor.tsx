@@ -14,8 +14,8 @@ import { ProviderError } from './ProviderError'
 
 /** kind → 染色(info/testing 为中性色 — 旧按子串判定的'测试中显红'缺陷顺带修复) */
 const TEST_TONE: Record<ProviderTestState['kind'], string> = {
-  ok: 'text-green-600 dark:text-green-400',
-  error: 'text-red-600 dark:text-red-400',
+  ok: 'text-green-700 dark:text-green-300',
+  error: 'text-red-700 dark:text-red-300',
   info: 'text-gray-500 dark:text-gray-400',
   testing: 'text-gray-500 dark:text-gray-400',
 }
@@ -107,7 +107,7 @@ export function ProviderEditor({
             onClick={() => onRefreshModels(p.id)}
             className={cn(
               btnStyle('secondary'),
-              'text-xs bg-green-600/20 hover:bg-green-600/40 text-green-500 dark:text-green-400',
+              'text-xs bg-green-600/20 hover:bg-green-600/40 text-green-800 dark:text-green-300',
             )}
           >
             {t('page.models.provider.refreshModels')}
@@ -133,7 +133,7 @@ export function ProviderEditor({
           )
         )}
         {refreshTime !== undefined && refreshTime > 0 && (
-          <span className="text-[10px] text-gray-400 dark:text-gray-500">
+          <span className="text-[10px] text-gray-500 dark:text-gray-400">
             {t('page.models.provider.lastRefresh', '最近刷新')}: {formatDateTime(refreshTime)}
           </span>
         )}

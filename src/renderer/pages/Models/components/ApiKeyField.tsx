@@ -7,6 +7,7 @@ import type { ProviderInfo } from '@shared/types'
 import { useT } from '../../../i18n'
 import { btnStyle, cn } from '../../../lib/ui-utils'
 import { SecretInput } from '../../../pages/Settings/components/SecretInput'
+import { READABLE_PLACEHOLDER } from '../lib/ui'
 
 interface ApiKeyFieldProps {
   provider: ProviderInfo
@@ -35,7 +36,7 @@ export function ApiKeyField({
       <label htmlFor={inputId} className="text-xs text-gray-500 dark:text-gray-400 font-medium">
         API Key
       </label>
-      <p className="text-[10px] text-gray-400 dark:text-gray-500 mb-1">
+      <p className="text-[10px] text-gray-500 dark:text-gray-400 mb-1">
         {t('page.models.provider.apiKeyHint')}
       </p>
       <div className={cn('flex gap-2', compact ? 'flex-col' : 'items-center')}>
@@ -48,7 +49,7 @@ export function ApiKeyField({
               ? t('page.models.provider.apiKeySaved')
               : t('page.models.provider.apiKeyPlaceholder')
           }
-          inputClassName="flex-1 min-w-0"
+          inputClassName={cn('flex-1 min-w-0', READABLE_PLACEHOLDER)}
           className={compact ? undefined : 'flex-1 min-w-0'}
         />
         <button
@@ -63,7 +64,7 @@ export function ApiKeyField({
             type="button"
             onClick={onDeleteKey}
             className={cn(
-              'bg-red-600/20 hover:bg-red-600/40 text-red-500 dark:text-red-400 px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap',
+              'bg-red-600/20 hover:bg-red-600/40 text-red-800 dark:text-red-300 px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap',
               compact && 'w-full min-h-10',
             )}
           >

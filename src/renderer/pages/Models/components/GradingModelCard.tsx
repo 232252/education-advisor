@@ -1,8 +1,10 @@
 // =============================================================
-// GradingModelCard — AI 批改作业的模型卡(模型页)
+// GradingModelCard — AI 批改作业(改卷)的模型卡(模型页)
 // 只列出支持图像输入(视觉)的模型;不单独配置时跟随当前模型(dsh 的 agent-default-model),
 // 与主进程 resolveGradingModelIds 的回退一致。这里把「跟随的是谁、它收不收图片」写出来。
 // 写 settings.grading.{provider,model,provider2,model2}(dotPath 已在 default-settings.json 声明)。
+// 这张卡排在服务商列表上面,不等列表加载完就画(providersLoading):列表还在路上时
+// 单独配置的那一家写「加载模型中」,不闪「暂无已知视觉模型」。
 // =============================================================
 
 import type { ModelInfo, ProviderInfo } from '@shared/types'
@@ -18,6 +20,8 @@ interface GradingModelCardProps {
   providers: ProviderInfo[]
   modelsMap: Record<string, ModelInfo[]>
   modelsLoading: Record<string, boolean>
+  /** 服务商列表自己还在加载(这张卡不等它) */
+  providersLoading?: boolean
   onRefreshModels: (providerId: string) => Promise<void>
 }
 
@@ -25,6 +29,7 @@ export const GradingModelCard = memo(function GradingModelCard({
   providers,
   modelsMap,
   modelsLoading,
+  providersLoading = false,
   onRefreshModels,
 }: GradingModelCardProps) {
   const { t } = useT()
@@ -66,6 +71,8 @@ export const GradingModelCard = memo(function GradingModelCard({
     (m) => m.supportsImage === true,
   )
   const isLoadingModels = provider ? (modelsLoading[provider] ?? false) : false
+  // 服务商列表还没回来时 modelsMap 本来就是空的:这时候也算「在加载」
+  const waitingModels = providersLoading || isLoadingModels
 
   const save = async (path: string, value: string) => {
     try {
@@ -95,6 +102,7 @@ export const GradingModelCard = memo(function GradingModelCard({
     (m) => m.supportsImage === true,
   )
   const isLoadingModels2 = provider2 ? (modelsLoading[provider2] ?? false) : false
+  const waitingModels2 = providersLoading || isLoadingModels2
 
   const handleProvider2Change = (value: string) => {
     setProvider2(value)
@@ -133,11 +141,11 @@ export const GradingModelCard = memo(function GradingModelCard({
   let followState: ReactNode = null
   if (loaded && current.model && ready) {
     followState = info?.supportsImage ? (
-      <span className="text-green-600 dark:text-green-400">
+      <span className="text-green-800 dark:text-green-300">
         {t('page.grading.model.followingVision', '（支持图片）')}
       </span>
     ) : (
-      <span className="text-amber-600 dark:text-amber-400">
+      <span className="text-amber-800 dark:text-amber-300">
         {t(
           'page.grading.model.followingNoVision',
           '当前模型不支持图片输入——批改前请在下面单独选一个支持图片的模型。',
@@ -148,10 +156,12 @@ export const GradingModelCard = memo(function GradingModelCard({
 
   return (
     <div className="bg-gray-50 dark:bg-surface-elevated border border-gray-200 dark:border-white/[0.06] rounded-xl p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <div>
-          <h2 className="font-semibold text-lg">{t('page.grading.model.title', '批改作业模型')}</h2>
-          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0">
+          <h2 className="font-semibold text-lg">
+            {t('page.grading.model.title', '批改作业模型（AI 改卷）')}
+          </h2>
+          <p className="mt-0.5 text-xs text-gray-600 dark:text-gray-400">
             {t(
               'page.grading.model.desc',
               '批改要看试卷图片，需要一个支持图片输入的模型；不单独选就跟随当前模型。',
@@ -162,8 +172,8 @@ export const GradingModelCard = memo(function GradingModelCard({
           <span
             className={`text-xs px-2.5 py-1 rounded-full transition-opacity ${
               saveToast === 'ok'
-                ? 'bg-green-500/20 text-green-600 dark:text-green-400'
-                : 'bg-red-500/20 text-red-600 dark:text-red-400'
+                ? 'bg-green-500/20 text-green-800 dark:text-green-300'
+                : 'bg-red-500/20 text-red-800 dark:text-red-300'
             }`}
           >
             {saveToast === 'ok'
@@ -174,8 +184,8 @@ export const GradingModelCard = memo(function GradingModelCard({
       </div>
 
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <span className="text-sm text-gray-700 dark:text-gray-300">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <span className="shrink-0 text-sm text-gray-700 dark:text-gray-300">
             {t('page.grading.model.provider', '服务商')}
           </span>
           <select
@@ -195,7 +205,7 @@ export const GradingModelCard = memo(function GradingModelCard({
 
         {!provider && (loaded || current.model) && (
           <p
-            className="-mt-2 text-xs text-gray-500 dark:text-gray-400"
+            className="-mt-2 text-xs text-gray-600 dark:text-gray-400"
             data-testid="grading-follow"
           >
             {current.model &&
@@ -214,26 +224,26 @@ export const GradingModelCard = memo(function GradingModelCard({
 
         {provider && (
           <>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-gray-500 dark:text-gray-500">
-                {isLoadingModels
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span className="text-xs text-gray-600 dark:text-gray-400">
+                {waitingModels
                   ? t('page.models.provider.loadingModels')
                   : tr('page.models.default.modelsAvailable', { count: visionModels.length })}
               </span>
               <button
                 type="button"
                 onClick={handleRefresh}
-                disabled={refreshing || isLoadingModels}
+                disabled={refreshing || waitingModels}
                 className={btnStyle('secondary')}
                 aria-label={t('page.models.default.refresh', '刷新模型列表')}
               >
-                {refreshing || isLoadingModels
+                {refreshing || waitingModels
                   ? t('page.models.default.refreshing')
                   : t('page.models.default.refreshList')}
               </button>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-700 dark:text-gray-300">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <span className="shrink-0 text-sm text-gray-700 dark:text-gray-300">
                 {t('page.grading.model.pick', '视觉模型')}
               </span>
               <select
@@ -255,8 +265,8 @@ export const GradingModelCard = memo(function GradingModelCard({
                 ))}
               </select>
             </div>
-            {visionModels.length === 0 && !isLoadingModels && (
-              <p className="text-xs text-amber-600 dark:text-amber-400">
+            {visionModels.length === 0 && !waitingModels && (
+              <p className="text-xs text-amber-800 dark:text-amber-300">
                 {t('page.grading.model.noVision', '该服务商暂无已知视觉模型（可刷新或更换服务商）')}
               </p>
             )}
@@ -268,7 +278,7 @@ export const GradingModelCard = memo(function GradingModelCard({
             <h3 className="text-sm font-semibold">
               {t('page.grading.model.secondTitle', '第二模型（双评批改用）')}
             </h3>
-            <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+            <p className="mt-0.5 text-xs text-gray-600 dark:text-gray-400">
               {t(
                 'page.grading.model.secondDesc',
                 '「双评」批改模式的第二位阅卷 AI，与主模型独立批改后交叉比对；不配置时双评任务无法启动',
@@ -276,8 +286,8 @@ export const GradingModelCard = memo(function GradingModelCard({
             </p>
           </div>
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-700 dark:text-gray-300">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <span className="shrink-0 text-sm text-gray-700 dark:text-gray-300">
                 {t('page.grading.model.secondProvider', '第二模型的服务商')}
               </span>
               <select
@@ -296,26 +306,26 @@ export const GradingModelCard = memo(function GradingModelCard({
             </div>
             {provider2 && (
               <>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-gray-500 dark:text-gray-500">
-                    {isLoadingModels2
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span className="text-xs text-gray-600 dark:text-gray-400">
+                    {waitingModels2
                       ? t('page.models.provider.loadingModels')
                       : tr('page.models.default.modelsAvailable', { count: visionModels2.length })}
                   </span>
                   <button
                     type="button"
                     onClick={handleRefresh2}
-                    disabled={refreshing2 || isLoadingModels2}
+                    disabled={refreshing2 || waitingModels2}
                     className={btnStyle('secondary')}
                     aria-label={t('page.models.default.refresh', '刷新模型列表')}
                   >
-                    {refreshing2 || isLoadingModels2
+                    {refreshing2 || waitingModels2
                       ? t('page.models.default.refreshing')
                       : t('page.models.default.refreshList')}
                   </button>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-gray-700 dark:text-gray-300">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  <span className="shrink-0 text-sm text-gray-700 dark:text-gray-300">
                     {t('page.grading.model.pick', '视觉模型')}
                   </span>
                   <select
@@ -337,8 +347,8 @@ export const GradingModelCard = memo(function GradingModelCard({
                     ))}
                   </select>
                 </div>
-                {visionModels2.length === 0 && !isLoadingModels2 && (
-                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                {visionModels2.length === 0 && !waitingModels2 && (
+                  <p className="text-xs text-amber-800 dark:text-amber-300">
                     {t(
                       'page.grading.model.noVision',
                       '该服务商暂无已知视觉模型（可刷新或更换服务商）',

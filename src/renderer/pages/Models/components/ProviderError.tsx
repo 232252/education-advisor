@@ -104,7 +104,7 @@ export function ProviderError({ error }: { error: string }) {
   // 归不出来的报错:厂商的说明本身就是全部信息,直接摆在第二行
   const secondLine = text.hint || facts.message
   return (
-    <div className="text-xs text-red-600 dark:text-red-400" role="alert">
+    <div className="text-xs text-red-700 dark:text-red-300" role="alert">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-medium">✗ {text.title}</span>
         {facts.status !== undefined && (
@@ -119,7 +119,7 @@ export function ProviderError({ error }: { error: string }) {
           type="button"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
-          className="underline decoration-dotted underline-offset-2 hover:text-red-700 dark:hover:text-red-300"
+          className="underline decoration-dotted underline-offset-2 hover:text-red-800 dark:hover:text-red-200"
         >
           {open ? t('common.collapse', '收起') : t('page.models.errors.detail', '详情')}
         </button>

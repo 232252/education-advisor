@@ -39,34 +39,34 @@ export const ProviderRow = memo(function ProviderRow({
       />
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="font-semibold text-base">{p.name}</span>
-        <span className="break-all font-mono text-xs text-gray-400 dark:text-gray-500">{p.id}</span>
+        <span className="break-all font-mono text-xs text-gray-600 dark:text-gray-400">{p.id}</span>
         {p.hasApiKey && (
-          <span className="rounded-full bg-green-500/20 px-2 py-0.5 text-xs text-green-600 dark:text-green-400">
+          <span className="rounded-full bg-green-500/20 px-2 py-0.5 text-xs text-green-800 dark:text-green-300">
             {t('page.models.provider.configured')}
           </span>
         )}
         {isCurrentProvider && (
-          <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-xs text-blue-600 dark:text-blue-400">
+          <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-xs text-blue-800 dark:text-blue-300">
             {t('page.models.provider.isCurrent', '当前模型')}
           </span>
         )}
         {p.hasFreeModels && (
-          <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-xs text-blue-600 dark:text-blue-400">
+          <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-xs text-blue-800 dark:text-blue-300">
             {t('page.models.provider.hasFreeModels')}
           </span>
         )}
         {p.hidden && (
-          <span className="rounded-full bg-gray-500/20 px-2 py-0.5 text-xs text-gray-500 dark:text-gray-400">
+          <span className="rounded-full bg-gray-500/20 px-2 py-0.5 text-xs text-gray-600 dark:text-gray-400">
             {t('page.models.hidden.badge', '已隐藏')}
           </span>
         )}
       </span>
-      <span className="flex flex-shrink-0 items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+      <span className="flex flex-shrink-0 items-center gap-3 text-xs text-gray-600 dark:text-gray-400">
         <span className="whitespace-nowrap">
           {tr('page.models.provider.modelCount', { count: p.modelCount })}
         </span>
         <svg
-          className={`w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform ${expanded ? 'rotate-180' : ''}`}
+          className={`w-4 h-4 text-gray-600 dark:text-gray-400 transition-transform ${expanded ? 'rotate-180' : ''}`}
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"

@@ -1,16 +1,22 @@
 // =============================================================
-// ModelsPage — 「模型与对话」页的服务商区(整页编排, 桌面 + 紧凑布局)
+// ModelsPage — 「模型与对话」页(整页编排, 桌面 + 紧凑布局)
 // 契约:
-//  ① 服务商是一张列表: 已配置的排前面, 已隐藏的不在「全部」里;
+//  ① 分区顺序: 当前模型 → 批改作业模型 → 服务商 → 本地模型 → 高级。
+//     服务商列表加载完之前只有服务商区是骨架——批改作业模型、本地模型、高级照常画
+//     (2026-12-08: 加载卡住时整页只剩「当前模型」卡和几个灰块, 看着像功能少了);
+//  ② 服务商列表加载超过 SLOW_LOAD_MS: 骨架上方给一句提示和「重试」;
+//  ③ 服务商是一张列表: 已配置的排前面, 已隐藏的不在「全部」里;
 //     一次只展开一张编辑卡, 点同一行收起;
-//  ② 筛选条点「已隐藏」才列出隐藏的; 展开后编辑卡里给「取消隐藏」;
-//  ③ 搜索 / 筛选筛空了 → 空状态里有「清空搜索与筛选」, 点了回到全部;
+//  ④ 「全部」里默认把未配置的折在折叠行后面(四十多家里通常只配了两三家);
+//     搜索时、「未配置」页签下不折;
+//  ⑤ 筛选条点「已隐藏」才列出隐藏的; 展开后编辑卡里给「取消隐藏」;
+//  ⑥ 搜索 / 筛选筛空了 → 空状态里有「清空搜索与筛选」, 点了回到全部;
 //     本来就没有服务商时同样是空状态, 但没有这个按钮;
-//  ④ 紧凑布局 (ADR 0015): 展开的服务商进全屏抽屉 (role=dialog), 模型表改堆叠卡片,
+//  ⑦ 紧凑布局 (ADR 0015): 展开的服务商进全屏抽屉 (role=dialog), 模型表改堆叠卡片,
 //     页面里没有表格; 返回键关抽屉。桌面仍是贴在行下面的编辑卡 + 表格。
 // =============================================================
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelInfo, ProviderInfo } from '@shared/types'
 
@@ -25,20 +31,16 @@ vi.mock('../../../../src/renderer/lib/ipc-client', async () =>
 vi.mock('../../../../src/renderer/stores/toastStore', async () =>
   (await import('../../helpers/mock-toast')).mockToastStore,
 )
-// 这几块各有自己的用例; 整页用例只看服务商区
+// 本地模型区自带 Ollama 那一套 IPC, 另有自己的用例; 整页用例只看它排在哪。
+// 批改作业模型卡与「高级」画真的——它们排在哪、加没加载完都在, 正是这一页要看住的。
 vi.mock('../../../../src/renderer/pages/Models/LocalModelsSection', () => ({
-  LocalModelsSection: () => null,
-}))
-vi.mock('../../../../src/renderer/pages/Models/components/GradingModelCard', () => ({
-  GradingModelCard: () => null,
-}))
-vi.mock('../../../../src/renderer/pages/Models/components/AgentRuntimeConfig', () => ({
-  AgentRuntimeConfig: () => null,
+  LocalModelsSection: () => <div data-testid="local-models-section" />,
 }))
 
 import { toastMocks } from '../../helpers/mock-toast'
 import { modelsApiMocks, resetModelsApiMocks, setDshRoute } from '../../helpers/models-api-mock'
 import { ModelsPage } from '../../../../src/renderer/pages/Models/ModelsPage'
+import { SLOW_LOAD_MS } from '../../../../src/renderer/pages/Models/hooks/useSlowLoading'
 import { useChatStore } from '../../../../src/renderer/stores/chat/store'
 
 function providerInfo(p: Partial<ProviderInfo> & { id: string }): ProviderInfo {
@@ -69,9 +71,19 @@ const GPT: ModelInfo = {
 }
 const CLAUDE: ModelInfo = { ...GPT, id: 'claude-x', name: 'Claude X', providerId: 'anthropic' }
 
+const GRADING_TITLE = '批改作业模型（AI 改卷）'
+
 const row = (id: string) => screen.getByTestId(`provider-row-${id}`)
 const queryRow = (id: string) => screen.queryByTestId(`provider-row-${id}`)
 const searchBox = () => screen.getByPlaceholderText('搜索服务商…') as HTMLInputElement
+const rowIds = () =>
+  screen.getAllByTestId(/^provider-row-/).map((r) => r.getAttribute('data-testid'))
+/** 页面上五个分区, 按画出来的先后 */
+const sections = () =>
+  [...document.querySelectorAll('[data-section]')].map((el) => el.getAttribute('data-section'))
+const foldButton = () => screen.queryByRole('button', { name: /^未配置的服务商/ })
+const openFold = () => fireEvent.click(screen.getByRole('button', { name: /^未配置的服务商/ }))
+const slowNotice = () => screen.queryByText(/服务商列表加载了 \d+ 秒还没出来/)
 
 async function renderPage() {
   render(<ModelsPage />)
@@ -96,6 +108,125 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
+})
+
+describe('ModelsPage — 分区与加载', () => {
+  it('桌面: 当前模型 → 批改作业模型 → 服务商 → 本地模型 → 高级; 批改作业模型卡画的是真的', async () => {
+    await renderPage()
+
+    expect(sections()).toEqual(['current', 'grading', 'providers', 'local', 'advanced'])
+    const grading = document.querySelector('[data-section="grading"]')
+    expect(grading).not.toBeNull()
+    // 下拉第一项是「跟随当前模型」, 第二模型那一块也在
+    expect(within(grading as HTMLElement).getAllByRole('option', { name: '跟随当前模型' }).length).toBeGreaterThan(0)
+    expect(within(grading as HTMLElement).getByRole('heading', { name: '第二模型（双评批改用）' })).toBeTruthy()
+    expect(within(grading as HTMLElement).getByRole('heading', { level: 2, name: GRADING_TITLE })).toBeTruthy()
+    expect(screen.getByTestId('local-models-section')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^高级/ })).toBeTruthy()
+  })
+
+  it('手机: 分区顺序不变', async () => {
+    layout.compact = true
+    await renderPage()
+
+    expect(sections()).toEqual(['current', 'grading', 'providers', 'local', 'advanced'])
+  })
+
+  it('服务商列表还在加载: 批改作业模型、本地模型、高级照常画, 只有服务商区是骨架', async () => {
+    // 批改模型单独配了服务商:列表还没回来,这张卡要写「加载模型中」,不能闪「暂无视觉模型」
+    modelsApiMocks.settingsGet.mockResolvedValue({
+      models: {},
+      chat: {},
+      grading: { provider: 'openai', model: '' },
+    })
+    modelsApiMocks.listProviders.mockReturnValue(new Promise(() => {}))
+    render(<ModelsPage />)
+
+    expect(screen.getByRole('heading', { level: 2, name: GRADING_TITLE })).toBeTruthy()
+    expect(screen.getByTestId('local-models-section')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^高级/ })).toBeTruthy()
+    expect(screen.queryByRole('tablist', { name: '服务商筛选' })).toBeNull()
+    expect(screen.queryByText('没有匹配的服务商')).toBeNull()
+    expect(screen.queryByTestId(/^provider-row-/)).toBeNull()
+    expect(slowNotice()).toBeNull()
+    await screen.findByText('加载模型中...')
+    expect(screen.queryByText('该服务商暂无已知视觉模型')).toBeNull()
+  })
+
+  it('服务商列表加载超过 10 秒: 骨架上方出提示和「重试」; 重试再拉一次, 出来了提示就撤', async () => {
+    // 「10 秒」是定下来的数:下面的用例拿常量推进时钟,这里把常量本身钉住
+    expect(SLOW_LOAD_MS).toBe(10_000)
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let release: (value: ProviderInfo[]) => void = () => {}
+    modelsApiMocks.listProviders.mockImplementation(
+      () => new Promise<ProviderInfo[]>((resolve) => {
+        release = resolve
+      }),
+    )
+    render(<ModelsPage />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLOW_LOAD_MS - 1000)
+    })
+    expect(slowNotice()).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(slowNotice()).not.toBeNull()
+    expect(slowNotice()?.closest('[role="status"]')).not.toBeNull()
+    // 加载卡住的这段时间里, 别的分区都在
+    expect(sections()).toEqual(['current', 'grading', 'providers', 'local', 'advanced'])
+
+    // 页面上另有「更换模型」下拉自己也拉服务商列表,所以数「多了几次」而不是数总数
+    const callsBeforeRetry = modelsApiMocks.listProviders.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(modelsApiMocks.listProviders.mock.calls.length).toBe(callsBeforeRetry + 1)
+
+    await act(async () => {
+      release(FIXTURE)
+    })
+    await waitFor(() => expect(queryRow('openai')).toBeTruthy())
+    expect(slowNotice()).toBeNull()
+  })
+
+  it('上一轮加载出过提示: 下一轮从头计时, 不能一上来就提示', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let mode: 'reject' | 'hang' = 'reject'
+    modelsApiMocks.listProviders.mockImplementation(() =>
+      mode === 'hang' ? new Promise(() => {}) : Promise.reject(new Error('boom')),
+    )
+    render(<ModelsPage />)
+    // 第一次加载很快失败:列表没加载出来,之后的每次重试都会重新置「加载中」
+    await screen.findByText('没有匹配的服务商')
+
+    mode = 'hang'
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLOW_LOAD_MS)
+    })
+    expect(slowNotice()).not.toBeNull()
+
+    mode = 'reject'
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    })
+    expect(slowNotice()).toBeNull()
+
+    mode = 'hang'
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    })
+    expect(slowNotice()).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLOW_LOAD_MS - 1000)
+    })
+    expect(slowNotice()).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(slowNotice()).not.toBeNull()
+  })
 })
 
 describe('ModelsPage — 服务商列表(桌面)', () => {
@@ -103,11 +234,12 @@ describe('ModelsPage — 服务商列表(桌面)', () => {
     setDshRoute({ provider: 'anthropic', model: 'claude-x' })
     await renderPage()
 
-    expect(screen.getAllByTestId(/^provider-row-/).map((r) => r.getAttribute('data-testid'))).toEqual([
-      'provider-row-openai',
-      'provider-row-anthropic',
-    ])
+    // 「全部」里默认只列已配置的, 未配置的折在折叠行后面
+    expect(rowIds()).toEqual(['provider-row-openai'])
+    expect(foldButton()?.textContent).toContain('未配置的服务商 (1)')
     expect(queryRow('hidden-one')).toBeNull()
+    openFold()
+    expect(rowIds()).toEqual(['provider-row-openai', 'provider-row-anthropic'])
     await waitFor(() => expect(row('anthropic').textContent).toContain('当前模型'))
     expect(row('openai').textContent).not.toContain('当前模型')
     // 筛选条上的数字
@@ -121,6 +253,7 @@ describe('ModelsPage — 服务商列表(桌面)', () => {
 
   it('一次只展开一张编辑卡: 点一行展开这家, 点另一行换成那家, 再点同一行收起', async () => {
     await renderPage()
+    openFold()
     expect(screen.queryByLabelText('API Key')).toBeNull()
 
     fireEvent.click(row('openai'))
@@ -143,6 +276,7 @@ describe('ModelsPage — 服务商列表(桌面)', () => {
 
   it('编辑卡里输入密钥 → 测试连接: 走这家服务商的回调', async () => {
     await renderPage()
+    openFold()
     fireEvent.click(row('anthropic'))
     const input = await screen.findByLabelText('API Key')
     fireEvent.change(input, { target: { value: 'sk-ant-new' } })
@@ -164,6 +298,8 @@ describe('ModelsPage — 服务商列表(桌面)', () => {
     fireEvent.click(screen.getByRole('tab', { name: '已隐藏 (1)' }))
     expect(row('hidden-one').textContent).toContain('已隐藏')
     expect(queryRow('openai')).toBeNull()
+    // 这一页签下没有「未配置的」可折
+    expect(foldButton()).toBeNull()
 
     fireEvent.click(row('hidden-one'))
     fireEvent.click(await screen.findByRole('button', { name: '取消隐藏' }))
@@ -180,6 +316,8 @@ describe('ModelsPage — 服务商列表(桌面)', () => {
     fireEvent.change(searchBox(), { target: { value: 'anth' } })
     await waitFor(() => expect(queryRow('openai')).toBeNull())
     expect(row('anthropic')).toBeTruthy()
+    // 搜索的时候不折, 也没有折叠行
+    expect(foldButton()).toBeNull()
 
     fireEvent.change(searchBox(), { target: { value: 'zzz-no-match' } })
     await screen.findByText('没有匹配的服务商')
@@ -196,6 +334,8 @@ describe('ModelsPage — 服务商列表(桌面)', () => {
     render(<ModelsPage />)
     await screen.findByText('没有匹配的服务商')
     expect(screen.queryByRole('button', { name: '清空搜索与筛选' })).toBeNull()
+    // 没有可折的, 也就没有折叠行
+    expect(foldButton()).toBeNull()
   })
 
   it('展开的那一家被搜索词筛掉: 编辑卡不画; 清掉搜索词又回来', async () => {
@@ -209,13 +349,107 @@ describe('ModelsPage — 服务商列表(桌面)', () => {
     fireEvent.change(searchBox(), { target: { value: '' } })
     await waitFor(() => expect(screen.getByLabelText('API Key').id).toBe('apikey-openai'))
   })
+})
 
-  it('列表还在加载: 只有骨架, 没有筛选条和空状态', async () => {
-    modelsApiMocks.listProviders.mockReturnValue(new Promise(() => {}))
+describe('ModelsPage — 「全部」里默认把未配置的折起来', () => {
+  it('折叠行点开才列全, 再点收起; 折叠行自己带 aria-expanded', async () => {
+    await renderPage()
+    expect(foldButton()?.getAttribute('aria-expanded')).toBe('false')
+    expect(queryRow('anthropic')).toBeNull()
+
+    openFold()
+    expect(foldButton()?.getAttribute('aria-expanded')).toBe('true')
+    expect(rowIds()).toEqual(['provider-row-openai', 'provider-row-anthropic'])
+
+    openFold()
+    expect(foldButton()?.getAttribute('aria-expanded')).toBe('false')
+    expect(rowIds()).toEqual(['provider-row-openai'])
+  })
+
+  it('「未配置」页签下不折: 点开一家再切回「全部」, 这一行和它的编辑卡还在', async () => {
+    await renderPage()
+    fireEvent.click(screen.getByRole('tab', { name: '未配置 (1)' }))
+    expect(rowIds()).toEqual(['provider-row-anthropic'])
+    expect(foldButton()).toBeNull()
+
+    fireEvent.click(row('anthropic'))
+    await waitFor(() => expect(screen.getByLabelText('API Key').id).toBe('apikey-anthropic'))
+
+    fireEvent.click(screen.getByRole('tab', { name: '全部 (2)' }))
+    // 展开着的那一家落在折起的部分里: 这一次不折
+    expect(rowIds()).toEqual(['provider-row-openai', 'provider-row-anthropic'])
+    expect(screen.getByLabelText('API Key').id).toBe('apikey-anthropic')
+    expect(foldButton()).toBeNull()
+
+    // 收起编辑卡 → 又折回去
+    fireEvent.click(row('anthropic'))
+    await waitFor(() => expect(screen.queryByLabelText('API Key')).toBeNull())
+    expect(rowIds()).toEqual(['provider-row-openai'])
+    expect(foldButton()).not.toBeNull()
+  })
+
+  it('展开着一家未配置的: 列表不折、折叠行也不画(不替用户收起编辑卡); 折叠行的位置在已配置的行后面', async () => {
+    await renderPage()
+    // 折着的时候折叠行紧跟在已配置的行后面
+    expect(row('openai').nextElementSibling).toBe(foldButton())
+    openFold()
+    expect(row('openai').nextElementSibling).toBe(foldButton())
+    expect(row('openai').nextElementSibling?.nextElementSibling).toBe(row('anthropic'))
+
+    fireEvent.click(row('anthropic'))
+    await waitFor(() => expect(screen.getByLabelText('API Key').id).toBe('apikey-anthropic'))
+    // 编辑着未配置的那一家:折叠行不出现,点不到「收起」,编辑卡不会莫名消失
+    expect(foldButton()).toBeNull()
+    expect(rowIds()).toEqual(['provider-row-openai', 'provider-row-anthropic'])
+    expect(row('anthropic').nextElementSibling).toBe(
+      screen.getByLabelText('API Key').closest('.space-y-4'),
+    )
+
+    // 收起编辑卡:列表还是点开的样子(是使用者自己点开的),折叠行回来
+    fireEvent.click(row('anthropic'))
+    await waitFor(() => expect(screen.queryByLabelText('API Key')).toBeNull())
+    expect(rowIds()).toEqual(['provider-row-openai', 'provider-row-anthropic'])
+    expect(foldButton()?.getAttribute('aria-expanded')).toBe('true')
+
+    openFold()
+    expect(rowIds()).toEqual(['provider-row-openai'])
+    expect(foldButton()?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('搜索的时候不折; 清掉搜索词又折回去', async () => {
+    await renderPage()
+    fireEvent.change(searchBox(), { target: { value: 'anth' } })
+    await waitFor(() => expect(queryRow('openai')).toBeNull())
+    expect(row('anthropic')).toBeTruthy()
+    expect(foldButton()).toBeNull()
+
+    fireEvent.change(searchBox(), { target: { value: '' } })
+    await waitFor(() => expect(queryRow('anthropic')).toBeNull())
+    expect(rowIds()).toEqual(['provider-row-openai'])
+    expect(foldButton()).not.toBeNull()
+  })
+
+  it('一家已配置都没有: 折叠行照出, 不算空状态', async () => {
+    modelsApiMocks.listProviders.mockResolvedValue([FIXTURE[1]])
     render(<ModelsPage />)
-    expect(screen.queryByRole('tablist', { name: '服务商筛选' })).toBeNull()
+
+    await waitFor(() => expect(foldButton()).not.toBeNull())
+    expect(foldButton()?.textContent).toContain('未配置的服务商 (1)')
     expect(screen.queryByText('没有匹配的服务商')).toBeNull()
-    expect(screen.queryByTestId(/^provider-row-/)).toBeNull()
+    expect(screen.queryByRole('button', { name: '清空搜索与筛选' })).toBeNull()
+    expect(screen.queryAllByTestId(/^provider-row-/)).toHaveLength(0)
+  })
+
+  it('全都配置过了: 没有折叠行', async () => {
+    modelsApiMocks.listProviders.mockResolvedValue([
+      providerInfo({ ...FIXTURE[0] }),
+      providerInfo({ ...FIXTURE[1], hasApiKey: true }),
+    ])
+    render(<ModelsPage />)
+
+    await waitFor(() => expect(queryRow('anthropic')).toBeTruthy())
+    expect(foldButton()).toBeNull()
+    expect(rowIds()).toEqual(['provider-row-openai', 'provider-row-anthropic'])
   })
 })
 
@@ -264,5 +498,17 @@ describe('ModelsPage — 紧凑布局 (ADR 0015)', () => {
     expect(screen.queryByTestId('provider-editor-sheet')).toBeNull()
     // 编辑卡紧跟在那一行后面(同一个列表里)
     expect(row('openai').nextElementSibling).toBe(screen.getByLabelText('API Key').closest('.space-y-4'))
+  })
+
+  // 折叠行的高矮 jsdom 量不出来,只能钉类名;真实窗口里量过(见 QUALITY_LOOP batch 284)
+  it('折叠行: 手机上带 40px 的最小高度, 桌面上不带', async () => {
+    layout.compact = true
+    await renderPage()
+    expect(foldButton()?.className).toMatch(/\bmin-h-10\b/)
+
+    cleanup()
+    layout.compact = false
+    await renderPage()
+    expect(foldButton()?.className ?? '').not.toMatch(/\bmin-h-10\b/)
   })
 })

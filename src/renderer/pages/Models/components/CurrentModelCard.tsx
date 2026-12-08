@@ -158,7 +158,7 @@ export const CurrentModelCard = memo(function CurrentModelCard({
             <>
               <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2 text-xl font-semibold">
                 <span className="truncate">{providerName}</span>
-                <span className="text-gray-400">·</span>
+                <span className="text-gray-500 dark:text-gray-400">·</span>
                 <span className="truncate" title={model}>
                   {info?.name ?? model}
                 </span>
@@ -178,7 +178,7 @@ export const CurrentModelCard = memo(function CurrentModelCard({
                     </span>
                   </span>
                   {info.supportsImage && (
-                    <span className="text-green-600 dark:text-green-400">
+                    <span className="text-green-700 dark:text-green-300">
                       {t('page.models.current.supportsImage', '支持图片')}
                     </span>
                   )}
@@ -219,8 +219,8 @@ export const CurrentModelCard = memo(function CurrentModelCard({
               className={cn(
                 'rounded-full px-2.5 py-1 text-xs transition-opacity',
                 saveToast === 'ok'
-                  ? 'bg-green-500/20 text-green-600 dark:text-green-400'
-                  : 'bg-red-500/20 text-red-600 dark:text-red-400',
+                  ? 'bg-green-500/20 text-green-800 dark:text-green-300'
+                  : 'bg-red-500/20 text-red-800 dark:text-red-300',
               )}
             >
               {saveToast === 'ok'
