@@ -125,6 +125,86 @@ describe('lab-handlers IPC boundary', () => {
     })
   })
 
+  it('init 在台账已存在时按成功返回(status: existing),不覆盖任何东西', async () => {
+    // CLI 的 lab init 只创建、绝不覆盖:别的窗口或手机刚初始化过(或页面还停在旧状态)时,
+    // 它会报「已存在」退出。对页面来说初始化要的是「确保已初始化」——台账读得出来就算成功。
+    // 按子命令分流而不是按调用顺序:用例不依赖「init 之后一定还会读一次」
+    mocks.execute.mockImplementation(async (command: { args: string[] }) =>
+      command.args[0] === 'init'
+        ? {
+            success: false,
+            data: null,
+            stderr:
+              '错误: Validation failed: 初始化失败（文件可能已存在）C:\\eaa-data\\lab\\lab.json: 当文件已存在时，无法创建该文件。 (os error 183)',
+            exitCode: 1,
+          }
+        : { success: true, data: { revision: 7 }, stderr: '', exitCode: 0 },
+    )
+    expect(await call(IPC.IPC_LAB_INIT, true)).toEqual({
+      success: true,
+      data: { status: 'existing', revision: 7 },
+    })
+    expect(mocks.execute).toHaveBeenNthCalledWith(1, {
+      command: 'lab',
+      args: ['init'],
+      timeout: 30_000,
+      forceRefresh: false,
+    })
+    // 兜底的那次读取必须绕过读缓存:缓存的旧结果说明不了「现在读得出来」
+    expect(mocks.execute).toHaveBeenNthCalledWith(2, {
+      command: 'lab',
+      args: ['get'],
+      timeout: 30_000,
+      forceRefresh: true,
+    })
+  })
+
+  it('init 失败且台账也读不出来时,原样返回失败,不装成功', async () => {
+    mocks.execute.mockImplementation(async () => ({
+      success: false,
+      data: null,
+      stderr: '错误: Validation failed: 初始化失败',
+      exitCode: 1,
+    }))
+    expect(await call(IPC.IPC_LAB_INIT, true)).toMatchObject({
+      success: false,
+      error: expect.stringContaining('初始化失败'),
+    })
+    expect(mocks.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it('get 遇到还没初始化的台账:不报成故障,失败信封带 ledger_missing', async () => {
+    // 第一次进实验室页都会经过这里。判断依据是台账文件在不在,不比对 CLI 的报错文案
+    mocks.execute.mockResolvedValueOnce({
+      success: false,
+      data: null,
+      stderr: '错误: Validation failed: 台账不存在: C:\\eaa-data\\lab\\lab.json；请先运行 eaa lab init',
+      exitCode: 1,
+    })
+    mocks.fsp.stat.mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+    expect(await call(IPC.IPC_LAB_GET)).toMatchObject({
+      success: false,
+      code: 'ledger_missing',
+      error: expect.stringContaining('台账不存在'),
+    })
+    expect(mocks.fsp.stat).toHaveBeenCalledWith(path.join('C:\\eaa-data', 'lab', 'lab.json'))
+  })
+
+  it('get 读不出来但台账文件还在(损坏、版本不符):照常报失败,不带 code', async () => {
+    mocks.execute.mockResolvedValueOnce({
+      success: false,
+      data: null,
+      stderr: '错误: Validation failed: 损坏的实验室 JSON C:\\eaa-data\\lab\\lab.json: expected value',
+      exitCode: 1,
+    })
+    const result = await call<{ success: boolean; code?: string; error?: string }>(
+      IPC.IPC_LAB_GET,
+    )
+    expect(result.success).toBe(false)
+    expect(result.code).toBeUndefined()
+    expect(result.error).toContain('损坏的实验室 JSON')
+  })
+
   it('get 构造读取命令并支持强制刷新', async () => {
     expect(await call(IPC.IPC_LAB_GET)).toMatchObject({ success: true, data: { revision: 4 } })
     expect(mocks.execute).toHaveBeenLastCalledWith({

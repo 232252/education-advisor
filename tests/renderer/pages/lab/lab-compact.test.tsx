@@ -101,9 +101,25 @@ describe('LabPage 紧凑布局', () => {
     layout.compact = true
     mocks.get.mockResolvedValue({ success: true, data: empty })
     render(<LabPage />)
-    expect(await screen.findByRole('button', { name: '初始化台账' })).toBeTruthy()
-    expect(screen.queryByTestId('lab-open-navigator')).toBeNull()
-    expect(screen.queryByTestId('lab-compact-search')).toBeNull()
+    // 等空状态的卡片画出来再断言:已建好但没有房间的台账没有「初始化台账」按钮,不能拿它当就绪信号。
+    // 入口与卡片同一帧落定,所以三件事并进同一个 waitFor。
+    await waitFor(() => {
+      expect(screen.getByText('实验室台账还是空的')).toBeTruthy()
+      expect(screen.queryByTestId('lab-open-navigator')).toBeNull()
+      expect(screen.queryByTestId('lab-compact-search')).toBeNull()
+    })
+  })
+
+  it('还没初始化时也没有这个入口, 只有「初始化台账」', async () => {
+    layout.compact = true
+    mocks.get.mockResolvedValue({ success: false, code: 'ledger_missing', error: '台账不存在' })
+    render(<LabPage />)
+    await waitFor(() => {
+      expect(screen.getByText('实验室台账还没初始化')).toBeTruthy()
+      expect(screen.getByRole('button', { name: '初始化台账' })).toBeTruthy()
+      expect(screen.queryByTestId('lab-open-navigator')).toBeNull()
+      expect(screen.queryByTestId('lab-compact-search')).toBeNull()
+    })
   })
 })
 
