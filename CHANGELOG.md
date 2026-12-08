@@ -10,7 +10,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
-## [Unreleased]
+## [3.3.7-beta.25] — 2026-12-09
+
+> **给教师的一页导读**：这一版只修实验室页的一件事：**台账已经建好时，不再让你「初始化台账」**。
+> 以前只要还没有房间，页面就提示「先初始化本地台账」；再点一次却报 `初始化失败（文件已存在）… (os error 183)`——台账其实好好的，什么都没丢。
+> 现在分得很清楚：还没初始化才出现「初始化台账」（第一次进这一页也不再先报一条红字）；已经建好但没有房间，提示去「JSON 台账导入」选择文件；
+> 台账文件真读不出来（损坏等）才显示红色报错条和「重试」。电脑和手机（或几个窗口）同时开着实验室页时，「初始化台账」也不会再因为另一边刚初始化过而报错。
+> **装之前要知道**：这一版是预发布版，应用里的「检查更新」不一定提示，需要到 GitHub 的 Releases 页下载安装包手动安装
+> （Windows 选 `Education-Advisor-Setup.exe`；Gitee 镜像放不下安装包，要来 GitHub 下）。
 
 ### Fixed
 
@@ -29,6 +36,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   不比对 CLI 的报错文案）：文件不在返回 `code: 'ledger_missing'`，页面据此显示初始化卡片而不是报错条；文件在但读不出来照常抛出、照常记日志。
 - `parseProcessOutput` 只在「退出码 0 但输出不是 JSON」时追加 `[EAA_BAD_JSON]`；退出码非 0 时 stderr 原样带回。仅有的两处消费方
   （`services/agent/privacy-guard.ts`、`ipc/privacy/masking-handlers.ts`）本来就要求退出码为 0，不受影响。
+
+### Known issues
+
+- **实验室目前只能通过「JSON 台账导入」添加房间和器材**：没有模板文件，也不能在页面上手工建房间。
+- 对话里的实验室工具在台账还没初始化时，拿到的仍是命令行的原话（含「请先运行 eaa lab init」），这一句没改；到实验室页点「初始化台账」即可。
 
 ## [3.3.7-beta.24] — 2026-12-08
 
@@ -930,7 +942,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.23...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.25...HEAD
+[3.3.7-beta.25]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.24...v3.3.7-beta.25
+[3.3.7-beta.24]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.23...v3.3.7-beta.24
 [3.3.7-beta.23]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.22...v3.3.7-beta.23
 [3.3.7-beta.22]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.21...v3.3.7-beta.22
 [3.3.7-beta.21]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.20...v3.3.7-beta.21
