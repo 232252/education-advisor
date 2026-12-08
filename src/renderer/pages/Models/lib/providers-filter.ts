@@ -1,6 +1,7 @@
 // =============================================================
 // providers-filter — 服务商列表「显示谁」的纯函数
-// 一张列表 + 筛选条(全部 / 已配置 / 未配置 / 已隐藏)+ 搜索框。
+// 一张列表 + 筛选条(全部 / 已配置 / 未配置 / 已隐藏)+ 搜索框;
+// 「全部」里没配密钥的默认折在一条折叠行后面(splitUnconfigured)。
 // =============================================================
 
 import { providerSearchAliases } from '@shared/provider-labels'
@@ -48,5 +49,19 @@ export function countProviders(providers: ProviderInfo[]): Record<ProviderFilter
     configured,
     unconfigured: notHidden - configured,
     hidden: providers.length - notHidden,
+  }
+}
+
+/**
+ * 「全部」里默认把没配密钥的折在一条折叠行后面,点开才列全。
+ * 四十多家里通常只配了两三家——不折的话列表有两千多像素,排在它下面的分区要翻很久才看得到。
+ * 传进来的是 filterProviders 排好的行;两个数组各保持原来的先后。
+ */
+export function splitUnconfigured<T extends Pick<ProviderInfo, 'hasApiKey'>>(
+  rows: T[],
+): { shown: T[]; folded: T[] } {
+  return {
+    shown: rows.filter((p) => p.hasApiKey),
+    folded: rows.filter((p) => !p.hasApiKey),
   }
 }

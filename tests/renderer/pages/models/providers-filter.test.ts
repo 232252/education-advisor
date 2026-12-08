@@ -4,6 +4,7 @@ import {
   countProviders,
   filterProviders,
   type ProviderFilter,
+  splitUnconfigured,
 } from '../../../../src/renderer/pages/Models/lib/providers-filter'
 
 function provider(p: Partial<ProviderInfo> & { id: string; name: string }): ProviderInfo {
@@ -92,5 +93,43 @@ describe('filterProviders — 一张列表 + 筛选条', () => {
   it('筛选条上的数字:各有多少家,不看搜索词', () => {
     expect(countProviders(LIST)).toEqual({ all: 4, configured: 2, unconfigured: 2, hidden: 1 })
     expect(countProviders([])).toEqual({ all: 0, configured: 0, unconfigured: 0, hidden: 0 })
+  })
+})
+
+// 「全部」里默认把没配密钥的折起来(四十多家里通常只配了两三家),折叠行点开才列全。
+describe('splitUnconfigured — 「全部」里默认折起未配置的', () => {
+  const LIST: ProviderInfo[] = [
+    provider({ id: 'openai', name: 'OpenAI', hasApiKey: true }),
+    provider({ id: 'zai', name: '智谱 Z.AI（国际）' }),
+    provider({ id: 'zai-coding-cn', name: '智谱（中国）', hasApiKey: true }),
+    provider({ id: 'minimax-cn', name: 'MiniMax（中国）' }),
+  ]
+  const mixed = filterProviders(LIST, '', 'all')
+  const ids = (rows: typeof LIST) => rows.map((p) => p.id)
+
+  it('混合:已配置的留下,未配置的折起,各组保持原来的先后', () => {    expect(ids(mixed)).toEqual(['openai', 'zai-coding-cn', 'zai', 'minimax-cn'])
+    const { shown, folded } = splitUnconfigured(mixed)
+    expect(ids(shown)).toEqual(['openai', 'zai-coding-cn'])
+    expect(ids(folded)).toEqual(['zai', 'minimax-cn'])
+  })
+
+  it('全都配置过了:没有要折的,原样留下', () => {
+    const { shown, folded } = splitUnconfigured(LIST.filter((p) => p.hasApiKey))
+    expect(ids(shown)).toEqual(['openai', 'zai-coding-cn'])
+    expect(folded).toEqual([])
+  })
+
+  it('一家都没配置:全部折起(折叠行照出,列表不算空)', () => {
+    const none = filterProviders(LIST, '', 'unconfigured')
+    const { shown, folded } = splitUnconfigured(none)
+    expect(shown).toEqual([])
+    expect(ids(folded)).toEqual(['zai', 'minimax-cn'])
+  })
+
+  it('空列表:两个都是空;不改传进来的数组', () => {
+    expect(splitUnconfigured([])).toEqual({ shown: [], folded: [] })
+    const before = ids(mixed)
+    splitUnconfigured(mixed)
+    expect(ids(mixed)).toEqual(before)
   })
 })

@@ -6,7 +6,7 @@
 //         「刷新模型列表」1.73:1；「删除」2.6:1；「编辑」3.4:1
 //   深色：dark:text-gray-500 在深色底上 3.3:1；空值的「—」（dark:text-gray-600）2.2:1
 // jsdom 不算样式，所以按类名约定守。范围 = 这一轮重做的几块（服务商列表 / 当前模型卡 /
-// 模型表 / 编辑表单 / 「更换模型」下拉）：
+// 模型表 / 编辑表单 / 「更换模型」下拉 / 批改作业模型卡）：
 //   ① 灰阶：浅色下不用 gray-400 当文字色；深色下不用 gray-500 / gray-600 当文字色。
 //      次要文字写 text-gray-500 dark:text-gray-400（表格那种灰底上写 text-gray-600 dark:text-gray-400）。
 //   ② 彩色 /20 的浅底（徽标、按钮）：浅色下的字用 -800、深色 -300。这套调色板（Tailwind v4）的
@@ -31,6 +31,7 @@ const SCOPED = [
   `${MODELS}/ModelTable.tsx`,
   `${MODELS}/ModelRow.tsx`,
   `${MODELS}/CustomModelRow.tsx`,
+  `${MODELS}/GradingModelCard.tsx`,
   'src/renderer/pages/Models/ModelsPage.tsx',
   'src/renderer/components/ModelSelector.tsx',
 ]
