@@ -107,16 +107,41 @@ describe('LabPage M1', () => {
     mocks.saveAs.mockResolvedValue('C:\\out\\lab.json')
   })
 
-  it('空台账显示初始化按钮，点击后显式确认并刷新', async () => {
+  it('台账已建好但没有房间：只给导入指引，不再出现「初始化台账」', async () => {
+    // 已经初始化过的空台账与「还没初始化」长得一样(房间都是空的)。对它再点初始化,
+    // CLI 按约定拒绝覆盖(os error 183)——所以这时不能给按钮。
     mocks.get.mockResolvedValue({
       success: true,
-      data: { ...fixture, buildings: [], floors: [], rooms: [], units: [], experiments: [] },
+      data: { ...fixture, revision: 0, buildings: [], floors: [], rooms: [], units: [], experiments: [] },
     })
     render(<LabPage />)
-    const button = await screen.findByRole('button', { name: '初始化台账' })
-    fireEvent.click(button)
+    // 标题出现的那一帧,按钮在不在就已经定了:两个断言并进同一个 waitFor
+    await waitFor(() => {
+      expect(screen.getByText('实验室台账还是空的')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: '初始化台账' })).toBeNull()
+    })
+    expect(screen.getByText('尚未预览导入内容')).toBeTruthy()
+    expect(mocks.init).not.toHaveBeenCalled()
+  })
+
+  it('台账还没初始化：不报红，显示初始化按钮，点击后刷新出房间', async () => {
+    mocks.get.mockResolvedValueOnce({
+      success: false,
+      code: 'ledger_missing',
+      error: '错误: Validation failed: 台账不存在: C:\\eaa-data\\lab\\lab.json；请先运行 eaa lab init',
+    })
+    render(<LabPage />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '初始化台账' })).toBeTruthy()
+      expect(screen.getByText('实验室台账还没初始化')).toBeTruthy()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+    fireEvent.click(screen.getByRole('button', { name: '初始化台账' }))
     await waitFor(() => expect(mocks.init).toHaveBeenCalledWith(true))
-    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2))
+    await waitFor(() => {
+      expect(screen.getAllByText('化学实验室').length).toBeGreaterThan(0)
+      expect(screen.queryByRole('button', { name: '初始化台账' })).toBeNull()
+    })
   })
 
   it('渲染楼层、房间、柜体、分层器材与实验空态', async () => {

@@ -34,10 +34,12 @@ export function parseProcessOutput<T>(
       const value = JSON.parse(stdout) as T
       return { success, data: value, stderr, exitCode }
     } catch {
+      // 退出码非 0:失败已由 exitCode 反映,原因在 stderr 里原样带回。这里不加标记——
+      // 每条失败的 JSON 命令都会经过这一支,加了老师看到的就是「…(os error 183) [EAA_BAD_JSON]」。
+      if (!success) return { success: false, data: null, stderr, exitCode }
       // 防呆: 退出码 0 但非空 stdout JSON 解析失败(CLI 警告混入/输出截断),
       // 旧逻辑保持 success:true + data:null,上层 extractData 落"(无数据)",
       // eaa_score 误报"该生无操行记录"。标记为失败(可诊断),与空 stdout 同族。
-      // exitCode!=0 的失败已正确反映,success 保持 false 无需额外标记。
       const hint = stderr.trim() ? `${stderr}\n[EAA_BAD_JSON]` : '[EAA_BAD_JSON]'
       return { success: false, data: null, stderr: hint, exitCode }
     }

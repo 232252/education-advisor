@@ -207,11 +207,25 @@ export interface LabImportApplyResult {
   operations: number
 }
 
-export interface LabInitResult {
-  status: 'initialized'
-  path: string
-  revision: number
-}
+/**
+ * lab:* 失败信封上机器可读的原因。
+ *
+ * - `ledger_missing`:台账文件还没创建(从没初始化过)。第一次进实验室页都会经过这里,
+ *   不是故障——页面按空状态引导初始化,不显示报错条。
+ */
+export type LabErrorCode = 'ledger_missing'
+
+export type LabInitResult =
+  | {
+      status: 'initialized'
+      path: string
+      revision: number
+    }
+  | {
+      /** 台账早已存在(别的窗口或手机刚初始化过、页面还停在旧状态):什么都没改,按成功处理 */
+      status: 'existing'
+      revision: number
+    }
 
 export interface LabChangesParams {
   /** 返回条数上限；缺省 50（Rust 侧默认） */
@@ -264,6 +278,8 @@ export interface LabResult<T> {
   success: boolean
   data?: T
   error?: string
+  /** 仅失败时带上;渲染层按它分流,不比对报错文本 */
+  code?: LabErrorCode
 }
 
 export interface LabAPI {

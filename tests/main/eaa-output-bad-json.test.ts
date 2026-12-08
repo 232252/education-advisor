@@ -28,9 +28,18 @@ describe('parseProcessOutput — 非空坏 JSON', () => {
     expect(r.stderr).toContain('[EAA_EMPTY_STDOUT]')
   })
 
-  it('exitCode!=0 → success:false(回归锚,不重试标记)', () => {
-    const r = parseProcessOutput('garbage', 'boom', 1, true)
-    expect(r.success).toBe(false)
+  it('exitCode!=0 → success:false,stderr 原样带回、不追加 EAA_BAD_JSON(回归锚)', () => {
+    // 退出码已经说明失败。这个标记只表示「退出码 0 却不是 JSON」;
+    // 失败命令也带上它,老师看到的就是「…(os error 183) [EAA_BAD_JSON]」这种两件事拼在一起的报错。
+    const garbage = parseProcessOutput('garbage', 'boom', 1, true)
+    expect(garbage.success).toBe(false)
+    expect(garbage.data).toBeNull()
+    expect(garbage.stderr).toBe('boom')
+    // CLI 失败的真实形态:stdout 为空,原因全在 stderr
+    const empty = parseProcessOutput('', '错误: Validation failed: 台账不存在', 1, true)
+    expect(empty.success).toBe(false)
+    expect(empty.data).toBeNull()
+    expect(empty.stderr).toBe('错误: Validation failed: 台账不存在')
   })
 
   it('非 JSON 命令坏文本不触发 JSON 分支(回归锚)', () => {

@@ -10,6 +10,26 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
+## [Unreleased]
+
+### Fixed
+
+- **实验室页：台账已经建好时，不再让你「初始化台账」。** 以前页面只看有没有房间——台账建好了、但还没导入数据时，照样提示「先初始化本地台账」；
+  再点一次「初始化台账」就弹出 `初始化失败（文件可能已存在）… (os error 183)`。台账本身没有坏，什么都没丢（初始化按约定绝不覆盖已有台账）。
+  现在分三种情况：还没初始化，才出现「初始化台账」按钮；已经建好但没有房间，提示去「JSON 台账导入」选择文件；台账文件读不出来（损坏等），才显示红色报错条和「重试」。
+- **第一次进实验室页不再先报一条红字。** 台账还没初始化时，顶部不再出现「台账不存在…请先运行 eaa lab init」。
+- **电脑、手机（或几个窗口）同时开着实验室页时，「初始化台账」不再因为「另一边刚初始化过」而报错**：台账已经在了就按成功处理，什么也不覆盖。
+- **报错末尾不再拖着 `[EAA_BAD_JSON]`。** 这个标记只该出现在「命令成功、但输出不是 JSON」的时候；以前每一条失败的命令都会带上它，看上去像数据坏了，其实没有。
+- 实验室页加载失败时，红色报错条里的「重试」不再被很长的文件路径挤成两行。
+
+### Developer
+
+- `eaa lab init` 的 CLI 约定不变：只创建、绝不覆盖，第二次仍报错（`core/eaa-cli/tests/lab_cli_tests.rs` 钉着）。可重复的是宿主这一层——
+  `lab:init` 失败后台账读得出来就返回 `{ status: 'existing' }`。`lab:get` 失败时按台账文件在不在分流（`<数据目录>/lab/lab.json`，与 Rust `lab_path()` 同一路径，
+  不比对 CLI 的报错文案）：文件不在返回 `code: 'ledger_missing'`，页面据此显示初始化卡片而不是报错条；文件在但读不出来照常抛出、照常记日志。
+- `parseProcessOutput` 只在「退出码 0 但输出不是 JSON」时追加 `[EAA_BAD_JSON]`；退出码非 0 时 stderr 原样带回。仅有的两处消费方
+  （`services/agent/privacy-guard.ts`、`ipc/privacy/masking-handlers.ts`）本来就要求退出码为 0，不受影响。
+
 ## [3.3.7-beta.24] — 2026-12-08
 
 > **给教师的一页导读**：这一版先修一件要紧的事：**beta.21–23 里「批改作业模型」找不到了**——重排「模型」页时它被排到了整页最底下，
@@ -29,8 +49,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > | 模型表只有能力和价格 | 多了「思考档位」和「设为当前模型」 |
 >
 > beta.21–23 的内容都在这一版里，包括 MiniMax（中国）「测试连接」报 `400 … requires adaptive thinking` 的修复。
-> **装之前要知道**：这一版是预发布版，应用里的「检查更新」不一定提示，需要到 GitHub 或 Gitee 的 Releases 页下载安装包手动安装
-> （Windows 选 `Education Advisor-Setup-<版本>.exe`）。装好以后，MiniMax（中国）那一家如果之前存过的密钥被拒（401），要重新填一把有效的。
+> **装之前要知道**：这一版是预发布版，应用里的「检查更新」不一定提示，需要到 GitHub 的 Releases 页下载安装包手动安装
+> （Windows 选 `Education-Advisor-Setup.exe`；Gitee 镜像放不下安装包，要来 GitHub 下）。装好以后，MiniMax（中国）那一家如果之前存过的密钥被拒（401），要重新填一把有效的。
 
 ### Changed
 

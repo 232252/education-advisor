@@ -23,6 +23,7 @@ import type {
   LabInitResult,
   LabItem,
   LabMutationResult,
+  LabResult,
   LabUndoParams,
   LabUndoResult,
   LabUpsertItemParams,
@@ -33,6 +34,7 @@ import { eaaBridge, getErrorMessage } from '../services/eaa-bridge'
 import { requireLabEnabled } from '../services/lab/lab-switch'
 import { getDownloadService, isDownloadReference } from '../services/webui/downloads'
 import { isOpaqueFileId, resolveUploadedFile } from '../services/webui/file-plane'
+import { errText } from '../utils/err-text'
 import { validatePathSafety } from '../utils/sanitize'
 import { getWebUploadsDir, handleIpc, isWebUiInvokeEvent } from './handle'
 
@@ -125,6 +127,23 @@ async function runLab<T>(args: string[], forceRefresh = false): Promise<T> {
   return result.data as T
 }
 
+/**
+ * 台账文件是否已经创建。
+ *
+ * `lab get` 失败后用它区分「从没初始化过」和真故障(文件损坏、版本不符):前者是第一次进
+ * 实验室页的正常状态,后者才该报红。看文件而不看 CLI 的报错文案——Rust 侧没有错误码。
+ * 路径与 Rust `lab_path()` 一致(core/eaa-cli/src/lab.rs)。
+ */
+async function ledgerExists(): Promise<boolean> {
+  try {
+    await fsp.stat(path.join(eaaBridge.getDataDir(), 'lab', 'lab.json'))
+    return true
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw cause
+  }
+}
+
 async function resolveImportSource(event: IpcMainInvokeEvent, filePath: unknown): Promise<string> {
   const source = requiredString(filePath, 'filePath')
   let realSource: string
@@ -198,8 +217,18 @@ function validatePlan(value: unknown): LabImportPlan {
 export function registerLabHandlers(): void {
   handleIpc(IPC.IPC_LAB_INIT, async (_event: IpcMainInvokeEvent, confirmed: unknown) => {
     requireConfirmed(confirmed)
-    const data = await runLab<LabInitResult>(['init'])
-    return { success: true, data }
+    // CLI 的 lab init 只创建、绝不覆盖:别的窗口或手机刚初始化过(或页面还停在旧状态)时,
+    // 它会报「已存在」退出。对页面来说初始化要的是「确保已初始化」——台账读得出来就算成功,
+    // 读不出来(损坏、权限等)才把失败原样交回去。
+    try {
+      return { success: true, data: await runLab<LabInitResult>(['init']) }
+    } catch (cause) {
+      // 强制绕过读缓存:缓存的旧结果说明不了「现在读得出来」
+      const existing = await runLab<LabData>(['get'], true).catch(() => null)
+      if (!existing) throw cause
+      const data: LabInitResult = { status: 'existing', revision: existing.revision }
+      return { success: true, data }
+    }
   })
 
   handleIpc(IPC.IPC_LAB_GET, async (_event: IpcMainInvokeEvent, params?: LabGetParams) => {
@@ -219,7 +248,22 @@ export function registerLabHandlers(): void {
     }
     const args = ['get']
     if (kind !== 'all') args.push('--kind', kind, '--id', validateId(query.id, 'params.id'))
-    const data = await runLab<LabData>(args, query.forceRefresh === true)
+    let data: LabData
+    try {
+      data = await runLab<LabData>(args, query.forceRefresh === true)
+    } catch (cause) {
+      // 从没初始化过不是故障(第一次进实验室页都会经过这里):带上 code 交给页面引导初始化。
+      // 读不出来但文件还在的(损坏、版本不符)照常抛出,由 handleIpc 记日志并返回失败信封。
+      if (!(await ledgerExists())) {
+        const missing: LabResult<never> = {
+          success: false,
+          error: errText(cause),
+          code: 'ledger_missing',
+        }
+        return missing
+      }
+      throw cause
+    }
     // 全量读取才带整条 changes 链；裁掉快照后再交给渲染层。
     return { success: true, data: kind === 'all' ? trimChanges(data) : data }
   })

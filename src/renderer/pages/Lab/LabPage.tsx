@@ -58,6 +58,8 @@ export function LabPage() {
   const [changes, setChanges] = useState<LabChangeSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  /** 台账文件还没创建(从没初始化过):按空状态引导初始化,不算加载失败 */
+  const [ledgerMissing, setLedgerMissing] = useState(false)
   const [buildingId, setBuildingId] = useState('')
   const [floorId, setFloorId] = useState('')
   const [roomId, setRoomId] = useState('')
@@ -76,6 +78,7 @@ export function LabPage() {
     const seq = ++requestSeq.current
     setLoading(true)
     setError('')
+    setLedgerMissing(false)
     try {
       // 历史走 lab:changes（只有元信息）；lab:get 的 changes 链在宿主侧已裁掉快照。
       // 历史拉取失败不影响主数据：包一层 async 兜住同步抛错（能力位缺失等）也算失败。
@@ -87,12 +90,15 @@ export function LabPage() {
         }
       })()
       const result = await getAPI().lab.get({ forceRefresh: true })
-      if (!result.success)
+      // 从没初始化过不算加载失败（主进程标了 code）：按空状态引导初始化，不显示报错条。
+      const missing = !result.success && result.code === 'ledger_missing'
+      if (!result.success && !missing)
         throw new Error(result.error || t('page.lab.loadFailed', '实验室台账加载失败'))
       const historyResult = await history
       if (seq === requestSeq.current) {
         setData(result.data ?? EMPTY_DATA)
         setChanges(historyResult?.success ? (historyResult.data?.changes ?? []) : [])
+        setLedgerMissing(missing)
       }
     } catch (cause) {
       if (seq === requestSeq.current) {
@@ -382,11 +388,13 @@ export function LabPage() {
             role="alert"
             className="flex items-center justify-between gap-3 rounded-lg border border-red-200 dark:border-red-400/20 bg-red-500/10 px-4 py-2.5"
           >
-            <div className="flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+            <div className="flex min-w-0 items-center gap-2 text-xs text-red-600 dark:text-red-400">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
+              {/* 报错里常带整条文件路径（一串断不开的长字符）：允许在串内折行，
+                  否则它会把「重试」挤成一个字一行 */}
+              <span className="break-words">{error}</span>
             </div>
-            <Button variant="outline" size="sm" onClick={() => void reload()}>
+            <Button variant="outline" size="sm" className="shrink-0" onClick={() => void reload()}>
               {t('common.retry', '重试')}
             </Button>
           </div>
@@ -407,7 +415,10 @@ export function LabPage() {
           </span>
         </div>
         <div className="grid items-start gap-4 xl:grid-cols-[260px_minmax(0,1fr)_360px]">
-          {data.buildings.length > 0 && data.floors.length > 0 && data.rooms.length > 0 ? (
+          {error ? (
+            // 加载失败：原因与「重试」在顶部报错条；这一格留空占位，中、右两列不左移
+            <div aria-hidden="true" />
+          ) : data.buildings.length > 0 && data.floors.length > 0 && data.rooms.length > 0 ? (
             // 紧凑布局下导航在抽屉里, 这一列不占位
             !compact && (
               <LabNavigator
@@ -431,24 +442,35 @@ export function LabPage() {
           ) : (
             <section className="rounded-2xl border border-dashed border-gray-200 dark:border-white/10 bg-white dark:bg-surface-tertiary p-6 text-center">
               <Beaker className="mx-auto h-9 w-9 text-gray-300 dark:text-gray-600" />
+              {/* 「还没初始化」与「已初始化但没有房间」都是空的,要分开引导:
+                  后者再点初始化会被 CLI 拒绝(绝不覆盖已有台账) */}
               <h2 className="mt-3 text-sm font-semibold text-gray-700 dark:text-gray-200">
-                {t('page.lab.empty.title', '实验室台账还是空的')}
+                {ledgerMissing
+                  ? t('page.lab.uninitialized.title', '实验室台账还没初始化')
+                  : t('page.lab.empty.title', '实验室台账还是空的')}
               </h2>
               <p className="mt-2 text-xs leading-relaxed text-gray-400">
-                {t(
-                  'page.lab.empty.hint',
-                  '先初始化本地台账，再通过右侧 JSON 导入房间、柜体和实验清单。',
-                )}
+                {ledgerMissing
+                  ? t(
+                      'page.lab.uninitialized.hint',
+                      '点下面的按钮，在这台电脑上新建一份空台账；之后用「JSON 台账导入」添加房间、柜体和实验清单。',
+                    )
+                  : t(
+                      'page.lab.empty.hint',
+                      '台账已经建好。在「JSON 台账导入」里选择文件，先预览变更，确认后再写入房间、柜体和实验清单。',
+                    )}
               </p>
-              <Button
-                className="mt-4"
-                size="sm"
-                onClick={() => void initializeLedger()}
-                loading={busy}
-                disabled={busy}
-              >
-                {t('page.lab.empty.init', '初始化台账')}
-              </Button>
+              {ledgerMissing && (
+                <Button
+                  className="mt-4"
+                  size="sm"
+                  onClick={() => void initializeLedger()}
+                  loading={busy}
+                  disabled={busy}
+                >
+                  {t('page.lab.empty.init', '初始化台账')}
+                </Button>
+              )}
             </section>
           )}
           {/* 第二列：跨房间命中 + 柜体面板。命中列表不依赖当前选中房间——
@@ -544,7 +566,7 @@ export function LabPage() {
             <p className="rounded-xl border border-dashed border-gray-200 px-3 py-5 text-center text-xs text-gray-400 dark:border-white/10">
               {t(
                 'page.lab.empty.hint',
-                '先初始化本地台账，再通过右侧 JSON 导入房间、柜体和实验清单。',
+                '台账已经建好。在「JSON 台账导入」里选择文件，先预览变更，确认后再写入房间、柜体和实验清单。',
               )}
             </p>
           )}
