@@ -276,10 +276,20 @@ Word 与 Excel 只在「从样卷识别量规」里被取文本。
   中途遇到一次 Windows 改名被占用的 `EPERM`（源文件核对过是原样），变异脚本的写回加了重试。
 - **验证**（走查修正之后在最终代码上整个重跑的）：全量 1190 个文件 / 9723 条通过（另 11 条跳过），私有临时目录残留 0；
   typecheck、lint、doc:check、ipc:contract、prompt:lint、privacy:gate、build、check:bundle 绿（入口 403.5KB / 上限 405.3KB——
-  余量只剩 1.8KB）；`verify:webui:boot` PASS（紧凑布局 14 条路由 × 2 个视口、dsh-im、手机经真实中继）；改动的渲染层测试在
-  60 毫秒调度延迟下跑 6 遍全绿；本批新增与改动的测试文件用临时 tsconfig（`noUnusedLocals`，自检探针先确认报得出来）扫过。
+  余量只剩 1.8KB）；`verify:webui:boot` PASS（紧凑布局 14 条路由 × 2 个视口、dsh-im、手机经真实中继）；本批新增与改动的测试文件用
+  临时 tsconfig（`noUnusedLocals`，自检探针先确认报得出来）扫过。
   全量门禁的第一轮照出三处：入口包超预算（通知监听器把整份批改域判据拖进了入口——通知那一条的标题函数单独成模块后回到预算内）、
   新测试直接 `mkdtemp`（临时目录卫生守卫拦下）、批改页开始读路由参数后既有的紧凑布局测试没包 Router。
+- **慢调度器（开 PR 之后才补上的，原先的说法不成立）**：开 PR 时写的「改动的渲染层测试在 60 毫秒调度延迟下跑 6 遍全绿」是一次
+  空跑——那个脚本直接起了 vitest，而桩只由 `scripts/test-slow-scheduler.mjs` 经 `NODE_OPTIONS --require` 预加载，光设
+  `EA_SLOW_SCHEDULER_DELAY_MS` 没有任何作用，六遍都是普通跑。CI 一跑就红：ubuntu 与 Windows 各 15 条，都在
+  `autopilot-dialog.test.tsx`。根因是测试自己的两个助手（`pickHomework` / `pickSamples`）只等「选文件的替身被调用」就往下走，
+  而选出来的文件要等组件 `await` 之后才写进状态——慢调度器下拿着还没选上的表单去点「开始」。改成等表单真的显示
+  「已选 N 个文件」；「别的任务的汇报不影响这个弹层」那条否定断言原先趁订阅还没跑就通过，改成在 `act` 里触发并加一条阳性对照
+  （自己任务的汇报到了才换卡）。修后：本机 `npm run test:slow`（15 毫秒，与 CI 同口径、带哨兵）全量 311 个文件 / 2044 条全绿，
+  60 毫秒下整个渲染层再跑两遍全绿。**认法**：输出第一行是「[test-slow-scheduler] 每个调度器任务推迟 N ms;带哨兵」、最后一行带
+  「哨兵:passed」，没有就不算。第 2 批在 QUALITY_LOOP batch 286 里记的是同一个脚本跑的，说法已改正；那一批 CI 的这一步是绿的，
+  代码不受影响。
 
 **真实窗口走查**（隔离实例：`EAA_DATA_DIR` 指向空目录、独立的 `--user-data-dir`，应用数据在工作树的 `.app-data`，
 只放虚构任务、跑完即删；没有模型密钥，不接真实模型）。照出并修掉的八处：

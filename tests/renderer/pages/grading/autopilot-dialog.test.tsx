@@ -77,17 +77,21 @@ const refOf = (picked: string) =>
     ? { name: `${picked}.jpg`, fileId: picked }
     : { name: picked.slice(picked.lastIndexOf('/') + 1), path: picked }
 
-async function pickHomework(paths: string[]) {
+/**
+ * 等的是表单真的显示「已选 N 个文件」, 不是替身被调用: 选出来的文件要到 await 之后才写进状态,
+ * 慢调度器下只等替身就会拿着还没选上的表单去点「开始」。
+ * 同一个表单里再选一次而个数没变时等不出来 —— 现有用例没有这种写法, 要写就换个可区分的等待条件。
+ */
+async function pickInto(button: string, summaryTestId: string, paths: string[]) {
   pickFileRefsMock.mockResolvedValueOnce(paths.map(refOf))
-  fireEvent.click(screen.getByRole('button', { name: '选择文件' }))
-  await waitFor(() => expect(pickFileRefsMock).toHaveBeenCalled())
+  fireEvent.click(screen.getByRole('button', { name: button }))
+  await waitFor(() =>
+    expect(screen.getByTestId(summaryTestId).textContent).toContain(`已选 ${paths.length} 个文件`),
+  )
 }
 
-async function pickSamples(paths: string[]) {
-  pickFileRefsMock.mockResolvedValueOnce(paths.map(refOf))
-  fireEvent.click(screen.getByRole('button', { name: '选择原卷' }))
-  await waitFor(() => expect(pickFileRefsMock).toHaveBeenCalledTimes(2))
-}
+const pickHomework = (paths: string[]) => pickInto('选择文件', 'autopilot-homework-summary', paths)
+const pickSamples = (paths: string[]) => pickInto('选择原卷', 'autopilot-sample-summary', paths)
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -324,26 +328,43 @@ describe('AutopilotDialog — 提交之后', () => {
     expect(screen.queryByText('已经开始批改')).toBeNull()
   })
 
-  it('别的任务的批完汇报不影响这个弹层', async () => {
+  it('别的任务的批完汇报不影响这个弹层(对照: 自己任务的汇报到了才换卡)', async () => {
     setup()
     await pickHomework(['C:/tmp/a.jpg'])
     await pickSamples(['C:/tmp/原卷.pdf'])
     fireEvent.click(screen.getByRole('button', { name: '开始' }))
     await screen.findByText('已经开始批改')
+    // 包在 act 里: 订阅触发的重渲染在 act 退出前一定跑完, 下面两条「没换卡」才不是趁它还没跑
+    act(() => {
+      useGradingCompletionStore.getState().record({
+        taskId: 'other',
+        taskName: '别的任务',
+        kind: 'exam',
+        status: 'published',
+        gradedCount: 1,
+        failedCount: 0,
+        aborted: false,
+        published: true,
+        heldBack: false,
+        attention: { unrecognized: [], failed: 0, lowConfidence: 0, disputed: 0, total: 0 },
+      })
+    })
+    expect(screen.getByText('已经开始批改')).toBeTruthy()
+    expect(screen.queryByTestId('autopilot-result')).toBeNull()
+    // 对照: 同一个订阅收到自己任务的汇报会换卡 —— 上面两条不是因为订阅根本没通
     useGradingCompletionStore.getState().record({
-      taskId: 'other',
-      taskName: '别的任务',
+      taskId: 't1',
+      taskName: '九班专题',
       kind: 'exam',
       status: 'published',
-      gradedCount: 1,
+      gradedCount: 40,
       failedCount: 0,
       aborted: false,
       published: true,
       heldBack: false,
       attention: { unrecognized: [], failed: 0, lowConfidence: 0, disputed: 0, total: 0 },
     })
-    expect(screen.getByText('已经开始批改')).toBeTruthy()
-    expect(screen.queryByTestId('autopilot-result')).toBeNull()
+    expect(await screen.findByTestId('autopilot-result')).toBeTruthy()
   })
 })
 
@@ -437,8 +458,6 @@ describe('AutopilotDialog — 整理期间点了「在后台继续」', () => {
       target: '/grading?task_id=t1',
     })
 
-    // 第二回合: 选文件的替身重新数(pickSamples 等的是「恰好第 2 次调用」)
-    pickFileRefsMock.mockClear()
     const second = setupPending()
     await fillForm()
     await startRun()
