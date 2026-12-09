@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
-  pickFiles: vi.fn(),
+  pickFileRefs: vi.fn(),
 }))
 
 vi.mock('../../../src/renderer/lib/ipc-client', () => ({
@@ -20,7 +20,7 @@ vi.mock('../../../src/renderer/lib/ipc-client', () => ({
 }))
 
 vi.mock('../../../src/renderer/lib/dialog', () => ({
-  pickFiles: mocks.pickFiles,
+  pickFileRefs: mocks.pickFileRefs,
   pickFile: vi.fn(),
   saveAs: vi.fn(),
 }))
@@ -30,6 +30,9 @@ vi.mock('../../../src/renderer/stores/toastStore', async () => (await import('..
 import { useConfirmDialog } from '../../../src/renderer/hooks/useConfirmDialog'
 import { useDebouncedCallback } from '../../../src/renderer/hooks/useDebouncedCallback'
 import { useFileUpload } from '../../../src/renderer/pages/Chat/hooks/useFileUpload'
+
+/** 选文件的替身: 桌面(不走桥)的形态 { name, path } */
+const refs = (paths: string[]) => paths.map((path) => ({ name: path.split('/').pop() ?? path, path }))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -112,8 +115,8 @@ describe('useConfirmDialog', () => {
 })
 
 describe('useFileUpload', () => {
-  it('pickFile 取消 → 无任何动作', async () => {
-    mocks.pickFiles.mockResolvedValue([])
+  it('选文件取消 → 无任何动作', async () => {
+    mocks.pickFileRefs.mockResolvedValue(refs([]))
     const { result } = renderHook(() => useFileUpload())
     await act(async () => {
       await result.current.handleUpload()
@@ -123,7 +126,7 @@ describe('useFileUpload', () => {
   })
 
   it('读取失败 → 错误提示且不入列', async () => {
-    mocks.pickFiles.mockResolvedValue(['/tmp/notes.txt'])
+    mocks.pickFileRefs.mockResolvedValue(refs(['/tmp/notes.txt']))
     mocks.readFile.mockResolvedValue({ success: false, error: 'too large' })
     const { result } = renderHook(() => useFileUpload())
     await act(async () => {
@@ -134,7 +137,7 @@ describe('useFileUpload', () => {
   })
 
   it('读取成功 → 入列(名称/大小/MIME)并成功提示', async () => {
-    mocks.pickFiles.mockResolvedValue(['/home/u/report.csv'])
+    mocks.pickFileRefs.mockResolvedValue(refs(['/home/u/report.csv']))
     mocks.readFile.mockResolvedValue({
       success: true,
       name: 'report.csv',
@@ -161,7 +164,7 @@ describe('useFileUpload', () => {
   // batch193: 多选文件时聚合提示 —— 原实现对每个文件各发一条 info/success,
   // 20 个文件 = 40 条通知,"读取失败"这种重要提示会被顶出屏幕。
   it('多文件只发一条成功汇总(不再逐文件刷屏)', async () => {
-    mocks.pickFiles.mockResolvedValue(['/tmp/a.txt', '/tmp/b.md'])
+    mocks.pickFileRefs.mockResolvedValue(refs(['/tmp/a.txt', '/tmp/b.md']))
     mocks.readFile.mockResolvedValue({
       success: true,
       name: 'x.txt',
@@ -179,7 +182,7 @@ describe('useFileUpload', () => {
   })
 
   it('多文件部分失败:一条成功汇总 + 一条失败汇总(列出失败文件名)', async () => {
-    mocks.pickFiles.mockResolvedValue(['/tmp/ok.txt', '/tmp/big.pdf', '/tmp/bad.txt'])
+    mocks.pickFileRefs.mockResolvedValue(refs(['/tmp/ok.txt', '/tmp/big.pdf', '/tmp/bad.txt']))
     mocks.readFile.mockImplementation(async (p: string) => {
       if (p.endsWith('bad.txt')) return { success: false, error: 'too large' }
       return { success: true, name: p.split('/').pop(), size: 10, content: 'c', mimeType: 'text/plain' }
@@ -198,7 +201,7 @@ describe('useFileUpload', () => {
   // batch262: 多选里一个文件的读取调用直接抛错(IPC 通道没了 / 预加载坏了),
   // 原实现整个循环被外层 catch 接走 —— 后面的文件全不读,提示说的是「选择文件失败」。
   it('多文件里一个读取时抛错:不中断其余文件,失败汇总里带原因', async () => {
-    mocks.pickFiles.mockResolvedValue(['/tmp/ok.txt', '/tmp/boom.txt', '/tmp/last.md'])
+    mocks.pickFileRefs.mockResolvedValue(refs(['/tmp/ok.txt', '/tmp/boom.txt', '/tmp/last.md']))
     mocks.readFile.mockImplementation(async (p: string) => {
       if (p.endsWith('boom.txt')) throw new Error('ipc channel closed')
       return { success: true, name: p.split('/').pop(), size: 10, content: 'c', mimeType: 'text/plain' }

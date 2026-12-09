@@ -6,8 +6,35 @@ import * as IPC from '@shared/ipc-channels'
 import type { AgentConfig } from '@shared/types'
 import type { BrowserWindow } from 'electron'
 import { agentService } from '../services/agent-service'
+import * as uploadRefs from '../services/webui/upload-refs'
 import { errText } from '../utils/err-text'
-import { handleIpc } from './handle'
+import { getWebUploadsDir, handleIpc, isWebUiInvokeEvent } from './handle'
+
+/**
+ * 对话附件在走 Web 桥的界面（手机、局域网浏览器、同样走桥的桌面主窗口）上只有不透明 fileId：
+ * 交给模型之前换成上传暂存文件的真实路径。不走桥的调用原样交给模型。
+ * 这一步自己出错不拦这一轮对话——宁可让工具报「找不到文件」，也不让教师的消息发不出去。
+ */
+async function locateUploadRefs(prompt: string, event: unknown): Promise<string> {
+  if (!isWebUiInvokeEvent(event)) return prompt
+  try {
+    const clientId = (event as { clientId?: unknown }).clientId
+    const out = await uploadRefs.materializeUploadRefs(prompt, {
+      clientId: typeof clientId === 'string' ? clientId : undefined,
+      uploadsDir: getWebUploadsDir(event),
+    })
+    if (out.resolved.length > 0 || out.unresolved.length > 0) {
+      console.log(
+        `[Agent] 对话附件: ${out.resolved.length} 个换成暂存路径` +
+          (out.unresolved.length > 0 ? `，${out.unresolved.length} 个认不出` : ''),
+      )
+    }
+    return out.text
+  } catch (err) {
+    console.error('[Agent] 对话附件定位失败，原样交给模型:', errText(err))
+    return prompt
+  }
+}
 
 export function registerAgentHandlers(win: BrowserWindow) {
   // 列出所有 Agent
@@ -134,7 +161,8 @@ export function registerAgentHandlers(win: BrowserWindow) {
       // 但同步 try/catch 同步参数错误,异步错误由 runAgent 内部 sendStatus 推送
       const runOptions =
         typeof chatSessionId === 'string' && chatSessionId ? { chatSessionId } : undefined
-      agentService.runAgent(id, prompt, win, history, 'ui', runOptions).catch((err) => {
+      const promptForModel = await locateUploadRefs(prompt, _e)
+      agentService.runAgent(id, promptForModel, win, history, 'ui', runOptions).catch((err) => {
         const message = errText(err)
         console.error(`[Agent] Execution error for ${id}:`, message)
         // 已通过 sendStatus 推送到渲染进程,这里仅做兜底日志

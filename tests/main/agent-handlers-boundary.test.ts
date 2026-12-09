@@ -8,6 +8,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as IPC from '@shared/ipc-channels'
+import fsp from 'node:fs/promises'
+import path from 'node:path'
 
 const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
 
@@ -17,9 +19,9 @@ const mocks = vi.hoisted(() => ({
     listAgents: vi.fn(() => [{ id: 'a1' }]),
     getAgent: vi.fn(async (id: string) => ({ id, name: 'A' })),
     toggleAgent: vi.fn(async () => ({ success: true })),
-    updateAgent: vi.fn(() => ({ success: true })),
+    updateAgent: vi.fn((): { success: boolean; error?: string } => ({ success: true })),
     setSoul: vi.fn(() => ({ success: true })),
-    setRules: vi.fn(() => ({ success: true })),
+    setRules: vi.fn((): { success: boolean; error?: string } => ({ success: true })),
     runAgent: vi.fn(() => Promise.resolve()),
     abortAgent: vi.fn(async () => true),
   },
@@ -38,11 +40,19 @@ vi.mock('electron', () => ({
 vi.mock('../../src/main/services/agent-service', () => ({ agentService: mocks.service }))
 
 import { registerAgentHandlers } from '../../src/main/ipc/agent-handlers'
+import { newFileId, registerUploadedFile } from '../../src/main/services/webui/file-plane'
+import * as uploadRefs from '../../src/main/services/webui/upload-refs'
+import { UNAVAILABLE_UPLOAD_NOTE } from '../../src/main/services/webui/upload-refs'
+import { tempDirAsync } from './helpers/temp-dir'
 
 async function call(channel: string, ...args: unknown[]) {
+  return callWith({} as never, channel, ...args)
+}
+
+async function callWith(event: unknown, channel: string, ...args: unknown[]) {
   const fn = handlers.get(channel)
   if (!fn) throw new Error(`handler not registered: ${channel}`)
-  return fn({} as never, ...args)
+  return fn(event as never, ...args)
 }
 
 const flush = async () => {
@@ -77,7 +87,7 @@ describe('agent-handlers IPC 边界', () => {
       throw new Error('boom')
     })
     expect(await call(IPC.IPC_AGENT_GET, 'a1')).toBeNull()
-    expect(errorLog.mock.calls.some((c) => String(c[0]).includes('agent:get failed for "a1"'))).toBe(
+    expect(errorLog.mock.calls.some((c: unknown[]) => String(c[0]).includes('agent:get failed for "a1"'))).toBe(
       true,
     )
   })
@@ -206,5 +216,83 @@ describe('agent-handlers IPC 边界', () => {
     mocks.service.abortAgent.mockRejectedValueOnce(new Error('nope'))
     expect(await call(IPC.IPC_AGENT_ABORT, 'a1')).toEqual({ success: false, message: 'nope' })
     expect(mocks.service.abortAgent).toHaveBeenLastCalledWith('a1', mocks.win)
+  })
+})
+
+// =============================================================
+// runManual 与对话附件: 走 Web 桥的界面(手机、局域网浏览器、同样走桥的桌面主窗口)上,
+// 回形针选出来的文件只有不透明 fileId。交给模型运行之前换成上传暂存文件的真实路径。
+// =============================================================
+describe('agent-handlers runManual — 对话附件的 fileId 换成真实路径', () => {
+  /** resolvedPath: 文件平面解析时会做 realpath, 与登记时的写法可以不一样(Windows CI 的 8.3 短名、macOS 的 /var 链接) */
+  async function stageUpload(ownerClientId: string) {
+    const uploadsDir = await tempDirAsync('ea-run-manual-refs-')
+    const absolutePath = path.join(uploadsDir, '作业1.jpg')
+    await fsp.writeFile(absolutePath, 'not-a-real-jpeg')
+    const fileId = newFileId()
+    await registerUploadedFile({ fileId, absolutePath, ownerClientId, uploadsDir })
+    return { fileId, absolutePath, resolvedPath: await fsp.realpath(absolutePath), uploadsDir }
+  }
+  const webEvent = (clientId: string, uploadsDir: string) => ({ webUi: true, clientId, uploadsDir })
+
+  it('属于这次调用的 fileId: 换成真实路径再交给模型', async () => {
+    const up = await stageUpload('c1')
+    await callWith(
+      webEvent('c1', up.uploadsDir),
+      IPC.IPC_AGENT_RUN_MANUAL,
+      'a1',
+      `帮我改了\n绝对路径: ${up.fileId}`,
+      undefined,
+      'sess-1',
+    )
+    expect(mocks.service.runAgent).toHaveBeenCalledWith(
+      'a1',
+      `帮我改了\n绝对路径: ${up.resolvedPath}`,
+      mocks.win,
+      undefined,
+      'ui',
+      { chatSessionId: 'sess-1' },
+    )
+  })
+
+  it('不是这个连接上传的: 不换, 原样交给模型并在末尾说明', async () => {
+    const up = await stageUpload('someone-else')
+    await callWith(webEvent('c1', up.uploadsDir), IPC.IPC_AGENT_RUN_MANUAL, 'a1', `绝对路径: ${up.fileId}`)
+    const prompt = (mocks.service.runAgent.mock.calls as unknown[][])[0]?.[1] as string
+    expect(prompt).toContain(`绝对路径: ${up.fileId}`)
+    expect(prompt).toContain(UNAVAILABLE_UPLOAD_NOTE)
+    expect(prompt).not.toContain(up.absolutePath)
+    expect(prompt).not.toContain(up.resolvedPath)
+  })
+
+  it('不走桥的调用(没有连接身份): 根本不去解析, 原样交给模型', async () => {
+    // 事件里特意带一个暂存目录、但不带 webUi 标记: 去了也解析不了, 只会多出一句「附件读不到」——
+    // 不带的话默认目录在这个测试环境里取不到, 会走兜底原样返回, 分辨不出那道判断在不在
+    const materialize = vi.spyOn(uploadRefs, 'materializeUploadRefs')
+    const up = await stageUpload('c1')
+    await callWith({ uploadsDir: 'C:/not-a-web-event' }, IPC.IPC_AGENT_RUN_MANUAL, 'a1', `绝对路径: ${up.fileId}`)
+    expect(materialize).not.toHaveBeenCalled()
+    expect(mocks.service.runAgent).toHaveBeenCalledWith(
+      'a1',
+      `绝对路径: ${up.fileId}`,
+      mocks.win,
+      undefined,
+      'ui',
+      undefined,
+    )
+  })
+
+  it('解析这一步自己出错: 不影响这一轮对话, 原样的文字照旧交给模型', async () => {
+    const up = await stageUpload('c1')
+    vi.spyOn(uploadRefs, 'materializeUploadRefs').mockRejectedValueOnce(new Error('磁盘读不出来'))
+    await callWith(webEvent('c1', up.uploadsDir), IPC.IPC_AGENT_RUN_MANUAL, 'a1', `绝对路径: ${up.fileId}`)
+    expect(mocks.service.runAgent).toHaveBeenCalledWith(
+      'a1',
+      `绝对路径: ${up.fileId}`,
+      mocks.win,
+      undefined,
+      'ui',
+      undefined,
+    )
   })
 })

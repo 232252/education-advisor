@@ -10,6 +10,50 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
+## [3.3.7-beta.29] — 2026-12-10
+
+> **给教师的一页导读**：这一版只修一件事——**在对话里用回形针发照片、PDF、压缩包给 AI，一直是发不过去的**
+> （beta.24 到 beta.28 都是这样）：右上角显示一串 `f_…` 的编号，AI 后来说「找不到文件」。这一版修好了：
+> 提示里显示文件名，AI 拿得到文件；手机拍的原图（超过 10MB）也可以直接发。
+> beta.28 导读里说的批改页「完全交给 AI」和手动导入不受这个问题影响，照常用。
+> **装之前要知道**：这一版是预发布版，应用里的「检查更新」不一定提示，需要到 GitHub 的 Releases 页下载安装包手动安装
+> （Windows 选 `Education-Advisor-Setup.exe`；Gitee 镜像放不下安装包，要来 GitHub 下）。
+
+### Fixed
+
+- **对话页发照片 / PDF / 压缩包 / Excel 给 AI，AI 拿不到文件**（beta.24–beta.28 的回归，#69 带进来的）。电脑上的对话窗口
+  从 beta.24 起也走网页通道，回形针选出来的文件先上传，对话页却还把上传得到的编号当文件路径用：右上角提示显示
+  「正在读取: f_…」，发给 AI 的「绝对路径」就是那串编号，AI 看不了图、建不了批改任务；照片还被整个读进内存，
+  超过 10MB 的照片直接报「读取失败」。现在提示显示文件名，照片只取大小，应用在把对话交给 AI 之前把编号换成文件的
+  真实位置。文本文件一直正常，不受影响。
+
+### Developer
+
+- 取舍与依据写成 [ADR 0022](docs/decisions/0022-chat-attachment-upload-refs.md)；根因、证据与手动清单在
+  [`docs/research/2026-12-09-grading-compat-autonomy.md`](docs/research/2026-12-09-grading-compat-autonomy.md) 第 4.4 节与第五节第 12 条。
+- 渲染层：`useFileUpload` 改走 `pickFileRefs`——类型按**原文件名**判断；照片 / PDF / zip / Excel 只取大小（`metaOnly`），
+  不读内容；附件里留的定位符原样交给主进程（走桥时是 fileId）。
+- 主进程：新模块 `services/webui/upload-refs.ts`（`materializeUploadRefs`：认出文字里所有真实形态的 fileId，只把**属于这次
+  调用的**——这次调用的连接上传、登记在这次调用的暂存目录里——换成暂存文件的真实路径；认不出的一律不换，并在末尾加一句
+  给模型的说明）。`ipc/agent-handlers.ts` 的手动运行入口在交给模型运行之前调用它；这一步出错不拦对话。
+- 既有的 4 条回形针用例（`tests/renderer/hooks/use-small-hooks.test.tsx`）一直把选文件替身成路径，所以从没照出这个回归；
+  改成替身成文件引用。新增 22 条用例（主进程 14、渲染层 8）。
+- **启动门禁里反复红的「must receive hello」修掉了根因**：同源启动探针原先在「开始导航」事件里用异步注入装观测钩子，
+  和应用自己建 WebSocket 有先后竞态——机器慢时应用先建连、先挂监听，钩子后到，hello 帧没被记下来（CI 的 ubuntu 上
+  红过四次，每次都要重跑一轮）。现在走调试协议的 `Page.addScriptToEvaluateOnNewDocument`，在页面脚本之前装好；
+  结果那一行会写明走的是哪条路（`observer=new-document`）。
+- 验证：变异检查 24 条全部杀掉；全量 1192 个文件 / 9745 条通过；慢调度器（`npm run test:slow`，15 ms、带哨兵）渲染层
+  312 个文件 / 2052 条全绿，60 ms 下对话页 13 个测试文件再跑 3 遍全绿；`verify:webui:boot` PASS；入口 403.5KB / 上限 405.3KB。
+  隔离实例里点真实的回形针：修前提示显示编号、主进程按文本读整张图；修后提示显示「1.jpg」、只取大小，发一条消息后
+  主进程日志写着「对话附件: 1 个换成暂存路径」。过程与踩的坑记在 `docs/QUALITY_LOOP.md` batch 288。
+
+### Known issues
+
+- **没有在真实模型下验证**：隔离实例没有模型密钥，「对话里丢照片 → AI 建任务 → 批改」只走到「主进程把编号换成路径」为止；
+  手动清单第五节第 12 条最需要你看（要先重填被拒的模型密钥）。
+- 对话里还不能拖拽、粘贴图片，只能点回形针选——后面几版的事。
+- 暂存文件按上传目录的保留期清理；过了保留期再让 AI 用同一份附件，它会被告知读不到、请你重新选。
+
 ## [3.3.7-beta.28] — 2026-12-10
 
 > **给教师的一页导读**：这一版对应你说的「完全交给 AI、AI 直接控制加强」——把一叠作业丢给 AI，它从头做到尾，批完了回来告诉你。
@@ -1124,7 +1168,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.28...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.29...HEAD
+[3.3.7-beta.29]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.28...v3.3.7-beta.29
 [3.3.7-beta.28]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.27...v3.3.7-beta.28
 [3.3.7-beta.27]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.26...v3.3.7-beta.27
 [3.3.7-beta.26]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.25...v3.3.7-beta.26

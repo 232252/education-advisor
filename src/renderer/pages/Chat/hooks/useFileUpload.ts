@@ -4,12 +4,13 @@
 
 import { useState } from 'react'
 import { tr, useT } from '../../../i18n'
-import { pickFiles } from '../../../lib/dialog'
+import { pickFileRefs } from '../../../lib/dialog'
 import { errText, getAPI } from '../../../lib/ipc-client'
 import { toast } from '../../../stores/toastStore'
 import type { UploadedFile } from '../lib/chat-message'
 
-const ARCHIVE_OR_SCAN = /\.(pdf|zip|jpe?g|png|webp|bmp)$/i
+/** 只取大小、不读内容的: 扫描件 / 照片 / 压缩包, 以及二进制的工作簿(发给模型的只有路径) */
+const BINARY_OR_SHEET = /\.(pdf|zip|jpe?g|png|webp|bmp|xlsx|xls)$/i
 
 /**
  * 读一个文本/代码文件。调用本身抛错(通道没了 / 预加载坏了)时转成失败信封 ——
@@ -39,10 +40,10 @@ export function useFileUpload() {
   const { t } = useT()
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
 
-  // 打开文件选择框并读取内容（文本/代码; PDF/zip/照片只记路径,不灌进上下文）
+  // 选文件并读取内容（文本/代码读内容; PDF/zip/照片/工作簿只取大小,不灌进上下文）
   const handleUpload = async () => {
     try {
-      const filePaths = await pickFiles({
+      const picked = await pickFileRefs({
         filters: [
           {
             name: t('page.chat.upload.filterName', '文本/代码/图片/表格/试卷'),
@@ -85,44 +86,50 @@ export function useFileUpload() {
           { name: t('page.chat.upload.allFiles', '所有文件'), extensions: ['*'] },
         ],
       })
-      if (filePaths.length === 0) return
+      if (picked.length === 0) return
+      // 类型按原文件名判断; 交给主进程的定位符原样留着 —— 桌面(不走桥)是 { name, path } 的 path,
+      // 走 Web 桥(手机、局域网浏览器、同样走桥的桌面主窗口)是 { name, fileId } 的 fileId。
+      // 主进程在把对话交给模型之前把 fileId 换成上传暂存文件的真实路径(services/webui/upload-refs.ts)。
+      // 以前这里拿 pickFiles 的返回值当路径: 桌面主窗口走桥之后它其实是 fileId —— 按它判断类型
+      // (没有扩展名, 全走了文本分支)、当文件名写进提示、整张图按文本读进内存, 超过 10MB 的照片直接报「读取失败」。
+      const files = picked.map((ref) => ({
+        name: ref.name,
+        locator: 'path' in ref ? ref.path : ref.fileId,
+      }))
       // batch193: 多选文件时聚合提示 —— 原实现对每个文件各发一条 info/success,
       // 挑 20 个文件就是 40 条通知,把"读取失败"这种重要提示直接顶出屏幕。
       // 现改为:开头一条进度(仅多文件),结束一条成功汇总 + 一条失败汇总。
-      const many = filePaths.length > 1
+      const many = files.length > 1
       if (!many) {
-        const only = filePaths[0] ?? ''
-        const onlyName = only.split(/[/\\]/).pop() || only
-        toast.info(`${t('toast.chat.readingFile', '正在读取')}: ${onlyName}`)
+        toast.info(`${t('toast.chat.readingFile', '正在读取')}: ${files[0]?.name ?? ''}`)
       }
       if (many) {
         toast.info(
           tr('toast.chat.readingFiles', {
-            n: String(filePaths.length),
+            n: String(files.length),
           }),
         )
       }
       const readOk: UploadedFile[] = []
       const failed: Array<{ name: string; reason: string }> = []
-      for (const filePath of filePaths) {
-        const fileName = filePath.split(/[/\\]/).pop() || filePath
-        if (ARCHIVE_OR_SCAN.test(fileName)) {
+      for (const file of files) {
+        if (BINARY_OR_SHEET.test(file.name)) {
           // P0-3(09-13 深查 C1): 二进制附件只取元信息(真实大小),不读内容。
           // 此前 size 硬编码 0 → 发给模型的附件标注 "(0.0KB)",模型不信任
           // 元信息满盘找文件(实测 20+ 次 list_dir,回复拖慢 4 分钟)。
           let size = 0
           try {
-            const meta = await getAPI().sys.readFile(filePath, { metaOnly: true })
+            const meta = await getAPI().sys.readFile(file.locator, { metaOnly: true })
             if (meta?.success && typeof meta.size === 'number') size = meta.size
           } catch {
             /* 元信息失败降级 0,不阻断上传 */
           }
           const uploaded: UploadedFile = {
-            name: fileName,
-            path: filePath,
+            name: file.name,
+            path: file.locator,
             size,
             content: '',
-            mimeType: mimeOf(fileName),
+            mimeType: mimeOf(file.name),
           }
           setUploadedFiles((prev) => [...prev, uploaded])
           readOk.push(uploaded)
@@ -130,17 +137,17 @@ export function useFileUpload() {
         }
         // batch262: 以前这一句抛错会被最外层 catch 接走 —— 后面的文件全不读,
         // 已经读进列表的文件没有汇总,提示说的还是「选择文件失败」
-        const fileResult = await readTextFile(filePath)
+        const fileResult = await readTextFile(file.locator)
         if (!fileResult.success || !fileResult.content) {
           failed.push({
-            name: fileName,
+            name: file.name,
             reason: fileResult.error || t('error.unknown', '未知错误'),
           })
           continue
         }
         const uploaded: UploadedFile = {
-          name: fileResult.name || fileName,
-          path: filePath,
+          name: fileResult.name || file.name,
+          path: file.locator,
           size: fileResult.size || 0,
           content: fileResult.content,
           mimeType: fileResult.mimeType || 'application/octet-stream',

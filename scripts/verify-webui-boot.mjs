@@ -169,7 +169,11 @@ async function main() {
     console.log(`[webui-boot-probe] compact layout: PASS (${compact.routes.length} routes x ${compact.viewports.length} viewports [${compact.viewports.map((pair) => pair.join('x')).join(', ')}] + drawers/details = ${compact.pages.length} screens; narrowest content ${narrowest.name} ${(narrowest.contentRatio * 100).toFixed(1)}%; shortest page ${shortest.name} ${((shortest.contentHeightRatio ?? 1) * 100).toFixed(0)}% of the content area height; screenshots=${compact.screenshots})`)
     console.log(`[webui-boot-probe] backup ZIP: PASS (${result.business.backupZip.bytes} bytes, header=${result.business.backupZip.header.map((byte) => byte.toString(16).padStart(2, '0')).join(' ')})`)
     console.log('[webui-boot-probe] default internal-host-uploads + sys:read-file: PASS (opaque path, content matched, no host path)')
-    console.log(`[webui-boot-probe] renderer hello+snapshot: PASS (generation=${result.business.rendererHelloSnapshot.snapshotGeneration})`)
+    const helloObserver = result.business.rendererHelloSnapshot.observer
+    console.log(
+      `[webui-boot-probe] renderer hello+snapshot: PASS (generation=${result.business.rendererHelloSnapshot.snapshotGeneration}, observer=${helloObserver?.via ?? 'unknown'}` +
+        (helloObserver?.readyState ? `, readyState at inject=${helloObserver.readyState})` : ')'),
+    )
     if (result.business.dshIm.status === 'PASS') {
       console.log(`[webui-boot-probe] dsh-im: PASS (stage=${result.business.dshIm.stage}, phase=${result.business.dshIm.hostPhase}, /im/ HTTP ${result.business.dshIm.proxyStatus}, HTML=${result.business.dshIm.proxyHasHtml}, stale-cookie=${result.business.dshIm.staleCookie?.status ?? 'n/a'})`)
     } else {

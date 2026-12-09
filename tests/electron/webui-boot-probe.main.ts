@@ -789,6 +789,85 @@ async function probeHttpsBrowser(options: {
   }
 }
 
+/**
+ * 观测钩子的源码（只在主窗口的主框架里生效）：记下建过的 WebSocket、收到的 hello / snapshot 帧、
+ * 派发过的 ea:host-snapshot。不替换生产行为，也不装任何协议替身。
+ * via 是装它的途径，写进 window 里，结果那一行看得到走的是哪条路。
+ */
+function helloObserverSource(via: 'new-document' | 'did-start-navigation'): string {
+  return `(() => {
+  if (window.top !== window) return;
+  window.__eaProbeHelloObserver = { via: ${JSON.stringify(via)}, readyState: document.readyState, at: Math.round(performance.now()) };
+  window.__eaProbeSockets = [];
+  window.__eaProbeHelloSnapshot = { frames: [], snapshotEvents: [] };
+  const NativeDispatchEvent = window.dispatchEvent.bind(window);
+  window.dispatchEvent = (event) => {
+    if (event && event.type === 'ea:host-snapshot') {
+      window.__eaProbeHelloSnapshot.snapshotEvents.push(event.detail);
+    }
+    return NativeDispatchEvent(event);
+  };
+  const NativeWebSocket = window.WebSocket;
+  window.WebSocket = class extends NativeWebSocket {
+    constructor(input, protocols) {
+      super(input, protocols);
+      const row = { url: String(input), open: false };
+      window.__eaProbeSockets.push(row);
+      this.addEventListener('open', () => { row.open = true; });
+    }
+    addEventListener(type, listener, options) {
+      if (type === 'message' && typeof listener === 'function') {
+        const observed = (event) => {
+          try {
+            const frame = JSON.parse(String(event.data));
+            if (frame.type === 'hello' || frame.type === 'snapshot') {
+              window.__eaProbeHelloSnapshot.frames.push({
+                type: frame.type,
+                generation: frame.generation,
+                capabilities: frame.capabilities,
+                serverTime: frame.serverTime,
+              });
+            }
+          } catch {}
+          return listener.call(this, event);
+        };
+        return super.addEventListener(type, observed, options);
+      }
+      return super.addEventListener(type, listener, options);
+    }
+  };
+})()`
+}
+
+/**
+ * 在任何页面脚本之前把观测钩子装好。
+ *
+ * 以前是在 did-start-navigation 里用 executeJavaScript 注入——它和页面脚本有先后竞态：机器慢的时候
+ * 应用先 `new WebSocket`、先挂上 message 监听，钩子后到，hello 帧就没被记下来；
+ * 「renderer WebSocket listener must receive hello」在 CI 的 ubuntu 上红过四次，每次都得重跑。
+ * 现在走调试协议的 Page.addScriptToEvaluateOnNewDocument（每个新文档创建时、在加载该文档的脚本之前求值）。
+ * 调试协议挂不上时退回老办法，结果那一行会写明走的是哪条路。
+ */
+async function installHelloObserver(target: BrowserWindow): Promise<void> {
+  try {
+    // 窗口刚建好时还没有可调试的页面目标（渲染进程要等第一次导航才起，直接发命令报 target closed）：
+    // 先落一个空白页把目标建出来。about:blank 不是网络请求，不进观测到的请求列表。
+    await target.loadURL('about:blank')
+    const debug = target.webContents.debugger
+    if (!debug.isAttached()) debug.attach('1.3')
+    await debug.sendCommand('Page.enable')
+    await debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: helloObserverSource('new-document') })
+  } catch (error) {
+    // 半挂着的调试器会把后面的加载拖住：先卸掉再退回老办法
+    if (target.webContents.debugger.isAttached()) target.webContents.debugger.detach()
+    console.log(`[webui-boot-probe] hello observer: debug protocol unavailable (${String(error)}), falling back to did-start-navigation`)
+    target.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return
+      void target.webContents.executeJavaScript(helloObserverSource('did-start-navigation')).catch(() => {})
+    })
+  }
+}
+
 async function run(): Promise<Record<string, unknown>> {
   // Dynamic imports ensure ipcMain is instrumented before production registration.
   const [
@@ -903,49 +982,7 @@ async function run(): Promise<Record<string, unknown>> {
   await agents.loadAgents()
   // Observe the native same-origin WebSocket and hello/snapshot frames without
   // replacing production behavior or installing any protocol shim.
-  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (!isMainFrame || isInPlace) return
-    void win!.webContents.executeJavaScript(`(() => {
-      window.__eaProbeSockets = [];
-      window.__eaProbeHelloSnapshot = { frames: [], snapshotEvents: [] };
-      const NativeDispatchEvent = window.dispatchEvent.bind(window);
-      window.dispatchEvent = (event) => {
-        if (event && event.type === 'ea:host-snapshot') {
-          window.__eaProbeHelloSnapshot.snapshotEvents.push(event.detail);
-        }
-        return NativeDispatchEvent(event);
-      };
-      const NativeWebSocket = window.WebSocket;
-      window.WebSocket = class extends NativeWebSocket {
-        constructor(input, protocols) {
-          super(input, protocols);
-          const row = { url: String(input), open: false };
-          window.__eaProbeSockets.push(row);
-          this.addEventListener('open', () => { row.open = true; });
-        }
-        addEventListener(type, listener, options) {
-          if (type === 'message' && typeof listener === 'function') {
-            const observed = (event) => {
-              try {
-                const frame = JSON.parse(String(event.data));
-                if (frame.type === 'hello' || frame.type === 'snapshot') {
-                  window.__eaProbeHelloSnapshot.frames.push({
-                    type: frame.type,
-                    generation: frame.generation,
-                    capabilities: frame.capabilities,
-                    serverTime: frame.serverTime,
-                  });
-                }
-              } catch {}
-              return listener.call(this, event);
-            };
-            return super.addEventListener(type, observed, options);
-          }
-          return super.addEventListener(type, listener, options);
-        }
-      };
-    })()`).catch(() => {})
-  })
+  await installHelloObserver(win)
 
   await win.loadURL(hostService!.entryUrl())
   await withTimeout((async () => {
@@ -974,7 +1011,8 @@ async function run(): Promise<Record<string, unknown>> {
     rootTextLength: document.getElementById('root')?.textContent?.length || 0,
     resources: performance.getEntriesByType('resource').map((entry) => entry.name),
     sockets: window.__eaProbeSockets || [],
-    helloSnapshot: window.__eaProbeHelloSnapshot || { frames: [], snapshotEvents: [] }
+    helloSnapshot: window.__eaProbeHelloSnapshot || { frames: [], snapshotEvents: [] },
+    helloObserver: window.__eaProbeHelloObserver ?? null
   })`)
   websockets = globals.sockets.map((socket) => ({ url: socket.url, status: socket.open ? 101 : undefined }))
   assert.equal(globals.apiPresent, false)
@@ -1434,7 +1472,7 @@ async function run(): Promise<Record<string, unknown>> {
       remoteFaceConnectionCenter,
       remoteFaceViaRealRelay,
       rendererUiSmoke,
-      rendererHelloSnapshot: { status: 'PASS', helloGeneration: hello.generation, snapshotGeneration: snapshot.generation, snapshotEventReceived: true, capabilities: snapshot.capabilities.length },
+      rendererHelloSnapshot: { status: 'PASS', observer: globals.helloObserver, helloGeneration: hello.generation, snapshotGeneration: snapshot.generation, snapshotEventReceived: true, capabilities: snapshot.capabilities.length },
     },
     nativeIpcCalls,
     registeredNativeChannels: nativeChannels.length,
