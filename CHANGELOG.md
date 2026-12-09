@@ -10,7 +10,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
-## [Unreleased]
+## [3.3.7-beta.27] — 2026-12-10
+
+> **给教师的一页导读**：这一版对应你说的「常规作业适配」。练习册、课本作业这类日常作业现在有自己的做法，不用再按考试卷的流程走一遍。
+> **① 新建任务多了一个「任务类型」：考试卷 / 日常作业。** 选「日常作业」后评分标准可以不填——点「开始 AI 批改」时，AI 先看最多 3 份学生作业（加上你写的「作业要求」，选填的一两句话），自己列出题目和判定要点，再逐份批改；进度条上会多一步「AI 正在拟定作业标准」。拟出来的标准标着「AI 拟定」，请核对题号和判定要点；批完后发现不对可以直接改，保存时确认一次——已有的批改结果会清掉、任务回到「就绪」，按新标准重新批改。
+> **② 日常作业不出分数段，出「作业汇总」。** 任务详情里没有「发布成绩」，换成一张「作业汇总」卡：已交几人、未交几人（名单）、每道题几个人没得满分、谁要订正哪几题；批完还有一段 AI 写的讲评建议。点「导出作业汇总」能导成 CSV（Excel 直接打开）。未交名单按班级名单算；没有名单时写「未统计」，不会把没有名单说成「全班都交了」。
+> **③ 顺手修的三处：**「导出成绩汇总」以前要先点过「导出批阅痕迹」才有反应，现在直接可用；新建任务的窗口里内容再多，「取消 / 创建」也固定在底部，不用往下滚才找得到；手机宽度下任务详情的标题不再被挤成一个字。
+> **装之前要知道**：这一版是预发布版，应用里的「检查更新」不一定提示，需要到 GitHub 的 Releases 页下载安装包手动安装
+> （Windows 选 `Education-Advisor-Setup.exe`；Gitee 镜像放不下安装包，要来 GitHub 下）。
 
 ### Added
 
@@ -55,6 +62,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   （`max-md:`，放不下的按钮换行）；作业要求的显示与「评分标准（可不填）」的措辞（空着才说可不填）。
 - 验证（走查修正之后在最终代码上）：变异检查去重后 123 条、杀 122 条（余 1 条等价）；全量 1175 个文件 / 9517 条通过；
   `verify:webui:boot` PASS；隔离实例里 17 张截图逐张看过。过程与踩的坑记在 `docs/QUALITY_LOOP.md` batch 286。
+
+### Known issues
+
+- **AI 拟定标准的准头没有实测。** 我这边没有真实作业可试，拟定出来的题目、满分与判定要点和实际作业差多少，只有你看得出。拟得不对就改标准（改完重批），或者建任务时直接把标准录进去。
+- 拟定只看最多 3 份、合计 8 页：特别长的作业（单份超过 8 页）只看得到前 8 页，可以自己录标准，或者分几次建任务。
+- 日常作业不记进学业分析（只出作业汇总）；在对话里让 AI 建日常作业任务、「一键全包」、批完汇报是后面几版的事。
+- 手机上批改页的专门排布还没做：新建任务窗口里的下拉框文字会被截断，下一版处理。
 
 ## [3.3.7-beta.26] — 2026-12-09
 
@@ -1028,7 +1042,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.26...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.27...HEAD
+[3.3.7-beta.27]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.26...v3.3.7-beta.27
 [3.3.7-beta.26]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.25...v3.3.7-beta.26
 [3.3.7-beta.25]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.24...v3.3.7-beta.25
 [3.3.7-beta.24]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.23...v3.3.7-beta.24
