@@ -29,6 +29,13 @@ export type GradingStrictness = 'strict' | 'normal' | 'lenient'
  */
 export type GradingStrategy = 'fast' | 'standard' | 'dual' | 'extreme'
 
+/**
+ * 任务类型: exam=考试卷(缺省;旧任务 JSON 没有这个字段), homework=日常作业。
+ * 日常作业不要求量规(留空时 AI 从学生作业拟定题目与判定要点),
+ * 不发布成绩,只出作业汇总。与批改模式、批改口径都正交。
+ */
+export type GradingTaskKind = 'exam' | 'homework'
+
 /** 批阅痕迹/套打连打的试卷排序: 姓名升序(默认)/姓名倒序/上传原序 */
 export type PrintOrder = 'name-asc' | 'name-desc' | 'upload-asc'
 
@@ -215,6 +222,14 @@ export interface GradingTask {
   gradingMode?: GradingStrictness
   /** 批改模式(缺省 standard);fast/standard/dual/extreme 见 GradingStrategy */
   gradingStrategy?: GradingStrategy
+  /** 任务类型(缺省 exam;旧任务没有这个字段,读取时用 normalizeGradingKind 归一) */
+  kind?: GradingTaskKind
+  /** 日常作业的作业要求(教师写的一两句;AI 拟定标准与批改时给模型参考) */
+  homeworkBrief?: string
+  /** 评分标准是 AI 从学生作业拟定的(教师没录量规);详情页据此提示核对,教师改过即摘掉 */
+  rubricDraftedByAi?: boolean
+  /** 日常作业的讲评建议(批改结束时由模型写的一段话;换标准重批时清掉) */
+  homeworkNotes?: string
   rubric: RubricQuestion[]
   papers: GradingPaper[]
   createdAt: string
@@ -251,4 +266,6 @@ export interface GradingProgressEvent {
   gradedCount?: number
   failedCount?: number
   aborted?: boolean
+  /** phase=failed / done: 这一步是「AI 拟定作业标准」失败(任务回到就绪),不是某一份卷失败 */
+  prepare?: boolean
 }

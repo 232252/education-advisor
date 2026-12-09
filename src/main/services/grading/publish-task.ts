@@ -13,6 +13,7 @@
 // 直接锁住对账与落盘顺序。
 // =============================================================
 
+import { isHomeworkTask } from '@shared/grading-helpers'
 import type { GradingTask } from '@shared/types'
 import { log } from '../../utils/logger'
 import { academicService } from '../academic-service'
@@ -42,6 +43,11 @@ export function createPublishStore(deps: PublishTaskDeps) {
         const task = await deps.getTask(taskId)
         if (task.status !== 'review' && task.status !== 'published') {
           throw new Error(`任务状态 ${task.status} 不可发布(需先完成批改进入复核)`)
+        }
+        // 日常作业不发布成绩(不建考试、不写学业管线): 教师要的是作业汇总,页面上也没有发布按钮;
+        // 对话工具与「批完自动发布」仍可能调到这里,所以在入口拦住
+        if (isHomeworkTask(task)) {
+          throw new Error('日常作业不发布成绩(只导出作业汇总)')
         }
         // batch105: 溯源 note 首次发布锚定 — published 态可改名,按当前
         // task.name 现算 note 会让改名后重发布对账失配,旧生成绩永久残留。

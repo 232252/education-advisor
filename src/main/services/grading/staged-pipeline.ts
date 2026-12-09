@@ -360,7 +360,7 @@ export async function gradePaperStaged(opts: GradePaperStagedOptions): Promise<A
       withRetry(async () =>
         parseStagedGradeResponse(
           await call(
-            buildStagedGradePrompt(q, task.gradingMode ?? 'normal'),
+            buildStagedGradePrompt(q, task.gradingMode ?? 'normal', task.kind),
             parts,
             '请批改这道题，只输出 JSON。',
             Math.min(4096, model.maxTokens || 4096),

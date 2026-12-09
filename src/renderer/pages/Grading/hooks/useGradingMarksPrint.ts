@@ -6,7 +6,7 @@
 // =============================================================
 
 import type { GradingDownloadTask, GradingPrintOptions } from '@shared/api/grading'
-import { sortPapersForPrint } from '@shared/grading-helpers'
+import { isHomeworkTask, sortPapersForPrint } from '@shared/grading-helpers'
 import type { GradingPaper, GradingTask, PrintOrder } from '@shared/types'
 import { useCallback, useRef, useState } from 'react'
 import { tr, useT } from '../../../i18n'
@@ -105,29 +105,45 @@ export function useGradingMarksPrint() {
     [task, views, t],
   )
 
-  const exportSummaryCsv = useCallback(async () => {
-    if (!task) return
-    setExportingCsv(true)
-    try {
-      const r = await getAPI().grading.exportSummaryCsv(task.id, {
-        fileName: tr(
-          'page.grading.exportCsv.defaultName',
-          { name: task.name },
-          '{name}-成绩汇总.csv',
-        ),
-      })
-      if (r.success && r.data) {
-        downloadTask(r.data)
-        toast.success(t('page.grading.exportCsv.done', 'CSV 已导出'))
-      } else {
-        toast.error(r.error ?? t('page.grading.exportCsv.fail', '导出失败'))
+  /**
+   * 导出成绩/作业汇总 CSV。
+   * 任务由调用方传进来 —— 不读本钩子里的打印预览状态: 那份状态只有点过「导出批阅痕迹」
+   * 才有值,以前因此「导出成绩汇总」在没开过预览时点了没反应(#69 把导出挪进本钩子时带进来的)。
+   * rosterNames 是班级名单(日常作业的「未交」只能从名单算出来)。
+   */
+  const exportSummaryCsv = useCallback(
+    async (task: GradingTask, rosterNames: string[] = []) => {
+      setExportingCsv(true)
+      try {
+        const homework = isHomeworkTask(task)
+        const r = await getAPI().grading.exportSummaryCsv(task.id, {
+          fileName: homework
+            ? tr(
+                'page.grading.exportCsv.homeworkDefaultName',
+                { name: task.name },
+                '{name}-作业汇总.csv',
+              )
+            : tr('page.grading.exportCsv.defaultName', { name: task.name }, '{name}-成绩汇总.csv'),
+          rosterNames,
+        })
+        if (r.success && r.data) {
+          downloadTask(r.data)
+          toast.success(
+            homework
+              ? t('page.grading.exportCsv.homeworkDone', '作业汇总已导出')
+              : t('page.grading.exportCsv.done', 'CSV 已导出'),
+          )
+        } else {
+          toast.error(r.error ?? t('page.grading.exportCsv.fail', '导出失败'))
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err))
+      } finally {
+        setExportingCsv(false)
       }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setExportingCsv(false)
-    }
-  }, [task, t])
+    },
+    [t],
+  )
 
   const close = useCallback(() => {
     reqGenRef.current++

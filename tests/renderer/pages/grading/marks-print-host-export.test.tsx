@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   loadPaperImageUrls: vi.fn(async () => ['data:image/jpeg;base64,xxx']),
-  exportAnnotatedPdf: vi.fn(async () => ({
+  exportAnnotatedPdf: vi.fn(async (..._args: unknown[]) => ({
     success: true,
     data: { downloadId: 'd1', fileName: 'a.pdf', mimeType: 'application/pdf', bytes: 3, expiresAt: 'x', url: '/downloads/d1' },
   })),
-  exportSummaryCsv: vi.fn(async () => ({
+  exportSummaryCsv: vi.fn(async (..._args: unknown[]) => ({
     success: true,
     data: { downloadId: 'd2', fileName: 'a.csv', mimeType: 'text/csv', bytes: 3, expiresAt: 'x', url: '/downloads/d2' },
   })),
@@ -25,6 +25,8 @@ vi.mock('../../../../src/renderer/stores/toastStore', () => ({
 import { useGradingMarksPrint } from '../../../../src/renderer/pages/Grading/hooks/useGradingMarksPrint'
 
 const TASK = { id: 't1', name: '期中', overlayPrint: { paperSpecId: 'b5' } } as never
+// TASK 的类型是 never,展开它不行: 日常作业的任务另给一份
+const HOMEWORK_TASK = { id: 't1', name: '期中', kind: 'homework' } as never
 const PAPER = { id: 'p1', studentName: '张三', files: [], status: 'graded', ai: { totalScore: 8, questions: [] } } as never
 
 beforeEach(() => {
@@ -47,8 +49,29 @@ describe('useGradingMarksPrint Host exports', () => {
   it('CSV export uses Host download task without save dialog', async () => {
     const { result } = renderHook(() => useGradingMarksPrint())
     await act(async () => { await result.current.printPapers(TASK, [PAPER]) })
-    await act(async () => { await result.current.exportSummaryCsv() })
-    expect(mocks.exportSummaryCsv).toHaveBeenCalledWith('t1', { fileName: expect.any(String) })
+    await act(async () => { await result.current.exportSummaryCsv(TASK, ['张三', '李四']) })
+    expect(mocks.exportSummaryCsv).toHaveBeenCalledWith('t1', {
+      fileName: expect.any(String),
+      rosterNames: ['张三', '李四'],
+    })
     expect(mocks.click).toHaveBeenCalledTimes(1)
+  })
+
+  // 回归: 导出挪进本钩子后读的是打印预览的状态,没先点过「导出批阅痕迹」时按钮点了没反应
+  it('CSV export works without opening the marks print preview first', async () => {
+    const { result } = renderHook(() => useGradingMarksPrint())
+    // 故意不先 printPapers: 预览状态是空的
+    await act(async () => { await result.current.exportSummaryCsv(TASK, []) })
+    expect(mocks.exportSummaryCsv).toHaveBeenCalledTimes(1)
+    expect(mocks.click).toHaveBeenCalledTimes(1)
+  })
+
+  it('Homework tasks get the homework file name; exam tasks keep the old one', async () => {
+    const { result } = renderHook(() => useGradingMarksPrint())
+    await act(async () => { await result.current.exportSummaryCsv(HOMEWORK_TASK, []) })
+    const fileNameOf = (index: number) => (mocks.exportSummaryCsv.mock.calls[index]?.[1] as { fileName: string }).fileName
+    expect(fileNameOf(0)).toContain('作业汇总')
+    await act(async () => { await result.current.exportSummaryCsv(TASK, []) })
+    expect(fileNameOf(1)).toContain('成绩汇总')
   })
 })

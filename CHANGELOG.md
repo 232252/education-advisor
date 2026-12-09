@@ -10,6 +10,52 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
+## [Unreleased]
+
+### Added
+
+- **批改作业：新增「日常作业」任务类型，不用录量规。** 新建任务时把任务类型选成「日常作业」，评分标准可以留空——
+  点「开始 AI 批改」时，AI 先看最多 3 份学生作业（加上你写的「作业要求」）自己拟定题目与判定要点，
+  再按原有的四档批改模式逐份批改；进度条上会多一步「AI 正在拟定作业标准」。批改口径按作业来：逐题看做对没有，
+  做对给满分、做错不给分，过程里的小瑕疵从宽；每道没得满分的题都有一句说清错在哪、怎么订正的评语（包括客观题）。
+  新建任务里多了「作业要求」（选填，一两句话，如「课本第 42 页 1–8 题；计算题要写过程」）；
+  日常作业没选批改模式时默认「快改」。以前建的任务不受影响，都是考试卷。
+- **日常作业只出作业汇总，不发布成绩。** 任务详情里没有「发布成绩」，换成「作业汇总」卡：已交几人、未交几人（名单）、
+  每道题几个人没得满分（其中几个 0 分）、谁要订正哪几题；批完还有一段 AI 写的讲评建议。
+  「导出作业汇总」把这些导成 CSV（Excel 直开）。未交名单按任务所选班级的在读名单算，没选班级时按全校；
+  没有名单时写「未统计（没有名单）」，还没开批时卡片写「还没有批改结果」——不知道的不写成「全班都交了」「全都做对了」。
+  建任务时写的作业要求在任务详情里看得到（元信息下面一行「作业要求：…」）。
+- **AI 拟定的标准可以改。** 详情页里标着「AI 拟定」，请核对题号与判定要点。批完后发现不对可以直接改：保存时确认一次，
+  已有的批改结果与复核会清掉、任务回到「就绪」，按新标准重新批改。拟定失败时（作业太乱、模型看不懂）任务同样回到
+  「就绪」并写明原因，可以再试一次，或者自己把标准录进去。
+
+### Fixed
+
+- **「导出成绩汇总」点了没反应。** 以前要先点过「导出批阅痕迹」、再点它才有反应（#69 把导出挪进打印模块时带进来的），
+  现在直接可用。
+- **新建批改任务时，不用滚到底才看得到「创建」。** 以前弹层里的内容一高（任务类型选「日常作业」时多一块「作业要求」），
+  「取消 / 创建」就被顶出窗口，要往下滚才找得到；现在标题和底部按钮固定，只有中间的表单滚动。
+- **手机宽度下，批改任务详情的标题不再被挤成一个字。** 以前标题和状态、按钮挤在一行里，任务类型多了「日常作业」标记后
+  只剩「1…」；现在放不下的按钮换到下一行，标题完整显示。
+
+### Developer
+
+- 取舍与依据写成 [ADR 0020](docs/decisions/0020-homework-mode.md)；这一批的落地情况在
+  [`docs/research/2026-12-09-grading-compat-autonomy.md`](docs/research/2026-12-09-grading-compat-autonomy.md) 第 4.2 节，
+  功能说明见 [GRADING](docs/features/GRADING.md) 的「日常作业模式」。
+- 数据：`GradingTask` 多四个可选字段（`kind` / `homeworkBrief` / `rubricDraftedByAi` / `homeworkNotes`），旧任务不迁移；
+  归一与守卫在 `src/shared/grading-helpers.ts`（`normalizeGradingKind` / `isHomeworkTask`）与 `task-guards.ts`。
+- 新模块 `grading/homework.ts`（AI 拟定评分标准 + 讲评建议；抽样、提示词、解析、清洗是纯函数）与
+  `src/shared/homework-summary.ts`（`buildHomeworkStats`：汇总卡、CSV、讲评提示词三处同源）。
+  作业口径 `HOMEWORK_RULES` 在 `prompt-shared.ts`，四档都读；`startGrading` 对日常作业放行空量规并在归组后先拟定，
+  拟定失败回「就绪」（进度事件带 `prepare` 标记）；`publishTask` 在入口拒绝日常作业。
+- 新通道 `grading:replace-rubric`（换标准重批，`business-write`）；`grading:export-summary-csv` 的选项多一个 `rosterNames`。
+- `useGradingMarksPrint.exportSummaryCsv(task, rosterNames)`：任务由调用方传入，不再依赖打印预览的状态（上面的修复）。
+- 真实窗口走查后改的三处界面：新建任务的弹层改成标题与底部按钮固定、只有表单区滚动；详情页标题在窄屏下按内容宽度占位
+  （`max-md:`，放不下的按钮换行）；作业要求的显示与「评分标准（可不填）」的措辞（空着才说可不填）。
+- 验证（走查修正之后在最终代码上）：变异检查去重后 123 条、杀 122 条（余 1 条等价）；全量 1175 个文件 / 9517 条通过；
+  `verify:webui:boot` PASS；隔离实例里 17 张截图逐张看过。过程与踩的坑记在 `docs/QUALITY_LOOP.md` batch 286。
+
 ## [3.3.7-beta.26] — 2026-12-09
 
 > **给教师的一页导读**：这一版对应你说的「改卷模式 兼容性」，改了批改作业里三处一直别扭的地方。

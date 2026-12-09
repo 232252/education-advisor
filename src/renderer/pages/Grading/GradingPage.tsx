@@ -5,6 +5,7 @@
 //       (P3)AI 批改 → (P4)复核 → 发布进学业分析。
 // =============================================================
 
+import { isHomeworkTask } from '@shared/grading-helpers'
 import type { AcademicConfig, GradingTask } from '@shared/types'
 import { ClipboardCheck } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -100,6 +101,7 @@ export function GradingPage() {
       onRefresh={grading.refresh}
       onPublish={grading.publish}
       onSaveReview={grading.saveReview}
+      onReplaceRubric={grading.replaceRubric}
     />
   ) : null
 
@@ -129,6 +131,12 @@ export function GradingPage() {
               >
                 <div className="flex items-center gap-2">
                   <span className="flex-1 truncate text-sm font-medium">{task.name}</span>
+                  {/* 日常作业: 发布成绩那一套对它不适用,列表里一眼认出来 */}
+                  {isHomeworkTask(task) && (
+                    <span className="shrink-0 rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800 dark:bg-teal-500/15 dark:text-teal-200">
+                      {t('page.grading.kind.homework', '日常作业')}
+                    </span>
+                  )}
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_CLS[task.status]}`}
                   >

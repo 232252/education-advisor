@@ -27,6 +27,7 @@ import type {
   GradingPaper,
   GradingStrictness,
   GradingTask,
+  GradingTaskKind,
   RubricQuestion,
 } from '@shared/types'
 import { parseJsonWithRepair } from '../../utils/json-repair'
@@ -36,7 +37,7 @@ import { loadPaperImageParts } from './image-budget'
 import { completeGradingCall, type GradingCallOptions } from './llm-call'
 import { extractFirstCodeFence } from './llm-json'
 import { extractAssistantResult } from './llm-message'
-import { gradingModeLabel } from './prompt-shared'
+import { gradingModeLabel, kindRules } from './prompt-shared'
 import type { StagedStageInfo } from './staged-pipeline'
 
 /** 极致 AI 模式上下文上限:200K tokens,不使用更大窗口 */
@@ -195,12 +196,13 @@ function formatRubric(rubric: RubricQuestion[]): string {
     .join('\n')
 }
 
-/** 初评 / 重裁:纯视觉批改 + 打印痕迹契约 */
+/** 初评 / 重裁:纯视觉批改 + 打印痕迹契约(日常作业另带作业口径) */
 export function buildExtremeGradePrompt(
   rubric: RubricQuestion[],
   mode: GradingStrictness = 'normal',
+  kind: GradingTaskKind = 'exam',
 ): string {
-  const base = buildGradingPrompt(rubric, mode)
+  const base = buildGradingPrompt(rubric, mode, kind)
   return [
     base,
     '',
@@ -217,6 +219,7 @@ export function buildExtremeRegradePrompt(
   rubric: RubricQuestion[],
   mode: GradingStrictness,
   issues: Array<{ questionId?: string; reason: string }>,
+  kind: GradingTaskKind = 'exam',
 ): string {
   const issueLines =
     issues.length > 0
@@ -225,7 +228,7 @@ export function buildExtremeRegradePrompt(
           .join('\n')
       : '- (核验未通过,但未给出逐条原因,请重新完整审阅卷面)'
   return [
-    buildExtremeGradePrompt(rubric, mode),
+    buildExtremeGradePrompt(rubric, mode, kind),
     '',
     '【重裁】上一轮初评未通过两个子代理的对齐核验,请重新只依据卷面视觉审阅并给出新的完整 JSON。以下是核验指出的问题,供参考但以你自己看见的卷面为准:',
     issueLines,
@@ -255,6 +258,7 @@ export function buildExtremeVerifyPrompt(agentIndex: 1 | 2, rubric: RubricQuesti
 export function buildExtremeArbitratePrompt(
   rubric: RubricQuestion[],
   mode: GradingStrictness = 'normal',
+  kind: GradingTaskKind = 'exam',
 ): string {
   return [
     '你是极致 AI 模式派出的仲裁子代理。初评未通过两个核验子代理的对齐核验,系统已完成重裁。',
@@ -265,6 +269,7 @@ export function buildExtremeArbitratePrompt(
     formatRubric(rubric),
     '',
     `批改口径: ${gradingModeLabel(mode)}模式。最终给分以你的仲裁为准;核验意见与重裁供参考,卷面事实优先。`,
+    ...kindRules(kind),
     '输出格式与红笔打印契约:',
     '{"questions":[{"questionId":"q-1","score":25,"evidence":"…","comment":"…","deductions":[{"points":2,"reason":"…"}],"box":{"page":0,"x":0.1,"y":0.4,"w":0.35,"h":0.12}}]}',
     '- score 取值 [0, 该题满分];每题都给 box;主观题 comment 30 字以内;未得满分给 deductions。',
@@ -447,7 +452,7 @@ export async function gradePaperExtreme(opts: GradePaperExtremeOptions): Promise
     label: '极致 AI 初评',
     model,
     apiKey,
-    systemPrompt: buildExtremeGradePrompt(task.rubric, mode),
+    systemPrompt: buildExtremeGradePrompt(task.rubric, mode, task.kind),
     userText: '请按量规、仅凭卷面视觉批改这份试卷。只输出 JSON。系统随后会派出两个子代理对齐核验。',
     images,
     signal,
@@ -515,7 +520,7 @@ export async function gradePaperExtreme(opts: GradePaperExtremeOptions): Promise
     label: '极致 AI 重裁',
     model,
     apiKey,
-    systemPrompt: buildExtremeRegradePrompt(task.rubric, mode, issues),
+    systemPrompt: buildExtremeRegradePrompt(task.rubric, mode, issues, task.kind),
     userText: '请根据卷面重新批改这份试卷。只输出完整 JSON。随后会由一个仲裁子代理裁定最终分数。',
     images,
     signal,
@@ -532,7 +537,7 @@ export async function gradePaperExtreme(opts: GradePaperExtremeOptions): Promise
     label: '仲裁子代理',
     model,
     apiKey,
-    systemPrompt: buildExtremeArbitratePrompt(task.rubric, mode),
+    systemPrompt: buildExtremeArbitratePrompt(task.rubric, mode, task.kind),
     userText: [
       '请综合以下材料与卷面,裁定最终给分,只输出 JSON。',
       `初评: ${serializeGrade(first)}`,

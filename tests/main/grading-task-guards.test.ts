@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest'
 import { GRADING_MODES } from '../../src/main/services/grading/prompt-shared'
 import {
   assertExamDate,
+  assertGradingKind,
   assertGradingMode,
   assertGradingStrategy,
   assertPaperId,
@@ -80,6 +81,16 @@ describe('批改口径/策略白名单', () => {
     expect(coerceGradingMode('lenient')).toBe('lenient')
     expect(coerceGradingMode(null)).toBe('normal')
     expect(coerceGradingMode('')).toBe('normal')
+  })
+
+  it('任务类型白名单:考试卷/日常作业放行,未知值抛错并报出合法取值', () => {
+    for (const kind of ['exam', 'homework']) {
+      expect(() => assertGradingKind(kind)).not.toThrow()
+    }
+    expect(() => assertGradingKind(undefined)).not.toThrow()
+    expect(() => assertGradingKind('quiz')).toThrow('非法任务类型: quiz(exam/homework)')
+    expect(() => assertGradingKind('Homework')).toThrow('非法任务类型')
+    expect(() => assertGradingKind(1)).toThrow('非法任务类型')
   })
 })
 

@@ -5,11 +5,11 @@
 // CSV 导出写盘。深校验(状态机/量规)在 grading-service,不在此测。
 // =============================================================
 
-import fsp from 'node:fs/promises'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
 
+// 替身的参数与返回值写成宽类型: 各条用例要用不同形态的入参/返回值喂它
 const mocks = vi.hoisted(() => ({
   win: {
     webContents: {
@@ -17,12 +17,12 @@ const mocks = vi.hoisted(() => ({
       printToPDF: vi.fn(async () => new Uint8Array([1, 2, 3])),
     },
   },
-  startGrading: vi.fn(async () => {}),
+  startGrading: vi.fn(async (..._args: unknown[]) => {}),
   regradePapers: vi.fn(async () => {}),
   abortGrading: vi.fn(() => true),
   gradingService: {
     listTasks: vi.fn(async () => []),
-    getTask: vi.fn(async (id: string) => ({ id, papers: [] })),
+    getTask: vi.fn(async (id: string): Promise<unknown> => ({ id, papers: [] })),
     createTask: vi.fn(async () => ({})),
     updateTask: vi.fn(async () => ({})),
     deleteTask: vi.fn(async () => {}),
@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
     setStatus: vi.fn(async () => ({})),
     readPaperFile: vi.fn(async () => ''),
     publishTask: vi.fn(async () => ({ published: 0, skipped: [] })),
+    replaceHomeworkRubric: vi.fn(async () => ({ id: 't1', status: 'ready' })),
     saveOverlayQuads: vi.fn(async () => ({})),
     saveOverlayPrintSettings: vi.fn(async () => ({})),
   },
@@ -55,7 +56,7 @@ const mocks = vi.hoisted(() => ({
     size: 3,
   })),
   printService: {
-    printOverlay: vi.fn(async () => ({ ok: true })),
+    printOverlay: vi.fn(async (): Promise<{ ok: boolean; reason?: string }> => ({ ok: true })),
     exportSummaryCsv: vi.fn(async () => ({
       downloadId: 'd1',
       fileName: 'summary.csv',
@@ -268,8 +269,40 @@ describe('grading-handlers IPC 边界', () => {
       { fileName: 'summary.csv' },
     )
     expect(r.data.url).toBe('/downloads/d1')
-    expect(mocks.printService.exportSummaryCsv).toHaveBeenCalledWith('t1', 'summary.csv', 'local')
+    expect(mocks.printService.exportSummaryCsv).toHaveBeenCalledWith('t1', 'summary.csv', 'local', [])
     expect(mocks.atomicWrite).not.toHaveBeenCalled()
+  })
+
+  it('exportSummaryCsv: 名单去空白/去重、丢掉非字符串与超长项后交给导出;没给名单就是空数组', async () => {
+    await callOk(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', {
+      rosterNames: [' 张三 ', '', '张三', 42, 'x'.repeat(101), '李四'],
+    })
+    expect(mocks.printService.exportSummaryCsv).toHaveBeenLastCalledWith(
+      't1',
+      undefined,
+      'local',
+      ['张三', '李四'],
+    )
+    // 名单不是数组(脏输入)当作没给,不能让导出整体失败
+    await callOk(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, 't1', { rosterNames: '张三' })
+    expect(mocks.printService.exportSummaryCsv).toHaveBeenLastCalledWith('t1', undefined, 'local', [])
+  })
+
+  it('replaceRubric: taskId 空/非字符串、rubric 非数组拒绝;合法则委托 service 并带回任务', async () => {
+    await expectRejected(IPC.IPC_GRADING_REPLACE_RUBRIC, '', [{ id: 'q-1' }])
+    await expectRejected(IPC.IPC_GRADING_REPLACE_RUBRIC, 42, [{ id: 'q-1' }])
+    await expectRejected(IPC.IPC_GRADING_REPLACE_RUBRIC, 't1', { id: 'q-1' })
+    await expectRejected(IPC.IPC_GRADING_REPLACE_RUBRIC, 't1', 'q-1')
+    expect(mocks.gradingService.replaceHomeworkRubric).not.toHaveBeenCalled()
+
+    const rubric = [{ id: 'q-1', title: '第 1 题', fullMark: 10, order: 1 }]
+    const r = await callOk<{ success: boolean; data: { status: string } }>(
+      IPC.IPC_GRADING_REPLACE_RUBRIC,
+      't1',
+      rubric,
+    )
+    expect(mocks.gradingService.replaceHomeworkRubric).toHaveBeenCalledWith('t1', rubric)
+    expect(r.data.status).toBe('ready')
   })
 
   // 防呆: fullMark=0/负数/null 经 Number() 都是"有限数"被放行,
