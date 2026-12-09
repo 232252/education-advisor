@@ -38,6 +38,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   给模型的说明）。`ipc/agent-handlers.ts` 的手动运行入口在交给模型运行之前调用它；这一步出错不拦对话。
 - 既有的 4 条回形针用例（`tests/renderer/hooks/use-small-hooks.test.tsx`）一直把选文件替身成路径，所以从没照出这个回归；
   改成替身成文件引用。新增 22 条用例（主进程 14、渲染层 8）。
+- **启动门禁里反复红的「must receive hello」修掉了根因**：同源启动探针原先在「开始导航」事件里用异步注入装观测钩子，
+  和应用自己建 WebSocket 有先后竞态——机器慢时应用先建连、先挂监听，钩子后到，hello 帧没被记下来（CI 的 ubuntu 上
+  红过四次，每次都要重跑一轮）。现在走调试协议的 `Page.addScriptToEvaluateOnNewDocument`，在页面脚本之前装好；
+  结果那一行会写明走的是哪条路（`observer=new-document`）。
 - 验证：变异检查 24 条全部杀掉；全量 1192 个文件 / 9745 条通过；慢调度器（`npm run test:slow`，15 ms、带哨兵）渲染层
   312 个文件 / 2052 条全绿，60 ms 下对话页 13 个测试文件再跑 3 遍全绿；`verify:webui:boot` PASS；入口 403.5KB / 上限 405.3KB。
   隔离实例里点真实的回形针：修前提示显示编号、主进程按文本读整张图；修后提示显示「1.jpg」、只取大小，发一条消息后
