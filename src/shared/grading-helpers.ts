@@ -478,18 +478,18 @@ export function sortPapersForPrint<T extends GradingPaper>(
 
 /**
  * 复核优先级(数字越小越先复核): 双评分歧(disputedQuestions>0)最优,
- * 其次含中置信题(confidence='medium',转写复验仍读不准/边界复验取中位),
- * 普通卷最后。纯排序权重,不改任何判分。
+ * 其次含待斟酌题(confidence='medium' 或 'low': 转写复验仍读不准 / 边界复验取中位 /
+ * 快改档模型自报没把握 / 极致档经仲裁),普通卷最后。纯排序权重,不改任何判分。
  */
 export function reviewPriority(paper: Pick<GradingPaper, 'disputedQuestions' | 'ai'>): number {
   if ((paper.disputedQuestions?.length ?? 0) > 0) return 0
   // batch136: 容器+元素守卫 — questions:{} 时 ?? [] 不兜底 .filter TypeError;
   // questions:[null] 时 q.confidence TypeError(batch134 同族漏网)。
   const questions = Array.isArray(paper.ai?.questions) ? paper.ai.questions : []
-  const medium = questions.filter(
-    (q) => q && typeof q === 'object' && q.confidence === 'medium',
+  const unsure = questions.filter(
+    (q) => q && typeof q === 'object' && (q.confidence === 'medium' || q.confidence === 'low'),
   ).length
-  return medium > 0 ? 1 : 2
+  return unsure > 0 ? 1 : 2
 }
 
 // ===== 文件名 → 学生匹配 =====

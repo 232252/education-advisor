@@ -19,7 +19,6 @@
 // (不丢卷面图片),以免费用失控。
 // =============================================================
 
-import fsp from 'node:fs/promises'
 import type { Api, AssistantMessage, Message, Model } from '@main/services/llm-contracts'
 import { normalizeGradingStrategy, questionKind } from '@shared/grading-helpers'
 import type {
@@ -33,7 +32,7 @@ import type {
 import { parseJsonWithRepair } from '../../utils/json-repair'
 import { log } from '../../utils/logger'
 import { buildGradingPrompt, fastGradeMaxTokens, parseGradeResponse } from './grading-pipeline'
-import { gradingService } from './grading-service'
+import { loadPaperImageParts } from './image-budget'
 import { completeGradingCall, type GradingCallOptions } from './llm-call'
 import { extractFirstCodeFence } from './llm-json'
 import { extractAssistantResult } from './llm-message'
@@ -313,6 +312,28 @@ export function bothVerificationsPassed(a: ExtremeVerification, b: ExtremeVerifi
   return a.passed && b.passed
 }
 
+/**
+ * 仲裁后给分登记置信度: 核验点名的题标 medium(已是 low 的不降级)。
+ * 整卷存疑 → 全部题都标: 有一条意见没点名题目,或核验没通过却一条意见都没给。
+ * 同一道题被多条意见点名只算点名的题,不算整卷存疑。
+ * 双核验通过的卷不走这里。只动置信度,不动分数,不改入参。
+ */
+export function markArbitratedConfidence(
+  questions: AiQuestionResult[],
+  issues: ExtremeVerification['issues'],
+): AiQuestionResult[] {
+  const namedIds = issues
+    .map((i) => i.questionId)
+    .filter((id): id is string => typeof id === 'string' && id !== '')
+  const named = new Set(namedIds)
+  const wholePaper = named.size === 0 || namedIds.length < issues.length
+  return questions.map((q) => {
+    if (q.confidence === 'low') return q
+    if (wholePaper || named.has(q.questionId)) return { ...q, confidence: 'medium' }
+    return q
+  })
+}
+
 function mergeUsage(
   acc: AiGradeResult['usage'] | undefined,
   next: AiGradeResult['usage'] | undefined,
@@ -344,16 +365,12 @@ function serializeGrade(result: { questions: AiQuestionResult[]; totalScore: num
   })
 }
 
+/** 读卷面图(每页过入模体积预算);测试经 deps.loadImages 替换 */
 async function defaultLoadImages(
   taskId: string,
   files: GradingPaper['files'],
 ): Promise<ExtremeImagePart[]> {
-  const parts: ExtremeImagePart[] = []
-  for (const f of files) {
-    const buf = await fsp.readFile(gradingService.paperFilePath(taskId, f.storedName))
-    parts.push({ type: 'image', data: buf.toString('base64'), mimeType: f.mime })
-  }
-  return parts
+  return loadPaperImageParts(taskId, files)
 }
 
 async function runChildSession(opts: {
@@ -533,7 +550,7 @@ export async function gradePaperExtreme(opts: GradePaperExtremeOptions): Promise
   usage = mergeUsage(usage, arbRaw.usage)
   const awarded = parseGradeResponse(arbRaw.text, task.rubric)
   return {
-    questions: awarded.questions,
+    questions: markArbitratedConfidence(awarded.questions, issues),
     totalScore: awarded.totalScore,
     model: awardedBase.model,
     usage,

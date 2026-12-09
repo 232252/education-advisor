@@ -24,8 +24,9 @@ export interface GradingFromFilesInput {
   /** 批改口径(给分松紧);缺省 normal */
   gradingMode?: GradingStrictness
   /**
-   * 流程策略。缺省不写入任务，开批时按 standard。
-   * extreme 须先经教师点击确认；dual 未配置第二模型时直接失败。
+   * 流程策略。缺省按 standard 写进任务 —— 页面上显示的档位与实际开批的一致,
+   * 以后默认档变了也不会把旧任务重新解读。extreme 须先经教师点击确认；
+   * dual 未配置第二模型时直接失败。
    */
   gradingStrategy?: GradingStrategy
   /** 原卷/答案扫描(图片或 PDF) */
@@ -51,7 +52,7 @@ export interface GradingFromFilesResult {
   duplicates: string[]
   gradingStarted: boolean
   autoPublish: boolean
-  /** 本次写入的流程策略；未传则为 standard（开批时的归一结果，任务字段仍可能为空） */
+  /** 本次写入任务的流程策略(未传则为 standard) */
   gradingStrategy: GradingStrategy
   hint: string
 }
@@ -183,7 +184,7 @@ export async function startGradingFromFiles(
     className: input.className?.trim() || undefined,
     examDate: input.examDate?.trim() || undefined,
     gradingMode: input.gradingMode,
-    gradingStrategy: input.gradingStrategy,
+    gradingStrategy: effectiveStrategy,
   })
 
   // 样卷直接走 sample-ingest 摄取(图片/PDF/docx/md/txt;zip 由 isSampleExt 兜住)

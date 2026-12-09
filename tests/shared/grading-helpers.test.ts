@@ -462,8 +462,8 @@ describe('sortPapersForPrint — 连打三序 + 打印参数值域', () => {
   })
 })
 
-describe('reviewPriority — 复核优先级(disputed > 中置信 > 普通)', () => {
-  const aiOf = (confidences: Array<'medium' | undefined>) =>
+describe('reviewPriority — 复核优先级(disputed > 低/中置信 > 普通)', () => {
+  const aiOf = (confidences: Array<'low' | 'medium' | undefined>) =>
     ({
       questions: confidences.map((c, i) => ({
         questionId: `q-${i + 1}`,
@@ -493,6 +493,19 @@ describe('reviewPriority — 复核优先级(disputed > 中置信 > 普通)', ()
     expect(reviewPriority({ ai: undefined })).toBe(2)
     expect(reviewPriority({ disputedQuestions: [], ai: aiOf(['medium']) })).toBe(1)
     expect(reviewPriority({ disputedQuestions: ['q-1'], ai: aiOf(['medium']) })).toBe(0)
+  })
+
+  it('含低置信题的卷与中置信同档: 以前只数 medium,标了 low 的卷反而当普通卷排到最后', () => {
+    // 缺陷形态: 快改档开始逐题给 confidence(含 low)之后,low 不被计入就成了
+    // 「模型自己都说没把握、复核台却把它排在后面」。
+    const low = { ai: aiOf([undefined, 'low']) }
+    const medium = { ai: aiOf(['medium', undefined]) }
+    const plain = { ai: aiOf([undefined, undefined]) }
+    expect(reviewPriority(low)).toBe(1)
+    const sorted = [plain, low, medium].sort((a, b) => reviewPriority(a) - reviewPriority(b))
+    expect(sorted[2]).toBe(plain)
+    // 仍然不让位于双评分歧
+    expect(reviewPriority({ disputedQuestions: ['q-1'], ai: aiOf(['low']) })).toBe(0)
   })
 })
 

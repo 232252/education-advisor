@@ -8,7 +8,6 @@ import type { Api, Message, Model } from '@main/services/llm-contracts'
 // 纯函数(prompt 构造/解析/模型解析)单独导出以便测试。
 // =============================================================
 
-import fsp from 'node:fs/promises'
 import { getEnvApiKey } from '@earendil-works/pi-ai/compat'
 import {
   markScoreFromSelection,
@@ -22,6 +21,7 @@ import type {
   AiGradeResult,
   AiQuestionResult,
   GradingPaper,
+  GradingStrategy,
   GradingStrictness,
   GradingTask,
   RubricQuestion,
@@ -40,6 +40,7 @@ import { settingsService } from '../settings-service'
 import { parseAnnotationBox, parseDeductions } from './annotation'
 import { gradePaperExtreme } from './extreme-pipeline'
 import { gradingService } from './grading-service'
+import { loadPaperImageParts } from './image-budget'
 import { completeGradingCall } from './llm-call'
 import { parseLlmJson } from './llm-json'
 import { extractAssistantResult } from './llm-message'
@@ -189,11 +190,12 @@ export function buildGradingPrompt(
     '',
     '输出格式（questions 必须覆盖量规每一个 id）:',
     hasMarks
-      ? '{"questions":[{"questionId":"q-1","score":25,"marks":[0,1],"evidence":"依据：学生第4题答案与评分标准…","comment":"评语(可选)","deductions":[{"points":2,"reason":"单位未换算"}],"box":{"page":0,"x":0.1,"y":0.4,"w":0.35,"h":0.12}}]}'
-      : '{"questions":[{"questionId":"q-1","score":25,"evidence":"依据：学生第4题答案与评分标准…","comment":"评语(可选)","deductions":[{"points":2,"reason":"单位未换算"}],"box":{"page":0,"x":0.1,"y":0.4,"w":0.35,"h":0.12}}]}',
+      ? '{"questions":[{"questionId":"q-1","score":25,"confidence":"high","marks":[0,1],"evidence":"依据：学生第4题答案与评分标准…","comment":"评语(可选)","deductions":[{"points":2,"reason":"单位未换算"}],"box":{"page":0,"x":0.1,"y":0.4,"w":0.35,"h":0.12}}]}'
+      : '{"questions":[{"questionId":"q-1","score":25,"confidence":"high","evidence":"依据：学生第4题答案与评分标准…","comment":"评语(可选)","deductions":[{"points":2,"reason":"单位未换算"}],"box":{"page":0,"x":0.1,"y":0.4,"w":0.35,"h":0.12}}]}',
     '规则:',
     '- score 为数字，取值 [0, 该题满分]，按评分标准的有效分给分，不要凭空加减',
     '- evidence 写一句即可，引用学生卷面实际作答；字迹不清时保守给分并在 comment 说明',
+    '- confidence 写这一题给分的把握，只能是 high / medium / low 之一：high = 作答清晰可辨、对照评分标准可以确定；medium = 字迹不清、作答不完整或评分标准不够具体，给分可能有争议；low = 作答无法辨认，或与评分标准难以对应，给分主要靠推测。凡按规则「字迹不清保守给分」的题不得写 high',
     '- 全卷未作答的题 score 给 0 并在 comment 标注「未作答」',
     '- comment 像老师的红笔批注: 仅主观题(简答/计算/作文等)填写，30 字以内，面向学生，写清错因或给一句鼓励；客观题(选择/填空/判断)不要写 comment',
     '- deductions 扣分说明: 凡 score < 满分的题都要给，逐项列出扣分点；points 为该处扣掉的分数(正数，所有项合计 ≈ 满分 - score)，reason 一句话写清扣分原因(20 字以内，面向学生)；全对的题不要给 deductions',
@@ -206,6 +208,16 @@ export function buildGradingPrompt(
       : []),
     '- 只输出上述 JSON，不要 markdown 代码块标记',
   ].join('\n')
+}
+
+/**
+ * 置信度: 只在模型给出 low / medium 时落库(缺省即高置信,与标准档只在
+ * 不确定时写 medium 同口径)。大小写宽容;未知取值、非字符串一律当作没给。
+ */
+export function parseQuestionConfidence(v: unknown): AiQuestionResult['confidence'] {
+  if (typeof v !== 'string') return undefined
+  const c = v.toLowerCase()
+  return c === 'low' || c === 'medium' ? c : undefined
 }
 
 /**
@@ -257,6 +269,7 @@ export function parseGradeResponse(
     questions.push({
       questionId,
       score,
+      confidence: parseQuestionConfidence(r.confidence),
       evidence: typeof r.evidence === 'string' ? r.evidence : undefined,
       comment: typeof r.comment === 'string' ? r.comment : undefined,
       appliedMarks: appliedMarks.length > 0 ? appliedMarks : undefined,
@@ -276,18 +289,13 @@ export function parseGradeResponse(
   }
 }
 
-/** 读取试卷扫描件为 ImageContent parts */
-async function buildPaperImages(taskId: string, files: GradingTask['papers'][number]['files']) {
-  const parts: Array<{ type: 'image'; data: string; mimeType: string }> = []
-  for (const f of files) {
-    const buf = await fsp.readFile(gradingService.paperFilePath(taskId, f.storedName))
-    parts.push({ type: 'image', data: buf.toString('base64'), mimeType: f.mime })
-  }
-  return parts
-}
-
 // batch183: parseAnnotationBox 移至 ./annotation(无 IO 纯函数),此处 re-export 保持既有 import 兼容
 export { parseAnnotationBox, parseDeductions } from './annotation'
+
+/** 读取试卷扫描件为 ImageContent parts(每页过入模体积预算) */
+async function buildPaperImages(taskId: string, files: GradingTask['papers'][number]['files']) {
+  return loadPaperImageParts(taskId, files)
+}
 
 // ===== 编排(有状态) =====
 
@@ -432,45 +440,87 @@ export async function gradePaperByStrategy(
   }
 }
 
+/** 开批前体检的输入: 所选档位会用到的模型与鉴权 */
+export interface GradingSetupInput {
+  ids: { providerId: string; modelId: string }
+  model: Model<Api> | undefined
+  apiKey: string | undefined
+  strategy: GradingStrategy
+  secondIds: { providerId: string; modelId: string } | null
+  model2: Model<Api> | undefined
+  apiKey2: string | undefined
+}
+
 /**
- * 批改前同步校验: 模型/视觉能力/API Key + 双评第二模型。
+ * 开批前体检(纯函数): 把所选档位会用到的模型逐项检查,问题一次收齐。
+ * 以前遇到第一个就抛 —— 教师改一处、再点一次才发现下一处。
+ * 返回教师可读的问题清单,空数组表示可以开批。
+ */
+export function collectGradingSetupProblems(input: GradingSetupInput): string[] {
+  const { ids, model, apiKey, strategy } = input
+  // 只有双评档用第二模型;别的档位上传了第二模型的配置也不看
+  const secondIds = strategy === 'dual' ? input.secondIds : null
+  const problems: string[] = []
+  if (!model) {
+    problems.push(
+      `批改模型不存在: ${ids.providerId}/${ids.modelId}(请在「模型」页的「批改作业模型」里配置)`,
+    )
+  } else if (!isVisionModel(model)) {
+    problems.push(
+      `模型 ${model.id} 不支持图像输入,请在「模型」页的「批改作业模型」里选一个支持图片的模型`,
+    )
+  }
+  if (!apiKey) {
+    problems.push(`Provider ${ids.providerId} 未配置 API Key`)
+  }
+  if (strategy === 'dual' && !secondIds) {
+    problems.push('双评模式未配置第二模型(「模型」页的「批改作业模型」)')
+  }
+  if (secondIds) {
+    const model2 = input.model2
+    if (!model2) {
+      problems.push(`双评第二模型不存在: ${secondIds.providerId}/${secondIds.modelId}`)
+    } else if (!isVisionModel(model2)) {
+      problems.push(`双评第二模型 ${model2.id} 不支持图像输入,请更换视觉模型`)
+    }
+    if (!input.apiKey2) {
+      problems.push(`双评第二模型 Provider ${secondIds.providerId} 未配置 API Key`)
+    }
+  }
+  return problems
+}
+
+/**
+ * 批改前同步校验: 模型/视觉能力/API Key + 双评第二模型,问题一次报全。
  * startGrading 与 regradePapers 共用,避免两处校验漂移;失败直接抛,不改任务状态。
  */
 function resolveGradingExecution(task: GradingTask) {
   const settings = settingsService.getSettings()
   const ids = resolveGradingModelIds(settings)
-  const model = resolveModel(ids.providerId, ids.modelId)
-  if (!model) {
-    throw new Error(
-      `批改模型不存在: ${ids.providerId}/${ids.modelId}(请在「模型」页的「批改作业模型」里配置)`,
-    )
-  }
-  if (!isVisionModel(model)) {
-    throw new Error(
-      `模型 ${model.id} 不支持图像输入,请在「模型」页的「批改作业模型」里选一个支持图片的模型`,
-    )
-  }
-  const apiKey = apiKeyFor(ids.providerId)
-  if (!apiKey) {
-    throw new Error(`Provider ${ids.providerId} 未配置 API Key`)
-  }
   const strategy = normalizeGradingStrategy(task.gradingStrategy)
   const secondIds = strategy === 'dual' ? resolveSecondaryGradingModelIds(settings) : null
-  if (strategy === 'dual' && !secondIds) {
-    throw new Error('双评模式未配置第二模型(「模型」页的「批改作业模型」)')
+  const setup: GradingSetupInput = {
+    ids,
+    model: resolveModel(ids.providerId, ids.modelId),
+    apiKey: apiKeyFor(ids.providerId),
+    strategy,
+    secondIds,
+    model2: secondIds ? resolveModel(secondIds.providerId, secondIds.modelId) : undefined,
+    apiKey2: secondIds ? apiKeyFor(secondIds.providerId) : undefined,
   }
-  const model2 = secondIds ? resolveModel(secondIds.providerId, secondIds.modelId) : undefined
-  if (secondIds && !model2) {
-    throw new Error(`双评第二模型不存在: ${secondIds.providerId}/${secondIds.modelId}`)
+  const problems = collectGradingSetupProblems(setup)
+  const { model, apiKey } = setup
+  if (problems.length > 0 || !model || !apiKey) {
+    throw new Error(problems.length > 0 ? problems.join('；') : '批改模型未就绪')
   }
-  if (model2 && !isVisionModel(model2)) {
-    throw new Error(`双评第二模型 ${model2.id} 不支持图像输入,请更换视觉模型`)
+  return {
+    model,
+    apiKey,
+    strategy,
+    secondIds,
+    model2: setup.model2,
+    apiKey2: setup.apiKey2,
   }
-  const apiKey2 = secondIds ? apiKeyFor(secondIds.providerId) : undefined
-  if (secondIds && !apiKey2) {
-    throw new Error(`双评第二模型 Provider ${secondIds.providerId} 未配置 API Key`)
-  }
-  return { model, apiKey, strategy, secondIds, model2, apiKey2 }
 }
 
 /**
