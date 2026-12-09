@@ -224,13 +224,14 @@ describe('agent-handlers IPC 边界', () => {
 // 回形针选出来的文件只有不透明 fileId。交给模型运行之前换成上传暂存文件的真实路径。
 // =============================================================
 describe('agent-handlers runManual — 对话附件的 fileId 换成真实路径', () => {
+  /** resolvedPath: 文件平面解析时会做 realpath, 与登记时的写法可以不一样(Windows CI 的 8.3 短名、macOS 的 /var 链接) */
   async function stageUpload(ownerClientId: string) {
     const uploadsDir = await tempDirAsync('ea-run-manual-refs-')
     const absolutePath = path.join(uploadsDir, '作业1.jpg')
     await fsp.writeFile(absolutePath, 'not-a-real-jpeg')
     const fileId = newFileId()
     await registerUploadedFile({ fileId, absolutePath, ownerClientId, uploadsDir })
-    return { fileId, absolutePath, uploadsDir }
+    return { fileId, absolutePath, resolvedPath: await fsp.realpath(absolutePath), uploadsDir }
   }
   const webEvent = (clientId: string, uploadsDir: string) => ({ webUi: true, clientId, uploadsDir })
 
@@ -246,7 +247,7 @@ describe('agent-handlers runManual — 对话附件的 fileId 换成真实路径
     )
     expect(mocks.service.runAgent).toHaveBeenCalledWith(
       'a1',
-      `帮我改了\n绝对路径: ${up.absolutePath}`,
+      `帮我改了\n绝对路径: ${up.resolvedPath}`,
       mocks.win,
       undefined,
       'ui',
@@ -261,6 +262,7 @@ describe('agent-handlers runManual — 对话附件的 fileId 换成真实路径
     expect(prompt).toContain(`绝对路径: ${up.fileId}`)
     expect(prompt).toContain(UNAVAILABLE_UPLOAD_NOTE)
     expect(prompt).not.toContain(up.absolutePath)
+    expect(prompt).not.toContain(up.resolvedPath)
   })
 
   it('不走桥的调用(没有连接身份): 根本不去解析, 原样交给模型', async () => {

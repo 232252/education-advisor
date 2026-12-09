@@ -17,6 +17,10 @@ import { tempDirAsync } from './helpers/temp-dir'
 /** 真实形态的 fileId: f_ + 32 个 base64url 字符 */
 const idBody = (char: string) => `f_${char.repeat(32)}`
 
+/**
+ * 登记一个上传文件。resolvedPath 是解析出来会得到的那个路径: 文件平面解析时会做 realpath,
+ * 与登记时的写法可以不一样——Windows 的 CI 上临时目录是 8.3 短名(RUNNER~1), macOS 上 /var 是 /private/var 的链接。
+ */
 async function stageUpload(ownerClientId: string, name = '作业1.jpg') {
   const root = await tempDirAsync('ea-upload-refs-')
   const uploadsDir = path.join(root, 'uploads')
@@ -25,7 +29,7 @@ async function stageUpload(ownerClientId: string, name = '作业1.jpg') {
   await fsp.writeFile(absolutePath, 'not-a-real-jpeg')
   const fileId = newFileId()
   await registerUploadedFile({ fileId, absolutePath, ownerClientId, uploadsDir, name })
-  return { fileId, absolutePath, uploadsDir }
+  return { fileId, absolutePath, resolvedPath: await fsp.realpath(absolutePath), uploadsDir }
 }
 
 const ctx = (uploadsDir: string, clientId = 'c1') => ({ clientId, uploadsDir })
@@ -61,9 +65,9 @@ describe('materializeUploadRefs — 属于这次调用的 fileId 换成真实路
       ctx(up.uploadsDir),
     )
     expect(out.text).toBe(
-      `帮我改了\n--- 文件: 作业1.jpg ---\n绝对路径: ${up.absolutePath}\n再说一次 ${up.absolutePath}`,
+      `帮我改了\n--- 文件: 作业1.jpg ---\n绝对路径: ${up.resolvedPath}\n再说一次 ${up.resolvedPath}`,
     )
-    expect(out.resolved).toEqual([{ fileId: up.fileId, path: up.absolutePath, name: '作业1.jpg' }])
+    expect(out.resolved).toEqual([{ fileId: up.fileId, path: up.resolvedPath, name: '作业1.jpg' }])
     expect(out.unresolved).toEqual([])
   })
 
@@ -72,6 +76,7 @@ describe('materializeUploadRefs — 属于这次调用的 fileId 换成真实路
     const out = await materializeUploadRefs(`绝对路径: ${up.fileId}`, ctx(up.uploadsDir))
     expect(out.text).toBe(`绝对路径: ${up.fileId}\n\n${UNAVAILABLE_UPLOAD_NOTE}${up.fileId}`)
     expect(out.text).not.toContain(up.absolutePath)
+    expect(out.text).not.toContain(up.resolvedPath)
     expect(out.resolved).toEqual([])
     expect(out.unresolved).toEqual([up.fileId])
   })
