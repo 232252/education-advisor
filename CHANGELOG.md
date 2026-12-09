@@ -10,7 +10,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
-## [Unreleased]
+## [3.3.7-beta.26] — 2026-12-09
+
+> **给教师的一页导读**：这一版对应你说的「改卷模式 兼容性」，改了批改作业里三处一直别扭的地方。
+> **① 开批前一次把问题说全。** 以前点「开始 AI 批改」，模型不支持图片、没填 API Key、双评没配第二模型、第二模型没填密钥，这些是一处一处报的——改一处、再点一次，才知道下一处。现在同一条提示里全部列出来（用「；」分开）。
+> **② 「快改」和「极致 AI 模式」也会标出没把握的题。** 以前只有「标准」「双评」会给没把握的题打「待斟酌」，复核台「可疑的先看」的排序对另外两档不起作用。现在四档都会打；排序把「低」和「中」都算进去（以前只数「中」）。标记只影响复核的先后，不改分数、不拦发布。
+> **③ 手机原图、高清扫描件这类大图能直接批。** 单张超过 4MB 的卷面图，送模型之前自动压缩（长边不超过 4096）；以前这类卷可能整份失败，报的还是服务商的英文。没超的图原样送，正常卷的清晰度不受影响。
+> 另外两处小的：在对话里让 AI 建批改任务、没说用哪一档时，任务按「标准」记；英文界面里「批改口径」和「批改模式」两个下拉不再都叫 Grading mode。
+> **装之前要知道**：这一版是预发布版，应用里的「检查更新」不一定提示，需要到 GitHub 的 Releases 页下载安装包手动安装
+> （Windows 选 `Education-Advisor-Setup.exe`；Gitee 镜像放不下安装包，要来 GitHub 下）。
 
 ### Changed
 
@@ -36,6 +44,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - 极致档 `markArbitratedConfidence`（`extreme-pipeline.ts`）：核验点名的题标 `medium`；意见没点名题目、或核验没通过却一条意见都没给时全标；
   同一道题被多条意见点名不算整卷存疑；`low` 不降级。
 - 测试：新增 `grading-image-budget`（10 例）与 `grading-setup-problems`（5 例），四个既有文件加 23 例；变异检查 22 条全杀。
+
+### Known issues
+
+- **「待斟酌」是模型自己报的把握**，标得准不准还没有在真实卷面上核对过；它只影响复核的先后，不影响分数与发布。
+- 日常作业模式、一键全包与批完汇报、手机与平板布局、HEIC / TIFF 导入在后面几版，这一版还没有。
 
 ## [3.3.7-beta.25] — 2026-12-09
 
@@ -969,7 +982,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.25...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.26...HEAD
+[3.3.7-beta.26]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.25...v3.3.7-beta.26
 [3.3.7-beta.25]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.24...v3.3.7-beta.25
 [3.3.7-beta.24]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.23...v3.3.7-beta.24
 [3.3.7-beta.23]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.22...v3.3.7-beta.23
