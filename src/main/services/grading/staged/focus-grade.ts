@@ -6,20 +6,31 @@
 // =============================================================
 
 import { markScoreFromSelection } from '@shared/grading-helpers'
-import type { AiQuestionResult, GradingStrictness, PresetMark, RubricQuestion } from '@shared/types'
+import type {
+  AiQuestionResult,
+  GradingStrictness,
+  GradingTaskKind,
+  PresetMark,
+  RubricQuestion,
+} from '@shared/types'
 import { parseJsonObject } from '../../../utils/json-repair'
 import { parseAnnotationBox, parseDeductions } from '../annotation'
 import {
   formatPresetMarks,
   gradingModeLabel,
+  kindRules,
   MODE_RULES,
   normalizeGradingMode,
 } from '../prompt-shared'
 
 // ===== 逐题聚焦批改 =====
 
-/** 单题聚焦批改 prompt: 该题量规 + 口径规则 + 单对象 JSON 契约 */
-export function buildStagedGradePrompt(q: RubricQuestion, mode: GradingStrictness): string {
+/** 单题聚焦批改 prompt: 该题量规 + 口径规则(给分松紧 + 任务类型) + 单对象 JSON 契约 */
+export function buildStagedGradePrompt(
+  q: RubricQuestion,
+  mode: GradingStrictness,
+  kind: GradingTaskKind = 'exam',
+): string {
   const m = normalizeGradingMode(mode)
   const hasMarks = (q.presetMarks?.length ?? 0) > 0
   return [
@@ -30,6 +41,7 @@ export function buildStagedGradePrompt(q: RubricQuestion, mode: GradingStrictnes
     '',
     `批改口径: ${gradingModeLabel(m)}模式`,
     ...MODE_RULES[m],
+    ...kindRules(kind),
     '',
     '输出格式(只输出一个 JSON 对象):',
     hasMarks

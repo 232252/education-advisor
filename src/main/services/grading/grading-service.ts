@@ -10,12 +10,14 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { PageQuad } from '@shared/grading-geometry'
+import { isHomeworkTask, normalizeGradingKind } from '@shared/grading-helpers'
 import type {
   AiGradeResult,
   GradingPaper,
   GradingStrategy,
   GradingStrictness,
   GradingTask,
+  GradingTaskKind,
   GradingTaskStatus,
   OverlayPrintSettings,
   PaperIdentityRecord,
@@ -41,11 +43,13 @@ import {
 } from './storage-layout'
 import {
   assertExamDate,
+  assertGradingKind,
   assertGradingMode,
   assertGradingStrategy,
   assertPaperId,
   assertTaskId,
   newGradingId,
+  normalizeHomeworkBrief,
   validateRubric,
 } from './task-guards'
 
@@ -212,6 +216,10 @@ class GradingService {
     examDate?: string
     gradingMode?: GradingStrictness
     gradingStrategy?: GradingStrategy
+    /** 任务类型(缺省 exam);homework=日常作业 */
+    kind?: GradingTaskKind
+    /** 日常作业的作业要求(可没有) */
+    homeworkBrief?: string
     rubric?: RubricQuestion[]
   }): Promise<GradingTask> {
     if (!input?.name || typeof input.name !== 'string' || input.name.trim().length === 0) {
@@ -222,6 +230,9 @@ class GradingService {
     }
     assertGradingMode(input.gradingMode)
     assertGradingStrategy(input.gradingStrategy)
+    assertGradingKind(input.kind)
+    const homeworkBrief = normalizeHomeworkBrief(input.homeworkBrief)
+    const kind: GradingTaskKind = input.kind ?? 'exam'
     // batch97: 发布链直取 task.examDate 入 exams.json,入口同考试口径拒非法值
     assertExamDate(input.examDate)
     const rubric = input.rubric ?? []
@@ -238,7 +249,10 @@ class GradingService {
       examDate: input.examDate,
       status: 'draft',
       gradingMode: input.gradingMode,
-      gradingStrategy: input.gradingStrategy,
+      // 日常作业量大、不发布成绩: 没选档位时默认快改(考试卷的缺省仍是 standard,由读取侧归一)
+      gradingStrategy: input.gradingStrategy ?? (kind === 'homework' ? 'fast' : undefined),
+      kind,
+      homeworkBrief,
       rubric,
       papers: [],
       createdAt: now,
@@ -266,6 +280,8 @@ class GradingService {
         | 'examDate'
         | 'gradingMode'
         | 'gradingStrategy'
+        | 'kind'
+        | 'homeworkBrief'
         | 'rubric'
       >
     >,
@@ -281,6 +297,20 @@ class GradingService {
           throw new Error('已有批改结果,量规锁定(如需修改请新建任务)')
         }
         validateRubric(patch.rubric)
+      }
+      if (patch.kind !== undefined) {
+        assertGradingKind(patch.kind)
+        // 考试卷的成绩进学业分析、日常作业不发布: 已有批改结果后改类型,这些结果的去向就自相矛盾
+        if (
+          patch.kind !== normalizeGradingKind(task.kind) &&
+          (task.status === 'review' || task.status === 'published')
+        ) {
+          throw new Error('已有批改结果,任务类型不可修改(如需修改请新建任务)')
+        }
+        task.kind = patch.kind
+      }
+      if (patch.homeworkBrief !== undefined) {
+        task.homeworkBrief = normalizeHomeworkBrief(patch.homeworkBrief)
       }
       if (patch.gradingMode !== undefined) {
         assertGradingMode(patch.gradingMode)
@@ -314,9 +344,92 @@ class GradingService {
         assertExamDate(patch.examDate)
         task.examDate = patch.examDate
       }
-      if (patch.rubric !== undefined) task.rubric = patch.rubric
+      if (patch.rubric !== undefined) {
+        task.rubric = patch.rubric
+        // 教师动手改过评分标准,之后就不再是「AI 拟定」的了
+        task.rubricDraftedByAi = undefined
+      }
       task.updatedAt = new Date().toISOString()
       await atomicWrite(this.taskPath(id), JSON.stringify(task, null, 2))
+      return task
+    })
+  }
+
+  /** 日常作业专属的操作入口: 别的任务类型一律拒绝 */
+  private assertHomework(task: GradingTask, action: string): void {
+    if (!isHomeworkTask(task)) throw new Error(`只有日常作业可以${action}`)
+  }
+
+  /**
+   * 日常作业: 把 AI 从学生作业拟定的评分标准写进量规,并标上「AI 拟定」。
+   * 由批改作业在开批后调用(任务处于 grading 态,所以这里不拦 grading);
+   * 一条题目都没有算拟定失败,由调用方让任务回到就绪。
+   */
+  async saveAiDraftedRubric(taskId: string, rubric: RubricQuestion[]): Promise<GradingTask> {
+    assertTaskId(taskId)
+    if (!Array.isArray(rubric) || rubric.length === 0) {
+      throw new Error('没有拟定出任何题目')
+    }
+    validateRubric(rubric)
+    return this.withTaskLock(taskId, async () => {
+      const task = await this.getTask(taskId)
+      this.assertHomework(task, '由 AI 拟定评分标准')
+      task.rubric = rubric
+      task.rubricDraftedByAi = true
+      task.updatedAt = new Date().toISOString()
+      await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
+      return task
+    })
+  }
+
+  /** 日常作业: 讲评建议落库(批改作业收尾时写,任务处于 grading 态);空白表示清掉 */
+  async saveHomeworkNotes(taskId: string, notes: string): Promise<GradingTask> {
+    assertTaskId(taskId)
+    if (typeof notes !== 'string') throw new Error('讲评建议必须是字符串')
+    return this.withTaskLock(taskId, async () => {
+      const task = await this.getTask(taskId)
+      this.assertHomework(task, '写讲评建议')
+      const trimmed = notes.trim()
+      task.homeworkNotes = trimmed.length > 0 ? trimmed : undefined
+      task.updatedAt = new Date().toISOString()
+      await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
+      return task
+    })
+  }
+
+  /**
+   * 日常作业换标准重批: 量规换成新的一份,清掉全部批改结果与复核,任务回到就绪。
+   * 已有的分数对应的是旧标准的题目 id,留着会与量规对不上 —— 考试卷只能新建任务,
+   * 日常作业的标准常由 AI 拟定、教师批完后才发现要改,所以给这条路。
+   * 还没批过的任务(draft / ready)等同于直接改量规。
+   */
+  async replaceHomeworkRubric(taskId: string, rubric: RubricQuestion[]): Promise<GradingTask> {
+    assertTaskId(taskId)
+    if (!Array.isArray(rubric) || rubric.length === 0) {
+      throw new Error('评分标准不能没有题目')
+    }
+    validateRubric(rubric)
+    return this.withTaskLock(taskId, async () => {
+      const task = await this.getTask(taskId)
+      if (task.status === 'grading') throw new Error('AI 批改进行中,任务不可编辑')
+      this.assertHomework(task, '换标准重批')
+      if (task.status === 'published') throw new Error('任务已发布,不可换标准重批')
+      task.rubric = rubric
+      task.rubricDraftedByAi = undefined
+      task.homeworkNotes = undefined
+      for (const paper of task.papers) {
+        paper.ai = undefined
+        paper.aiSecondary = undefined
+        paper.disputedQuestions = undefined
+        paper.review = undefined
+        paper.error = undefined
+        if (paper.status === 'graded' || paper.status === 'failed') {
+          paper.status = paper.studentName === null ? 'unassigned' : 'pending'
+        }
+      }
+      if (task.status === 'review') task.status = 'ready'
+      task.updatedAt = new Date().toISOString()
+      await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
       return task
     })
   }

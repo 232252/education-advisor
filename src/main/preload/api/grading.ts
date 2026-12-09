@@ -10,7 +10,7 @@ import type {
 } from '@shared/api/grading'
 import * as IPC from '@shared/ipc-channels'
 import { ipcInvoke } from '@shared/ipc-runtime'
-import type { GradingTaskStatus, TeacherReview } from '@shared/types'
+import type { GradingTaskStatus, RubricQuestion, TeacherReview } from '@shared/types'
 import { subscribe } from './subscribe'
 
 export const gradingApi: GradingAPI = {
@@ -75,6 +75,14 @@ export const gradingApi: GradingAPI = {
   extractRubric: (refs: GradingFileRef[]) => ipcInvoke(IPC.IPC_GRADING_EXTRACT_RUBRIC, refs),
   // [w] 评分标准自动细化: 参考答案→逐题扣分点(纯文本模型,无状态)
   refineRubric: (questions) => ipcInvoke(IPC.IPC_GRADING_REFINE_RUBRIC, questions),
+  // [w] 日常作业换标准重批(清掉已有批改结果与复核,任务回到就绪;考试卷拒绝)
+  replaceRubric: (taskId: string, rubric: RubricQuestion[]) =>
+    ipcInvoke(
+      IPC.IPC_GRADING_REPLACE_RUBRIC,
+      { idempotencyKey: crypto.randomUUID() },
+      taskId,
+      rubric,
+    ),
   // [w] 从卷面手写姓名/编号识别归属(视觉模型;唯一命中才自动指派)
   identifyPapers: (taskId, roster) => ipcInvoke(IPC.IPC_GRADING_IDENTIFY_PAPERS, taskId, roster),
   // [w] 套打回写: 全任务定位四点检测(CV→AI 自动链)
@@ -90,8 +98,8 @@ export const gradingApi: GradingAPI = {
   // [w] 套打回写: 母版标定
   calibrateOverlayTemplate: (taskId, refs) =>
     ipcInvoke(IPC.IPC_GRADING_CALIBRATE_TEMPLATE, taskId, refs),
-  // [w] 成绩汇总 CSV Host 导出任务(一次性受控下载 ticket)
-  exportSummaryCsv: (taskId: string, opts?: { fileName?: string }) =>
+  // [w] 成绩汇总 CSV Host 导出任务(一次性受控下载 ticket;日常作业传名单才报未交)
+  exportSummaryCsv: (taskId: string, opts?: { fileName?: string; rosterNames?: string[] }) =>
     ipcInvoke(IPC.IPC_GRADING_EXPORT_SUMMARY_CSV, taskId, opts),
   // [w] 逐页批注 PDF Host 任务(隐藏窗口 + 精确纸型)
   exportAnnotatedPdf: (taskId: string, opts: GradingPrintOptions) =>

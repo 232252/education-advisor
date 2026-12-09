@@ -78,6 +78,7 @@ import {
   resolveGradingModelIds,
 } from '../../src/main/services/grading/grading-pipeline'
 import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_EDGE } from '../../src/main/services/grading/image-budget'
+import { HOMEWORK_RULES } from '../../src/main/services/grading/prompt-shared'
 
 const RUBRIC = [
   { id: 'q-1', title: '选择题', fullMark: 30, order: 1, referenceAnswer: '1-5 BACDA' },
@@ -171,6 +172,19 @@ describe('buildGradingPrompt', () => {
     expect(prompt).toContain('仅主观题')
     expect(prompt).toContain('30 字以内')
     expect(prompt).toContain('客观题(选择/填空/判断)不要写 comment')
+  })
+
+  it('任务类型: 日常作业注入作业口径,考试卷(含缺省/非法值)不注入', () => {
+    const homework = buildGradingPrompt(RUBRIC, 'normal', 'homework')
+    for (const rule of HOMEWORK_RULES) expect(homework).toContain(rule)
+    // 作业口径排在给分松紧口径之后,与它并列
+    expect(homework.indexOf('批改口径: 正常模式')).toBeLessThan(homework.indexOf(HOMEWORK_RULES[0]))
+    // 'quiz' 是故意带的非法值: 按考试卷处理
+    const examKinds = [undefined, 'exam', 'quiz'] as Parameters<typeof buildGradingPrompt>[2][]
+    for (const kind of examKinds) {
+      const exam = buildGradingPrompt(RUBRIC, 'normal', kind)
+      for (const rule of HOMEWORK_RULES) expect(exam).not.toContain(rule)
+    }
   })
 
   it('有评分点时注入 marks 契约并从满分加减', () => {

@@ -220,6 +220,8 @@ export const IPC_GRADING_PUBLISH = 'grading:publish'
 export const IPC_GRADING_EXTRACT_RUBRIC = 'grading:extract-rubric'
 // 评分标准自动细化: 参考答案→逐题扣分点(纯文本模型,无状态不落盘)
 export const IPC_GRADING_REFINE_RUBRIC = 'grading:refine-rubric'
+// 日常作业换标准重批: 量规换成新的一份,清掉已有批改结果与复核,任务回到就绪
+export const IPC_GRADING_REPLACE_RUBRIC = 'grading:replace-rubric'
 // 从卷面手写姓名/编号识别归属(视觉模型;唯一命中才自动指派)
 export const IPC_GRADING_IDENTIFY_PAPERS = 'grading:identify-papers'
 // 套打回写: 全任务定位四点检测(CV→AI 自动链,结果落库)

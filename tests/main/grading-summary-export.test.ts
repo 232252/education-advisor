@@ -30,7 +30,7 @@ function paperOf(
       questions: scores
         .map((s, i) => (s === null ? null : { questionId: `q-${i + 1}`, score: s }))
         .filter((q): q is { questionId: string; score: number } => q !== null),
-      totalScore: scores.reduce((sum, s) => sum + (s ?? 0), 0),
+      totalScore: scores.reduce<number>((sum, s) => sum + (s ?? 0), 0),
       model: { provider: 'p', model: 'm' },
       finishedAt: '2026-01-01T00:00:00Z',
     },
@@ -164,5 +164,104 @@ describe('medianOf', () => {
     expect(medianOf([1, 2, 3, 4])).toBe(2.5)
     expect(medianOf([10])).toBe(10)
     expect(medianOf([])).toBeNull()
+  })
+})
+
+describe('buildSummaryCsv — 日常作业', () => {
+  /** 没有 AI 结果的卷(未归组 / 批改失败) */
+  function plainPaper(id: string, studentName: string | null, status: GradingPaper['status']): GradingPaper {
+    return {
+      id,
+      studentName,
+      files: [{ name: `${id}.jpg`, storedName: `${id}.jpg`, mime: 'image/jpeg', bytes: 10 }],
+      uploadedAt: '2026-01-01T00:00:00Z',
+      status,
+    }
+  }
+  function homeworkOf(notes?: string): GradingTask {
+    const task = taskOf([
+      paperOf('p-1', '张三', [30, 12]),
+      paperOf('p-2', '李四', [0, 20]),
+      paperOf('p-3', '王五', [30, 20]),
+    ])
+    // 已交 = 有归属且有扫描件;本文件的 paperOf 不带文件,这里补上
+    for (const paper of task.papers) paper.files = plainPaper(paper.id, paper.studentName, 'graded').files
+    task.kind = 'homework'
+    if (notes) task.homeworkNotes = notes
+    return task
+  }
+  const ROSTER = ['张三', '李四', '王五', '赵六', '钱七']
+
+  it('考试卷的导出不受影响: 传不传名单都和以前逐字相同', () => {
+    const task = taskOf([paperOf('p-1', '张三', [28, 15])])
+    expect(buildSummaryCsv(task, { rosterNames: ROSTER })).toBe(buildSummaryCsv(task))
+    expect(buildSummaryCsv(task)).toContain('分数段')
+    expect(buildSummaryCsv(task)).not.toContain('作业汇总')
+  })
+
+  it('逐题表与统计照旧,后面追加 作业汇总 / 按题情况 / 订正清单 / 讲评建议', () => {
+    const csv = buildSummaryCsv(homeworkOf('第 2 题单位换算要多讲。'), { rosterNames: ROSTER })
+    expect(csv.startsWith('\uFEFF序号,姓名,1.选择题,2.计算题,总分,缺题数,批语')).toBe(true)
+    expect(csv).toContain('1,张三,30,12,42,0,')
+    const lines = csv.split('\r\n')
+    expect(lines).toContain('作业汇总')
+    expect(lines).toContain('已交,3 人,张三、李四、王五')
+    expect(lines).toContain('未交,2 人,赵六、钱七')
+    expect(lines).toContain('讲评建议,第 2 题单位换算要多讲。')
+    // 按题: 序号,题目,满分,已批份数,没得满分人数,其中0分人数,没得满分比例
+    expect(lines).toContain('1,选择题,30,3,1,1,33.3%')
+    expect(lines).toContain('2,计算题,20,3,1,0,33.3%')
+    expect(lines).toContain('张三,计算题')
+    expect(lines).toContain('李四,选择题')
+    // 王五全对,不在订正清单里
+    expect(lines.filter((line) => line.startsWith('王五'))).toEqual([])
+  })
+
+  it('没给名单时未交写「未统计(没有名单)」; 名单里都交了才写「无」', () => {
+    const noRoster = buildSummaryCsv(homeworkOf(), { rosterNames: [] }).split('\r\n')
+    expect(noRoster).toContain('未交,未统计(没有名单)')
+    expect(noRoster).not.toContain('未交,无')
+    const allIn = buildSummaryCsv(homeworkOf(), { rosterNames: ['张三', '李四', '王五'] }).split('\r\n')
+    expect(allIn).toContain('未交,无')
+    expect(allIn).toContain('已交,3 人,张三、李四、王五')
+  })
+
+  it('一份都还没批时订正清单写「还没有批改结果」,不写「无」', () => {
+    const task = homeworkOf()
+    for (const paper of task.papers) {
+      delete paper.ai
+      paper.status = 'pending'
+    }
+    const lines = buildSummaryCsv(task, { rosterNames: ROSTER }).split('\r\n')
+    expect(lines[lines.indexOf('订正清单') + 1]).toBe('还没有批改结果')
+    // 批过且全对才是「无」(王五两题都满分)
+    const allCorrect = homeworkOf()
+    allCorrect.papers = [allCorrect.papers[2]!]
+    const graded = buildSummaryCsv(allCorrect, { rosterNames: ROSTER }).split('\r\n')
+    expect(graded[graded.indexOf('订正清单') + 1]).toBe('无')
+  })
+
+  it('认不出是谁的卷与批改失败的份数单列', () => {
+    const task = homeworkOf()
+    task.papers.push(plainPaper('p-4', null, 'unassigned'))
+    task.papers.push(plainPaper('p-5', '孙八', 'failed'))
+    const lines = buildSummaryCsv(task, { rosterNames: ROSTER }).split('\r\n')
+    expect(lines).toContain('未归组,1 份')
+    expect(lines).toContain('批改失败,1 份')
+  })
+
+  it('没有讲评建议时写明「还没有」; 作业不按考试分档,没有分数段', () => {
+    const csv = buildSummaryCsv(homeworkOf(), { rosterNames: ROSTER })
+    expect(csv).toContain('讲评建议,(还没有)')
+    expect(csv).not.toContain('分数段')
+  })
+
+  it('讲评建议里的换行与引号按 CSV 规则转义,以 = 开头的名字被中和', () => {
+    const task = homeworkOf('先讲第 2 题。\n"单位换算"是共性问题')
+    task.papers[0]!.studentName = '=SUM(1,2)'
+    const csv = buildSummaryCsv(task, { rosterNames: ['=SUM(1,2)'] })
+    expect(csv).toContain('"先讲第 2 题。\n""单位换算""是共性问题"')
+    expect(csv).toContain("'=SUM(1,2)")
+    expect(csv).not.toContain('\n=SUM')
   })
 })

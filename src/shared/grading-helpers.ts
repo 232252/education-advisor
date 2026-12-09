@@ -10,6 +10,7 @@ import type {
   AiQuestionResult,
   GradingPaper,
   GradingStrategy,
+  GradingTaskKind,
   PresetMark,
   PrintDuplexMode,
   PrintOrder,
@@ -125,6 +126,23 @@ export function normalizeGradingStrategy(v: unknown): GradingStrategy {
   return typeof v === 'string' && (GRADING_STRATEGIES as string[]).includes(v)
     ? (v as GradingStrategy)
     : 'standard'
+}
+
+// ===== 任务类型(考试卷 / 日常作业) =====
+
+/** 合法任务类型 */
+export const GRADING_TASK_KINDS: readonly GradingTaskKind[] = ['exam', 'homework']
+
+/** 归一任务类型;旧任务没有 kind、或值非法,一律按考试卷(不迁移历史数据) */
+export function normalizeGradingKind(kind: unknown): GradingTaskKind {
+  return typeof kind === 'string' && (GRADING_TASK_KINDS as string[]).includes(kind)
+    ? (kind as GradingTaskKind)
+    : 'exam'
+}
+
+/** 是否日常作业任务(不发布成绩,只出作业汇总) */
+export function isHomeworkTask(task: { kind?: GradingTaskKind | null }): boolean {
+  return normalizeGradingKind(task.kind) === 'homework'
 }
 
 /**

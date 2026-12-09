@@ -15,7 +15,7 @@
 // =============================================================
 
 import { isRealIsoDate } from '@shared/academic-time'
-import { GRADING_STRATEGIES } from '@shared/grading-helpers'
+import { GRADING_STRATEGIES, GRADING_TASK_KINDS } from '@shared/grading-helpers'
 import { truncateUtf8Safe, truncateUtf16Safe, utf8ByteLength } from '@shared/text-truncate'
 import type { GradingStrictness, RubricQuestion } from '@shared/types'
 import { GRADING_MODES } from './prompt-shared'
@@ -44,6 +44,30 @@ export function assertGradingStrategy(strategy: unknown): void {
   if (strategy !== undefined && !(GRADING_STRATEGIES as string[]).includes(strategy as string)) {
     throw new Error(`非法批改模式: ${String(strategy)}(${GRADING_STRATEGIES.join('/')})`)
   }
+}
+
+/** 校验任务类型;undefined 放行(缺省 exam),非法值抛错 */
+export function assertGradingKind(kind: unknown): void {
+  if (kind !== undefined && !(GRADING_TASK_KINDS as readonly string[]).includes(kind as string)) {
+    throw new Error(`非法任务类型: ${String(kind)}(${GRADING_TASK_KINDS.join('/')})`)
+  }
+}
+
+/** 作业要求上限(字符): 给模型的一两句话,不是作业本正文 */
+export const HOMEWORK_BRIEF_MAX_CHARS = 500
+
+/**
+ * 归一作业要求: 字符串则去首尾空白,超过上限抛错;空串归一为「没有」(undefined)。
+ * undefined 表示不改/不写; null 或别的类型一律拒绝(入口只认字符串)。
+ */
+export function normalizeHomeworkBrief(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new Error('作业要求必须是字符串')
+  const trimmed = value.trim()
+  if (trimmed.length > HOMEWORK_BRIEF_MAX_CHARS) {
+    throw new Error(`作业要求最多 ${HOMEWORK_BRIEF_MAX_CHARS} 字(现在 ${trimmed.length} 字)`)
+  }
+  return trimmed.length > 0 ? trimmed : undefined
 }
 
 /** 任务 id 白名单(防路径拼接攻击) */

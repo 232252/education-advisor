@@ -119,6 +119,19 @@ function parseRoster(v: unknown): StudentCandidate[] {
   return out
 }
 
+/** 导出作业汇总时给的班级名单(「未交」只能从名单算出来): 非数组当作没给;去空白、去重、限长 */
+function parseRosterNames(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  const out: string[] = []
+  for (const name of v.slice(0, 2000)) {
+    if (typeof name !== 'string') continue
+    const trimmed = name.trim()
+    if (trimmed.length === 0 || trimmed.length > 100 || out.includes(trimmed)) continue
+    out.push(trimmed)
+  }
+  return out
+}
+
 export function registerGradingHandlers(win: BrowserWindow): void {
   handleIpc(IPC.IPC_GRADING_LIST, async () => ({
     success: true,
@@ -331,6 +344,18 @@ export function registerGradingHandlers(win: BrowserWindow): void {
     }
   })
 
+  // 日常作业换标准重批(轻校验;结构、任务类型与状态在 grading-service.replaceHomeworkRubric 深校验)
+  handleIpc(IPC.IPC_GRADING_REPLACE_RUBRIC, async (_e, taskId: string, rubric: unknown) => {
+    if (typeof taskId !== 'string' || taskId.length === 0) {
+      throw new Error('taskId 必须是非空字符串')
+    }
+    if (!Array.isArray(rubric)) throw new Error('rubric 必须是数组')
+    return {
+      success: true,
+      data: await gradingService.replaceHomeworkRubric(taskId, rubric as RubricQuestion[]),
+    }
+  })
+
   handleIpc(IPC.IPC_GRADING_IDENTIFY_PAPERS, async (_e, taskId: string, roster: unknown) => {
     if (typeof taskId !== 'string' || taskId.length === 0) {
       throw new Error('taskId 必须是非空字符串')
@@ -429,7 +454,12 @@ export function registerGradingHandlers(win: BrowserWindow): void {
     const fileName = typeof o.fileName === 'string' ? o.fileName : undefined
     return {
       success: true,
-      data: await printService.exportSummaryCsv(taskId, fileName, ownerOf(e)),
+      data: await printService.exportSummaryCsv(
+        taskId,
+        fileName,
+        ownerOf(e),
+        parseRosterNames(o.rosterNames),
+      ),
     }
   })
 

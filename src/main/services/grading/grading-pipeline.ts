@@ -10,6 +10,7 @@ import type { Api, Message, Model } from '@main/services/llm-contracts'
 
 import { getEnvApiKey } from '@earendil-works/pi-ai/compat'
 import {
+  isHomeworkTask,
   markScoreFromSelection,
   mergeDualResults,
   normalizeGradingStrategy,
@@ -24,6 +25,7 @@ import type {
   GradingStrategy,
   GradingStrictness,
   GradingTask,
+  GradingTaskKind,
   RubricQuestion,
   UnifiedSettings,
 } from '@shared/types'
@@ -40,6 +42,7 @@ import { settingsService } from '../settings-service'
 import { parseAnnotationBox, parseDeductions } from './annotation'
 import { gradePaperExtreme } from './extreme-pipeline'
 import { gradingService } from './grading-service'
+import { draftHomeworkRubric, generateHomeworkNotes } from './homework'
 import { loadPaperImageParts } from './image-budget'
 import { completeGradingCall } from './llm-call'
 import { parseLlmJson } from './llm-json'
@@ -47,6 +50,7 @@ import { extractAssistantResult } from './llm-message'
 import {
   formatPresetMarks,
   gradingModeLabel,
+  kindRules,
   MODE_RULES,
   normalizeGradingMode,
 } from './prompt-shared'
@@ -111,6 +115,8 @@ export interface GradingProgressPayload {
   gradedCount?: number
   failedCount?: number
   aborted?: boolean
+  /** phase=failed / done: 失败的是「AI 拟定作业标准」这一步(任务回到就绪),不是某一份卷 */
+  prepare?: boolean
   /** phase=stage: 分阶段批改的当前批次(如「定位每题作答区域」「批改 三、计算题」) */
   stage?: string
   stageIndex?: number
@@ -160,10 +166,11 @@ export function resolveSecondaryGradingModelIds(
   return null
 }
 
-/** 构造批改 system prompt: 量规 + 批改口径 + 严格 JSON 契约(红笔痕迹口径) */
+/** 构造批改 system prompt: 量规 + 批改口径 + 严格 JSON 契约(红笔痕迹口径); 日常作业另加作业口径 */
 export function buildGradingPrompt(
   rubric: RubricQuestion[],
   mode: GradingStrictness = 'normal',
+  kind: GradingTaskKind = 'exam',
 ): string {
   // 历史任务/手改 JSON 可能缺字段或带非法值 — 一律回落正常口径
   const m = normalizeGradingMode(mode)
@@ -187,6 +194,7 @@ export function buildGradingPrompt(
     '',
     `批改口径: ${gradingModeLabel(m)}模式`,
     ...MODE_RULES[m],
+    ...kindRules(kind),
     '',
     '输出格式（questions 必须覆盖量规每一个 id）:',
     hasMarks
@@ -333,7 +341,7 @@ async function gradePaperOnce(
   const assistant = await completeGradingCall(
     model,
     {
-      systemPrompt: buildGradingPrompt(task.rubric, task.gradingMode ?? 'normal'),
+      systemPrompt: buildGradingPrompt(task.rubric, task.gradingMode ?? 'normal', task.kind),
       messages,
     },
     {
@@ -524,10 +532,31 @@ function resolveGradingExecution(task: GradingTask) {
 }
 
 /**
+ * 日常作业批完写讲评建议: 按题统计 + 名单 → 一小段文字,落进 task.homeworkNotes。
+ * 只是锦上添花的一步 —— 失败只记日志,不影响批改结果与任务状态。
+ */
+async function writeHomeworkNotes(
+  taskId: string,
+  rosterNames: string[],
+  model: Model<Api>,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<void> {
+  try {
+    const latest = await gradingService.getTask(taskId)
+    const notes = await generateHomeworkNotes(latest, rosterNames, model, apiKey, signal)
+    if (notes.length > 0) await gradingService.saveHomeworkNotes(taskId, notes)
+  } catch (err) {
+    log('warn', 'grading', `homework notes failed: ${taskId}: ${errText(err)}`)
+  }
+}
+
+/**
  * 启动整批 AI 批改(异步作业,立即返回):
  * ready|review → grading → (可选)卷面归组 → 逐份 pending/failed 试卷 → review。
  * 失败试卷记录 error,可再次 run(仅重试 failed/pending)。
  * 识别与批改都在作业内执行,invoke 只做同步校验;进度经 grading:progress,可 abort。
+ * 日常作业没有量规时,归组之后先「AI 拟定作业标准」(失败则回到就绪),再逐份批改。
  */
 export async function startGrading(
   taskId: string,
@@ -555,12 +584,18 @@ export async function startGrading(
   let secondIds: ReturnType<typeof resolveGradingExecution>['secondIds']
   let model2: ReturnType<typeof resolveGradingExecution>['model2']
   let apiKey2: string | undefined
+  /** 日常作业: 不自动发布成绩,批完写一段讲评建议 */
+  let homework = false
+  /** 日常作业且没有量规: 批改作业里先由 AI 从学生作业拟定评分标准 */
+  let needsDraft = false
   try {
     task = await gradingService.getTask(taskId)
     if (task.status !== 'ready' && task.status !== 'review') {
       throw new Error(`任务状态 ${task.status} 不能开始批改(需先标记就绪)`)
     }
-    if (task.rubric.length === 0) {
+    homework = isHomeworkTask(task)
+    needsDraft = homework && task.rubric.length === 0
+    if (task.rubric.length === 0 && !homework) {
       throw new Error('量规为空,请先录入题目与评分标准')
     }
     unassigned = task.papers.filter((p) => p.studentName === null)
@@ -595,6 +630,8 @@ export async function startGrading(
     let cacheWrite = 0
     let inputTokens = 0
     let targets = pendingNow
+    // 「AI 拟定作业标准」失败的原因: 没有标准就不批,收尾时任务回到就绪
+    let prepareError: string | undefined
     try {
       if (willIdentify) {
         const { identifyUnassignedPapers } = await import('./identify-papers')
@@ -622,6 +659,31 @@ export async function startGrading(
           targets = latest.papers.filter(
             (p) => p.studentName !== null && (p.status === 'pending' || p.status === 'failed'),
           )
+        }
+      }
+
+      if (!aborted && needsDraft) {
+        pushProgress(win, {
+          taskId,
+          phase: 'stage',
+          stage: 'AI 正在拟定作业标准',
+          stageIndex: 0,
+          stageTotal: 0,
+          total: targets.length,
+        })
+        try {
+          const latest = await gradingService.getTask(taskId)
+          const rubric = await draftHomeworkRubric(latest, model, apiKey, controller.signal)
+          await gradingService.saveAiDraftedRubric(taskId, rubric)
+        } catch (err) {
+          if (controller.signal.aborted) {
+            aborted = true
+          } else {
+            prepareError = errText(err)
+            log('warn', 'grading', `homework rubric draft failed: ${taskId}: ${prepareError}`)
+            targets = []
+            pushProgress(win, { taskId, phase: 'failed', prepare: true, error: prepareError })
+          }
         }
       }
 
@@ -713,6 +775,17 @@ export async function startGrading(
           }
         }
       }
+
+      // 日常作业: 批完写一段讲评建议(一次纯文本调用);写不出来不影响批改结果
+      if (!aborted && !prepareError && homework && gradedCount > 0) {
+        await writeHomeworkNotes(
+          taskId,
+          roster.map((s) => s.name),
+          model,
+          apiKey,
+          controller.signal,
+        )
+      }
     } finally {
       // batch174: 只清自己那份占位,不误删后续运行的 controller
       if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
@@ -727,7 +800,8 @@ export async function startGrading(
           await gradingService.setStatus(taskId, 'ready')
         } else {
           await gradingService.setStatus(taskId, 'review')
-          if (opts?.autoPublish && gradedCount > 0 && !aborted) {
+          // 日常作业不发布成绩(publishTask 也会拦,这里直接不去调)
+          if (opts?.autoPublish && gradedCount > 0 && !aborted && !homework) {
             try {
               const published = await gradingService.publishTask(taskId)
               invalidateOnExamsWrite()
@@ -754,6 +828,8 @@ export async function startGrading(
         gradedCount,
         failedCount,
         aborted,
+        // 拟定失败的原因随收尾事件一起给: 界面在收尾后只显示这一条
+        ...(prepareError !== undefined ? { error: prepareError, prepare: true } : {}),
       })
       log(
         'info',
@@ -816,11 +892,14 @@ export async function regradePapers(
   let apiKey: string | undefined
   let model2: ReturnType<typeof resolveGradingExecution>['model2']
   let apiKey2: string | undefined
+  /** 日常作业: 重改结束后重写讲评建议 */
+  let homework = false
   try {
     ids = [...new Set(paperIds)].filter((id) => typeof id === 'string' && id.length > 0)
     if (ids.length === 0) throw new Error('没有要重改的试卷')
     const task = await gradingService.getTask(taskId)
     if (task.status === 'grading') throw new Error('任务正在批改中,不能重改')
+    homework = isHomeworkTask(task)
     if (task.rubric.length === 0)
       throw new Error('量规为空,无法重改')
 
@@ -983,6 +1062,10 @@ export async function regradePapers(
             error: message,
           })
         }
+      }
+      // 日常作业: 分数变了讲评建议也要跟着变(失败只记日志;这里没有名单,不报未交)
+      if (!aborted && homework && gradedCount > 0) {
+        await writeHomeworkNotes(taskId, [], model, apiKey, controller.signal)
       }
       if (aborted) {
         // 未轮到的卷恢复重改前原状

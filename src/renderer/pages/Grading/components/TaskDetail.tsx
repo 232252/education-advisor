@@ -6,7 +6,13 @@
 // =============================================================
 
 import type { GradingRosterEntry } from '@shared/api/grading'
-import { cleanPresetMarks, normalizeGradingStrategy, reviewPriority } from '@shared/grading-helpers'
+import {
+  cleanPresetMarks,
+  normalizeGradingKind,
+  normalizeGradingStrategy,
+  reviewPriority,
+} from '@shared/grading-helpers'
+import { buildHomeworkStats } from '@shared/homework-summary'
 import type {
   EAAStudent,
   GradingProgressEvent,
@@ -30,6 +36,7 @@ import { useClassStore } from '../../../stores/class/store'
 import { useGradingMarksPrint } from '../hooks/useGradingMarksPrint'
 import { progressPercent } from '../lib/progress'
 import { ExtremeAiConfirmDialog, useExtremeStrategyGate } from './ExtremeAiConfirm'
+import { HomeworkSummaryCard } from './HomeworkSummaryCard'
 import { PapersTable } from './PapersTable'
 import { ReviewWorkbench } from './ReviewWorkbench'
 import { RubricEditor } from './RubricEditor'
@@ -90,6 +97,8 @@ interface TaskDetailProps {
   onRefresh: () => Promise<void>
   onPublish: (taskId: string) => Promise<boolean>
   onSaveReview: (taskId: string, paperId: string, review: TeacherReview) => Promise<boolean>
+  /** 日常作业换标准重批: 清掉已有批改结果与复核,任务回到就绪 */
+  onReplaceRubric: (taskId: string, rubric: RubricQuestion[]) => Promise<boolean>
 }
 
 export function TaskDetail({
@@ -112,10 +121,13 @@ export function TaskDetail({
   onRefresh,
   onPublish,
   onSaveReview,
+  onReplaceRubric,
 }: TaskDetailProps) {
   const { t } = useT()
   const [rubricDraft, setRubricDraft] = useState<RubricQuestion[]>(task.rubric)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // 日常作业批完后改标准的两段式确认(清掉已有结果,必须让教师明确点一次)
+  const [confirmReplace, setConfirmReplace] = useState(false)
   const [progress, setProgress] = useState<GradingProgressEvent | null>(null)
   const [reviewingPaperId, setReviewingPaperId] = useState<string | null>(null)
   // 本班名单为空时教师显式选择「显示全校」;默认严格限定本班,不再静默回退全校
@@ -141,9 +153,14 @@ export function TaskDetail({
   // 保存量规后服务端返回新 rubric 时同步草稿;切任务由父组件 key 重挂载兜底
   useEffect(() => {
     setRubricDraft(task.rubric)
+    setConfirmReplace(false)
   }, [task.rubric])
 
-  const rubricEditable = task.status === 'draft' || task.status === 'ready'
+  // 任务类型归一: 旧任务没有 kind,一律按考试卷
+  const homework = normalizeGradingKind(task.kind) === 'homework'
+  // 日常作业的标准常由 AI 拟定,批完后教师才发现要改: 复核态仍可编辑(保存走「换标准重批」)
+  const rubricReplaceable = homework && task.status === 'review'
+  const rubricEditable = task.status === 'draft' || task.status === 'ready' || rubricReplaceable
   const rubricDirty = JSON.stringify(rubricDraft) !== JSON.stringify(task.rubric)
 
   const failedCount = task.papers.filter((p) => p.status === 'failed').length
@@ -170,6 +187,15 @@ export function TaskDetail({
     () => rosterStudents.map((s) => ({ name: s.name })),
     [rosterStudents],
   )
+  // 日常作业的作业汇总: 已交/未交名单取自上面的本班名单(与导出同一份)
+  const homeworkStats = useMemo(
+    () =>
+      buildHomeworkStats(
+        task,
+        roster.map((r) => r.name),
+      ),
+    [task, roster],
+  )
   const canRun =
     (task.status === 'ready' || task.status === 'review') &&
     pendingCount + failedCount + unassignedCount > 0
@@ -183,13 +209,21 @@ export function TaskDetail({
     (task.status === 'review' || task.status === 'published') && reviewablePapers.length > 0
 
   const saveRubric = async () => {
+    // 复核态的保存是「换标准重批」(会清掉已有结果): 两段式确认,同删除的惯例
+    if (rubricReplaceable && !confirmReplace) {
+      setConfirmReplace(true)
+      return
+    }
+    setConfirmReplace(false)
     const cleaned = rubricDraft
       .filter((q) => q.title.trim().length > 0 && q.fullMark > 0)
       .map((q, i) => {
         const marks = cleanPresetMarks(q.presetMarks)
         return { ...q, order: i + 1, presetMarks: marks }
       })
-    await onUpdateTask(task.id, { rubric: cleaned })
+    // 普通改量规的入口在复核态会被服务层以「量规锁定」拒绝,所以这里走专门的通道
+    if (rubricReplaceable) await onReplaceRubric(task.id, cleaned)
+    else await onUpdateTask(task.id, { rubric: cleaned })
   }
 
   /** 导入成功后自动跑一轮卷面识别(读姓名/编号→留痕+唯一命中自动归组),教师只需纠正例外 */
@@ -205,8 +239,12 @@ export function TaskDetail({
     return ok
   }
 
-  /** CSV/PDF 均由 Host 生成一次性受控下载任务，不再弹主机保存框。 */
-  const exportSummaryCsv = () => marksPrint.exportSummaryCsv()
+  /** CSV 由 Host 生成一次性受控下载任务，不再弹主机保存框。任务与名单由这里传: 不依赖批阅痕迹预览有没有开过。 */
+  const exportSummaryCsv = () =>
+    marksPrint.exportSummaryCsv(
+      task,
+      roster.map((r) => r.name),
+    )
 
   const metaChip = (label: string, value?: string) =>
     value ? (
@@ -343,7 +381,16 @@ export function TaskDetail({
         >
           ←
         </button>
-        <h2 className="flex-1 truncate text-sm font-semibold">{task.name}</h2>
+        {/* 窄屏(紧凑布局)下标题按内容宽度占位: 放不下的是后面的徽标和按钮,它们换行,
+            标题不被挤成一个字;超长标题留在返回键这一行里截断 */}
+        <h2 className="flex-1 truncate text-sm font-semibold max-md:max-w-[calc(100%-3rem)] max-md:flex-auto">
+          {task.name}
+        </h2>
+        {homework && (
+          <span className="rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800 dark:bg-teal-500/15 dark:text-teal-200">
+            {t('page.grading.kind.homework', '日常作业')}
+          </span>
+        )}
         <span
           className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLS[task.status]}`}
         >
@@ -441,18 +488,29 @@ export function TaskDetail({
               onClick={() => void exportSummaryCsv()}
               disabled={busy || marksPrint.exportingCsv}
               className={btnStyle('secondary')}
-              title={t(
-                'page.grading.exportCsv.title',
-                '逐题得分/总分/批语与班级统计导出为 CSV(Excel 直开)',
-              )}
+              title={
+                homework
+                  ? t(
+                      'page.grading.exportCsv.homeworkTitle',
+                      '已交/未交、按题情况、订正清单与讲评建议导出为 CSV(Excel 直开)',
+                    )
+                  : t(
+                      'page.grading.exportCsv.title',
+                      '逐题得分/总分/批语与班级统计导出为 CSV(Excel 直开)',
+                    )
+              }
             >
               {marksPrint.exportingCsv
                 ? t('page.grading.exportCsv.doing', '导出中…')
-                : t('page.grading.exportCsv.label', '导出成绩汇总')}
+                : homework
+                  ? t('page.grading.exportCsv.homeworkLabel', '导出作业汇总')
+                  : t('page.grading.exportCsv.label', '导出成绩汇总')}
             </button>
           </>
         )}
-        {(task.status === 'review' || task.status === 'published') &&
+        {/* 日常作业不发布成绩(只出作业汇总),所以没有发布按钮 */}
+        {!homework &&
+          (task.status === 'review' || task.status === 'published') &&
           reviewablePapers.length > 0 && (
             <button
               type="button"
@@ -615,6 +673,16 @@ export function TaskDetail({
               </select>
             </label>
           )}
+          {/* 教师写的作业要求只在建任务时用过一次,详情页要能看到自己写了什么 */}
+          {homework && task.homeworkBrief && (
+            <p className="w-full break-words text-xs text-gray-600 dark:text-gray-300">
+              {tr(
+                'page.grading.homework.briefLine',
+                { brief: task.homeworkBrief },
+                '作业要求：{brief}',
+              )}
+            </p>
+          )}
         </div>
 
         {/* 本班在读名单为空:显式警告,不再静默回退全校 */}
@@ -652,12 +720,18 @@ export function TaskDetail({
         {/* 批改进度(running 时实时;done 后保留汇总直到刷新) */}
         {progress && progress.taskId === task.id && (
           <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-500/20 dark:bg-amber-500/10">
-            {progress.phase === 'done' ? (
+            {progress.phase === 'done' || progress.prepare ? (
               <span className="text-amber-700 dark:text-amber-300">
-                {tr('page.grading.progress.done', {
-                  graded: progress.gradedCount ?? 0,
-                  failed: progress.failedCount ?? 0,
-                })}
+                {progress.prepare
+                  ? tr(
+                      'page.grading.progress.prepareFailed',
+                      { error: progress.error ?? '' },
+                      '没能拟定作业标准：{error}（任务已回到「就绪」，可以再试，或自己录入标准）',
+                    )
+                  : tr('page.grading.progress.done', {
+                      graded: progress.gradedCount ?? 0,
+                      failed: progress.failedCount ?? 0,
+                    })}
               </span>
             ) : (
               <div className="space-y-1.5">
@@ -686,11 +760,13 @@ export function TaskDetail({
                 </div>
                 {progress.phase === 'stage' && (
                   <div className="text-[11px] text-amber-600/90 dark:text-amber-300/80">
-                    {tr('page.grading.progress.stage', {
-                      stage: progress.stage ?? '',
-                      index: progress.stageIndex ?? 0,
-                      total: progress.stageTotal ?? 0,
-                    })}
+                    {progress.stageTotal === 0
+                      ? progress.stage
+                      : tr('page.grading.progress.stage', {
+                          stage: progress.stage ?? '',
+                          index: progress.stageIndex ?? 0,
+                          total: progress.stageTotal ?? 0,
+                        })}
                   </div>
                 )}
                 <div className="h-1.5 overflow-hidden rounded-full bg-amber-100 dark:bg-amber-500/20">
@@ -706,13 +782,18 @@ export function TaskDetail({
           </div>
         )}
 
-        {/* 量规 */}
+        {/* 量规(日常作业叫评分标准,可由 AI 拟定) */}
         <section>
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            {/* 「可不填」只对还没有标准的作业说; 有了标准(尤其已批完)再这么写会让人以为可以不管 */}
             <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400">
-              {t('page.grading.rubric.title')}
+              {homework
+                ? task.rubric.length === 0
+                  ? t('page.grading.kind.rubricOptional', '评分标准（可不填）')
+                  : t('page.grading.kind.rubricTitle', '评分标准')
+                : t('page.grading.rubric.title')}
             </h3>
-            {rubricEditable && rubricDirty && (
+            {rubricEditable && rubricDirty && !confirmReplace && (
               <button
                 type="button"
                 onClick={() => void saveRubric()}
@@ -722,7 +803,48 @@ export function TaskDetail({
                 {t('page.grading.rubric.save')}
               </button>
             )}
+            {rubricEditable && rubricDirty && confirmReplace && (
+              <span className="flex flex-wrap items-center gap-1 text-xs">
+                <span className="text-amber-700 dark:text-amber-300">
+                  {t(
+                    'page.grading.rubric.replaceConfirm',
+                    '改了标准要按新标准全部重批，已有的批改结果和复核会清掉',
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void saveRubric()}
+                  disabled={busy}
+                  className={btnStyle('danger')}
+                >
+                  {t('page.grading.rubric.replaceGo', '保存，之后重新批改')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReplace(false)}
+                  className={btnStyle('ghost')}
+                >
+                  {t('common.cancel')}
+                </button>
+              </span>
+            )}
           </div>
+          {homework && task.rubricDraftedByAi && (
+            <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">
+              {t(
+                'page.grading.rubric.aiDrafted',
+                '这份标准是 AI 从学生作业拟定的，请核对题号与判定要点；有出入可以直接改',
+              )}
+            </p>
+          )}
+          {homework && task.rubric.length === 0 && rubricEditable && (
+            <p className="mb-2 text-xs text-gray-600 dark:text-gray-300">
+              {t(
+                'page.grading.rubric.draftOnRunHint',
+                '还没有评分标准：开始批改时 AI 会从学生作业拟定题目与判定要点',
+              )}
+            </p>
+          )}
           {rubricEditable ? (
             <RubricEditor value={rubricDraft} onChange={setRubricDraft} />
           ) : (
@@ -766,6 +888,9 @@ export function TaskDetail({
             </ul>
           )}
         </section>
+
+        {/* 日常作业: 作业汇总(已交/未交、按题情况、订正清单、讲评建议) */}
+        {homework && <HomeworkSummaryCard stats={homeworkStats} notes={task.homeworkNotes} />}
 
         {/* 试卷 */}
         <section>

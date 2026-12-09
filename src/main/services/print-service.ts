@@ -16,6 +16,7 @@ import {
 } from '@shared/grading-geometry'
 import {
   effectiveTotalScore,
+  isHomeworkTask,
   type PaperMarkOverlay,
   paperMarkOverlays,
   paperMarkScoreRows,
@@ -570,13 +571,18 @@ export class PrintService {
     taskId: string,
     fileName?: string,
     ownerClientId = 'local',
+    rosterNames: string[] = [],
   ): Promise<GradingDownloadTask> {
     const task = await gradingService.getTask(taskId)
     const dir = await fsp.mkdtemp(path.join(this.options.tempRoot, 'ea-download-'))
-    const name = safeFileName(fileName || `${task.name}-成绩汇总`, '成绩汇总', '.csv')
+    const name = safeFileName(
+      fileName || `${task.name}-${isHomeworkTask(task) ? '作业汇总' : '成绩汇总'}`,
+      '成绩汇总',
+      '.csv',
+    )
     const filePath = path.join(dir, name)
     try {
-      const csv = buildSummaryCsv(task)
+      const csv = buildSummaryCsv(task, { rosterNames })
       await fsp.writeFile(filePath, csv, { encoding: 'utf8', mode: 0o600 })
       return await this.createDownload(filePath, name, 'text/csv; charset=utf-8', ownerClientId)
     } catch (error) {

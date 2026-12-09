@@ -368,6 +368,14 @@ describe('buildStagedGradePrompt + parseStagedGradeResponse', () => {
     expect(p).toContain('marks')
   })
 
+  it('任务类型: 日常作业的单题 prompt 带作业口径,考试卷不带', () => {
+    const homework = buildStagedGradePrompt(subjective, 'normal', 'homework')
+    expect(homework).toContain('这是日常作业,不是考试')
+    expect(homework).toContain('空着没做的题 score 给 0,comment 标注「未做」')
+    expect(buildStagedGradePrompt(subjective, 'normal')).not.toContain('这是日常作业')
+    expect(buildStagedGradePrompt(subjective, 'normal', 'exam')).not.toContain('这是日常作业')
+  })
+
   it('裸对象解析: marks 合成分数 + deductions + box', () => {
     const r = parseStagedGradeResponse(
       '{"score":99,"marks":[0],"evidence":"依据：第(2)问错误","deductions":[{"points":8,"reason":"第(2)问错误"}],"box":{"page":1,"x":0.1,"y":0.2,"w":0.5,"h":0.3}}',

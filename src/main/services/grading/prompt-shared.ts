@@ -11,6 +11,7 @@
 // 不要在各 pipeline 内再写一份。
 // =============================================================
 
+import { normalizeGradingKind } from '@shared/grading-helpers'
 import type { GradingStrictness, RubricQuestion } from '@shared/types'
 
 /** 合法批改口径(顺序即 UI 顺序;非法值一律归 normal) */
@@ -47,6 +48,24 @@ export const MODE_RULES: Record<GradingStrictness, string[]> = {
     '字迹不清时按最合理解读给分,不因卷面潦草减分',
     '给分处于两档之间时,向有利于学生的方向裁量,并在 comment 点出可改进处',
   ],
+}
+
+/**
+ * 日常作业的批改口径(注入 prompt): 与给分松紧口径并列,四档都读这里。
+ * 作业不是考试 —— 看重「会不会、对不对」,并给一句能照着订正的话。
+ * 这里的「每道没得满分的题都写 comment(包括客观题)」是有意覆盖考试卷的
+ * 「客观题不要写 comment」: 作业没有讲评课,订正全靠这一句。
+ */
+export const HOMEWORK_RULES: string[] = [
+  '这是日常作业,不是考试: 逐题判断做对没有,做对给满分、做错不给分;思路与结果都对时,过程里的小瑕疵从宽',
+  '没做完整的题按做对的部分给分',
+  '每道没得满分的题都要写 comment(包括客观题): 一句话说清错在哪里、该怎么订正,面向学生,30 字以内;做对的题不写',
+  '空着没做的题 score 给 0,comment 标注「未做」',
+]
+
+/** 任务类型对应的附加口径: 日常作业给作业口径,考试卷(含缺省/非法值)不给 */
+export function kindRules(kind: unknown): string[] {
+  return normalizeGradingKind(kind) === 'homework' ? HOMEWORK_RULES : []
 }
 
 /**

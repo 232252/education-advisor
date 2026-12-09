@@ -110,11 +110,24 @@ describe('PrintService Host tasks', () => {
     service = new PrintService({ tempRoot: root, downloadTtlMs: 5 })
     const ticket = await service.exportSummaryCsv('t1', 'summary.csv')
     expect(ticket.fileName).toBe('summary.csv')
-    expect(state.buildSummaryCsv).toHaveBeenCalledWith(state.task)
+    expect(state.buildSummaryCsv).toHaveBeenCalledWith(state.task, { rosterNames: [] })
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(() => service.consumeDownload(ticket.downloadId)).toThrow()
     await vi.waitFor(async () => {
       expect(await fsp.readdir(root)).toEqual([])
     })
+  })
+
+  it('CSV export: 日常作业默认文件名叫「作业汇总」,名单原样交给汇总', async () => {
+    const examTask = state.task
+    state.getTask.mockResolvedValueOnce({ ...examTask, kind: 'homework' } as typeof examTask)
+    const ticket = await service.exportSummaryCsv('t1', undefined, 'local', ['张三', '李四'])
+    expect(ticket.fileName).toBe('期中考试-作业汇总.csv')
+    expect(state.buildSummaryCsv).toHaveBeenCalledWith({ ...examTask, kind: 'homework' }, {
+      rosterNames: ['张三', '李四'],
+    })
+    // 考试卷的默认名不变
+    const examTicket = await service.exportSummaryCsv('t1')
+    expect(examTicket.fileName).toBe('期中考试-成绩汇总.csv')
   })
 })

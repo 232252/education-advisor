@@ -9,7 +9,9 @@ import type {
   GradingStrategy,
   GradingStrictness,
   GradingTask,
+  GradingTaskKind,
   GradingTaskStatus,
+  RubricQuestion,
   TeacherReview,
 } from '@shared/types'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -25,8 +27,12 @@ export interface RubricInput {
   subjectId?: string
   /** 批改口径(给分松紧);缺省 normal */
   gradingMode?: GradingStrictness
-  /** 批改模式(流程档位);缺省 standard */
+  /** 批改模式(流程档位);缺省 standard(日常作业缺省 fast) */
   gradingStrategy?: GradingStrategy
+  /** 任务类型;缺省 exam */
+  kind?: GradingTaskKind
+  /** 日常作业的作业要求 */
+  homeworkBrief?: string
 }
 
 export function useGradingData() {
@@ -126,6 +132,19 @@ export function useGradingData() {
     async (taskId: string, patch: Record<string, unknown>) =>
       runMutation(() => getAPI().grading.updateTask(taskId, patch)),
     [runMutation],
+  )
+
+  /**
+   * 日常作业换标准重批: 清掉已有批改结果与复核,任务回到就绪。
+   * 与 updateTask({ rubric }) 分开 —— 后者在复核态会被「量规锁定」拒绝。
+   */
+  const replaceRubric = useCallback(
+    async (taskId: string, rubric: RubricQuestion[]) =>
+      runMutation(
+        () => getAPI().grading.replaceRubric(taskId, rubric),
+        t('page.grading.rubric.replacedNotice', '评分标准已保存，任务回到「就绪」，可以重新批改'),
+      ),
+    [runMutation, t],
   )
 
   const deleteTask = useCallback(
@@ -342,6 +361,7 @@ export function useGradingData() {
     selectTask,
     createTask,
     updateTask,
+    replaceRubric,
     deleteTask,
     importPapers,
     assignPaper,

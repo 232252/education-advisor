@@ -162,6 +162,21 @@ describe('极致 AI 提示词契约', () => {
     expect(a).toContain('最终')
     expect(a).toContain('打印 PDF')
   })
+
+  it('任务类型: 日常作业的初评/重裁/仲裁提示词都带作业口径,考试卷不带', () => {
+    const mark = '这是日常作业,不是考试'
+    expect(buildExtremeGradePrompt(RUBRIC, 'normal', 'homework')).toContain(mark)
+    expect(
+      buildExtremeRegradePrompt(RUBRIC, 'normal', [{ questionId: 'q-2', reason: '分数偏高' }], 'homework'),
+    ).toContain(mark)
+    expect(buildExtremeArbitratePrompt(RUBRIC, 'normal', 'homework')).toContain(mark)
+    // 考试卷三处都不出现(缺省与显式 exam 同义)
+    expect(buildExtremeGradePrompt(RUBRIC, 'normal')).not.toContain(mark)
+    expect(buildExtremeArbitratePrompt(RUBRIC, 'normal', 'exam')).not.toContain(mark)
+    expect(
+      buildExtremeRegradePrompt(RUBRIC, 'normal', [{ questionId: 'q-2', reason: '分数偏高' }]),
+    ).not.toContain(mark)
+  })
 })
 
 describe('parseVerificationResponse / bothVerificationsPassed', () => {

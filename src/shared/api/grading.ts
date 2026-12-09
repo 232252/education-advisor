@@ -163,6 +163,8 @@ export interface GradingAPI {
   extractRubric: (refs: GradingFileRef[]) => Promise<GradingResult<ExtractedRubricQuestion[]>>
   // [w] 评分标准自动细化: 参考答案→逐题扣分点(纯文本模型;无状态,教师校对后保存)
   refineRubric: (questions: RubricQuestion[]) => Promise<GradingResult<RefinedRubricMarks[]>>
+  // [w] 日常作业换标准重批: 量规换成新的一份,清掉已有批改结果与复核,任务回到就绪(考试卷拒绝;UI 层应二次确认)
+  replaceRubric: (taskId: string, rubric: RubricQuestion[]) => Promise<GradingResult<GradingTask>>
   // [w] 从卷面手写姓名/编号识别归属(视觉模型;唯一命中才自动指派)
   identifyPapers: (
     taskId: string,
@@ -199,10 +201,11 @@ export interface GradingAPI {
       result: { located: number; missing: string[]; pages: number; quadsOk: number }
     }>
   >
-  // [w] 成绩汇总 CSV Host 导出任务(返回一次性受控下载 ticket,无主机路径)
+  // [w] 成绩汇总 CSV Host 导出任务(返回一次性受控下载 ticket,无主机路径);
+  //     rosterNames 是班级名单 —— 日常作业的「未交」只能从名单算出来,不传就不报未交
   exportSummaryCsv: (
     taskId: string,
-    opts?: { fileName?: string },
+    opts?: { fileName?: string; rosterNames?: string[] },
   ) => Promise<GradingResult<GradingDownloadTask>>
   // [w] 逐页批注 PDF Host 任务(隐藏窗口 + 精确纸型;返回受控下载 ticket)
   exportAnnotatedPdf: (
