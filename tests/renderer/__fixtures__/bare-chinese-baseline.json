@@ -97,7 +97,7 @@
   {
     "file": "pages/Chat/lib/chat-message.ts",
     "line": 108,
-    "text": "`若教师要批改作业: 原卷/答案卷路径放进 eaa_grading_from_files 的 sample_paths,学生作业(照片/PDF/zip)放进 homework_paths,class_name 填班级,confirm:tru"
+    "text": "`若教师要批改作业: 考试卷把原卷/答案卷路径放进 eaa_grading_from_files 的 sample_paths,学生作业(照片/PDF/zip)放进 homework_paths,class_name 填班级,confirm"
   },
   {
     "file": "pages/Chat/lib/chat-message.ts",

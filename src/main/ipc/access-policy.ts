@@ -201,6 +201,8 @@ export const CHANNEL_ACCESS_POLICY = {
   [IPC.IPC_GRADING_REGRADE]: 'business-write',
   [IPC.IPC_GRADING_ABORT]: 'business-write',
   [IPC.IPC_GRADING_PROGRESS]: 'business-write',
+  [IPC.IPC_GRADING_COMPLETED]: 'business-write',
+  [IPC.IPC_GRADING_AUTOPILOT]: 'business-write',
   [IPC.IPC_GRADING_READ_FILE]: 'business-write',
   [IPC.IPC_GRADING_PUBLISH]: 'business-write',
   [IPC.IPC_GRADING_EXTRACT_RUBRIC]: 'business-write',

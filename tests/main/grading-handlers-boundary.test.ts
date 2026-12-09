@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => ({
   startGrading: vi.fn(async (..._args: unknown[]) => {}),
   regradePapers: vi.fn(async () => {}),
   abortGrading: vi.fn(() => true),
+  runGradingAutopilot: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({
+    ok: true,
+    taskId: 't1',
+  })),
   gradingService: {
     listTasks: vi.fn(async () => []),
     getTask: vi.fn(async (id: string): Promise<unknown> => ({ id, papers: [] })),
@@ -95,6 +99,9 @@ vi.mock('../../src/main/services/grading/grading-pipeline', () => ({
   startGrading: mocks.startGrading,
   regradePapers: mocks.regradePapers,
   abortGrading: mocks.abortGrading,
+}))
+vi.mock('../../src/main/services/grading/autopilot', () => ({
+  runGradingAutopilot: mocks.runGradingAutopilot,
 }))
 vi.mock('../../src/main/services/grading/grading-service', () => ({
   gradingService: mocks.gradingService,
@@ -209,6 +216,196 @@ describe('grading-handlers IPC 边界', () => {
       { name: '张三', aliases: ['三儿'] },
       { name: '李四' },
     ])
+  })
+
+  it('autopilot: 不是对象 / 任务名空 / 没选作业 / 非法任务类型 / 非法批改模式 都拒绝, 不进编排', async () => {
+    await expectRejected(IPC.IPC_GRADING_AUTOPILOT, 'x')
+    const noName = await expectRejected(IPC.IPC_GRADING_AUTOPILOT, {
+      name: '  ',
+      kind: 'exam',
+      homeworkRefs: ['C:/tmp/a.jpg'],
+    })
+    expect(noName.error).toContain('任务名')
+    await expectRejected(IPC.IPC_GRADING_AUTOPILOT, { name: '周测', kind: 'exam', homeworkRefs: [] })
+    await expectRejected(IPC.IPC_GRADING_AUTOPILOT, {
+      name: '周测',
+      kind: 'quiz',
+      homeworkRefs: ['C:/tmp/a.jpg'],
+    })
+    await expectRejected(IPC.IPC_GRADING_AUTOPILOT, {
+      name: '周测',
+      kind: 'exam',
+      homeworkRefs: ['C:/tmp/a.jpg'],
+      gradingStrategy: 'turbo',
+    })
+    expect(mocks.runGradingAutopilot).not.toHaveBeenCalled()
+  })
+
+  it('autopilot: 合法入参交给编排, 窗口一并传(桌面通知点开时叫到前面); 回执原样返回', async () => {
+    mocks.runGradingAutopilot.mockResolvedValueOnce({
+      ok: false,
+      taskId: 't1',
+      taskName: '周测',
+      stage: 'run',
+      error: '批改模型不存在',
+      hint: 'x',
+    })
+    const r = await callOk<{ success: boolean; data: { ok: boolean; taskId: string } }>(
+      IPC.IPC_GRADING_AUTOPILOT,
+      {
+        name: '周测',
+        kind: 'exam',
+        homeworkRefs: [{ path: 'C:/tmp/a.jpg', name: 'a.jpg' }],
+        sampleRefs: ['C:/tmp/原卷.pdf'],
+        className: '一班',
+        gradingStrategy: 'extreme',
+        extremeConfirmed: true,
+      },
+    )
+    expect(r).toMatchObject({ success: true, data: { ok: false, taskId: 't1', stage: 'run' } })
+    expect(mocks.runGradingAutopilot).toHaveBeenCalledWith(
+      {
+        name: '周测',
+        kind: 'exam',
+        samplePaths: ['C:/tmp/原卷.pdf'],
+        homeworkPaths: ['C:/tmp/a.jpg'],
+        className: '一班',
+        gradingStrategy: 'extreme',
+        extremeConfirmed: true,
+      },
+      undefined,
+      mocks.win,
+    )
+  })
+
+  it('autopilot: extremeConfirmed 只认字面 true; 作业要求只给日常作业', async () => {
+    await callOk(IPC.IPC_GRADING_AUTOPILOT, {
+      name: '周测',
+      kind: 'exam',
+      homeworkRefs: ['C:/tmp/a.jpg'],
+      sampleRefs: ['C:/tmp/原卷.pdf'],
+      extremeConfirmed: 'yes',
+      homeworkBrief: '不该给考试卷',
+    })
+    expect(mocks.runGradingAutopilot).toHaveBeenLastCalledWith(
+      {
+        name: '周测',
+        kind: 'exam',
+        samplePaths: ['C:/tmp/原卷.pdf'],
+        homeworkPaths: ['C:/tmp/a.jpg'],
+        extremeConfirmed: false,
+      },
+      undefined,
+      mocks.win,
+    )
+    await callOk(IPC.IPC_GRADING_AUTOPILOT, {
+      name: '练习册',
+      kind: 'homework',
+      homeworkRefs: ['C:/tmp/a.jpg'],
+      homeworkBrief: ' 第 12 页 ',
+    })
+    expect(mocks.runGradingAutopilot).toHaveBeenLastCalledWith(
+      {
+        name: '练习册',
+        kind: 'homework',
+        samplePaths: [],
+        homeworkPaths: ['C:/tmp/a.jpg'],
+        homeworkBrief: '第 12 页',
+        extremeConfirmed: false,
+      },
+      undefined,
+      mocks.win,
+    )
+  })
+
+  it('autopilot: 编排在建任务之前抛的错变成失败信封', async () => {
+    mocks.runGradingAutopilot.mockRejectedValueOnce(new Error('找不到文件或文件夹: C:/nope'))
+    const r = await expectRejected(IPC.IPC_GRADING_AUTOPILOT, {
+      name: '周测',
+      kind: 'exam',
+      homeworkRefs: ['C:/nope'],
+      sampleRefs: ['C:/tmp/原卷.pdf'],
+    })
+    expect(r.error).toContain('找不到文件或文件夹')
+  })
+
+  it('Web autopilot: 不收主机路径; 上传的 fileId 解析成路径后交给编排', async () => {
+    const event = createWebInvokeEvent(() => {}, { principal: 'teacher', clientId: 'c1' })
+    const invoke = async (input: unknown) => handlers.get(IPC.IPC_GRADING_AUTOPILOT)?.(event, input)
+    expect(
+      await invoke({ name: '周测', kind: 'homework', homeworkRefs: ['C:/tmp/a.jpg'] }),
+    ).toMatchObject({ success: false })
+    expect(mocks.resolveUploadedFile).not.toHaveBeenCalled()
+    expect(
+      await invoke({
+        name: '周测',
+        kind: 'homework',
+        homeworkRefs: [{ fileId: 'f_a' }, { fileId: 'f_b', name: '作业.jpg' }],
+      }),
+    ).toMatchObject({ success: true })
+    expect(mocks.runGradingAutopilot).toHaveBeenLastCalledWith(
+      {
+        name: '周测',
+        kind: 'homework',
+        samplePaths: [],
+        homeworkPaths: ['C:/uploads/f_a.jpg', 'C:/uploads/f_b.jpg'],
+        extremeConfirmed: false,
+      },
+      undefined,
+      mocks.win,
+    )
+  })
+
+  it('桌面主窗口(内部宿主)的 autopilot: 系统选文件夹框选出的文件夹按主机路径收下; 原卷照旧只认上传的 fileId', async () => {
+    const event = createWebInvokeEvent(() => {}, {
+      principal: 'host',
+      surface: 'internal-host',
+      clientId: 'c9',
+    })
+    const invoke = async (input: unknown) => handlers.get(IPC.IPC_GRADING_AUTOPILOT)?.(event, input)
+    expect(
+      await invoke({
+        name: '周测',
+        kind: 'homework',
+        homeworkRefs: [{ path: 'D:/作业/九班' }, { fileId: 'f_a' }],
+      }),
+    ).toMatchObject({ success: true })
+    expect(mocks.runGradingAutopilot).toHaveBeenLastCalledWith(
+      {
+        name: '周测',
+        kind: 'homework',
+        samplePaths: [],
+        homeworkPaths: ['D:/作业/九班', 'C:/uploads/f_a.jpg'],
+        extremeConfirmed: false,
+      },
+      undefined,
+      mocks.win,
+    )
+    // 原卷不走系统的选文件夹框: 给了主机路径照旧拒绝, 也不去解析上传
+    mocks.resolveUploadedFile.mockClear()
+    expect(
+      await invoke({
+        name: '周测',
+        kind: 'exam',
+        homeworkRefs: [{ fileId: 'f_a' }],
+        sampleRefs: [{ path: 'D:/原卷.pdf' }],
+      }),
+    ).toMatchObject({ success: false, error: expect.stringContaining('fileId') })
+    expect(mocks.resolveUploadedFile).not.toHaveBeenCalled()
+  })
+
+  it('远程面(手机 / 局域网浏览器)的 autopilot: 作业里夹带主机路径整单拒绝, 不解析上传也不进编排', async () => {
+    const event = createWebInvokeEvent(() => {}, { principal: 'teacher', clientId: 'c1' })
+    mocks.runGradingAutopilot.mockClear()
+    expect(
+      await handlers.get(IPC.IPC_GRADING_AUTOPILOT)?.(event, {
+        name: '周测',
+        kind: 'homework',
+        homeworkRefs: [{ fileId: 'f_a' }, { path: 'D:/作业/九班' }],
+      }),
+    ).toMatchObject({ success: false })
+    expect(mocks.resolveUploadedFile).not.toHaveBeenCalled()
+    expect(mocks.runGradingAutopilot).not.toHaveBeenCalled()
   })
 
   it('identifyPapers: 空名单拒绝;合法名单委托(已解析)', async () => {

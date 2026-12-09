@@ -4,23 +4,25 @@
 // (matchPaperFilesToStudents,唯一命中才建议,歧义留给人工)。
 // =============================================================
 
+import type { ImportPaperBatch } from '@shared/api/grading'
 import {
   effectiveTotalScore,
-  groupPaperImportPaths,
+  groupPaperImportFiles,
   matchPaperFilesToStudents,
   rubricFullMark,
 } from '@shared/grading-helpers'
 import type { EAAStudent, GradingTask } from '@shared/types'
 import { useMemo, useState } from 'react'
 import { tr, useT } from '../../../i18n'
-import { pickFiles } from '../../../lib/dialog'
+import { pickFileRefs } from '../../../lib/dialog'
 import { btnStyle, INPUT_BASE } from '../../../lib/ui-utils'
 
 interface PapersTableProps {
   task: GradingTask
   students: EAAStudent[]
   busy: boolean
-  onImport: (taskId: string, batches: Array<{ files: Array<{ path: string }> }>) => Promise<boolean>
+  /** batches 里是选出来的文件引用: 桌面给路径, 网页版(含桌面主窗口)给上传得到的 fileId */
+  onImport: (taskId: string, batches: ImportPaperBatch[]) => Promise<boolean>
   onAssign: (taskId: string, paperId: string, studentName: string | null) => Promise<boolean>
   onRemove: (taskId: string, paperId: string) => Promise<boolean>
   /** 多页归组人工合并: 把这份的页面并入该生已有卷(自动识别兜不住时教师指路) */
@@ -95,18 +97,19 @@ export function PapersTable({
   const fullMark = rubricFullMark(task.rubric)
 
   const handleImport = async () => {
-    const paths = await pickFiles({ filters: IMAGE_FILTERS, properties: ['openFile'] })
-    if (paths.length === 0) return
+    // 归组按原文件名: 桌面给路径、网页版给上传得到的 fileId, 同一套规则
+    const files = await pickFileRefs({ filters: IMAGE_FILTERS, properties: ['openFile'] })
+    if (files.length === 0) return
     setImporting(true)
-    await onImport(task.id, groupPaperImportPaths(paths))
+    await onImport(task.id, groupPaperImportFiles(files))
     setImporting(false)
   }
 
   const handleImportMerged = async () => {
-    const paths = await pickFiles({ filters: IMAGE_FILTERS, properties: ['openFile'] })
-    if (paths.length === 0) return
+    const files = await pickFileRefs({ filters: IMAGE_FILTERS, properties: ['openFile'] })
+    if (files.length === 0) return
     setImporting(true)
-    await onImport(task.id, [{ files: paths.map((path) => ({ path })) }])
+    await onImport(task.id, [{ files }])
     setImporting(false)
   }
 

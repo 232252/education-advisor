@@ -4,6 +4,7 @@
 
 import type {
   GradingAPI,
+  GradingAutopilotRequest,
   GradingFileRef,
   GradingPrintOptions,
   GradingRosterEntry,
@@ -65,6 +66,12 @@ export const gradingApi: GradingAPI = {
   // [event] 批改进度
   onProgress: (callback: (data: import('@shared/types').GradingProgressEvent) => void) =>
     subscribe(IPC.IPC_GRADING_PROGRESS, callback),
+  // [event] 批完汇报(收尾、定下任务状态、决定发不发布之后才发)
+  onCompleted: (callback: (data: import('@shared/types').GradingCompletedEvent) => void) =>
+    subscribe(IPC.IPC_GRADING_COMPLETED, callback),
+  // [w] 一键全包(建任务 → 评分标准 → 导入 → 认人 → 开批;回执 ok=false 表示建好任务后某一步没走完)
+  autopilot: (input: GradingAutopilotRequest) =>
+    ipcInvoke(IPC.IPC_GRADING_AUTOPILOT, { idempotencyKey: crypto.randomUUID() }, input),
   // [r] 读取试卷扫描件(base64 预览)
   readPaperFile: (taskId: string, storedName: string) =>
     ipcInvoke(IPC.IPC_GRADING_READ_FILE, taskId, storedName),

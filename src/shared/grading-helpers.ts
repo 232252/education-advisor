@@ -8,13 +8,16 @@ import { truncateUtf16Safe } from './text-truncate'
 import type {
   AiGradeResult,
   AiQuestionResult,
+  GradingAttention,
   GradingPaper,
   GradingStrategy,
+  GradingTask,
   GradingTaskKind,
   PresetMark,
   PrintDuplexMode,
   PrintOrder,
   RubricQuestion,
+  UnrecognizedPaper,
 } from './types'
 
 /** 页边批注全文最长字数(边栏空间有限,超出截断) */
@@ -510,6 +513,49 @@ export function reviewPriority(paper: Pick<GradingPaper, 'disputedQuestions' | '
   return unsure > 0 ? 1 : 2
 }
 
+// ===== 批完汇报: 有没有需要教师处理的卷 =====
+
+export function collectGradingAttention(task: Pick<GradingTask, 'papers'>): GradingAttention {
+  // 容器守卫与 reviewPriority 同口径: 历史损坏 JSON(papers 非数组、含 null)不得抛
+  const papers = (Array.isArray(task?.papers) ? task.papers : []).filter(
+    (p) => p && typeof p === 'object',
+  )
+  const unrecognized: UnrecognizedPaper[] = []
+  const ids = new Set<string>()
+  let failed = 0
+  let lowConfidence = 0
+  let disputed = 0
+  for (const paper of papers) {
+    if (paper.studentName == null) {
+      // 有归属但没扫描件的空记录不算认不出(它本来就不代表一份交上来的作业)
+      if (!Array.isArray(paper.files) || paper.files.length === 0) continue
+      const identity = paper.identity
+      unrecognized.push({
+        paperId: paper.id,
+        name: typeof identity?.name === 'string' ? identity.name : '',
+        number: typeof identity?.number === 'string' ? identity.number : '',
+        candidates: (Array.isArray(identity?.candidates) ? identity.candidates : []).filter(
+          (c): c is string => typeof c === 'string' && c.trim().length > 0,
+        ),
+      })
+      ids.add(paper.id)
+    } else if (paper.status === 'failed') {
+      failed++
+      ids.add(paper.id)
+    }
+    const questions = Array.isArray(paper.ai?.questions) ? paper.ai.questions : []
+    if (questions.some((q) => q && typeof q === 'object' && q.confidence === 'low')) {
+      lowConfidence++
+      ids.add(paper.id)
+    }
+    if (Array.isArray(paper.disputedQuestions) && paper.disputedQuestions.length > 0) {
+      disputed++
+      ids.add(paper.id)
+    }
+  }
+  return { unrecognized, failed, lowConfidence, disputed, total: ids.size }
+}
+
 // ===== 文件名 → 学生匹配 =====
 
 /** 归一化: 去扩展名/空白/分隔符,转小写(匹配用) */
@@ -672,25 +718,47 @@ export function paperGroupKey(fileName: string): string {
   return base.toLowerCase()
 }
 
-/**
- * 把选中的扫描件路径分成「一份试卷一批文件」。
- * 同名多页归到同一批,组间/组内保持原选择顺序。
- */
-export function groupPaperImportPaths(paths: string[]): Array<{ files: Array<{ path: string }> }> {
-  const groups = new Map<string, string[]>()
+/** 选中的扫描件: 桌面是路径, 网页版(含桌面主窗口)是上传得到的 fileId; name 是原文件名(归组靠它) */
+export interface PaperImportFile {
+  name: string
+  path?: string
+  fileId?: string
+}
+
+/** 按归组键分批; 组间保持首次出现的顺序, 组内保持原选择顺序 */
+function groupByKey<T>(items: T[], keyOf: (item: T) => string): T[][] {
+  const groups = new Map<string, T[]>()
   const order: string[] = []
-  for (const p of paths) {
-    if (typeof p !== 'string' || p.length === 0) continue
-    const key = paperGroupKey(fileNameOf(p))
+  for (const item of items) {
+    const key = keyOf(item)
     let list = groups.get(key)
     if (!list) {
       list = []
       groups.set(key, list)
       order.push(key)
     }
-    list.push(p)
+    list.push(item)
   }
-  return order.map((key) => ({
-    files: (groups.get(key) ?? []).map((path) => ({ path })),
+  return order.map((key) => groups.get(key) ?? [])
+}
+
+/**
+ * 把选中的扫描件(桌面路径 / 网页版上传的 fileId)分成「一份试卷一批文件」。
+ * 归组只看原文件名, 不看路径 —— 网页版上没有路径, 规则与 groupPaperImportPaths 同一套。
+ */
+export function groupPaperImportFiles<T extends PaperImportFile>(
+  files: T[],
+): Array<{ files: T[] }> {
+  return groupByKey(files, (file) => paperGroupKey(file.name)).map((group) => ({ files: group }))
+}
+
+/**
+ * 把选中的扫描件路径分成「一份试卷一批文件」。
+ * 同名多页归到同一批,组间/组内保持原选择顺序。
+ */
+export function groupPaperImportPaths(paths: string[]): Array<{ files: Array<{ path: string }> }> {
+  const picked = paths.filter((p): p is string => typeof p === 'string' && p.length > 0)
+  return groupByKey(picked, (p) => paperGroupKey(fileNameOf(p))).map((files) => ({
+    files: files.map((path) => ({ path })),
   }))
 }

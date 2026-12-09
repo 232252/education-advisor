@@ -5,7 +5,7 @@
 // P4 接「复核/发布」入口。
 // =============================================================
 
-import type { GradingRosterEntry } from '@shared/api/grading'
+import type { GradingRosterEntry, ImportPaperBatch } from '@shared/api/grading'
 import {
   cleanPresetMarks,
   normalizeGradingKind,
@@ -15,13 +15,14 @@ import {
 import { buildHomeworkStats } from '@shared/homework-summary'
 import type {
   EAAStudent,
+  GradingCompletedEvent,
   GradingProgressEvent,
   GradingTask,
   PrintOrder,
   RubricQuestion,
   TeacherReview,
 } from '@shared/types'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   GradingMarksDocument,
   type GradingMarksMode,
@@ -35,6 +36,7 @@ import { btnStyle, cn } from '../../../lib/ui-utils'
 import { useClassStore } from '../../../stores/class/store'
 import { useGradingMarksPrint } from '../hooks/useGradingMarksPrint'
 import { progressPercent } from '../lib/progress'
+import { CompletionCard } from './CompletionCard'
 import { ExtremeAiConfirmDialog, useExtremeStrategyGate } from './ExtremeAiConfirm'
 import { HomeworkSummaryCard } from './HomeworkSummaryCard'
 import { PapersTable } from './PapersTable'
@@ -82,10 +84,7 @@ interface TaskDetailProps {
   onUpdateTask: (taskId: string, patch: Record<string, unknown>) => Promise<boolean>
   onDeleteTask: (taskId: string) => Promise<boolean>
   onSetStatus: (taskId: string, status: GradingTask['status']) => Promise<boolean>
-  onImportPapers: (
-    taskId: string,
-    batches: Array<{ files: Array<{ path: string }> }>,
-  ) => Promise<boolean>
+  onImportPapers: (taskId: string, batches: ImportPaperBatch[]) => Promise<boolean>
   onAssignPaper: (taskId: string, paperId: string, studentName: string | null) => Promise<boolean>
   onRemovePaper: (taskId: string, paperId: string) => Promise<boolean>
   /** 多页归组人工合并(把 source 卷页面并入 anchor 卷) */
@@ -99,6 +98,8 @@ interface TaskDetailProps {
   onSaveReview: (taskId: string, paperId: string, review: TeacherReview) => Promise<boolean>
   /** 日常作业换标准重批: 清掉已有批改结果与复核,任务回到就绪 */
   onReplaceRubric: (taskId: string, rubric: RubricQuestion[]) => Promise<boolean>
+  /** 这一次的批完汇报(批完汇报卡据此说「先不发布」);换页回来可能没有 */
+  completion?: GradingCompletedEvent
 }
 
 export function TaskDetail({
@@ -122,6 +123,7 @@ export function TaskDetail({
   onPublish,
   onSaveReview,
   onReplaceRubric,
+  completion,
 }: TaskDetailProps) {
   const { t } = useT()
   const [rubricDraft, setRubricDraft] = useState<RubricQuestion[]>(task.rubric)
@@ -130,6 +132,8 @@ export function TaskDetail({
   const [confirmReplace, setConfirmReplace] = useState(false)
   const [progress, setProgress] = useState<GradingProgressEvent | null>(null)
   const [reviewingPaperId, setReviewingPaperId] = useState<string | null>(null)
+  // 试卷那一节: 批完汇报卡的「去试卷表处理」滚到这里
+  const papersRef = useRef<HTMLElement>(null)
   // 本班名单为空时教师显式选择「显示全校」;默认严格限定本班,不再静默回退全校
   const [showAllStudents, setShowAllStudents] = useState(false)
   const marksPrint = useGradingMarksPrint()
@@ -382,8 +386,10 @@ export function TaskDetail({
           ←
         </button>
         {/* 窄屏(紧凑布局)下标题按内容宽度占位: 放不下的是后面的徽标和按钮,它们换行,
-            标题不被挤成一个字;超长标题留在返回键这一行里截断 */}
-        <h2 className="flex-1 truncate text-sm font-semibold max-md:max-w-[calc(100%-3rem)] max-md:flex-auto">
+            标题不被挤成一个字;超长标题留在返回键这一行里截断。
+            宽屏下标题至少占十个字宽: 操作按钮多(重试失败 / 复核 / 导出 / 发布…)时同样让按钮换行,
+            1384 宽的窗口里它曾被挤成「1…」 */}
+        <h2 className="flex-1 truncate text-sm font-semibold max-md:max-w-[calc(100%-3rem)] max-md:flex-auto md:min-w-[10rem]">
           {task.name}
         </h2>
         {homework && (
@@ -717,6 +723,16 @@ export function TaskDetail({
           </div>
         )}
 
+        {/* 批完汇报: 批完之后才出现(有要处理的卷, 或考试卷带 AI 写的结果摘要) */}
+        <CompletionCard
+          task={task}
+          completion={completion}
+          onJumpToPapers={() =>
+            // jsdom 没有 scrollIntoView; 页面的滚动容器是这一节的祖先
+            papersRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+          }
+        />
+
         {/* 批改进度(running 时实时;done 后保留汇总直到刷新) */}
         {progress && progress.taskId === task.id && (
           <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-500/20 dark:bg-amber-500/10">
@@ -893,7 +909,7 @@ export function TaskDetail({
         {homework && <HomeworkSummaryCard stats={homeworkStats} notes={task.homeworkNotes} />}
 
         {/* 试卷 */}
-        <section>
+        <section ref={papersRef}>
           <h3 className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
             {t('page.grading.papers.title')}
           </h3>

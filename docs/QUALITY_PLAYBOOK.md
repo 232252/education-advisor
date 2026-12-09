@@ -99,6 +99,10 @@
   排查与防复发用「慢调度器」审计：`npm run test:slow`（在 `tests/setup.ts` 加载 React 之前把
   调度器用的 `setImmediate` 换成推迟 15 ms 的版本，把窗口拉大到每次都撞得上；带一个哨兵用例，
   桩没进到 worker 里就判失败，不让审计静默变成一次普通跑；CI 每个平台都跑）。
+  **只能经这个脚本跑**：桩是它用 `NODE_OPTIONS --require` 挂进 worker 的，光设 `EA_SLOW_SCHEDULER_DELAY_MS`
+  再直接起 vitest 什么都不会发生（一次普通跑）。输出第一行「[test-slow-scheduler] … 带哨兵」、最后一行
+  「哨兵:passed」两行都在才算数。「等替身被调用」也不等于「结果已进状态」——替身返回之后组件还要 `await`
+  一次才写状态，要等界面上真的显示出那次结果。
   另一类是**护栏类时限**（等子进程打印地址、等端口起来、等握手）：它不是被测行为，只是防卡死——
   按「机器压满时多久」定，不按空闲机器上的实测或单跑的耗时定；真卡死多等一会儿的代价，远小于
   全量偶发红灯没人信。门禁时红时绿，先量一下机器此刻的 CPU 占用再下结论。
@@ -108,6 +112,8 @@
   慢调度器探针 6 次全红，修后 6 次全绿）；
   batch218（把探针做成 `npm run test:slow` 并接进 CI：跑一遍渲染层照出另外 5 处同类写法，
   其中「复制令牌」那处还是真实的体验缺口——令牌加载完成前按钮可点、点了没反应）；
+  batch287（本机把「60 ms 下跑 6 遍全绿」跑成了空跑：脚本直接起 vitest、桩没有预加载，CI 两个平台各红
+  15 条——测试助手只等「选文件的替身被调用」就去点「开始」，选出来的文件其实还没进表单）；
   batch232（`im-web-tools` 等 `dsh web` 子进程打印地址：单跑 3 秒，全量加压时出现过 90 秒零输出
   （缓冲区是空的——子进程在压满的机器上还没跑到第一行日志）；护栏 90 秒 → 4 分钟，报错带时限；
   batch255（`useDashboardAcademicData`：先「等请求发出」、再单独「等 loading 变 false」、最后同步断言
@@ -489,6 +495,8 @@ npx vitest run tests/main/xlsx-pin.test.ts
 npm run test:slow                                   # 渲染层全部
 npm run test:slow -- tests/renderer/pages/classes   # 只跑路径里含这个词的
 EA_SLOW_SCHEDULER_DELAY_MS=40 npm run test:slow     # 窗口拉得更大
+# 只能经这个脚本跑(桩由它预加载):光设环境变量直接起 vitest 是空跑(batch287);
+# 输出首行「[test-slow-scheduler] … 带哨兵」、末行「哨兵:passed」两行都在才算数
 
 # vendored pi-ai 与应用共用同一份依赖(见 1.24):四个 SDK 两边字面一致、锁文件里 pi-ai 下没有运行时依赖副本
 npm run verify:vendor

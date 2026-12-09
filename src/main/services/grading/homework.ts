@@ -22,8 +22,8 @@ import type { GradingPaper, GradingTask, PaperFile, RubricQuestion } from '@shar
 import { log } from '../../utils/logger'
 import { loadPaperImageParts, type ModelImagePart } from './image-budget'
 import { completeGradingCall } from './llm-call'
-import { extractFirstCodeFence, parseLlmJson } from './llm-json'
-import { extractAssistantText } from './llm-message'
+import { parseLlmJson } from './llm-json'
+import { cleanModelProse, extractAssistantText } from './llm-message'
 
 /** 拟定标准时最多看几份学生的作业 */
 export const HOMEWORK_RUBRIC_SAMPLE_PAPERS = 3
@@ -216,14 +216,9 @@ export function buildHomeworkNotesPrompt(stats: HomeworkStats, brief?: string): 
   ].join('\n')
 }
 
-/** 讲评建议落库前的清洗: 整段围栏剥掉、去首尾空白、过长截断;空输出给空串 */
+/** 讲评建议落库前的清洗(整段围栏剥掉、去首尾空白、过长截断) */
 export function cleanHomeworkNotes(text: string): string {
-  // 两头都已去过空白: trimmed 自己就是,围栏里的内容由 extractFirstCodeFence 去过
-  const trimmed = text.trim()
-  const unfenced = trimmed.startsWith('```') ? extractFirstCodeFence(trimmed) : trimmed
-  return unfenced.length > HOMEWORK_NOTES_MAX_CHARS
-    ? `${unfenced.slice(0, HOMEWORK_NOTES_MAX_CHARS)}…`
-    : unfenced
+  return cleanModelProse(text, HOMEWORK_NOTES_MAX_CHARS)
 }
 
 /**

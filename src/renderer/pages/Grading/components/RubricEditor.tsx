@@ -12,7 +12,7 @@ import { questionKind, SAMPLE_PICK_EXTENSIONS } from '@shared/grading-helpers'
 import type { PresetMark, RubricQuestion } from '@shared/types'
 import { useState } from 'react'
 import { tr, useT } from '../../../i18n'
-import { pickFiles } from '../../../lib/dialog'
+import { pickFileRefs } from '../../../lib/dialog'
 import { getAPI } from '../../../lib/ipc-client'
 import { btnStyle, cn, INPUT_BASE } from '../../../lib/ui-utils'
 
@@ -107,11 +107,12 @@ export function RubricEditor({ value, onChange }: RubricEditorProps) {
   const runExtract = async () => {
     setConfirmOverwrite(false)
     setExtractError(null)
-    const paths = await pickFiles({ filters: SAMPLE_FILTERS, properties: ['openFile'] })
-    if (paths.length === 0) return
+    // 选出来的文件引用: 桌面给路径, 网页版(含桌面主窗口)给上传得到的 fileId, 原样交给主进程
+    const files = await pickFileRefs({ filters: SAMPLE_FILTERS, properties: ['openFile'] })
+    if (files.length === 0) return
     setExtracting(true)
     try {
-      const res = await getAPI().grading.extractRubric(paths)
+      const res = await getAPI().grading.extractRubric(files)
       if (!res.success || !res.data) {
         throw new Error(res.error || t('page.grading.rubric.extractFailed'))
       }

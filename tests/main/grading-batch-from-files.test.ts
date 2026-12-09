@@ -9,7 +9,7 @@
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { StudentCandidate } from '@shared/grading-helpers'
 import type { GradingTask } from '@shared/types'
 import * as XLSX from 'xlsx'
@@ -45,7 +45,12 @@ const mocks = vi.hoisted(() => {
     importPapers: vi.fn(async () => task),
     getTask: vi.fn(async () => task),
     setStatus: vi.fn(async () => ({ ...task, status: 'ready' })),
-    identify: vi.fn(async () => ({ assigned: 0, unresolved: 0, merged: 0, duplicates: [] })),
+    identify: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({
+      assigned: 0,
+      unresolved: 0,
+      merged: 0,
+      duplicates: [],
+    })),
     extract: vi.fn(async () => [{ title: '一、计算', fullMark: 10 }]),
     startGrading: vi.fn(async () => undefined),
   }
@@ -85,6 +90,15 @@ import {
 } from '../../src/main/services/teacher-confirm'
 import { DUAL_MODEL_MISSING } from '../../src/main/services/grading/dual-model-guard'
 
+/**
+ * 作业路径现在要在建任务之前校验存在: 这里给一份真实存在的作业。
+ * 原卷只交给抽量规的替身, 可以是假路径。
+ */
+const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ea-bff-'))
+const HW = path.join(tmpDir, '作业.zip')
+await fsp.writeFile(HW, 'x')
+afterAll(() => fsp.rm(tmpDir, { recursive: true, force: true }))
+
 function bridgeStudents(students: Array<{ name: string; aliases?: string[] }>): void {
   mocks.execute.mockResolvedValue({
     success: true,
@@ -101,7 +115,7 @@ afterEach(() => {
 const baseInput = {
   name: '数学周测',
   samplePaths: ['C:/tmp/原卷.pdf'],
-  homeworkPaths: ['C:/tmp/作业.zip'],
+  homeworkPaths: [HW],
 }
 
 describe('startGradingFromFiles — 样卷直走 sample-ingest', () => {
@@ -110,14 +124,14 @@ describe('startGradingFromFiles — 样卷直走 sample-ingest', () => {
     const result = await startGradingFromFiles({
       name: '数学周测',
       samplePaths: ['C:/tmp/原卷.pdf', 'C:/tmp/答案.jpg'],
-      homeworkPaths: ['C:/tmp/作业.zip'],
+      homeworkPaths: [HW],
     })
     expect(mocks.extract).toHaveBeenCalledTimes(1)
     expect(mocks.extract).toHaveBeenCalledWith(['C:/tmp/原卷.pdf', 'C:/tmp/答案.jpg'])
     expect(result.rubricQuestions).toBe(1)
     // 作业包按「一个路径一批」导入
     expect(mocks.importPapers).toHaveBeenCalledWith('grading-bff-1', [
-      { files: [{ path: 'C:/tmp/作业.zip' }] },
+      { files: [{ path: HW }] },
     ])
   })
 })
@@ -134,7 +148,7 @@ describe('startGradingFromFiles — roster_paths 文件花名册', () => {
     const result = await startGradingFromFiles({
       name: '带名册',
       samplePaths: ['C:/tmp/原卷.jpg'],
-      homeworkPaths: ['C:/tmp/作业.pdf'],
+      homeworkPaths: [HW],
       rosterPaths: [csvPath],
     })
     const roster = mocks.identify.mock.calls[0][1] as StudentCandidate[]
@@ -161,7 +175,7 @@ describe('startGradingFromFiles — roster_paths 文件花名册', () => {
     await startGradingFromFiles({
       name: 'xlsx 名册',
       samplePaths: ['C:/tmp/原卷.jpg'],
-      homeworkPaths: ['C:/tmp/作业.pdf'],
+      homeworkPaths: [HW],
       rosterPaths: [xlsxPath],
     })
     const roster = mocks.identify.mock.calls[0][1] as StudentCandidate[]
@@ -178,7 +192,7 @@ describe('startGradingFromFiles — roster_paths 文件花名册', () => {
       startGradingFromFiles({
         name: '坏名册',
         samplePaths: ['C:/tmp/原卷.jpg'],
-        homeworkPaths: ['C:/tmp/作业.pdf'],
+        homeworkPaths: [HW],
         rosterPaths: [badPath],
       }),
     ).rejects.toThrow('不支持的名册格式')
@@ -195,7 +209,7 @@ describe('startGradingFromFiles — hint 与 merged/duplicates 告警', () => {
     const result = await startGradingFromFiles({
       name: '无名册',
       samplePaths: ['C:/tmp/原卷.jpg'],
-      homeworkPaths: ['C:/tmp/作业.pdf'],
+      homeworkPaths: [HW],
     })
     expect(mocks.identify).not.toHaveBeenCalled()
     expect(mocks.startGrading).not.toHaveBeenCalled()
@@ -215,7 +229,7 @@ describe('startGradingFromFiles — hint 与 merged/duplicates 告警', () => {
     const result = await startGradingFromFiles({
       name: '合并告警',
       samplePaths: ['C:/tmp/原卷.jpg'],
-      homeworkPaths: ['C:/tmp/作业.pdf'],
+      homeworkPaths: [HW],
     })
     expect(result.merged).toBe(2)
     expect(result.duplicates).toEqual(['张三', '张三'])

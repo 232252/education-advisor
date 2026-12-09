@@ -361,10 +361,37 @@ describe('gradingService — 讲评建议与发布', () => {
       await expect(gradingService.publishTask(task.id)).rejects.toThrow('日常作业不发布成绩')
       expect(createExam).not.toHaveBeenCalled()
       const after = await gradingService.getTask(task.id)
-      expect(after.status).toBe('review')
+        expect(after.status).toBe('review')
       expect(after.publishedExamId).toBeUndefined()
     } finally {
       createExam.mockRestore()
     }
+  })
+})
+
+describe('gradingService — 批完结果摘要(考试卷)', () => {
+  it('saveCompletionSummary: 落盘并去首尾空白; 批改进行中也能写; 空串清掉', async () => {
+    const task = await gradingService.createTask({ name: '结果摘要', semester: 's' })
+    const saved = await gradingService.saveCompletionSummary(task.id, '  整体不错。  ')
+    expect(saved.completionSummary).toBe('整体不错。')
+    expect((await gradingService.getTask(task.id)).completionSummary).toBe('整体不错。')
+
+    await gradingService.setStatus(task.id, 'ready')
+    await gradingService.setStatus(task.id, 'grading')
+    const during = await gradingService.saveCompletionSummary(task.id, '批改中写入')
+    expect(during.completionSummary).toBe('批改中写入')
+
+    const cleared = await gradingService.saveCompletionSummary(task.id, '   ')
+    expect(cleared.completionSummary).toBeUndefined()
+    expect((await gradingService.getTask(task.id)).completionSummary).toBeUndefined()
+  })
+
+  it('saveCompletionSummary: 日常作业拒绝(它的一段话是讲评建议); 非字符串拒绝', async () => {
+    const homework = await gradingService.createTask({ name: '日常作业没有结果摘要', semester: 's', kind: 'homework' })
+    await expect(gradingService.saveCompletionSummary(homework.id, 'x')).rejects.toThrow('只有考试卷')
+    const exam = await gradingService.createTask({ name: '摘要类型', semester: 's' })
+    await expect(
+      gradingService.saveCompletionSummary(exam.id, 7 as unknown as string),
+    ).rejects.toThrow('结果摘要必须是字符串')
   })
 })

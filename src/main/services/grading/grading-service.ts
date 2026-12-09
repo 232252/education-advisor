@@ -397,6 +397,21 @@ class GradingService {
     })
   }
 
+  /** 考试卷: 批完结果摘要落库(批改作业收尾时写,任务处于 grading 态);空白表示清掉 */
+  async saveCompletionSummary(taskId: string, summary: string): Promise<GradingTask> {
+    assertTaskId(taskId)
+    if (typeof summary !== 'string') throw new Error('结果摘要必须是字符串')
+    return this.withTaskLock(taskId, async () => {
+      const task = await this.getTask(taskId)
+      if (isHomeworkTask(task)) throw new Error('只有考试卷可以写结果摘要')
+      const trimmed = summary.trim()
+      task.completionSummary = trimmed.length > 0 ? trimmed : undefined
+      task.updatedAt = new Date().toISOString()
+      await atomicWrite(this.taskPath(taskId), JSON.stringify(task, null, 2))
+      return task
+    })
+  }
+
   /**
    * 日常作业换标准重批: 量规换成新的一份,清掉全部批改结果与复核,任务回到就绪。
    * 已有的分数对应的是旧标准的题目 id,留着会与量规对不上 —— 考试卷只能新建任务,

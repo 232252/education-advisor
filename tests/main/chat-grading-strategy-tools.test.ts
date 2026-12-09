@@ -81,6 +81,38 @@ describe('eaa_grading_from_files 参数', () => {
       undefined,
     )
   })
+
+  it('任务类型与作业要求原样传给编排', async () => {
+    await gradingFromFilesTool.execute('c4', {
+      ...files,
+      kind: 'homework',
+      homework_brief: '课本第 12 页 1–5 题',
+    })
+    expect(mocks.start).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'homework', homeworkBrief: '课本第 12 页 1–5 题' }),
+      undefined,
+    )
+  })
+
+  it('日常作业可以不给原卷: sample_paths 是可选参数', async () => {
+    const schema = gradingFromFilesTool.parameters as { required?: string[] }
+    expect(schema.required).not.toContain('sample_paths')
+    await gradingFromFilesTool.execute('c5', {
+      confirm: true,
+      name: '练习册',
+      kind: 'homework',
+      homework_paths: ['/tmp/b.zip'],
+    })
+    expect(mocks.start).toHaveBeenCalledWith(
+      expect.objectContaining({ samplePaths: undefined, kind: 'homework' }),
+      undefined,
+    )
+  })
+
+  it('对话工具没有「极致模式已确认」这个口子', async () => {
+    const schema = gradingFromFilesTool.parameters as { properties: Record<string, unknown> }
+    expect(Object.keys(schema.properties)).not.toContain('extreme_confirmed')
+  })
 })
 
 describe('eaa_grading_set_strategy', () => {

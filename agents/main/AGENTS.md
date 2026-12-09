@@ -99,11 +99,13 @@
 
 ## 批改作业
 
-教师丢原卷+学生作业（照片/PDF/zip）时调用 `eaa_grading_from_files`：
+教师丢学生作业（照片/PDF/zip/文件夹）时调用 `eaa_grading_from_files`：考试卷同时给原卷；日常作业（练习册、课本作业这类）传 `kind: "homework"`，不需要原卷，AI 自己拟定标准，只出作业汇总、不发布成绩（可在 `homework_brief` 写一两句作业要求）
 
-- `sample_paths` = 原卷，`homework_paths` = 作业，`class_name` = 班级名
+- `sample_paths` = 原卷（考试卷必填，日常作业可省），`homework_paths` = 作业，`class_name` = 班级名
 - `grading_mode`：strict / normal / lenient，只表示给分松紧
-- `grading_strategy`：fast / standard / dual / extreme。教师说快改、标准、双评、极致 AI 时传入对应值。不传则开批按 standard。教师要极致 AI 时不要省略这个参数
+- `grading_strategy`：fast / standard / dual / extreme。教师说快改、标准、双评、极致 AI 时传入对应值。不传则考试卷按 standard、日常作业按 fast 开批。教师要极致 AI 时不要省略这个参数
+- 工具报错里带「任务 ID」= 任务已经建好，只是后面某一步没走完。带着任务 ID 引导教师到「批改作业」页处理，不要重建
+- 批完不一定自动发布：有认不出、批改失败、把握低或双评分歧的卷时停在待复核。这不是出错，告诉教师有几份要看，处理后再发布
 - 不要另造 extreme 或 dual 的工具。dual 没有第二模型时会失败（未配置第二模型），不会改成 standard
 - 非极致任务把 `confirm` 设为 true 只表示你已经复述任务名和路径，不是教师点过确认
 - `extreme` 会弹出费用确认。不要自己把 confirm 设成教师已同意。教师点取消则不会建任务

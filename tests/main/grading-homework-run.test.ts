@@ -33,6 +33,7 @@ const mocks = await vi.hoisted(async () => {
       savePaperError: vi.fn(),
       saveAiDraftedRubric: vi.fn(),
       saveHomeworkNotes: vi.fn(),
+      saveCompletionSummary: vi.fn(),
       publishTask: vi.fn(),
       resetPaperForRegrade: vi.fn(),
       applyPaperSnapshot: vi.fn(),
@@ -163,6 +164,10 @@ function wireService(): void {
     state.task.homeworkNotes = notes
     return clone()
   })
+  mocks.gs.saveCompletionSummary.mockImplementation(async (_id: string, summary: string) => {
+    state.task.completionSummary = summary
+    return clone()
+  })
   mocks.gs.publishTask.mockImplementation(async () => {
     state.task.status = 'published'
     return { task: clone(), published: 2, skipped: [] }
@@ -181,8 +186,10 @@ function wireService(): void {
 
 const DRAFT_MARK = '每道小题单独一条'
 const NOTES_MARK = '请写一段给老师看的讲评建议'
+const SUMMARY_MARK = '请写一段给老师看的批完汇报'
 const isDraft = (systemPrompt: string) => systemPrompt.includes(DRAFT_MARK)
 const isNotes = (systemPrompt: string) => systemPrompt.includes(NOTES_MARK)
+const isSummary = (systemPrompt: string) => systemPrompt.includes(SUMMARY_MARK)
 
 const RUBRIC_REPLY = JSON.stringify({
   questions: [
@@ -216,9 +223,10 @@ const happyPath: Reply = (systemPrompt) => {
   return GRADE_REPLY
 }
 
+/** 考试卷收尾的结果摘要不在这份用例的射程里: 一律回空(不落库) */
 function replyWith(handler: Reply): void {
   mocks.completeGradingCall.mockImplementation(async (_model, ctx: { systemPrompt: string }) =>
-    assistant(handler(ctx.systemPrompt)),
+    assistant(isSummary(ctx.systemPrompt) ? '' : handler(ctx.systemPrompt)),
   )
 }
 

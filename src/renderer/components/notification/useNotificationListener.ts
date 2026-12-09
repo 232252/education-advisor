@@ -10,14 +10,20 @@
 //       · skipped_circuit_breaker → 警告通知
 //       · success 且为 __feishu__(bitable 同步,无 agent 事件) → 成功通知
 //       · agent 型任务的成功由 agent 事件覆盖,不重复通知
+//   - 批完汇报(grading.onCompleted,ADR 0021): 收尾、定下任务状态、决定发不发布之后才发
+//       · 有需要教师处理的卷 → 警告; 全都批好 → 成功; 没能开始批改 → 错误
+//     标题文字取自 grading-completion-notification(只依赖 tr): 这个监听器在入口包里,
+//     不能经它把批改页的汇报文字与判据拖进入口。
 // =============================================================
 
 import { truncateUtf16Safe } from '@shared/text-truncate'
 import type { AgentStatusPayload, CronTask } from '@shared/types'
 import { useEffect } from 'react'
 import { tr } from '../../i18n'
+import { gradingCompletionNotification } from '../../lib/grading-completion-notification'
 import { getAPI } from '../../lib/ipc-client'
 import { useAgentStore } from '../../stores/agent/store'
+import { useGradingCompletionStore } from '../../stores/gradingCompletionStore'
 import { useNotificationStore } from '../../stores/notificationStore'
 import { showWebSystemNotification } from './web-notifications'
 
@@ -144,9 +150,31 @@ export function useNotificationListener() {
       console.warn('[Notifications] cron listener init failed:', err)
     }
 
+    // ── 批完汇报 ──
+    // 标题与级别按数据拼;点开直达那个任务(?task_id= 由批改页在列表拿到之后消费)
+    let unsubGrading: (() => void) | null = null
+    try {
+      unsubGrading = getAPI().grading.onCompleted((event) => {
+        if (!event?.taskId) return
+        // 批改页从这里读(汇报卡 / 一键全包的结果卡 / 列表刷新),通知只是其中一路
+        useGradingCompletionStore.getState().record(event)
+        const { level, title, message } = gradingCompletionNotification(event)
+        notify({
+          source: 'grading',
+          level,
+          title,
+          message: summarize(message),
+          target: `/grading?task_id=${encodeURIComponent(event.taskId)}`,
+        })
+      })
+    } catch (err) {
+      console.warn('[Notifications] grading listener init failed:', err)
+    }
+
     return () => {
       unsubAgent()
       unsubCron?.()
+      unsubGrading?.()
     }
   }, [])
 }

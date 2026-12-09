@@ -227,6 +227,12 @@ describe('TaskDetail — 日常作业模式', () => {
     expect(title.className).toContain('max-md:max-w-[calc(100%-3rem)]')
   })
 
+  it('宽屏下标题至少占十个字宽: 操作按钮多时让按钮换行, 不把标题挤成「1…」', () => {
+    setup(taskOf({ kind: 'homework' }))
+    const title = screen.getByRole('heading', { name: '练习册第 12 页' })
+    expect(title.className.split(/\s+/)).toContain('md:min-w-[10rem]')
+  })
+
   it('复核态改标准: 先出现确认,确认后才走换标准重批', () => {
     const { onReplaceRubric, onUpdateTask } = setup(taskOf({ kind: 'homework' }))
     // 复核态下评分标准仍可编辑

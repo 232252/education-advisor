@@ -4,8 +4,11 @@
 
 import type { PageQuad } from '@shared/grading-geometry'
 import type {
+  GradingCompletedEvent,
   GradingProgressEvent,
+  GradingStrategy,
   GradingTask,
+  GradingTaskKind,
   GradingTaskStatus,
   OverlayPrintSettings,
   PresetMark,
@@ -104,6 +107,67 @@ export interface OverlayQuadDetectResult {
   pages: OverlayQuadPageResult[]
 }
 
+/**
+ * 一键全包的入参(页面 → 主进程,ADR 0021): 建任务 → 评分标准 → 导入 → 认人 → 开批。
+ * 原卷与作业是文件引用 —— 桌面是对话框给的路径, 手机(Web)是上传得到的 fileId。
+ */
+export interface GradingAutopilotRequest {
+  name: string
+  /** 考试卷必须有原卷; 日常作业可以不给 */
+  kind: GradingTaskKind
+  /** 日常作业的作业要求(一两句) */
+  homeworkBrief?: string
+  sampleRefs?: GradingFileRef[]
+  homeworkRefs: GradingFileRef[]
+  /** 班级名, 用来过滤花名册认人 */
+  className?: string
+  /** 不传: 考试卷标准 / 日常作业快改 */
+  gradingStrategy?: GradingStrategy
+  /**
+   * 教师已经在页面自己的费用确认框里确认过极致 AI 模式的费用。
+   * 只有页面链会传; 对话工具没有这个口子, 照旧走教师确认框。
+   */
+  extremeConfirmed?: boolean
+}
+
+/** 一键全包: 建好任务之后停在哪一步 */
+export type AutopilotStage = 'rubric' | 'import' | 'identify' | 'run'
+
+export interface GradingAutopilotSuccess {
+  ok: true
+  taskId: string
+  name: string
+  semester: string
+  kind: GradingTaskKind
+  rubricQuestions: number
+  papers: number
+  assigned: number
+  unresolved: number
+  /** 单学生多页: 续页并入该生名下卷的份数 */
+  merged: number
+  /** 唯一命中但该生名下卷已批改(补录)的学生名 */
+  duplicates: string[]
+  gradingStarted: boolean
+  autoPublish: boolean
+  /** 写进任务的流程策略 */
+  gradingStrategy: GradingStrategy
+  /** 给对话里的模型看的下一步(页面自己拼文案) */
+  hint: string
+}
+
+/** 建好任务之后某一步没走完: 任务还在, 页面直接打开它 */
+export interface GradingAutopilotFailure {
+  ok: false
+  taskId: string
+  taskName: string
+  stage: AutopilotStage
+  /** 原始错误 */
+  error: string
+  hint: string
+}
+
+export type GradingAutopilotOutcome = GradingAutopilotSuccess | GradingAutopilotFailure
+
 export interface GradingAPI {
   // [r] 任务列表(按更新时间倒序)
   listTasks: () => Promise<GradingResult<GradingTask[]>>
@@ -147,6 +211,11 @@ export interface GradingAPI {
   abort: (taskId: string) => Promise<GradingResult<boolean>>
   // [event] 批改进度(每份开始/完成/失败 + 整批 done)
   onProgress: (callback: (data: GradingProgressEvent) => void) => () => void
+  // [event] 批完汇报(收尾、定下任务状态、决定发不发布之后才发;通知中心与汇报卡读它)
+  onCompleted: (callback: (data: GradingCompletedEvent) => void) => () => void
+  // [w] 一键全包: 建任务 → 评分标准 → 导入 → 认人 → 开批(异步作业,进度经 onProgress)。
+  //     输入有问题直接失败; 建好任务之后某一步没走完时回执 ok=false 并带 taskId
+  autopilot: (input: GradingAutopilotRequest) => Promise<GradingResult<GradingAutopilotOutcome>>
   // [r] 读取试卷扫描件(base64 预览)
   readPaperFile: (
     taskId: string,

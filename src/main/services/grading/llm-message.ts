@@ -8,10 +8,11 @@
 // 改一处漏两处,成本统计就会在不同策略下对不上。
 //
 // 本模块是唯一来源;需要整段文本用 extractAssistantText,
-// 需要成本/用量用 extractAssistantResult。
+// 需要成本/用量用 extractAssistantResult,模型写的一段话落库前用 cleanModelProse。
 // =============================================================
 
 import type { AssistantMessage } from '@main/services/llm-contracts'
+import { extractFirstCodeFence } from './llm-json'
 
 /** 批改链路使用的 usage 归一形态(缺省字段留 undefined,不虚报 0) */
 export interface AssistantUsageSummary {
@@ -50,4 +51,14 @@ export function extractAssistantResult(message: AssistantMessage): {
         }
       : undefined,
   }
+}
+
+/**
+ * 模型写的一段话(讲评建议 / 批完结果摘要)落库前的清洗:
+ * 去首尾空白、整段围栏剥掉、超过 maxChars 截断并加省略号;空输出给空串。
+ */
+export function cleanModelProse(text: string, maxChars: number): string {
+  const trimmed = text.trim()
+  const unfenced = trimmed.startsWith('```') ? extractFirstCodeFence(trimmed) : trimmed
+  return unfenced.length > maxChars ? `${unfenced.slice(0, maxChars)}…` : unfenced
 }

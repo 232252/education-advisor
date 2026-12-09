@@ -21,20 +21,24 @@ tools: [eaa_grading_overview, eaa_grading_student, eaa_grading_from_files, eaa_g
 | 参数 | 含义 |
 |:-----|:-----|
 | `name` | 任务名 |
-| `sample_paths` | 原卷或答案卷的绝对路径 |
-| `homework_paths` | 学生作业（图片 / PDF / zip） |
+| `kind` | 可选：`exam` 考试卷（缺省）/ `homework` 日常作业。日常作业（练习册、课本作业）不需要原卷，AI 开批前自己拟定标准，只出作业汇总、不发布成绩；没有原卷时必须传 `homework` |
+| `sample_paths` | 原卷或答案卷的绝对路径。考试卷必填；日常作业可省（给了就按原卷的题目和标准批） |
+| `homework_brief` | 可选：日常作业的作业要求（一两句） |
+| `homework_paths` | 学生作业（图片 / PDF / zip / 文件夹） |
 | `class_name` | 可选，过滤花名册 |
 | `semester` / `exam_date` | 可选 |
 | `roster_paths` | 可选花名册文件 |
-| `auto_publish` | 批完是否写入学业，默认 true |
+| `auto_publish` | 批完是否写入学业，默认 true。有认不出、批改失败、把握低或双评分歧的卷时不发布，任务停在待复核 |
 | `grading_mode` | 给分松紧：`strict` / `normal` / `lenient`。不是流程策略 |
 | `grading_strategy` | 流程策略：`fast` 快改 / `standard` 标准 / `dual` 双评 / `extreme` 极致 AI |
 | `confirm` | 非极致任务设为 true，只表示你已复述任务。不是教师点击 |
 
-- 教师没指定策略时不要传 `grading_strategy`（开批按 standard）。教师说了快改、双评或极致 AI，必须传对应值，不要省略
+- 教师没指定策略时不要传 `grading_strategy`（考试卷按 standard、日常作业按 fast）。教师说了快改、双评或极致 AI，必须传对应值，不要省略
 - 不要另造 extreme / dual 路径或工具。只用上面的参数
 - `dual` 未配置第二模型时会失败，错误是「未配置第二模型」。不要改成 standard 再试
 - `extreme` 会弹出费用确认（大量 token）。不要自己把 `confirm` 设成教师已同意。教师点取消则不会建任务、不会开批
+- 工具报错里带「任务 ID」= 任务已经建好，只是后面某一步没走完。带着任务 ID 引导教师到「批改作业」页处理，不要重建一个任务
+- 批完不一定自动发布：有认不出、批改失败、把握低或双评分歧的卷时停在待复核。这不是出错，告诉教师有几份要看、去「批改作业」页处理后再发布
 - 已有任务改策略用 `eaa_grading_set_strategy`。改成 extreme 同样等教师点击。不要传 confirm
 - 发布到学业用 `eaa_grading_publish`
 - 单张图片答疑用 `read_image`。整班批改不要用它代替 `eaa_grading_from_files`

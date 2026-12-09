@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => {
       resetPaperForRegrade: vi.fn(),
       setStatus: vi.fn(),
       saveAiResult: vi.fn(),
+      saveCompletionSummary: vi.fn(),
       applyPaperSnapshot: vi.fn(),
       paperFilePath: vi.fn(),
     },
@@ -688,6 +689,12 @@ describe('regradePapers — 外层重试收敛(解析类不整体重试)', () =>
     mocks.gs.applyPaperSnapshot.mockReset().mockResolvedValue(undefined)
   })
 
+  /** 逐份批改的模型调用(收尾那次写结果摘要是纯文本调用,不算进来) */
+  const gradeCalls = () =>
+    mocks.completeSimple.mock.calls.filter(
+      (call) => !(call[1] as { systemPrompt?: string }).systemPrompt?.includes('批完汇报'),
+    )
+
   it('坏 JSON 输入: 外层总调用 1 次非 2 次,标 failed 并回滚', async () => {
     mocks.completeSimple.mockResolvedValue(textResult('根本不是 JSON 的散文'))
     await regradePapers('t-1', ['p-1'], null)
@@ -703,7 +710,7 @@ describe('regradePapers — 外层重试收敛(解析类不整体重试)', () =>
       .mockResolvedValue(textResult(okJson))
     await regradePapers('t-1', ['p-1'], null)
     await vi.waitFor(() => expect(mocks.gs.setStatus).toHaveBeenCalledWith('t-1', 'review'))
-    expect(mocks.completeSimple).toHaveBeenCalledTimes(2)
+    expect(gradeCalls()).toHaveLength(2)
     expect(mocks.gs.saveAiResult).toHaveBeenCalledTimes(1)
   })
 })

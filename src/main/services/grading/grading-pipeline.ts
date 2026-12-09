@@ -10,6 +10,7 @@ import type { Api, Message, Model } from '@main/services/llm-contracts'
 
 import { getEnvApiKey } from '@earendil-works/pi-ai/compat'
 import {
+  collectGradingAttention,
   isHomeworkTask,
   markScoreFromSelection,
   mergeDualResults,
@@ -40,6 +41,7 @@ import { KEYLESS_PROVIDERS } from '../ollama/constants'
 import { resolveModel } from '../pi-ai/model-utils'
 import { settingsService } from '../settings-service'
 import { parseAnnotationBox, parseDeductions } from './annotation'
+import { buildCompletedEvent, emitGradingCompleted, generateExamSummary } from './completion'
 import { gradePaperExtreme } from './extreme-pipeline'
 import { gradingService } from './grading-service'
 import { draftHomeworkRubric, generateHomeworkNotes } from './homework'
@@ -532,23 +534,47 @@ function resolveGradingExecution(task: GradingTask) {
 }
 
 /**
- * 日常作业批完写讲评建议: 按题统计 + 名单 → 一小段文字,落进 task.homeworkNotes。
- * 只是锦上添花的一步 —— 失败只记日志,不影响批改结果与任务状态。
+ * 收尾时的一次纯文本调用(日常作业的讲评建议 / 考试卷的结果摘要): 读最新的任务交给 write,
+ * 落库由 write 自己做。只是锦上添花的一步 —— 失败只记日志,不影响批改结果与任务状态。
  */
-async function writeHomeworkNotes(
+async function writeClosingNote(
+  taskId: string,
+  label: string,
+  write: (latest: GradingTask) => Promise<void>,
+): Promise<void> {
+  try {
+    const latest = await gradingService.getTask(taskId)
+    await write(latest)
+  } catch (err) {
+    log('warn', 'grading', `${label} failed: ${taskId}: ${errText(err)}`)
+  }
+}
+
+/** 日常作业批完写讲评建议: 按题统计 + 名单 → 一小段文字,落进 task.homeworkNotes */
+function writeHomeworkNotes(
   taskId: string,
   rosterNames: string[],
   model: Model<Api>,
   apiKey: string,
   signal: AbortSignal,
 ): Promise<void> {
-  try {
-    const latest = await gradingService.getTask(taskId)
+  return writeClosingNote(taskId, 'homework notes', async (latest) => {
     const notes = await generateHomeworkNotes(latest, rosterNames, model, apiKey, signal)
     if (notes.length > 0) await gradingService.saveHomeworkNotes(taskId, notes)
-  } catch (err) {
-    log('warn', 'grading', `homework notes failed: ${taskId}: ${errText(err)}`)
-  }
+  })
+}
+
+/** 考试卷批完写结果摘要(三到五句),落进 task.completionSummary;分数变了(重改)就重写 */
+function writeCompletionSummary(
+  taskId: string,
+  model: Model<Api>,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<void> {
+  return writeClosingNote(taskId, 'completion summary', async (latest) => {
+    const summary = await generateExamSummary(latest, model, apiKey, signal)
+    if (summary.length > 0) await gradingService.saveCompletionSummary(taskId, summary)
+  })
 }
 
 /**
@@ -632,6 +658,9 @@ export async function startGrading(
     let targets = pendingNow
     // 「AI 拟定作业标准」失败的原因: 没有标准就不批,收尾时任务回到就绪
     let prepareError: string | undefined
+    // 批完汇报用: 这一次是不是被「需要教师处理的卷」拦下没发布(ADR 0021);
+    // 有没有发布由收尾后的任务状态推(发布成功即 published 态), 不另存标志
+    let heldBack = false
     try {
       if (willIdentify) {
         const { identifyUnassignedPapers } = await import('./identify-papers')
@@ -786,6 +815,10 @@ export async function startGrading(
           controller.signal,
         )
       }
+      // 考试卷: 批完写一段结果摘要(一次纯文本调用,只喂统计);写不出来不影响批改结果、发布与汇报
+      if (!aborted && !prepareError && !homework && gradedCount > 0) {
+        await writeCompletionSummary(taskId, model, apiKey, controller.signal)
+      }
     } finally {
       // batch174: 只清自己那份占位,不误删后续运行的 controller
       if (activeRuns.get(taskId) === controller) activeRuns.delete(taskId)
@@ -802,19 +835,33 @@ export async function startGrading(
           await gradingService.setStatus(taskId, 'review')
           // 日常作业不发布成绩(publishTask 也会拦,这里直接不去调)
           if (opts?.autoPublish && gradedCount > 0 && !aborted && !homework) {
-            try {
-              const published = await gradingService.publishTask(taskId)
-              invalidateOnExamsWrite()
-              invalidateOnGradesWrite(
-                published.task.papers.map((p) => p.studentName ?? '').filter((n) => n.length > 0),
-              )
+            // 有需要教师处理的卷(认不出 / 批改失败 / 把握低的题 / 双评分歧)就不发布:
+            // 任务停在待复核,批完汇报里说清楚;都没有才照旧发布(ADR 0021)
+            const attention = collectGradingAttention(await gradingService.getTask(taskId))
+            if (attention.total > 0) {
+              heldBack = true
               log(
                 'info',
                 'grading',
-                `auto-published: ${taskId} (published=${published.published} skipped=${published.skipped.length})`,
+                `auto-publish held back: ${taskId} (total=${attention.total} unrecognized=${attention.unrecognized.length} failed=${attention.failed} low=${attention.lowConfidence} disputed=${attention.disputed})`,
               )
-            } catch (err) {
-              log('warn', 'grading', `auto-publish failed: ${taskId}: ${errText(err)}`)
+            } else {
+              try {
+                const publishedResult = await gradingService.publishTask(taskId)
+                invalidateOnExamsWrite()
+                invalidateOnGradesWrite(
+                  publishedResult.task.papers
+                    .map((p) => p.studentName ?? '')
+                    .filter((n) => n.length > 0),
+                )
+                log(
+                  'info',
+                  'grading',
+                  `auto-published: ${taskId} (published=${publishedResult.published} skipped=${publishedResult.skipped.length})`,
+                )
+              } catch (err) {
+                log('warn', 'grading', `auto-publish failed: ${taskId}: ${errText(err)}`)
+              }
             }
           }
         }
@@ -836,6 +883,24 @@ export async function startGrading(
         'grading',
         `grading finished: ${taskId} (graded=${gradedCount} failed=${failedCount} aborted=${aborted} input=${inputTokens} cacheRead=${cacheRead} cacheWrite=${cacheWrite})`,
       )
+      // 批完汇报: 任务状态已定、发布与否已决,页面(通知中心 / 汇报卡)与桌面通知拿的是同一份
+      try {
+        const latest = await gradingService.getTask(taskId)
+        emitGradingCompleted(
+          win,
+          buildCompletedEvent({
+            task: latest,
+            gradedCount,
+            failedCount,
+            aborted,
+            heldBack,
+            // 没能开始批改时才带原因
+            ...(prepareError !== undefined ? { error: prepareError } : {}),
+          }),
+        )
+      } catch (err) {
+        log('warn', 'grading', `completion report failed: ${taskId}: ${errText(err)}`)
+      }
     }
   })()
 }
@@ -1066,6 +1131,10 @@ export async function regradePapers(
       // 日常作业: 分数变了讲评建议也要跟着变(失败只记日志;这里没有名单,不报未交)
       if (!aborted && homework && gradedCount > 0) {
         await writeHomeworkNotes(taskId, [], model, apiKey, controller.signal)
+      }
+      // 考试卷: 分数变了结果摘要也要跟着变
+      if (!aborted && !homework && gradedCount > 0) {
+        await writeCompletionSummary(taskId, model, apiKey, controller.signal)
       }
       if (aborted) {
         // 未轮到的卷恢复重改前原状

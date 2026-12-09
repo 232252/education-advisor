@@ -1,28 +1,46 @@
 // =============================================================
 // useNotificationListener — 事件→通知转换测试
 // 验证: agent 状态事件(error/aborted/result)与 cron 状态事件
-//       (error/skipped_circuit_breaker/飞书 success)被转为对应通知
+//       (error/skipped_circuit_breaker/飞书 success)被转为对应通知;
+//       批完汇报(grading.onCompleted)转成批改来源的通知, 点开直达那个任务
 // =============================================================
 
-import type { AgentStatusPayload, CronTask } from '@shared/types'
+import type { AgentStatusPayload, CronTask, GradingCompletedEvent } from '@shared/types'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setWebUiRuntime } from '../../../lib/runtime-env'
 import { useAgentStore } from '../../../stores/agent/store'
+import { useGradingCompletionStore } from '../../../stores/gradingCompletionStore'
 import { useNotificationStore } from '../../../stores/notificationStore'
 import { _resetCronNameCacheForTest, useNotificationListener } from '../useNotificationListener'
 
 // cron 状态回调捕获器 — window.api.cron.onStatusUpdate 拿到回调后手动触发
 let cronCallback: ((raw: unknown) => void) | null = null
+// 批完汇报回调捕获器 — window.api.grading.onCompleted 拿到回调后手动触发
+let gradingCallback: ((event: GradingCompletedEvent) => void) | null = null
 const cronListMock = vi.fn<() => Promise<CronTask[]>>()
+
+/** 装上批改域的 API(缺省的 window.api 没有 grading: 模拟旧版 preload 或订阅不可用) */
+function installGradingApi() {
+  ;(window as unknown as { api: { grading?: unknown } }).api.grading = {
+    onCompleted: (cb: (event: GradingCompletedEvent) => void) => {
+      gradingCallback = cb
+      return () => {
+        gradingCallback = null
+      }
+    },
+  }
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
   setWebUiRuntime(false)
   localStorage.clear()
   useNotificationStore.getState().clear()
+  useGradingCompletionStore.getState().clear()
   _resetCronNameCacheForTest()
   cronCallback = null
+  gradingCallback = null
   cronListMock.mockResolvedValue([])
   ;(window as unknown as { api: unknown }).api = {
     cron: {
@@ -264,5 +282,106 @@ describe('useNotificationListener — cron 事件', () => {
     render(<Probe />)
     cronCallback?.({ lastStatus: 'error' })
     expect(useNotificationStore.getState().notifications).toHaveLength(0)
+  })
+})
+
+describe('useNotificationListener — 批完汇报', () => {
+  const NONE = { unrecognized: [], failed: 0, lowConfidence: 0, disputed: 0, total: 0 }
+  const eventOf = (extra: Partial<GradingCompletedEvent>): GradingCompletedEvent => ({
+    taskId: 't1',
+    taskName: '九班专题',
+    kind: 'exam',
+    status: 'review',
+    gradedCount: 28,
+    failedCount: 0,
+    aborted: false,
+    published: false,
+    heldBack: false,
+    attention: NONE,
+    ...extra,
+  })
+
+  it('有需要你看的卷: 批改来源的提醒通知, 详情带那段话, 点开直达那个任务', () => {
+    installGradingApi()
+    render(<Probe />)
+    gradingCallback?.(
+      eventOf({
+        heldBack: true,
+        attention: { ...NONE, failed: 2, total: 2 },
+        summary: '整体不错,第 1 题要多讲。',
+      }),
+    )
+    const items = useNotificationStore.getState().notifications
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      source: 'grading',
+      level: 'warning',
+      title: '批完了，2 份需要你看 — 九班专题',
+      message: '整体不错,第 1 题要多讲。',
+      target: '/grading?task_id=t1',
+    })
+    // 同一条汇报也记进批改页读的那份(汇报卡 / 一键全包的结果卡 / 列表刷新)
+    expect(useGradingCompletionStore.getState().completions.t1).toMatchObject({
+      taskId: 't1',
+      heldBack: true,
+      gradedCount: 28,
+    })
+  })
+
+  it('已发布 → 成功通知; 没能开始批改 → 错误通知(详情是原因)', () => {
+    installGradingApi()
+    render(<Probe />)
+    gradingCallback?.(eventOf({ published: true, status: 'published' }))
+    gradingCallback?.(eventOf({ error: '模型没拟出标准', gradedCount: 0, status: 'ready' }))
+    const items = useNotificationStore.getState().notifications
+    expect(items).toHaveLength(2)
+    expect(items[1]).toMatchObject({ level: 'success', title: '批完了，成绩已发布 — 九班专题' })
+    expect(items[0]).toMatchObject({
+      level: 'error',
+      title: '批改没能开始 — 九班专题',
+      message: '模型没拟出标准',
+    })
+  })
+
+  it('没有任务号的汇报被忽略', () => {
+    installGradingApi()
+    render(<Probe />)
+    gradingCallback?.({} as never)
+    expect(useNotificationStore.getState().notifications).toHaveLength(0)
+    expect(useGradingCompletionStore.getState().completions).toEqual({})
+  })
+
+  it('任务名里有特殊字符时跳转目标里的任务号照常编码', () => {
+    installGradingApi()
+    render(<Probe />)
+    gradingCallback?.(eventOf({ taskId: 't 1/&' }))
+    expect(useNotificationStore.getState().notifications[0]?.target).toBe(
+      '/grading?task_id=t%201%2F%26',
+    )
+  })
+
+  it('批改域的订阅不可用时(旧 preload): 监听器照常挂载, agent 通知不受影响', () => {
+    // beforeEach 装的 window.api 里没有 grading
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      render(<Probe />)
+      expect(gradingCallback).toBeNull()
+      emitAgentEvent({ agentId: 'a1', status: 'error', error: 'x' })
+      expect(useNotificationStore.getState().notifications).toHaveLength(1)
+      expect(spy).toHaveBeenCalledWith(
+        '[Notifications] grading listener init failed:',
+        expect.anything(),
+      )
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('卸载时退订: 事件源那边的回调被释放', () => {
+    installGradingApi()
+    const { unmount } = render(<Probe />)
+    expect(gradingCallback).toBeInstanceOf(Function)
+    unmount()
+    expect(gradingCallback).toBeNull()
   })
 })
