@@ -3,6 +3,7 @@
 // 布局同 Classes: 左任务列表 + 右任务详情。
 // 流程: 新建任务(量规) → 导入试卷并归组 → 标记就绪 →
 //       (P3)AI 批改 → (P4)复核 → 发布进学业分析。
+// 「完全交给 AI」把前三步交给一条编排(ADR 0021);批完的汇报卡在任务详情顶部。
 // =============================================================
 
 import { isHomeworkTask } from '@shared/grading-helpers'
@@ -14,11 +15,14 @@ import { PageHeader } from '../../components/PageHeader'
 import { TableSkeleton } from '../../components/Skeleton'
 import { SplitPane } from '../../components/SplitPane'
 import { useCompactLayout } from '../../hooks/useCompactLayout'
+import { useLocateTarget } from '../../hooks/useLocateTarget'
 import { tr, useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
 import { btnStyle } from '../../lib/ui-utils'
 import { useClassStore } from '../../stores/class/store'
+import { useGradingCompletionStore } from '../../stores/gradingCompletionStore'
 import { useStudentStore } from '../../stores/student/store'
+import { AutopilotDialog } from './components/AutopilotDialog'
 import { TaskCreateDialog } from './components/TaskCreateDialog'
 import { TaskDetail } from './components/TaskDetail'
 import { useGradingData } from './hooks/useGradingData'
@@ -44,6 +48,7 @@ export function GradingPage() {
   const { t } = useT()
   const grading = useGradingData()
   const [createOpen, setCreateOpen] = useState(false)
+  const [autopilotOpen, setAutopilotOpen] = useState(false)
   const [academicConfig, setAcademicConfig] = useState<AcademicConfig | null>(null)
 
   const rawStudents = useStudentStore((s) => s.items)
@@ -76,6 +81,20 @@ export function GradingPage() {
   )
 
   const selectedId = grading.detail?.id ?? null
+  // 选中任务的批完汇报(换页回来也还在: 全局的通知监听记的)
+  const completion = useGradingCompletionStore((s) =>
+    selectedId ? s.completions[selectedId] : undefined,
+  )
+
+  // 通知中心点开一条批完汇报直达那个任务(?task_id=): 等列表拿到之后再消费参数
+  useLocateTarget<GradingTask>({
+    param: 'task_id',
+    loading: grading.loading,
+    ready: grading.listReady,
+    items: grading.tasks,
+    match: (task, targetId) => task.id === targetId,
+    onLocate: (task) => grading.selectTask(task.id),
+  })
   // 紧凑布局: 一次只显示一栏 — 选了任务整屏看详情 (头部自带关闭键回列表)
   const compact = useCompactLayout()
 
@@ -102,6 +121,7 @@ export function GradingPage() {
       onPublish={grading.publish}
       onSaveReview={grading.saveReview}
       onReplaceRubric={grading.replaceRubric}
+      completion={completion}
     />
   ) : null
 
@@ -186,6 +206,18 @@ export function GradingPage() {
             </button>
             <button
               type="button"
+              onClick={() => setAutopilotOpen(true)}
+              title={t(
+                'page.grading.autopilot.actionTitle',
+                '选好作业交给 AI：建任务、认标准、认人、开批，批完通知你',
+              )}
+              className={btnStyle('secondary')}
+              data-testid="grading-autopilot-open"
+            >
+              {t('page.grading.autopilot.title', '完全交给 AI')}
+            </button>
+            <button
+              type="button"
               onClick={() => setCreateOpen(true)}
               aria-label={t('page.grading.add')}
               className={btnStyle('primary')}
@@ -244,6 +276,17 @@ export function GradingPage() {
           </div>
         )}
       </div>
+
+      {/* 完全交给 AI: 选作业 → AI 建任务、认标准、认人、开批 */}
+      {autopilotOpen && (
+        <AutopilotDialog
+          classOptions={classOptions}
+          running={grading.busy}
+          onClose={() => setAutopilotOpen(false)}
+          onRun={grading.autopilot}
+          onOpenTask={(taskId) => grading.selectTask(taskId)}
+        />
+      )}
 
       {/* 新建任务弹层 */}
       {createOpen && (

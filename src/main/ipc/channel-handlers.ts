@@ -10,7 +10,6 @@ import { buildQwenpawPendingManifests } from '@shared/channel-catalog'
 import * as IPC from '@shared/ipc-channels'
 import type { ChannelStatusInfo } from '@shared/types'
 import type { BrowserWindow } from 'electron'
-import { Notification } from 'electron'
 import { createDingtalkAdapter } from '../services/channels/adapters/dingtalk'
 import { createDiscordAdapter } from '../services/channels/adapters/discord'
 import { createEmailAdapter } from '../services/channels/adapters/email'
@@ -27,6 +26,7 @@ import { createXiaoyiAdapter } from '../services/channels/adapters/xiaoyi'
 import { createYuanbaoAdapter } from '../services/channels/adapters/yuanbao'
 import { channelLoginSessions } from '../services/channels/login/session-manager'
 import { channelManager } from '../services/channels/manager'
+import { showDesktopNotification } from '../services/desktop-notify'
 import { log } from '../utils/logger'
 import { sendToRenderer } from './broadcast'
 import { handleIpc } from './handle'
@@ -102,24 +102,16 @@ export function registerChannelHandlers(win: BrowserWindow): void {
     }
     if (info.status === 'error' && !lastErrorChannels.has(info.channel)) {
       lastErrorChannels.add(info.channel)
-      try {
-        if (Notification.isSupported()) {
-          const label = channelLabel(info.channel)
-          const n = new Notification({
-            title: `${label}连接失败`,
-            body: info.detail
-              ? `原因: ${String(info.detail).slice(0, 120)}`
-              : '请检查凭证与网络后在连接中心重试',
-            silent: false,
-          })
-          n.on('click', () => {
-            if (!win.isDestroyed()) win.show()
-          })
-          n.show()
-        }
-      } catch {
-        /* 通知失败不影响主流程 */
-      }
+      const label = channelLabel(info.channel)
+      showDesktopNotification({
+        title: `${label}连接失败`,
+        body: info.detail
+          ? `原因: ${String(info.detail).slice(0, 120)}`
+          : '请检查凭证与网络后在连接中心重试',
+        onClick: () => {
+          if (!win.isDestroyed()) win.show()
+        },
+      })
     } else if (info.status !== 'error') {
       lastErrorChannels.delete(info.channel)
     }

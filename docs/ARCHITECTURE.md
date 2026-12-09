@@ -25,10 +25,10 @@ hand-edit these numbers; run `node scripts/doc-stats.mjs --write`.
 | --- | --- |
 | 页面数 | 15 |
 | 路由数 | 17 |
-| IPC 通道数 | 228 |
-| Service 文件数 | 361 |
+| IPC 通道数 | 230 |
+| Service 文件数 | 364 |
 | IPC handler 文件数 | 61 |
-| Zustand store 模块数 | 8 |
+| Zustand store 模块数 | 9 |
 | Preload API 文件数 | 31 |
 | Shared 类型文件数 | 19 |
 | Agent 数 | 18 |
@@ -186,7 +186,7 @@ registers no business `ipcMain` handlers.
 | `profile:*` | 2 | Student profile read/write |
 | `academic:*` | 8 | Exams and grades |
 | `students:*` | 4 | Excel parse/import/template/progress |
-| `grading:*` | 26 | Grading tasks, review, publish, print and export |
+| `grading:*` | 28 | Grading tasks, review, publish, print, export, autopilot and completion report |
 | `class:*` | 8 | Class CRUD, assignment and progress |
 | `chat:*` | 5 | Conversation persistence |
 | `feishu:*` | 4 | Feishu open-platform integration |

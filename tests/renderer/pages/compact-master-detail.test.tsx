@@ -5,6 +5,7 @@
 // =============================================================
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -313,14 +314,21 @@ describe('ReportsPage 紧凑布局', () => {
 })
 
 describe('GradingPage 紧凑布局', () => {
+  // 批改页现在读路由上的查询参数(通知中心点开一条批完汇报直达任务), 渲染要在 Router 里
+  const page = () => (
+    <MemoryRouter>
+      <GradingPage />
+    </MemoryRouter>
+  )
+
   it('没选任务只有任务列表; 选了整屏看详情 (详情头部自带关闭键), 列表不占位', async () => {
     state.compact = true
-    const page = render(<GradingPage />)
+    const rendered = render(page())
     expect(screen.getByTestId('grading-task-list')).toBeTruthy()
     expect(screen.queryByTestId('grading-detail-pane')).toBeNull()
 
     state.grading = { ...state.grading, detail: gradingTask }
-    page.rerender(<GradingPage />)
+    rendered.rerender(page())
     expect(screen.getByTestId('grading-detail-pane')).toBeTruthy()
     expect(screen.getByTestId('grading-detail-stub')).toBeTruthy()
     expect(screen.queryByTestId('grading-task-list')).toBeNull()
@@ -331,7 +339,7 @@ describe('GradingPage 紧凑布局', () => {
   it('桌面布局: 选了任务之后列表与详情分栏并存', () => {
     state.compact = false
     state.grading = { ...state.grading, detail: gradingTask }
-    render(<GradingPage />)
+    render(page())
     expect(screen.getByRole('button', { name: /期中卷/ })).toBeTruthy()
     expect(screen.getByTestId('grading-detail-stub')).toBeTruthy()
     expect(screen.queryByTestId('grading-detail-pane')).toBeNull()

@@ -1,6 +1,6 @@
 // =============================================================
 // Notification Store — 通知中心 (Zustand + localStorage 持久化)
-// 集中收集 Agent 运行结果 / 定时任务(cron)执行结果 / 系统事件。
+// 集中收集 Agent 运行结果 / 定时任务(cron)执行结果 / 批完汇报 / 系统事件。
 // 容量上限 100 条,超出丢弃最旧;重启后恢复最近通知。
 // 用法:
 //   const items = useNotificationStore((s) => s.notifications)
@@ -9,7 +9,7 @@
 
 import { create } from 'zustand'
 
-type NotificationSource = 'agent' | 'cron' | 'system'
+type NotificationSource = 'agent' | 'cron' | 'grading' | 'system'
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error'
 
 export interface NotificationItem {
@@ -68,7 +68,9 @@ function loadPersisted(): NotificationItem[] {
           )
             ? n.level
             : 'info',
-          source: (['agent', 'cron', 'system'] as const).includes(n.source as NotificationSource)
+          source: (['agent', 'cron', 'grading', 'system'] as const).includes(
+            n.source as NotificationSource,
+          )
             ? n.source
             : 'system',
         }))

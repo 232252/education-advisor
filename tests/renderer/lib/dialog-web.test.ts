@@ -11,12 +11,20 @@ vi.mock('../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({ sys: { openDialog, saveDialog } }),
 }))
 
-import { acceptFromFilters, pickFile, pickFiles, saveAs } from '../../../src/renderer/lib/dialog'
-import { setWebUiRuntime } from '../../../src/renderer/lib/runtime-env'
+import {
+  acceptFromFilters,
+  pickFile,
+  pickFileRefs,
+  pickFiles,
+  pickFolder,
+  saveAs,
+} from '../../../src/renderer/lib/dialog'
+import { setWebUiCapabilities, setWebUiRuntime } from '../../../src/renderer/lib/runtime-env'
 
 function mockFileInput(files: File[]) {
   const realCreate = document.createElement.bind(document)
-  return vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+  // 重载签名 createElement<K> 收窄不了: 这里只拦 input, 整体按原函数类型断言
+  const create = (tag: string) => {
     const el = realCreate(tag)
     if (tag === 'input') {
       Object.defineProperty(el, 'click', {
@@ -28,11 +36,13 @@ function mockFileInput(files: File[]) {
       })
     }
     return el
-  })
+  }
+  return vi.spyOn(document, 'createElement').mockImplementation(create as typeof document.createElement)
 }
 
 beforeEach(() => {
   setWebUiRuntime(false)
+  setWebUiCapabilities([])
   openDialog.mockReset()
   saveDialog.mockReset()
   sessionStorage.clear()
@@ -59,6 +69,45 @@ describe('pickFiles 桌面', () => {
     openDialog.mockResolvedValue({ canceled: false, filePaths: ['/tmp/a.txt'] })
     await expect(pickFiles({ filters: [] })).resolves.toEqual(['/tmp/a.txt'])
     expect(openDialog).toHaveBeenCalled()
+  })
+})
+
+describe('pickFolder — 选文件夹(一键全包给整个文件夹的作业)', () => {
+  it('桌面: openDialog 带 openDirectory,返回所选文件夹', async () => {
+    openDialog.mockResolvedValue({ canceled: false, filePaths: ['D:/作业/九班'] })
+    await expect(pickFolder({ title: '选作业文件夹' })).resolves.toBe('D:/作业/九班')
+    expect(openDialog).toHaveBeenCalledWith({
+      title: '选作业文件夹',
+      properties: ['openDirectory'],
+    })
+  })
+
+  it('桌面: 取消或没选返回 null', async () => {
+    openDialog.mockResolvedValue({ canceled: true, filePaths: [] })
+    await expect(pickFolder()).resolves.toBeNull()
+    openDialog.mockResolvedValue(undefined)
+    await expect(pickFolder()).resolves.toBeNull()
+  })
+
+  it('WebUI(手机)上没有选文件夹这回事: 不弹主机对话框,直接 null', async () => {
+    setWebUiRuntime(true)
+    await expect(pickFolder()).resolves.toBeNull()
+    expect(openDialog).not.toHaveBeenCalled()
+  })
+
+  it('桌面主窗口也走 Web 桥,但它持有 native-device 能力: 照样弹系统的选文件夹框', async () => {
+    setWebUiRuntime(true)
+    setWebUiCapabilities(['native-device'])
+    openDialog.mockResolvedValue({ canceled: false, filePaths: ['D:/作业/九班'] })
+    await expect(pickFolder({ title: '选作业文件夹' })).resolves.toBe('D:/作业/九班')
+    expect(openDialog).toHaveBeenCalledWith({
+      title: '选作业文件夹',
+      properties: ['openDirectory'],
+    })
+    // 别的能力位不算数: 只有 native-device 才是「这台机器本身」
+    setWebUiCapabilities(['host-admin'])
+    await expect(pickFolder()).resolves.toBeNull()
+    expect(openDialog).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -233,5 +282,69 @@ describe('pickFiles / pickFile WebUI', () => {
       vi.fn().mockResolvedValue({ ok: false, status: 400, body: null, text: async () => 'empty body' }),
     )
     await expect(pickFiles({})).rejects.toThrow('empty body')
+  })
+})
+
+// 主线回归(#69 起桌面主窗口也走 Web 桥): pickFiles 在网页版上返回的是上传得到的不透明 fileId,
+// 不是主机路径 —— 批改页把它当路径交给主进程, 整条「导入试卷 / 从样卷识别」被主进程拒掉
+// (「Web 上传文件必须提供非空 fileId」)。要交给主进程的文件一律走 pickFileRefs。
+describe('pickFileRefs — 要交给主进程的文件引用(桌面给路径, 网页版给上传的 fileId, 都带原文件名)', () => {
+  it('桌面: 系统对话框多选, 每个文件给 { name: 文件名, path }', async () => {
+    openDialog.mockResolvedValue({
+      canceled: false,
+      filePaths: ['D:/作业/张三_1.jpg', 'C:\\扫描件\\李四.jpg'],
+    })
+    await expect(pickFileRefs({ filters: [] })).resolves.toEqual([
+      { name: '张三_1.jpg', path: 'D:/作业/张三_1.jpg' },
+      { name: '李四.jpg', path: 'C:\\扫描件\\李四.jpg' },
+    ])
+    expect(openDialog).toHaveBeenCalledWith({ filters: [], properties: ['openFile', 'multiSelections'] })
+  })
+
+  it('桌面: 取消或没选返回 []', async () => {
+    openDialog.mockResolvedValue({ canceled: true, filePaths: [] })
+    await expect(pickFileRefs({})).resolves.toEqual([])
+    openDialog.mockResolvedValue(undefined)
+    await expect(pickFileRefs({})).resolves.toEqual([])
+  })
+
+  it('网页版(手机与桌面主窗口): 逐个上传, 每个文件给 { name: 原文件名, fileId }, 不带 path', async () => {
+    setWebUiRuntime(true)
+    mockFileInput([new File(['a'], '张三_1.jpg'), new File(['b'], '张三_2.jpg')])
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, fileId: 'f_opaque_1111111111' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, fileId: 'f_opaque_2222222222' }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const refs = await pickFileRefs({})
+    expect(refs).toEqual([
+      { name: '张三_1.jpg', fileId: 'f_opaque_1111111111' },
+      { name: '张三_2.jpg', fileId: 'f_opaque_2222222222' },
+    ])
+    for (const ref of refs) expect(ref).not.toHaveProperty('path')
+    // 原文件名来自文件框选的那个文件, 按选择顺序各传一次
+    expect(fetchMock.mock.calls.map((call) => (call as [string, RequestInit])[1].body)).toEqual([
+      expect.any(File),
+      expect.any(File),
+    ])
+    expect(openDialog).not.toHaveBeenCalled()
+  })
+
+  it('网页版: 取消返回 [], 不上传', async () => {
+    setWebUiRuntime(true)
+    mockFileInput([])
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(pickFileRefs({})).resolves.toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

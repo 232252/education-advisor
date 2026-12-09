@@ -112,7 +112,7 @@ export function buildFinalText(text: string, uploadedFiles: UploadedFile[]): str
         `--- 文件: ${f.name} (${sizeKb}KB, ${f.mimeType}) — 试卷/作业扫描件，不要当文本解析 ---\n` +
         `绝对路径: ${f.path}\n` +
         visionHint +
-        `若教师要批改作业: 原卷/答案卷路径放进 eaa_grading_from_files 的 sample_paths,学生作业(照片/PDF/zip)放进 homework_paths,class_name 填班级,confirm:true。未归组不要猜姓名。不要尝试把二进制内容读进对话。\n` +
+        `若教师要批改作业: 考试卷把原卷/答案卷路径放进 eaa_grading_from_files 的 sample_paths,学生作业(照片/PDF/zip)放进 homework_paths,class_name 填班级,confirm:true;日常作业(练习册这类,没有原卷)不传 sample_paths,传 kind:"homework"。未归组不要猜姓名。不要尝试把二进制内容读进对话。\n` +
         `--- 文件结束 ---`
       )
     }

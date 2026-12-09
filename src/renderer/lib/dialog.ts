@@ -11,7 +11,7 @@ import type { WebDownloadInfo } from '@shared/api/sys'
 import { t } from '../i18n'
 import { getAPI } from './ipc-client'
 import { isControlledDownloadPath, remoteBasePath } from './remote-transport'
-import { getWebUiClientId, isWebUiRuntime, readWebUiToken } from './runtime-env'
+import { getWebUiClientId, hasWebUiCapability, isWebUiRuntime, readWebUiToken } from './runtime-env'
 
 interface FileDialogFilter {
   name: string
@@ -124,24 +124,65 @@ async function uploadBrowserFile(file: File): Promise<string> {
   }
 }
 
-async function pickViaBrowser(multiple: boolean, filters?: FileDialogFilter[]): Promise<string[]> {
+/** 网页版上选出来并已上传的文件: fileId 交给主进程解析, name 是原文件名 */
+interface UploadedFile {
+  name: string
+  fileId: string
+}
+
+async function pickViaBrowser(
+  multiple: boolean,
+  filters?: FileDialogFilter[],
+): Promise<UploadedFile[]> {
   const files = await pickBrowserFiles({
     multiple,
     accept: acceptFromFilters(filters),
   })
   if (files.length === 0) return []
-  const paths: string[] = []
+  const uploaded: UploadedFile[] = []
   for (const file of files) {
-    paths.push(await uploadBrowserFile(file))
+    uploaded.push({ name: file.name, fileId: await uploadBrowserFile(file) })
   }
-  return paths
+  return uploaded
 }
 
-/** 打开「选择文件」对话框,返回所选路径;取消或未选返回 null */
+function baseName(filePath: string): string {
+  const cut = filePath.split(/[\\/]/).pop()
+  return cut && cut.length > 0 ? cut : filePath
+}
+
+/**
+ * 选出来的、要交给主进程的文件。两种形态与主进程收的 GradingFileRef 同构, 原样放进调用即可:
+ *   - 桌面(不走桥): { name, path } —— 系统对话框给的路径;
+ *   - 网页版(手机、局域网浏览器, 以及同样走 Web 桥的桌面主窗口): { name, fileId } ——
+ *     先上传, 拿到的是不透明 fileId, 不是主机路径。
+ * name 永远是原文件名(「同名多页归成一份」靠它)。
+ */
+export type PickedFileRef = { name: string; path: string } | UploadedFile
+
+/**
+ * 选文件并返回文件引用(多选), 取消返回空数组。
+ * 选出来的文件要交给主进程的(导入试卷 / 从样卷识别 / 母版标定…)一律用这个:
+ * 网页版上它给的是 fileId, 主进程才认; 拿 pickFiles 的返回值当路径送会被拒。
+ */
+export async function pickFileRefs(opts: OpenFileDialogOptions): Promise<PickedFileRef[]> {
+  if (isWebUiRuntime()) return pickViaBrowser(true, opts.filters)
+  const result = (await getAPI().sys.openDialog({
+    ...opts,
+    properties: [...(opts.properties ?? []), 'openFile', 'multiSelections'],
+  })) as { canceled: boolean; filePaths?: string[] } | undefined
+  if (!result || result.canceled || !result.filePaths?.length) return []
+  return result.filePaths.map((filePath) => ({ name: baseName(filePath), path: filePath }))
+}
+
+/**
+ * 打开「选择文件」对话框,返回所选路径;取消或未选返回 null。
+ * 注意: 网页版(含桌面主窗口)上返回的是上传得到的不透明 fileId, 不是主机路径 ——
+ * 要交给主进程当文件用的, 请走 pickFileRefs。
+ */
 export async function pickFile(opts: OpenFileDialogOptions): Promise<string | null> {
   if (isWebUiRuntime()) {
-    const paths = await pickViaBrowser(false, opts.filters)
-    return paths[0] ?? null
+    return (await pickViaBrowser(false, opts.filters))[0]?.fileId ?? null
   }
   const result = (await getAPI().sys.openDialog(opts)) as
     | { canceled: boolean; filePaths?: string[] }
@@ -150,17 +191,31 @@ export async function pickFile(opts: OpenFileDialogOptions): Promise<string | nu
   return result.filePaths[0]
 }
 
-/** 打开「多选文件」对话框,返回全部所选路径;取消返回空数组 */
+/**
+ * 打开「多选文件」对话框,返回全部所选路径;取消返回空数组。
+ * 注意同 pickFile: 网页版(含桌面主窗口)上返回的是不透明 fileId, 要交给主进程当文件用的请走 pickFileRefs。
+ */
 export async function pickFiles(opts: OpenFileDialogOptions): Promise<string[]> {
   if (isWebUiRuntime()) {
-    return pickViaBrowser(true, opts.filters)
+    return (await pickViaBrowser(true, opts.filters)).map((file) => file.fileId)
   }
+  const refs = await pickFileRefs(opts)
+  return refs.map((ref) => ('path' in ref ? ref.path : ref.fileId))
+}
+
+/**
+ * 打开「选文件夹」对话框,返回所选文件夹路径;取消返回 null。
+ * 手机与局域网浏览器上没有选文件夹这回事(没有 native-device 能力): 不弹主机对话框,直接 null。
+ * 桌面主窗口虽然也走 Web 桥,但它持有 native-device 能力 —— 照常弹系统的框。
+ */
+export async function pickFolder(opts?: { title?: string }): Promise<string | null> {
+  if (isWebUiRuntime() && !hasWebUiCapability('native-device')) return null
   const result = (await getAPI().sys.openDialog({
-    ...opts,
-    properties: [...(opts.properties ?? []), 'openFile', 'multiSelections'],
-  })) as { canceled: boolean; filePaths?: string[] } | undefined
-  if (!result || result.canceled || !result.filePaths?.length) return []
-  return result.filePaths
+    ...(opts ?? {}),
+    properties: ['openDirectory'],
+  })) as { canceled?: boolean; filePaths?: string[] } | undefined
+  if (!result || result.canceled || !result.filePaths?.length) return null
+  return result.filePaths[0]
 }
 
 /** 等待 handler 把 pending ticket 对应的文件写出，然后触发浏览器原生下载。 */

@@ -51,4 +51,15 @@ describe('notificationStore — level/source 归一', () => {
     expect(n?.level).toBe('warning')
     expect(n?.source).toBe('cron')
   })
+
+  it('批改来源(批完汇报)重启后保留, 不被归一成 system', async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify([{ id: 'a', title: 't', createdAt: 1, level: 'success', source: 'grading' }]),
+    )
+    const { useNotificationStore } = await import('../../../src/renderer/stores/notificationStore')
+    const n = useNotificationStore.getState().notifications[0]
+    expect(n?.level).toBe('success')
+    expect(n?.source).toBe('grading')
+  })
 })

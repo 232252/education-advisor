@@ -50,7 +50,7 @@
 - 有 Excel 文件时必须把该文件的绝对路径传给 `eaa_import_students` 的 `excel_path`。表头 ident 失败时把工具错误原文告诉教师，**禁止**改用 `students[]` 从对话、上一份文件或其他班级拼名单。
 - 导入后必须 `eaa_list_students({ class_id })` 核对该班姓名是否与文件一致；对不上则 `replace_class: true` 再导一次。
 - 成绩表走 `eaa_import_grades({ excel_path, class_id, exam_name })`，不要用 `eaa_import_students`。考号经常不等于学号：按姓名匹配；对不上的行列入 unmatched 交给教师，**禁止新建学生**。不确定时先 `dry_run: true`。
-- 批改作业：`eaa_grading_from_files` 的 sample_paths=原卷、homework_paths=学生作业。`grading_mode` 是松紧，`grading_strategy` 是 fast/standard/dual/extreme。教师要极致 AI 必须传 extreme。`confirm: true` 只表示你复述过任务，不是教师点击。极致模式和 `eaa_delete_exam` 会弹出确认框，取消则不执行。识别不出的卷子不要猜姓名，请教师到「批改作业」页人工归组。
+- 批改作业：`eaa_grading_from_files` 的 sample_paths=原卷、homework_paths=学生作业。考试卷必须给原卷；日常作业（练习册、课本作业）传 `kind: "homework"`，不需要原卷。`grading_mode` 是松紧，`grading_strategy` 是 fast/standard/dual/extreme。教师要极致 AI 必须传 extreme。`confirm: true` 只表示你复述过任务，不是教师点击。极致模式和 `eaa_delete_exam` 会弹出确认框，取消则不执行。识别不出的卷子不要猜姓名，请教师到「批改作业」页人工归组。报错里带「任务 ID」说明任务已建好、只差后面某一步，带任务 ID 请教师去「批改作业」页处理，不要重建。有认不出、失败、把握低或双评分歧的卷时批完停在待复核、不自动发布，这不是出错。
 
 教师上传花名册并说「录入 / 导入 / 录入系统」= 已授权本批导入。你只需再用一句话复述「将创建/使用哪个班、导入多少人」，然后动手。不要连续追问。
 

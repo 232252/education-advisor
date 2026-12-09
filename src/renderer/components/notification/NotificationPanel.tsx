@@ -13,6 +13,7 @@ import {
   CalendarClock,
   CheckCheck,
   CheckCircle2,
+  ClipboardCheck,
   Eraser,
   Info,
   type LucideIcon,
@@ -51,6 +52,7 @@ const LEVEL_COLOR: Record<NotificationLevel, string> = {
 const SOURCE_ICON = {
   agent: Bot,
   cron: CalendarClock,
+  grading: ClipboardCheck,
   system: Settings,
 } as const
 
@@ -66,7 +68,17 @@ interface NotificationPanelProps {
   panelRef: RefObject<HTMLDivElement | null>
 }
 
-function computePanelPosition(anchor: HTMLElement): { left: number; bottom: number } {
+interface PanelPos {
+  left: number
+  /** 往下开(铃铛在上半屏): 面板顶边离窗口顶多远 */
+  top?: number
+  /** 往上开(铃铛在下半屏): 面板底边离窗口底多远 */
+  bottom?: number
+  /** 面板最多多高: 再高就伸出窗口, 多出来的在列表里滚 */
+  maxHeight: number
+}
+
+function computePanelPosition(anchor: HTMLElement): PanelPos {
   const bell = anchor.getBoundingClientRect()
   const aside = anchor.closest('aside')
   const sidebarRight = aside?.getBoundingClientRect().right ?? bell.right
@@ -75,8 +87,16 @@ function computePanelPosition(anchor: HTMLElement): { left: number; bottom: numb
     PANEL_GAP,
     Math.min(sidebarRight + PANEL_GAP, window.innerWidth - width - PANEL_GAP),
   )
+  // 铃铛在上半屏(紧凑布局把它挪到了顶栏): 往下开 —— 往上开整块落到窗口外面, 只露最后一条的底边
+  if (bell.bottom < window.innerHeight / 2) {
+    return {
+      left,
+      top: bell.bottom + PANEL_GAP,
+      maxHeight: window.innerHeight - bell.bottom - PANEL_GAP * 2,
+    }
+  }
   const bottom = Math.max(PANEL_GAP, window.innerHeight - bell.bottom)
-  return { left, bottom }
+  return { left, bottom, maxHeight: window.innerHeight - bottom - PANEL_GAP }
 }
 
 export function NotificationPanel({ onClose, anchorRef, panelRef }: NotificationPanelProps) {
@@ -89,7 +109,7 @@ export function NotificationPanel({ onClose, anchorRef, panelRef }: Notification
   const remove = useNotificationStore((s) => s.remove)
   const clear = useNotificationStore((s) => s.clear)
 
-  const [pos, setPos] = useState({ left: PANEL_GAP, bottom: PANEL_GAP })
+  const [pos, setPos] = useState<PanelPos>({ left: PANEL_GAP, bottom: PANEL_GAP, maxHeight: 480 })
 
   // 挂载期间每 60s 刷新相对时间显示(面板仅在打开时挂载)
   const [, setTick] = useState(0)
@@ -127,11 +147,11 @@ export function NotificationPanel({ onClose, anchorRef, panelRef }: Notification
     <div
       ref={panelRef}
       data-testid="notification-panel"
-      className="fixed w-[360px] max-w-[calc(100vw-16px)] bg-white dark:bg-surface-elevated rounded-xl shadow-2xl border border-gray-200/60 dark:border-white/[0.08] overflow-hidden z-[65] animate-scale-in"
-      style={{ left: pos.left, bottom: pos.bottom }}
+      className="fixed flex flex-col w-[360px] max-w-[calc(100vw-16px)] bg-white dark:bg-surface-elevated rounded-xl shadow-2xl border border-gray-200/60 dark:border-white/[0.08] overflow-hidden z-[65] animate-scale-in"
+      style={{ left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight }}
     >
       {/* 头部: 标题与未读数上下排列,避免与「全部已读/清空」抢同一行被挡住 */}
-      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-gray-200/70 dark:border-white/[0.07]">
+      <div className="flex shrink-0 items-center gap-2 px-4 py-2.5 border-b border-gray-200/70 dark:border-white/[0.07]">
         <Bell size={14} className="text-gray-400 dark:text-gray-500 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold text-gray-900 dark:text-gray-100 leading-tight">
@@ -170,8 +190,8 @@ export function NotificationPanel({ onClose, anchorRef, panelRef }: Notification
 
       <WebNotificationSettings />
 
-      {/* 通知列表 */}
-      <div className="max-h-[420px] overflow-y-auto">
+      {/* 通知列表: 窗口不够高时让列表让位(在列表里滚), 头部与按钮不动 */}
+      <div className="max-h-[420px] min-h-0 flex-1 overflow-y-auto">
         {notifications.length === 0 ? (
           <div className="py-12 text-center">
             <Bell size={24} className="mx-auto text-gray-300 dark:text-gray-600 mb-2" />

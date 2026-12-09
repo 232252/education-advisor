@@ -125,13 +125,15 @@ dsh 的 MCP 客户端会把工具名改成 `mcp__<serverName>__<rawName>`。分�
 | `eaa_delete_exam` | 删除考试并级联成绩 | 教师点击 | 学业 |
 | `eaa_grading_overview` | 批改任务列表：状态、题数、份数、已批、失败、均分 | 无 | 批改作业 |
 | `eaa_grading_student` | 一名学生的逐题批改分、依据、教师改分 | 无 | 批改作业 |
-| `eaa_grading_from_files` | 原卷 + 作业建任务并开批。`grading_mode` 为松紧，`grading_strategy` 为 fast/standard/dual/extreme | 非极致为参数自证；extreme 为教师点击 | 批改作业 |
+| `eaa_grading_from_files` | 建任务并开批：考试卷给原卷 + 作业；日常作业传 `kind: homework`，不需要原卷。`grading_mode` 为松紧，`grading_strategy` 为 fast/standard/dual/extreme | 非极致为参数自证；extreme 为教师点击 | 批改作业 |
 | `eaa_grading_set_strategy` | 改已有任务的流程策略，不重新开批 | extreme 为教师点击；其余无 | 批改作业 |
 | `eaa_grading_publish` | 把已有任务的成绩写入学业 | 参数自证（只表示已复述） | 批改作业 / 学业 |
 
 `eaa_delete_student` 已实现（永久删除学生和事件，`confirm: true`），但 `main` 未声明 `delete`，默认对话调不到。学生页可以删（`src/main/ipc/eaa/handlers-students.ts` 的 `requiresConfirmation: true`，那是界面确认）。
 
-`eaa_grading_from_files` 的参数（`src/main/services/eaa/tools/grading-write-tools.ts`）有：任务名、学期、班级名、考试日期、原卷路径、作业路径、可选花名册路径、`auto_publish`、`grading_mode`、`grading_strategy`。`grading_mode` 是 `strict` / `normal` / `lenient`（给分松紧）。`grading_strategy` 是 `fast` / `standard` / `dual` / `extreme`。不传策略时任务字段留空，开批仍由 `normalizeGradingStrategy` 归一为 `standard`。传入的策略会写进 `createTask`。`dual` 在建任务前调用 `assertDualModelConfigured`，未配置第二模型抛「未配置第二模型」，不降级。`extreme` 先 `requireTeacherConfirm`，取消则不调用 `createTask`。已有任务用 `eaa_grading_set_strategy`，改成极致时同一条确认。
+`eaa_grading_from_files` 的参数（`src/main/services/eaa/tools/grading-write-tools.ts`）有：任务名、学期、班级名、考试日期、任务类型 `kind`（`exam` 考试卷 / `homework` 日常作业）、作业要求 `homework_brief`、原卷路径 `sample_paths`（考试卷必填，日常作业可省）、作业路径 `homework_paths`（文件 / 文件夹）、可选花名册路径、`auto_publish`、`grading_mode`、`grading_strategy`。`grading_mode` 是 `strict` / `normal` / `lenient`（给分松紧）。`grading_strategy` 是 `fast` / `standard` / `dual` / `extreme`。不传策略时：考试卷把 `standard` 写进任务字段、日常作业写 `fast`。传入的策略会写进 `createTask`。`dual` 在建任务前调用 `assertDualModelConfigured`，未配置第二模型抛「未配置第二模型」，不降级。`extreme` 先 `requireTeacherConfirm`，取消则不调用 `createTask`。已有任务用 `eaa_grading_set_strategy`，改成极致时同一条确认。
+
+对话工具只是 `grading/autopilot.ts` 那条编排的薄包装（ADR 0021）：输入有问题（任务名空、考试卷没有原卷、路径找不到、文件夹里没有作业、名册坏了）在建任务之前抛错；建好任务之后哪一步失败（认不出量规、导入、认人、开批）不丢任务，工具报错里带任务 ID。对话工具没有「极致模式已确认」这个口子，页面链（`grading:autopilot`）在页面自己的费用确认框点过之后才传 `extremeConfirmed`。
 
 极致 AI 的费用文案仍是 `ExtremeAiConfirm.tsx`。批改页的创建对话框和任务详情继续用它。对话工具通过 `teacher-confirm:request` 把同一对话框挂到 `TeacherConfirmHost`（`App.tsx`），工具调用停住直到教师点击。
 

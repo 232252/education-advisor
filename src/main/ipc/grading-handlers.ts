@@ -6,15 +6,22 @@
 
 import type { GradingPrintOptions } from '@shared/api/grading'
 import type { PageQuad } from '@shared/grading-geometry'
-import { isPrintDuplexMode, isPrintOrder, type StudentCandidate } from '@shared/grading-helpers'
+import {
+  GRADING_STRATEGIES,
+  isPrintDuplexMode,
+  isPrintOrder,
+  type StudentCandidate,
+} from '@shared/grading-helpers'
 import * as IPC from '@shared/ipc-channels'
 import type {
+  GradingStrategy,
   GradingTaskStatus,
   OverlayPrintSettings,
   RubricQuestion,
   TeacherReview,
 } from '@shared/types'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
+import { runGradingAutopilot } from '../services/grading/autopilot'
 import { abortGrading, regradePapers, startGrading } from '../services/grading/grading-pipeline'
 import { gradingService } from '../services/grading/grading-service'
 import { identifyUnassignedPapers } from '../services/grading/identify-papers'
@@ -25,7 +32,7 @@ import { calibrateOverlayTemplate } from '../services/grading/template-calibrate
 import { printService } from '../services/print-service'
 import { resolveUploadedFile } from '../services/webui/file-plane'
 import { invalidateOnExamsWrite, invalidateOnGradesWrite } from './academic/cache'
-import { getWebUploadsDir, handleIpc, isWebUiInvokeEvent } from './handle'
+import { getWebUploadsDir, handleIpc, isWebUiInvokeEvent, isWebUiNativeDeniedEvent } from './handle'
 
 /** 普通对象才算「是对象」——数组也是 typeof 'object',不排掉的话「patch 必须是对象」拦不住数组 */
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -45,41 +52,59 @@ interface GradingFileRef {
 /**
  * Web uploads are opaque fileIds owned by the current connection. Desktop keeps
  * the existing dialog path contract; Web callers can never smuggle a host path.
+ *
+ * 唯一的例外(allowHostPath): 桌面主窗口 —— 它也走 Web 桥, 但持有 native-device 能力 ——
+ * 经系统「选文件夹」框选出的文件夹是主机路径。只有这种调用方、只有明确打开这个开关的
+ * 那一处(一键全包的学生作业)收; 远程面(手机 / 局域网浏览器)照旧一个路径都带不进来。
  */
 async function resolveFileRefs(
   event: IpcMainInvokeEvent,
   refs: unknown,
+  opts?: { allowHostPath?: boolean },
 ): Promise<GradingFileRef[]> {
   if (!Array.isArray(refs)) throw new Error('files/paths 必须是数组')
   const web = isWebUiInvokeEvent(event)
-  const out: GradingFileRef[] = []
-  for (const ref of refs) {
+  const hostPathAllowed = web && opts?.allowHostPath === true && !isWebUiNativeDeniedEvent(event)
+  type Slot = { ref: GradingFileRef } | { fileId: string; name?: string }
+  // 形状先查完、再解析上传: 有一项不合规矩整单拒绝, 不白跑前面的解析
+  const slots: Slot[] = refs.map((ref): Slot => {
     if (web) {
+      if (
+        hostPathAllowed &&
+        isRecord(ref) &&
+        typeof ref.path === 'string' &&
+        ref.path.length > 0 &&
+        !('fileId' in ref)
+      ) {
+        return {
+          ref: { path: ref.path, name: typeof ref.name === 'string' ? ref.name : undefined },
+        }
+      }
       if (!isRecord(ref) || typeof ref.fileId !== 'string' || ref.fileId.length === 0) {
         throw new Error('Web 上传文件必须提供非空 fileId')
       }
       if ('path' in ref) throw new Error('Web 上传文件不能提供主机路径')
-      const clientId = (event as IpcMainInvokeEvent & { clientId?: string }).clientId
-      if (!clientId) throw new Error('Web 上传文件缺少连接归属')
-      const resolved = await resolveUploadedFile(ref.fileId, {
-        ownerClientId: clientId,
-        uploadsDir: getWebUploadsDir(event),
-      })
-      out.push({
-        path: resolved.path,
-        name: typeof ref.name === 'string' ? ref.name : resolved.name,
-      })
-      continue
+      return { fileId: ref.fileId, name: typeof ref.name === 'string' ? ref.name : undefined }
     }
-    if (typeof ref === 'string' && ref.length > 0) {
-      out.push({ path: ref })
-      continue
-    }
+    if (typeof ref === 'string' && ref.length > 0) return { ref: { path: ref } }
     if (isRecord(ref) && typeof ref.path === 'string' && ref.path.length > 0) {
-      out.push({ path: ref.path, name: typeof ref.name === 'string' ? ref.name : undefined })
-      continue
+      return { ref: { path: ref.path, name: typeof ref.name === 'string' ? ref.name : undefined } }
     }
     throw new Error('文件引用必须是路径或 fileId')
+  })
+  const clientId = (event as IpcMainInvokeEvent & { clientId?: string }).clientId
+  const out: GradingFileRef[] = []
+  for (const slot of slots) {
+    if ('ref' in slot) {
+      out.push(slot.ref)
+      continue
+    }
+    if (!clientId) throw new Error('Web 上传文件缺少连接归属')
+    const resolved = await resolveUploadedFile(slot.fileId, {
+      ownerClientId: clientId,
+      uploadsDir: getWebUploadsDir(event),
+    })
+    out.push({ path: resolved.path, name: slot.name ?? resolved.name })
   }
   return out
 }
@@ -246,6 +271,55 @@ export function registerGradingHandlers(win: BrowserWindow): void {
       throw new Error('taskId 必须是非空字符串')
     await startGrading(taskId, win, parseRoster(roster))
     return { success: true }
+  })
+
+  // 一键全包(ADR 0021): 建任务 → 评分标准 → 导入 → 认人 → 开批。
+  // 输入有问题在这里或编排里抛错(统一失败信封,不建任务); 建好任务之后某一步没走完不抛错,
+  // 回执 data.ok=false 并带 taskId —— 页面直接打开这个任务。
+  handleIpc(IPC.IPC_GRADING_AUTOPILOT, async (e, input: unknown) => {
+    if (!isRecord(input)) throw new Error('input 必须是对象')
+    if (typeof input.name !== 'string' || input.name.trim().length === 0) {
+      throw new Error('任务名不能为空')
+    }
+    if (!Array.isArray(input.homeworkRefs) || input.homeworkRefs.length === 0) {
+      throw new Error('请选择学生作业')
+    }
+    if (input.sampleRefs !== undefined && !Array.isArray(input.sampleRefs)) {
+      throw new Error('原卷必须是数组')
+    }
+    if (input.kind !== 'exam' && input.kind !== 'homework') {
+      throw new Error('任务类型必须是考试卷或日常作业')
+    }
+    const strategy = input.gradingStrategy
+    if (
+      strategy !== undefined &&
+      (typeof strategy !== 'string' || !(GRADING_STRATEGIES as string[]).includes(strategy))
+    ) {
+      throw new Error(`非法批改模式: ${String(strategy)}`)
+    }
+    const homeworkBrief =
+      input.kind === 'homework' && typeof input.homeworkBrief === 'string'
+        ? input.homeworkBrief.trim() || undefined
+        : undefined
+    // 原卷是逐个选的文件, 只认上传的 fileId; 学生作业可以是一个文件夹(电脑上经系统的选文件夹框)
+    const samples = input.sampleRefs ? await resolveFileRefs(e, input.sampleRefs) : []
+    const homework = await resolveFileRefs(e, input.homeworkRefs, { allowHostPath: true })
+    const result = await runGradingAutopilot(
+      {
+        name: input.name,
+        kind: input.kind,
+        homeworkBrief,
+        samplePaths: samples.map((file) => file.path),
+        homeworkPaths: homework.map((file) => file.path),
+        className: typeof input.className === 'string' ? input.className : undefined,
+        gradingStrategy: strategy as GradingStrategy | undefined,
+        // 只有页面明确说「已经在页面上确认过」才算数; 其余一律走教师确认框
+        extremeConfirmed: input.extremeConfirmed === true,
+      },
+      undefined,
+      win,
+    )
+    return { success: true, data: result }
   })
 
   // 重改指定试卷(异步作业: 覆盖上次 AI 结果与复核,进度经 grading:progress)

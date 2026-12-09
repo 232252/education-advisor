@@ -164,3 +164,36 @@ describe('NotificationCenter — 面板交互', () => {
     expect(screen.queryByText('暂无通知')).toBeNull()
   })
 })
+
+describe('NotificationCenter — 面板朝哪边开', () => {
+  // 面板量的是铃铛外面那层容器(桌面侧栏底部 / 紧凑布局的顶栏)的位置
+  const placeBell = (bottom: number) => {
+    const bell = screen.getByRole('button', { name: '通知中心' }).parentElement as HTMLElement
+    bell.getBoundingClientRect = () => ({ bottom, right: 240 }) as DOMRect
+  }
+  const openPanel = async () => {
+    fireEvent.click(screen.getByRole('button', { name: '通知中心' }))
+    return (await screen.findByTestId('notification-panel')) as HTMLElement
+  }
+
+  it('铃铛在上半屏(紧凑布局的顶栏): 从铃铛下面往下开 —— 往上开整块落到窗口外面, 只露最后一条的底边', async () => {
+    renderCenter()
+    // 铃铛离窗口顶 100px。不能让它停在 0: 贴着窗口顶与贴着铃铛下面算出来是同一个数, 分不出来
+    placeBell(100)
+    const panel = await openPanel()
+    expect(panel.style.top).toBe('108px')
+    expect(panel.style.bottom).toBe('')
+    // 往下最多长到窗口底, 长出来的在列表里滚
+    expect(panel.style.maxHeight).toBe(`${window.innerHeight - 100 - 16}px`)
+    expect(panel.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex', 'flex-col']))
+  })
+
+  it('铃铛在下半屏(桌面侧栏底部): 面板往上开, 底边对着铃铛', async () => {
+    renderCenter()
+    placeBell(700)
+    const panel = await openPanel()
+    expect(panel.style.bottom).toBe(`${window.innerHeight - 700}px`)
+    expect(panel.style.top).toBe('')
+    expect(panel.style.maxHeight).toBe('692px')
+  })
+})

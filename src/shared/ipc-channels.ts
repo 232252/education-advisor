@@ -212,6 +212,10 @@ export const IPC_GRADING_REGRADE = 'grading:regrade'
 export const IPC_GRADING_ABORT = 'grading:abort'
 // 主→渲染: 批改进度(每份试卷开始/完成/失败 + 整批 done)
 export const IPC_GRADING_PROGRESS = 'grading:progress'
+// 主→渲染: 批完汇报(收尾、定下任务状态、决定发不发布之后才发;ADR 0021)
+export const IPC_GRADING_COMPLETED = 'grading:completed'
+// 一键全包: 建任务 → 评分标准 → 导入 → 认人 → 开批(异步作业;ADR 0021)
+export const IPC_GRADING_AUTOPILOT = 'grading:autopilot'
 // 复核工作台读取试卷扫描件(base64 预览)
 export const IPC_GRADING_READ_FILE = 'grading:read-paper-file'
 // 发布批改结果进学业管线(ExamDef+GradeRecord,幂等)

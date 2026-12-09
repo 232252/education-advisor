@@ -5,8 +5,8 @@
 // =============================================================
 
 import { useEffect, useState } from 'react'
-import { useT } from '../../i18n'
-import { pickFiles } from '../../lib/dialog'
+import { tr, useT } from '../../i18n'
+import { type PickedFileRef, pickFileRefs } from '../../lib/dialog'
 import { getAPI } from '../../lib/ipc-client'
 import { toast } from '../../stores/toastStore'
 
@@ -18,7 +18,7 @@ interface TemplateCalibrateDialogProps {
 
 export function TemplateCalibrateDialog({ taskId, onClose, onDone }: TemplateCalibrateDialogProps) {
   const { t } = useT()
-  const [paths, setPaths] = useState<string[]>([])
+  const [files, setFiles] = useState<PickedFileRef[]>([])
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{
     located: number
@@ -42,27 +42,32 @@ export function TemplateCalibrateDialog({ taskId, onClose, onDone }: TemplateCal
   }, [onClose])
 
   const pick = async () => {
-    const picked = await pickFiles({
+    // 选出来的文件引用: 桌面给路径, 网页版(含桌面主窗口)给上传得到的 fileId, 原样交给主进程
+    const picked = await pickFileRefs({
       title: t('page.grading.overlay.tplPickTitle', '选择样卷图片(1-8 页)'),
       filters: [{ name: 'Images & PDF', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'pdf'] }],
     })
-    if (picked.length > 0) setPaths(picked.slice(0, 8))
+    if (picked.length > 0) setFiles(picked.slice(0, 8))
   }
 
   const run = async () => {
-    if (paths.length === 0) {
+    if (files.length === 0) {
       toast.warning(t('page.grading.overlay.tplNoFiles', '请先选择样卷图片'))
       return
     }
     setBusy(true)
     setResult(null)
     try {
-      const res = await getAPI().grading.calibrateOverlayTemplate(taskId, paths)
+      const res = await getAPI().grading.calibrateOverlayTemplate(taskId, files)
       if (!res.success || !res.data)
         throw new Error(res.error || t('common.saveFailed', '保存失败'))
       setResult(res.data.result)
       toast.success(
-        t('page.grading.overlay.tplDone', `母版已标定: 定位 ${res.data.result.located} 题`),
+        tr(
+          'page.grading.overlay.tplDone',
+          { n: res.data.result.located },
+          '样卷已标定: 定位 {n} 题',
+        ),
       )
       await onDone()
     } catch (err) {
@@ -103,17 +108,18 @@ export function TemplateCalibrateDialog({ taskId, onClose, onDone }: TemplateCal
               {t('page.grading.overlay.tplPick', '选择样卷图片')}
             </button>
             <span className="text-gray-500">
-              {paths.length > 0
-                ? t('page.grading.overlay.tplPicked', `${paths.length} 张已选`)
+              {files.length > 0
+                ? tr('page.grading.overlay.tplPicked', { n: files.length }, '{n} 张已选')
                 : t('page.grading.overlay.tplNone', '未选择')}
             </span>
           </div>
           {result && (
             <div className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
               <p>
-                {t(
+                {tr(
                   'page.grading.overlay.tplResult',
-                  `${result.pages} 页 · 四点 ${result.quadsOk}/${result.pages} · 定位 ${result.located} 题`,
+                  { pages: result.pages, quads: result.quadsOk, located: result.located },
+                  '{pages} 页 · 四角 {quads}/{pages} · 定位 {located} 题',
                 )}
               </p>
               {result.missing.length > 0 && (
@@ -136,7 +142,7 @@ export function TemplateCalibrateDialog({ taskId, onClose, onDone }: TemplateCal
           <button
             type="button"
             onClick={() => void run()}
-            disabled={busy || paths.length === 0}
+            disabled={busy || files.length === 0}
             className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:bg-gray-400"
           >
             {busy

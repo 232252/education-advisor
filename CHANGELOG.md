@@ -10,6 +10,84 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
+## [3.3.7-beta.28] — 2026-12-10
+
+> **给教师的一页导读**：这一版对应你说的「完全交给 AI、AI 直接控制加强」——把一叠作业丢给 AI，它从头做到尾，批完了回来告诉你。
+> **① 批改页页头多了「完全交给 AI」。** 选好学生作业（电脑上可以直接选整个文件夹）；有原卷的考试、测验选「考试卷」并给原卷，
+> 练习册这类日常作业选「日常作业」、不用原卷。点「开始」，AI 建任务、认题目和评分标准、认卷面姓名、开始批改。
+> 整理要等几分钟，可以点「在后台继续」先去干别的，回执会进通知中心。
+> **② 批完了会通知你。** 通知中心多一条，点开直达那个任务；窗口最小化或被挡住时另弹一条系统通知。任务详情里有一张
+> 「批完汇报」卡：结论、一段 AI 写的结果摘要、需要你处理的卷是哪些、一键去试卷表。
+> **③ 有需要你看的卷就不自动发布。** 认不出的、批改失败的、AI 把握低的、双评分歧的卷，只要有任何一种，任务停在「待复核」，
+> 通知里说「有 N 份需要你看，先不发布」；全都没有才照旧自动发布。以前是不管有没有问题都直接发布。
+> **④ 修了一个前几版就有的严重问题：电脑上手动「导入试卷」一直失败**，报「Web 上传文件必须提供非空 fileId」；「从样卷识别」
+> 和套打的「母版标定」同样失败——beta.24 到 beta.27 都是这样。这一版修好了，同名多页照旧按文件名归成一份。
+> **如果你前几版在电脑上导不进试卷，不是你操作的问题。**
+> **装之前要知道**：这一版是预发布版，应用里的「检查更新」不一定提示，需要到 GitHub 的 Releases 页下载安装包手动安装
+> （Windows 选 `Education-Advisor-Setup.exe`；Gitee 镜像放不下安装包，要来 GitHub 下）。
+
+### Added
+
+- **批改作业：新增「完全交给 AI」。** 批改页页头的按钮：选学生作业（照片 / PDF / zip，电脑上还可以直接选文件夹，里面的作业
+  按文件名顺序导入）→ 选任务类型（考试卷要给原卷 / 答案卷；日常作业不用原卷，AI 从学生作业自己拟定标准）→ 开始。
+  建任务、认题目和评分标准、导入、认卷面姓名、开始批改一次做完。任务名、批改模式都有缺省值；选了极致 AI 模式照旧先确认费用。
+  整理期间可以点「在后台继续」，回执进通知中心、点开直达任务。
+- **建好任务之后哪一步没走完，任务不会丢。** 比如原卷认不出题目、认人出错、批改模型没配好：回执会说停在哪一步、原因和
+  下一步怎么做，「打开任务」直接进去。对话里也一样——工具报错里带着任务 ID，任务已经在列表里。
+- **批完回来汇报。** 新事件 `grading:completed`：收尾、定下任务状态、决定发不发布之后才发。通知中心多一条（来源「批改」），
+  点开直达任务；应用窗口不在前台时另弹桌面通知，点一下把窗口叫到前面。任务详情里多一张「批完汇报」卡（批完之后才出现）：
+  第一句先说这一次的结论（没能开始 / 已中止 / 没有批出结果 / 批完了——有没有要你看的卷、发布没发布）、需要你处理的卷
+  （没认出的卷逐份列出卷面读到的姓名与名单里的候选名）、考试卷带一段 AI 写的结果摘要（三到五句，只喂统计数字，不送图）。
+  自己手动建任务、点「开始 AI 批改」的照旧不自动发布，但一样收得到汇报。
+- **有需要你看的卷时不再一律自动发布。** 一键全包与对话链批完时，只要有认不出的卷、批改失败的卷、带 AI 把握低的题的卷、
+  双评分歧的卷中的任何一种，任务停在「待复核」、不发布；都没有才照旧发布。「待斟酌」里的「中」不算。
+- **对话里也能建日常作业任务。** `eaa_grading_from_files` 多了任务类型 `kind`（`exam` / `homework`）与作业要求 `homework_brief`；
+  日常作业不需要原卷；作业路径可以是文件夹；不指定批改模式时考试卷按标准、日常作业按快改。
+
+### Fixed
+
+- **电脑上手动「导入试卷」「导入为同一份」「从样卷识别」「母版标定」失败**（beta.24–beta.27 的回归，#69 带进来的）。
+  桌面主窗口从 beta.24 起也走 Web 桥，选出来的文件已经不是主机路径，而批改页这四处还把它当路径交给主进程，被一律拒掉
+  （「Web 上传文件必须提供非空 fileId」）。现在批改页里要交给主进程的文件一律带原文件名与文件引用（`pickFileRefs`），
+  同名多页照旧按文件名归成一份、按文件名给归属建议；并有守卫挡着，批改页里不许再走老的选文件入口。
+- **母版标定窗口里的文案带着没替换的占位符**：选完样卷显示「{n} 张已选」、标定完提示「定位 {n} 题」、结果行「{pages} 页 · …」。
+  现在显示真实数字。
+- **手机布局下，通知面板跑出屏幕。** 紧凑布局把铃铛放在顶栏，面板却贴着窗口底边往上开，整块落到窗口外面。
+  现在铃铛在上半屏就往下开，高度跟着窗口走。
+- **任务详情的标题在 1366 / 1384 宽的窗口里被挤成「1…」。** 现在宽屏下标题至少占十个字宽，放不下的操作按钮换行。
+
+### Developer
+
+- 取舍与依据写成 [ADR 0021](docs/decisions/0021-grading-autopilot.md)；这一批的落地情况（含主线回归的根因与走查照出的八处）在
+  [`docs/research/2026-12-09-grading-compat-autonomy.md`](docs/research/2026-12-09-grading-compat-autonomy.md) 第 4.3 节，
+  功能说明见 [GRADING](docs/features/GRADING.md) 的「完全交给 AI」。
+- 编排抽成 `grading/autopilot.ts`（`runGradingAutopilot`：建任务 → 评分标准 → 导入 → 认人 → 开批），页面
+  （新通道 `grading:autopilot`，`business-write`）与对话工具共用；`batch-from-files.ts` 留作对话链的薄包装。
+  建任务之前的校验照旧抛错，建好任务之后的失败以 `{ ok: false, taskId, stage, error, hint }` 返回。
+- 判据只有一份：`collectGradingAttention`（`src/shared/grading-helpers.ts`）——认不出 / 批改失败 / 把握低 / 双评分歧，
+  同一份卷只算一次；`startGrading` 收尾想自动发布时先看它。
+- 新模块 `grading/completion.ts`（汇报载荷、标题与清单的文字、考试卷结果摘要的那一次纯文本调用、发事件与桌面通知）与
+  `src/main/services/desktop-notify.ts`（渠道连接失败那处通知也改走它）。`GradingTask` 多一个可选字段 `completionSummary`。
+- 渲染层：`AutopilotDialog`、`CompletionCard`、`lib/grading-completion-text.ts`、`lib/grading-completion-notification.ts`
+  （通知中心那一条的标题，单独成模块是为了不把批改域的判据拖进入口包）、`stores/gradingCompletionStore.ts`
+  （内存里按任务号留最近一次汇报）；通知中心订阅 `grading.onCompleted`（新来源 `grading`）。
+- **渲染层选文件的约定**：桌面主窗口自 #69 起也走 Web 桥（`isWebUiRuntime()` 恒为真），`pickFiles` / `pickFile` 返回的是不透明的
+  fileId。要交给主进程的文件一律走 `pickFileRefs`（桌面 `{ name, path }` / 走桥 `{ name, fileId }`），归组用
+  `groupPaperImportFiles`（按原文件名）；守卫 `tests/renderer/pages/grading/pickers-use-file-refs.test.ts`。
+- 验证（走查修正之后在最终代码上）：变异检查 177 条全部杀掉；全量 1190 个文件 / 9723 条通过；`verify:webui:boot` PASS；
+  入口 403.5KB / 上限 405.3KB；隔离实例里点真实按钮走过了导入试卷、从样卷识别与一键全包，关键界面截图逐张核对过。
+  过程与踩的坑记在 `docs/QUALITY_LOOP.md` batch 287。
+
+### Known issues
+
+- **没有在真实模型下验证的**：批完汇报与桌面通知的真实下发、AI 写的结果摘要准不准。我这边没有可用的模型密钥，
+  汇报是在界面层模拟事件做的；手动清单第 2–4 条与第 11 条最需要你看。
+- 「待斟酌」里的「中」不拦自动发布：拦它等于几乎所有任务都不自动发布。要是觉得「中」也该停下来看，可以改。
+- 被拦下没发布的卷只提醒一次（任务停在待复核时）；一直没处理不会再提醒。
+- 一键全包中途换了窗口没有「回到那一步接着看」的入口（任务在列表里，回执在通知中心）。
+- 手机上批改页的专门排布还没做：新建任务窗口里的下拉框文字会被截、量规编辑器的文本域被裁，后面几版处理。
+- 对话里改量规、归组、重批与「这次剩下的也交给你」是后面几版的事。
+
 ## [3.3.7-beta.27] — 2026-12-10
 
 > **给教师的一页导读**：这一版对应你说的「常规作业适配」。练习册、课本作业这类日常作业现在有自己的做法，不用再按考试卷的流程走一遍。
@@ -1042,7 +1120,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.27...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.28...HEAD
+[3.3.7-beta.28]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.27...v3.3.7-beta.28
 [3.3.7-beta.27]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.26...v3.3.7-beta.27
 [3.3.7-beta.26]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.25...v3.3.7-beta.26
 [3.3.7-beta.25]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.24...v3.3.7-beta.25

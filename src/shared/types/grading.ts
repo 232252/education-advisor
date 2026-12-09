@@ -230,6 +230,8 @@ export interface GradingTask {
   rubricDraftedByAi?: boolean
   /** 日常作业的讲评建议(批改结束时由模型写的一段话;换标准重批时清掉) */
   homeworkNotes?: string
+  /** 考试卷的结果摘要(批改结束时由模型写的三到五句;重改后分数变了就重写) */
+  completionSummary?: string
   rubric: RubricQuestion[]
   papers: GradingPaper[]
   createdAt: string
@@ -244,6 +246,60 @@ export interface GradingTask {
   overlayPrint?: OverlayPrintSettings
   /** 套打母版标定(样卷留档 + 模板逐题作答区) */
   overlayTemplate?: OverlayTemplate
+}
+
+/** 一份认不出的卷(有扫描件、没有归属)在批完汇报里的形态 */
+export interface UnrecognizedPaper {
+  paperId: string
+  /** 卷面读到的姓名原文(没读出为空串) */
+  name: string
+  /** 卷面读到的编号原文(学号/考号) */
+  number: string
+  /** 名单里的候选名 */
+  candidates: string[]
+}
+
+/**
+ * 需要教师处理的卷的四类清单。自动发布前看它(有任何一类就不发布,任务停在待复核),
+ * 批完汇报与详情页的汇报卡也读它 —— 判据只有这一份(collectGradingAttention)。
+ */
+export interface GradingAttention {
+  /** 认不出的卷: 有扫描件、没有归属 */
+  unrecognized: UnrecognizedPaper[]
+  /** 批改失败的份数 */
+  failed: number
+  /** 带「把握低」的题的份数(「中」是采信但登记待复核,不算) */
+  lowConfidence: number
+  /** 双评分歧的份数 */
+  disputed: number
+  /** 涉及的卷数: 一份卷同时属于几类只算一次 */
+  total: number
+}
+
+/**
+ * 批完汇报(grading:completed 的载荷,主→渲染推送)。
+ * 收尾、定下任务状态、决定发不发布之后才发 —— 页面收到时任务已是终态。
+ */
+export interface GradingCompletedEvent {
+  taskId: string
+  taskName: string
+  kind: GradingTaskKind
+  /** 收尾后的任务状态(review=待复核,published=已发布,ready=没有批出任何结果) */
+  status: GradingTaskStatus
+  /** 这一轮批好的份数 / 批改失败的份数 */
+  gradedCount: number
+  failedCount: number
+  aborted: boolean
+  /** 这一轮批完之后自动发布了 */
+  published: boolean
+  /** 想自动发布但有需要教师处理的卷,拦下了(任务停在待复核) */
+  heldBack: boolean
+  /** 需要教师处理的卷 */
+  attention: GradingAttention
+  /** 一段话: 日常作业是讲评建议,考试卷是结果摘要;没写出来就不带 */
+  summary?: string
+  /** 没能开始批改的原因(AI 拟定作业标准失败等;任务回到就绪) */
+  error?: string
 }
 
 /** AI 批改进度事件(主→渲染推送) */
