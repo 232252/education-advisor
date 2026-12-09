@@ -175,7 +175,7 @@ export function TaskDetail({
     pendingCount + failedCount + unassignedCount > 0
   const running = task.status === 'grading'
   // 可复核 = 有 AI 结果的试卷(复核/已发布态);排序用 reviewPriority:
-  // 双评分歧最优先,其次含中置信题(confidence=medium),普通卷最后
+  // 双评分歧最优先,其次含待斟酌题(confidence=medium 或 low,四档都会产生),普通卷最后
   const reviewablePapers = task.papers
     .filter((p) => p.ai)
     .sort((a, b) => reviewPriority(a) - reviewPriority(b))

@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
     }),
     completeSimple: vi.fn(),
     paperFilePath: vi.fn(),
+    toAiJpegBuffer: vi.fn(),
   }
 })
 vi.mock('electron', () => ({ app: { getPath: mocks.getPath } }))
@@ -46,6 +47,10 @@ vi.mock('@napi-rs/canvas', () => ({
 vi.mock('../../src/main/services/grading/llm-call', () => ({
   completeGradingCall: (...args: unknown[]) => mocks.completeSimple(...args),
   resetGradingDshRuntime: () => {},
+}))
+// 整页图过体积预算时才重编码;这里只记录调用,不真解码
+vi.mock('../../src/main/services/grading/media-prep', () => ({
+  toAiJpegBuffer: mocks.toAiJpegBuffer,
 }))
 // 本文件断言的是模型调用次数，不关心底层是哪一个进程
 vi.mock('../../src/main/services/settings-service', () => ({
@@ -77,6 +82,7 @@ import {
   type StagedSharedContext,
 } from '../../src/main/services/grading/staged-pipeline'
 import { gradePaperByStrategy } from '../../src/main/services/grading/grading-pipeline'
+import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_EDGE } from '../../src/main/services/grading/image-budget'
 
 import type { Api, Model } from '@earendil-works/pi-ai/compat'
 import fsp from 'node:fs/promises'
@@ -636,6 +642,57 @@ describe('gradePaperStaged 集成 — locate 模板复用(fake model 计数)', (
       sysPromptOf(req).includes('版面定位'),
     )
     expect(locateCalls).toHaveLength(1)
+    expect(mocks.toAiJpegBuffer).not.toHaveBeenCalled() // 没超预算的页不重编码
+  })
+
+  it('整页图送模型前过体积预算: 超过上限的页重编码一次,locate 与回落整页的批调用拿到的都是它', async () => {
+    const big = Buffer.alloc(AI_IMAGE_MAX_BYTES + 1, 7)
+    await fsp.writeFile(join(tmpDir, 'big.jpg'), big)
+    mocks.completeSimple.mockReset()
+    mocks.completeSimple.mockImplementation(defaultDispatch)
+    mocks.toAiJpegBuffer.mockReset().mockResolvedValue(Buffer.from('re-encoded-jpeg'))
+    const base = mkTask(1)
+    const task = { ...base, papers: [{ ...base.papers[0], files: [paperFile('big.jpg')] }] }
+
+    await runStaged(task)
+
+    // 一次读图只重编码一次(不是每个调用各编一遍)
+    expect(mocks.toAiJpegBuffer).toHaveBeenCalledTimes(1)
+    expect(mocks.toAiJpegBuffer).toHaveBeenCalledWith(big, AI_IMAGE_MAX_EDGE)
+    const locateCall = mocks.completeSimple.mock.calls.find(([, req]) =>
+      sysPromptOf(req).includes('版面定位'),
+    )
+    const content = (locateCall?.[1] as { messages: Array<{ content: Array<Record<string, unknown>> }> })
+      .messages[0].content
+    expect(content.filter((p) => p.type === 'image')).toEqual([
+      { type: 'image', data: Buffer.from('re-encoded-jpeg').toString('base64'), mimeType: 'image/jpeg' },
+    ])
+  })
+
+  it('dual 两模型共用过了预算的整页图: 超大的页只重编码一次', async () => {
+    const big = Buffer.alloc(AI_IMAGE_MAX_BYTES + 1, 7)
+    await fsp.writeFile(join(tmpDir, 'big.jpg'), big)
+    mocks.completeSimple.mockReset()
+    mocks.completeSimple.mockImplementation(defaultDispatch)
+    mocks.toAiJpegBuffer.mockReset().mockResolvedValue(Buffer.from('re-encoded-jpeg'))
+    const base = mkTask(1)
+    const task = {
+      ...base,
+      gradingStrategy: 'dual' as const,
+      papers: [{ ...base.papers[0], files: [paperFile('big.jpg')] }],
+    }
+
+    await gradePaperByStrategy(
+      task,
+      'p-1',
+      fakeModel,
+      fakeModel2,
+      'k',
+      'k2',
+      new AbortController().signal,
+    )
+
+    expect(mocks.toAiJpegBuffer).toHaveBeenCalledTimes(1)
   })
 
   it('模板 boxes 缺一题(未覆盖全部量规题) → 同样回落逐卷 locate', async () => {

@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
     // 本文件断言的是 pi 运行时的模型调用（agentRuntime 缺省现已是 dsh）；dsh 见 src/main/services/dsh/__tests__
     getSettings: vi.fn(() => ({ models: { agentRuntime: 'pi' } })),
     resolveModel: vi.fn(),
+    toAiJpegBuffer: vi.fn(),
     gs: {
       getTask: vi.fn(),
       resetPaperForRegrade: vi.fn(),
@@ -45,6 +46,10 @@ vi.mock('@earendil-works/pi-ai', () => ({
 vi.mock('../../src/main/services/pi-ai/model-utils', () => ({
   resolveModel: mocks.resolveModel,
 }))
+// 送模型的图片过体积预算时才重编码;这里只记录调用,不真解码
+vi.mock('../../src/main/services/grading/media-prep', () => ({
+  toAiJpegBuffer: mocks.toAiJpegBuffer,
+}))
 
 vi.mock('../../src/main/services/grading/llm-call', () => ({
   completeGradingCall: (...args: unknown[]) => mocks.completeSimple(...args),
@@ -62,7 +67,9 @@ vi.mock('../../src/main/services/grading/grading-service', () => ({
 
 import {
   buildGradingPrompt,
+  collectGradingSetupProblems,
   fastGradeMaxTokens,
+  gradePaperByStrategy,
   isGradingParseError,
   isVisionModel,
   parseAnnotationBox,
@@ -70,6 +77,7 @@ import {
   regradePapers,
   resolveGradingModelIds,
 } from '../../src/main/services/grading/grading-pipeline'
+import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_EDGE } from '../../src/main/services/grading/image-budget'
 
 const RUBRIC = [
   { id: 'q-1', title: '选择题', fullMark: 30, order: 1, referenceAnswer: '1-5 BACDA' },
@@ -386,6 +394,214 @@ describe('isGradingParseError — 解析类错误分类器(双路重试共用)',
     }
     expect(isGradingParseError(undefined)).toBe(false)
     expect(isGradingParseError('裸字符串: 批改输出不是有效 JSON')).toBe(true) // 字符串错误也认
+  })
+})
+
+describe('快改档置信分级 — 逐题给 confidence,复核台据此把可疑的卷排到前面', () => {
+  it('提示词要求逐题给 confidence,并写清三档各自的意思', () => {
+    const prompt = buildGradingPrompt(RUBRIC)
+    expect(prompt).toContain('"confidence"')
+    // 三档口径都要出现,模型才知道什么时候该标哪一档
+    expect(prompt).toContain('high')
+    expect(prompt).toContain('medium')
+    expect(prompt).toContain('low')
+    // 「字迹不清保守给分」是快改档唯一自报的可疑信号,必须落到 confidence 上
+    expect(prompt).toMatch(/字迹不清[^\n]*(?:不得|不要)[^\n]*high/)
+  })
+
+  it('解析: low / medium 保留;high 与缺失不落库(缺省即高置信,与标准档同口径)', () => {
+    const text = (confidence: unknown) =>
+      JSON.stringify({ questions: [{ questionId: 'q-1', score: 30, confidence }] })
+    expect(parseGradeResponse(text('low'), RUBRIC).questions[0]?.confidence).toBe('low')
+    expect(parseGradeResponse(text('medium'), RUBRIC).questions[0]?.confidence).toBe('medium')
+    expect(parseGradeResponse(text('high'), RUBRIC).questions[0]?.confidence).toBeUndefined()
+    expect(parseGradeResponse(text(undefined), RUBRIC).questions[0]?.confidence).toBeUndefined()
+  })
+
+  it('解析: 大小写宽容;非法取值(未知词/数字/对象/布尔)不落库', () => {
+    const text = (confidence: string) =>
+      `{"questions":[{"questionId":"q-1","score":30,"confidence":${confidence}}]}`
+    expect(parseGradeResponse(text('"LOW"'), RUBRIC).questions[0]?.confidence).toBe('low')
+    expect(parseGradeResponse(text('"Medium"'), RUBRIC).questions[0]?.confidence).toBe('medium')
+    for (const bad of ['"unsure"', '3', 'null', '{}', 'true']) {
+      expect(parseGradeResponse(text(bad), RUBRIC).questions[0]?.confidence).toBeUndefined()
+    }
+  })
+})
+
+describe('collectGradingSetupProblems — 开批前把模型与鉴权的问题一次收齐', () => {
+  const vision = { id: 'v', provider: 'p', input: ['text', 'image'] } as never
+  const textOnly = { id: 't', provider: 'p', input: ['text'] } as never
+  const ready = {
+    ids: { providerId: 'p', modelId: 'v' },
+    model: vision,
+    apiKey: 'k',
+    strategy: 'standard' as const,
+    secondIds: null,
+    model2: undefined,
+    apiKey2: undefined,
+  }
+
+  it('一切就绪时没有问题', () => {
+    expect(collectGradingSetupProblems(ready)).toEqual([])
+  })
+
+  it('主模型不支持图像 + 缺 Key 同时报,不止报第一条', () => {
+    // 缺陷形态: 遇到第一个问题就抛,教师改一处、再点一次才发现下一处
+    const problems = collectGradingSetupProblems({ ...ready, model: textOnly, apiKey: undefined })
+    expect(problems).toHaveLength(2)
+    expect(problems[0]).toContain('不支持图像输入')
+    expect(problems[1]).toContain('未配置 API Key')
+  })
+
+  it('主模型不存在: 不追加「不支持图像」(无从判断),Key 的问题照报', () => {
+    const problems = collectGradingSetupProblems({ ...ready, model: undefined, apiKey: undefined })
+    expect(problems).toHaveLength(2)
+    expect(problems[0]).toContain('批改模型不存在')
+    expect(problems[1]).toContain('未配置 API Key')
+    expect(problems.join('；')).not.toContain('不支持图像输入')
+  })
+
+  it('双评: 没配第二模型时只报这一条', () => {
+    const problems = collectGradingSetupProblems({
+      ...ready,
+      strategy: 'dual',
+      secondIds: null,
+    })
+    expect(problems).toEqual(['双评模式未配置第二模型(「模型」页的「批改作业模型」)'])
+  })
+
+  it('双评: 第二模型不存在 / 不支持图像 / 缺 Key 逐项报', () => {
+    const secondIds = { providerId: 'p2', modelId: 'missing' }
+    expect(
+      collectGradingSetupProblems({
+        ...ready,
+        strategy: 'dual',
+        secondIds,
+        apiKey2: 'k2',
+      }),
+    ).toEqual(['双评第二模型不存在: p2/missing'])
+    expect(
+      collectGradingSetupProblems({
+        ...ready,
+        strategy: 'dual',
+        secondIds,
+        model2: textOnly,
+        apiKey2: 'k2',
+      }),
+    ).toEqual(['双评第二模型 t 不支持图像输入,请更换视觉模型'])
+    expect(
+      collectGradingSetupProblems({ ...ready, strategy: 'dual', secondIds, model2: vision }),
+    ).toEqual(['双评第二模型 Provider p2 未配置 API Key'])
+    // 模型不存在 + 缺 Key → 两条一起(模型都不存在,无从判断支不支持图像)
+    expect(
+      collectGradingSetupProblems({ ...ready, strategy: 'dual', secondIds }),
+    ).toEqual([
+      '双评第二模型不存在: p2/missing',
+      '双评第二模型 Provider p2 未配置 API Key',
+    ])
+  })
+
+  it('非双评档不看第二模型;快改与极致同主模型', () => {
+    for (const strategy of ['fast', 'standard', 'extreme'] as const) {
+      expect(
+        collectGradingSetupProblems({
+          ...ready,
+          strategy,
+          secondIds: { providerId: 'p2', modelId: 'missing' },
+          model2: textOnly,
+        }),
+      ).toEqual([])
+    }
+  })
+})
+
+describe('快改档送模型的图片过体积预算 — 超大图重编码后再送', () => {
+  const tmpDir = `${fileTmpDir()}/image-budget-it-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const fakeModel = { provider: 'prov-a', id: 'model-a', input: ['image'], maxTokens: 8192 } as never
+  const big = Buffer.alloc(AI_IMAGE_MAX_BYTES + 1, 7)
+  const encoded = Buffer.from('re-encoded-jpeg')
+  const okJson =
+    '{"questions":[{"questionId":"q-1","score":5},{"questionId":"q-2","score":7}]}'
+  const mkTask = (storedName: string) => ({
+    id: 't-budget',
+    name: '体积预算',
+    semester: '2026 上',
+    status: 'ready' as const,
+    gradingStrategy: 'fast' as const,
+    rubric: RUBRIC,
+    papers: [
+      {
+        id: 'p-1',
+        studentName: '张三',
+        files: [{ name: storedName, storedName, mime: 'image/jpeg', bytes: 16 }],
+        uploadedAt: '2026-01-01T00:00:00Z',
+        status: 'pending' as const,
+      },
+    ],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  }) as never
+
+  beforeAll(async () => {
+    const fsp = await import('node:fs/promises')
+    const { join } = await import('node:path')
+    await fsp.mkdir(tmpDir, { recursive: true })
+    await fsp.writeFile(join(tmpDir, 'small.jpg'), Buffer.from('small-jpeg'))
+    await fsp.writeFile(join(tmpDir, 'big.jpg'), big)
+    mocks.gs.paperFilePath.mockImplementation((_t: string, stored: string) => join(tmpDir, stored))
+  })
+
+  beforeEach(() => {
+    mocks.completeSimple.mockReset()
+    mocks.toAiJpegBuffer.mockReset()
+    mocks.completeSimple.mockResolvedValue({
+      stopReason: 'stop',
+      content: [{ type: 'text', text: okJson }],
+      usage: { input: 10, output: 10 },
+    })
+  })
+
+  const sentImages = () => {
+    const content = mocks.completeSimple.mock.calls[0]?.[1].messages[0].content as Array<{
+      type: string
+      data?: string
+      mimeType?: string
+    }>
+    return content.filter((p) => p.type === 'image')
+  }
+
+  it('没超预算的原图逐字节原样送(不改正常卷的输入)', async () => {
+    await gradePaperByStrategy(
+      mkTask('small.jpg'),
+      'p-1',
+      fakeModel,
+      undefined,
+      'k',
+      undefined,
+      new AbortController().signal,
+    )
+    expect(mocks.toAiJpegBuffer).not.toHaveBeenCalled()
+    expect(sentImages()).toEqual([
+      { type: 'image', data: Buffer.from('small-jpeg').toString('base64'), mimeType: 'image/jpeg' },
+    ])
+  })
+
+  it('超过预算的图重编码成长边 ≤ 上限的 JPEG 后再送', async () => {
+    mocks.toAiJpegBuffer.mockResolvedValue(encoded)
+    await gradePaperByStrategy(
+      mkTask('big.jpg'),
+      'p-1',
+      fakeModel,
+      undefined,
+      'k',
+      undefined,
+      new AbortController().signal,
+    )
+    expect(mocks.toAiJpegBuffer).toHaveBeenCalledWith(big, AI_IMAGE_MAX_EDGE)
+    expect(sentImages()).toEqual([
+      { type: 'image', data: encoded.toString('base64'), mimeType: 'image/jpeg' },
+    ])
   })
 })
 

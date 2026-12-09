@@ -227,10 +227,12 @@ describe('startGradingFromFiles — hint 与 merged/duplicates 告警', () => {
 })
 
 describe('startGradingFromFiles — 流程策略', () => {
-  it('未传策略时不写入 gradingStrategy，开批归一为 standard', async () => {
+  it('未传策略时也把 standard 写进任务字段(页面上显示的档位与实际开批的一致)', async () => {
     bridgeStudents([{ name: '张三' }])
     const result = await startGradingFromFiles(baseInput)
-    expect(mocks.createTask).toHaveBeenCalledWith(expect.objectContaining({ gradingStrategy: undefined }))
+    expect(mocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({ gradingStrategy: 'standard' }),
+    )
     expect(result.gradingStrategy).toBe('standard')
     expect(normalizeGradingStrategy(undefined)).toBe('standard')
     expect(normalizeGradingStrategy('nope')).toBe('standard')

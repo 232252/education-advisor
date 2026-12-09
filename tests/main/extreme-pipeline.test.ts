@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     }),
     complete: vi.fn(),
     gs: { paperFilePath: vi.fn() },
+    toAiJpegBuffer: vi.fn(),
   }
 })
 
@@ -37,7 +38,12 @@ vi.mock('../../src/main/services/grading/grading-service', () => ({
 vi.mock('../../src/main/utils/logger', () => ({
   log: vi.fn(),
 }))
+// 默认读图过体积预算时才重编码;这里只记录调用,不真解码
+vi.mock('../../src/main/services/grading/media-prep', () => ({
+  toAiJpegBuffer: mocks.toAiJpegBuffer,
+}))
 
+import { tempDir } from './helpers/temp-dir'
 import type { Api, Model } from '../../src/main/services/llm-contracts'
 import {
   applyExtremeContextBudget,
@@ -49,9 +55,15 @@ import {
   estimateExtremeTokens,
   EXTREME_CONTEXT_WINDOW,
   gradePaperExtreme,
+  markArbitratedConfidence,
   parseVerificationResponse,
 } from '../../src/main/services/grading/extreme-pipeline'
-import type { GradingTask, RubricQuestion } from '../../src/shared/types'
+import { AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_EDGE } from '../../src/main/services/grading/image-budget'
+import type {
+  AiQuestionResult,
+  GradingTask,
+  RubricQuestion,
+} from '../../src/shared/types'
 
 const RUBRIC: RubricQuestion[] = [
   { id: 'q-1', title: '选择题', fullMark: 10, order: 1, referenceAnswer: 'A' },
@@ -221,9 +233,61 @@ describe('200K 自动压缩', () => {
   })
 })
 
+describe('markArbitratedConfidence — 仲裁给分登记置信度', () => {
+  const questions = (): AiQuestionResult[] => [
+    { questionId: 'q-1', score: 10 },
+    { questionId: 'q-2', score: 14 },
+    { questionId: 'q-3', score: 5 },
+  ]
+
+  it('点名的题标 medium;已是 low 的保持 low;没点名的不动;分数不变', () => {
+    const input = [{ ...questions()[0], confidence: 'low' as const }, ...questions().slice(1)]
+    const out = markArbitratedConfidence(input, [
+      { questionId: 'q-2', reason: '分数偏高' },
+      { questionId: 'q-1', reason: '选择填空存疑' },
+    ])
+    expect(out.map((q) => q.confidence)).toEqual(['low', 'medium', undefined])
+    expect(out.map((q) => q.score)).toEqual([10, 14, 5])
+    // 不改入参
+    expect(input[1].confidence).toBeUndefined()
+  })
+
+  it('有一条意见没点名题目 → 整卷存疑,全部标 medium', () => {
+    const out = markArbitratedConfidence(questions(), [
+      { questionId: 'q-2', reason: '分数偏高' },
+      { reason: '整卷字迹潦草' },
+    ])
+    expect(out.map((q) => q.confidence)).toEqual(['medium', 'medium', 'medium'])
+  })
+
+  it('点名的题目不在给分里 → 不凭空多出一条,其余照旧', () => {
+    const out = markArbitratedConfidence(questions(), [{ questionId: 'q-404', reason: 'x' }])
+    expect(out.map((q) => q.questionId)).toEqual(['q-1', 'q-2', 'q-3'])
+    expect(out.every((q) => q.confidence === undefined)).toBe(true)
+  })
+
+  it('同一道题被两条意见点名 → 只算点名的题,不当成整卷存疑', () => {
+    // 缺陷形态: 拿「点名的题数 < 意见条数」判断整卷存疑,两条意见说同一道题就误判
+    const out = markArbitratedConfidence(questions(), [
+      { questionId: 'q-2', reason: '分数偏高' },
+      { questionId: 'q-2', reason: '证据不足' },
+    ])
+    expect(out.map((q) => q.confidence)).toEqual([undefined, 'medium', undefined])
+  })
+
+  it('核验没通过却一条意见都没给 → 整卷存疑,全部标 medium', () => {
+    expect(markArbitratedConfidence(questions(), []).map((q) => q.confidence)).toEqual([
+      'medium',
+      'medium',
+      'medium',
+    ])
+  })
+})
+
 describe('gradePaperExtreme 子代理流程', () => {
   beforeEach(() => {
     mocks.complete.mockReset()
+    mocks.toAiJpegBuffer.mockReset()
   })
 
   it('双核验通过:只调用初评+两个核验,给初评分数,不重裁', async () => {
@@ -250,6 +314,8 @@ describe('gradePaperExtreme 子代理流程', () => {
     expect(sessions[2]).toContain('grading-extreme-verify2:')
     // 两个核验是独立 session
     expect(sessions[1]).not.toBe(sessions[2])
+    // 双核验通过的卷没有待斟酌标记(初评自己没标就不标)
+    expect(result.questions.every((q) => q.confidence === undefined)).toBe(true)
   })
 
   it('核验不通过:重裁后由仲裁给分,不采用初评分数', async () => {
@@ -280,6 +346,115 @@ describe('gradePaperExtreme 子代理流程', () => {
     // 用量合并了全部调用
     expect(result.usage?.input).toBe(100 * 5)
     expect(result.usage?.output).toBe(50 * 5)
+    // 经仲裁的题登记为待斟酌: 核验点名的 q-2 标 medium,没点名的 q-1 保持原样
+    expect(result.questions.find((q) => q.questionId === 'q-2')?.confidence).toBe('medium')
+    expect(result.questions.find((q) => q.questionId === 'q-1')?.confidence).toBeUndefined()
+  })
+
+  it('核验意见没点名题目(整卷存疑) → 仲裁后所有题都标 medium', async () => {
+    mocks.complete
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 10, 'q-2': 20 })))
+      .mockResolvedValueOnce(
+        assistant('{"passed":false,"summary":"整体偏松","issues":[{"reason":"整体给分偏松"}]}'),
+      )
+      .mockResolvedValueOnce(assistant('{"passed":false,"summary":"同意","issues":[]}'))
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 9, 'q-2': 18 })))
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 9, 'q-2': 17 })))
+
+    const result = await gradePaperExtreme({
+      task: makeTask(),
+      paperId: 'paper-1',
+      model: MODEL,
+      apiKey: 'k',
+      signal: new AbortController().signal,
+      deps: { complete: mocks.complete, loadImages: async () => FAKE_IMAGES },
+    })
+    expect(result.questions.map((q) => q.confidence)).toEqual(['medium', 'medium'])
+  })
+
+  it('核验没通过却一条意见都没给 → 仲裁后所有题都标 medium', async () => {
+    mocks.complete
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 10, 'q-2': 20 })))
+      .mockResolvedValueOnce(assistant('{"passed":false,"summary":"整体存疑","issues":[]}'))
+      .mockResolvedValueOnce(assistant('{"passed":true,"summary":"同意","issues":[]}'))
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 9, 'q-2': 18 })))
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 9, 'q-2': 17 })))
+
+    const result = await gradePaperExtreme({
+      task: makeTask(),
+      paperId: 'paper-1',
+      model: MODEL,
+      apiKey: 'k',
+      signal: new AbortController().signal,
+      deps: { complete: mocks.complete, loadImages: async () => FAKE_IMAGES },
+    })
+    expect(mocks.complete).toHaveBeenCalledTimes(5)
+    expect(result.questions.map((q) => q.confidence)).toEqual(['medium', 'medium'])
+  })
+
+  it('仲裁结果自己标了 low 的题不降级成 medium', async () => {
+    const withConfidence = (confidence: string) =>
+      JSON.stringify({
+        questions: [
+          { questionId: 'q-1', score: 10, confidence },
+          { questionId: 'q-2', score: 14 },
+        ],
+      })
+    mocks.complete
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 10, 'q-2': 20 })))
+      .mockResolvedValueOnce(
+        assistant('{"passed":false,"issues":[{"questionId":"q-1","reason":"选择填空存疑"}]}'),
+      )
+      .mockResolvedValueOnce(assistant('{"passed":true,"issues":[]}'))
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 9, 'q-2': 18 })))
+      .mockResolvedValueOnce(assistant(withConfidence('low')))
+
+    const result = await gradePaperExtreme({
+      task: makeTask(),
+      paperId: 'paper-1',
+      model: MODEL,
+      apiKey: 'k',
+      signal: new AbortController().signal,
+      deps: { complete: mocks.complete, loadImages: async () => FAKE_IMAGES },
+    })
+    expect(result.questions.find((q) => q.questionId === 'q-1')?.confidence).toBe('low')
+    expect(result.questions.find((q) => q.questionId === 'q-2')?.confidence).toBeUndefined()
+  })
+
+  it('默认读图过体积预算: 超过上限的原图重编码一次,三个子代理拿到的都是重编码后的', async () => {
+    const fsp = await import('node:fs/promises')
+    const dir = tempDir('extreme-budget-')
+    const big = Buffer.alloc(AI_IMAGE_MAX_BYTES + 1, 7)
+    await fsp.writeFile(`${dir}/p1.jpg`, big)
+    mocks.gs.paperFilePath.mockImplementation(() => `${dir}/p1.jpg`)
+    const encoded = Buffer.from('re-encoded-jpeg')
+    mocks.toAiJpegBuffer.mockResolvedValue(encoded)
+    mocks.complete
+      .mockResolvedValueOnce(assistant(gradeJson({ 'q-1': 10, 'q-2': 18 })))
+      .mockResolvedValueOnce(assistant('{"passed":true,"summary":"对齐","issues":[]}'))
+      .mockResolvedValueOnce(assistant('{"passed":true,"summary":"同意","issues":[]}'))
+    try {
+      await gradePaperExtreme({
+        task: makeTask(),
+        paperId: 'paper-1',
+        model: MODEL,
+        apiKey: 'k',
+        signal: new AbortController().signal,
+        // 不给 loadImages: 走默认的读盘路径
+        deps: { complete: mocks.complete },
+      })
+    } finally {
+      mocks.gs.paperFilePath.mockReset()
+    }
+    expect(mocks.toAiJpegBuffer).toHaveBeenCalledTimes(1)
+    expect(mocks.toAiJpegBuffer).toHaveBeenCalledWith(big, AI_IMAGE_MAX_EDGE)
+    type SentContent = Array<{ type: string; data?: string }>
+    const imageParts = mocks.complete.mock.calls.flatMap((c: unknown[]) => {
+      const content = (c[1] as { messages: Array<{ content: SentContent }> }).messages[0].content
+      return content.filter((p) => p.type === 'image')
+    })
+    expect(imageParts).toHaveLength(3)
+    for (const p of imageParts) expect(p.data).toBe(encoded.toString('base64'))
   })
 
   it('核验子代理返回非法 JSON 视为不通过并进入重裁仲裁', async () => {

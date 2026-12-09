@@ -10,6 +10,33 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
+## [Unreleased]
+
+### Changed
+
+- **批改作业：点「开始 AI 批改」之前，把所选模式会用到的模型和密钥一次查完。** 以前遇到第一个问题就停——批改模型不支持图片、
+  没填 API Key、双评没配第二模型、第二模型没填密钥——改一处、点一次、才报下一处。现在同一条提示里把全部问题列出来（用「；」分开）；
+  只有一个问题时提示与以前一样。
+- **「待斟酌」标记四档批改模式都会有。** 以前只有「标准」和「双评」会给没把握的题打这个标记，「快改」和「极致 AI 模式」从来不打，
+  复核台里「可疑的先看」的排序对它们不起作用。现在快改由模型逐题报把握（字迹不清、按规则保守给分的题不许标「有把握」）；
+  极致 AI 模式里走了重裁与仲裁的卷，按核验意见点名的题打标记。标记只影响复核顺序，不改分数、不拦发布。
+- 复核台的排序把「低」和「中」都算作待斟酌：以前只数「中」，模型自己标了「低」的卷反而当普通卷排到最后。
+- 手机原图、高分辨率扫描件这类单张超过 4MB 的卷面图，送模型之前会自动重编码（长边不超过 4096）；没超的原图原样送，正常卷的清晰度不受影响。
+  以前原图直接送，超过服务商单图上限的卷整份失败，报的还是服务商的英文。
+- 在对话里让 AI 建批改任务、没说用哪一档时，任务里也记下「标准」——批改页上显示的模式与实际开批的一致。
+- 英文界面里「批改口径」改叫 Scoring leniency、「批改模式」改叫 Grading strategy（以前两个下拉都叫 Grading mode，分不清）。
+
+### Developer
+
+- 四档批改模式的取舍与兼容矩阵写成 [ADR 0019](docs/decisions/0019-grading-strategy-compatibility.md)；这一轮的调研
+  （根因、各批设计依据、手动验证清单）在 [`docs/research/2026-12-09-grading-compat-autonomy.md`](docs/research/2026-12-09-grading-compat-autonomy.md)。
+- 新公共件 `src/main/services/grading/image-budget.ts`（`fitImageForModel` / `loadPaperImageParts`），批改链路三处送图点都从这里出；
+  标准档里双评的两个模型共用一份过了预算的整页图（`StagedSharedContext.fullParts`），逐题裁剪仍用原始像素。只看字节数，不解码读尺寸。
+- `collectGradingSetupProblems`（`grading-pipeline.ts`）是纯函数，`startGrading` 与 `regradePapers` 共用；非双评档不看第二模型。
+- 极致档 `markArbitratedConfidence`（`extreme-pipeline.ts`）：核验点名的题标 `medium`；意见没点名题目、或核验没通过却一条意见都没给时全标；
+  同一道题被多条意见点名不算整卷存疑；`low` 不降级。
+- 测试：新增 `grading-image-budget`（10 例）与 `grading-setup-problems`（5 例），四个既有文件加 23 例；变异检查 22 条全杀。
+
 ## [3.3.7-beta.25] — 2026-12-09
 
 > **给教师的一页导读**：这一版只修实验室页的一件事：**台账已经建好时，不再让你「初始化台账」**。

@@ -24,6 +24,7 @@ import { errText } from '../../utils/err-text'
 import { log } from '../../utils/logger'
 import { isGradingParseError } from './grading-pipeline'
 import { gradingService } from './grading-service'
+import { fitImageForModel, type ModelImagePart } from './image-budget'
 import { completeGradingCall } from './llm-call'
 import { buildStagedGradePrompt, parseStagedGradeResponse } from './staged/focus-grade'
 import {
@@ -103,6 +104,8 @@ export interface GradePaperStagedOptions {
 export interface StagedSharedContext {
   /** 页图缓存(与 paper.files 同序;首模型读盘填充) */
   pages?: Buffer[]
+  /** 过了入模体积预算的整页图(首模型填充;超大的页不必为第二模型再编一遍) */
+  fullParts?: ModelImagePart[]
   /** locate 结果(questionId → box;母版模板复用或首模型定位成功后填充) */
   boxes?: Map<string, GradeAnnotationBox>
 }
@@ -157,11 +160,13 @@ export async function gradePaperStaged(opts: GradePaperStagedOptions): Promise<A
       paper.files.map((f) => fsp.readFile(gradingService.paperFilePath(task.id, f.storedName))),
     ))
   if (opts.shared) opts.shared.pages = pages
-  const fullParts = pages.map((buf, i) => ({
-    type: 'image' as const,
-    data: buf.toString('base64'),
-    mimeType: paper.files[i]?.mime ?? 'image/jpeg',
-  }))
+  // 整页图送模型前过入模体积预算;裁剪用的仍是上面的原始像素
+  const fullParts =
+    opts.shared?.fullParts ??
+    (await Promise.all(
+      pages.map((buf, i) => fitImageForModel(buf, paper.files[i]?.mime ?? 'image/jpeg')),
+    ))
+  if (opts.shared) opts.shared.fullParts = fullParts
   const batches = planStagedBatches(task.rubric)
   const stageTotal = 1 + batches.length
   const usage: UsageAcc = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
