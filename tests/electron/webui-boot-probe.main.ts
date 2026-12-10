@@ -1335,21 +1335,66 @@ async function run(): Promise<Record<string, unknown>> {
       : { status: 'SKIP', reason: 'EA_PROBE_RELAY_BIN not set (Go relay binary was not built)' }
 
   const eventPayload = { probe: marker, at: Date.now() }
-  const receivedEvent = win.webContents.executeJavaScript(`new Promise((resolve) => {
-    const socket = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws');
-    socket.addEventListener('open', () => socket.send(JSON.stringify({ id: 'event-sub', type: 'subscribe', channel: ${JSON.stringify(IPC_AGENT_STATUS_UPDATE)} })));
-    socket.addEventListener('message', (event) => {
-      const frame = JSON.parse(event.data);
-      if (frame.type === 'event' && frame.channel === ${JSON.stringify(IPC_AGENT_STATUS_UPDATE)}) {
-        socket.close();
-        resolve(frame.data);
-      }
-    });
-  })`)
+  // 对话状态事件的真实形态带运行号与发起连接的身份。beta.24–29 的回归里带运行号的事件哪条连接也收不到
+  // (网关按范围键判归属, 运行号从不登记)——只验一条不带范围的事件照不出来, 这里按真实形态再验一遍,
+  // 并确认点名了别的连接的事件不会被转发过来。
+  const scopedEventPayload: { agentId: string; status: string; source: string; runId: string; at: number; clientId?: string } = {
+    agentId: 'probe-agent',
+    status: 'running',
+    source: 'ui',
+    runId: `probe-run-${marker}`,
+    at: Date.now(),
+  }
+  const probeEventChannel = JSON.stringify(IPC_AGENT_STATUS_UPDATE)
+  const probeEventSocketUrl =
+    "(location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws'"
+  const probeClientId = await withTimeout(
+    win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+      const socket = new WebSocket(${probeEventSocketUrl});
+      const timer = setTimeout(() => reject(new Error('probe event socket: no hello')), 10000);
+      window.__eaProbeEvents = { socket, received: [] };
+      socket.addEventListener('open', () => socket.send(JSON.stringify({ id: 'event-sub', type: 'subscribe', channel: ${probeEventChannel} })));
+      socket.addEventListener('message', (event) => {
+        const frame = JSON.parse(event.data);
+        if (frame.type === 'hello') {
+          clearTimeout(timer);
+          resolve(frame.clientId);
+        }
+        if (frame.type === 'event' && frame.channel === ${probeEventChannel}) {
+          window.__eaProbeEvents.received.push(frame.data);
+        }
+      });
+    })`),
+    'probe event socket hello',
+  )
+  assert.ok(typeof probeClientId === 'string' && probeClientId.length > 0, 'hello frame must carry the client id')
   // Allow the renderer subscription to reach the gateway before fanout.
   await sleep(200)
   fanoutWebUi(IPC_AGENT_STATUS_UPDATE, eventPayload)
-  assert.deepEqual(await withTimeout(receivedEvent, 'subscribed event delivery'), eventPayload)
+  scopedEventPayload.clientId = probeClientId
+  fanoutWebUi(IPC_AGENT_STATUS_UPDATE, scopedEventPayload)
+  fanoutWebUi(IPC_AGENT_STATUS_UPDATE, {
+    ...scopedEventPayload,
+    runId: `${scopedEventPayload.runId}-elsewhere`,
+    clientId: 'probe-client-not-connected',
+  })
+  const receivedEvents = await withTimeout(
+    win.webContents.executeJavaScript(`new Promise((resolve) => {
+      const state = window.__eaProbeEvents;
+      const finish = () => {
+        state.socket.close();
+        resolve(state.received);
+      };
+      const timer = setTimeout(finish, 3000);
+      const poll = () => {
+        if (state.received.length >= 2) setTimeout(() => { clearTimeout(timer); finish(); }, 300);
+        else setTimeout(poll, 50);
+      };
+      poll();
+    })`),
+    'subscribed event delivery',
+  )
+  assert.deepEqual(receivedEvents, [eventPayload, scopedEventPayload])
 
   await sleep(200)
   const urls = [...new Set([...networkRequests.map((item) => item.url), ...websockets.map((item) => item.url)])]

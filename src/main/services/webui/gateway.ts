@@ -592,6 +592,13 @@ function eventScope(payload: unknown): EventScope {
   return scope
 }
 
+/** 事件点名的连接身份(负载顶层的 clientId): 有就是发给这条连接的定向事件 */
+function eventNamedClient(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return undefined
+  const value = (payload as { clientId?: unknown }).clientId
+  return typeof value === 'string' && value ? value : undefined
+}
+
 function subscriptionFromMessage(msg: RpcRequest): EventSubscription | null {
   if (!msg.channel) return null
   const subscription: EventSubscription = { channel: msg.channel }
@@ -624,6 +631,19 @@ function subscriptionMatches(subscription: EventSubscription, scope: EventScope)
   for (const key of ['sessionId', 'runId', 'taskId', 'agentId', 'clientId'] as const) {
     const expected = scope[key]
     if (expected && subscription[key] !== expected) return false
+  }
+  return true
+}
+
+/**
+ * 点名连接上的订阅范围只是筛选条件: 订阅写了的范围键要与事件一致, 没写的不限
+ * (不带范围的订阅什么范围的事件都收)。与 subscriptionMatches 不同 —— 那个是给归属不明的
+ * 范围事件用的: 只有逐个键都对得上的订阅才收。
+ */
+function subscriptionCovers(subscription: EventSubscription, scope: EventScope): boolean {
+  for (const key of ['sessionId', 'runId', 'taskId', 'agentId'] as const) {
+    const wanted = subscription[key]
+    if (wanted && wanted !== scope[key]) return false
   }
   return true
 }
@@ -1029,10 +1049,43 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
     }
     if (dropInteraction) return
     const scope = eventScope(payload)
+    // 点名的范围事件: 事件自带 clientId(对话状态事件; 别的范围事件由 sendToRenderer 按发出时的宿主调用
+    // 上下文补上)。下面按范围键判归属, 而 runId 从不登记 —— 不认点名的话, 发起运行的连接收不到自己的
+    // 对话状态(#69 起, beta.24–29: 对话页停在「…」)。
+    // 点名的连接已经断开: 不转发给别的连接。
+    const named = eventNamedClient(payload)
+    const target =
+      typeof named === 'string'
+        ? [...clients].find((c) => c.clientId === named || c.stableClientId === named)
+        : undefined
+    if (typeof named === 'string' && !target) return
     for (const ws of clients) {
       if (ws.readyState !== 1) continue
       if (!canAccessChannel(ws.principal, channel, ws.surface).allowed) continue
       if (requestId && owner !== ws.clientId) continue
+      const subscriptions = ws.subscriptions.get(channel)
+      if (!subscriptions?.length) continue
+      const subscriptionScope = { ...scope }
+      delete subscriptionScope.clientId
+      if (requestId || target !== undefined) {
+        // 接收方已经唯一确定(确认 / 提问的归属连接, 或事件点名的连接), 不再看范围键的归属。
+        // 确认 / 提问: 归属连接订阅了这个通道就收; 点名的范围事件: 它的订阅范围还要罩得住这个事件。
+        if (
+          !requestId &&
+          (target !== ws ||
+            !subscriptions.some((subscription) => subscriptionCovers(subscription, scope)))
+        )
+          continue
+        // 普通事件(含点名的范围事件)保持原帧形状；仅确认 / 提问这类定向事件在帧上附加 clientId，data 原样不改。
+        ws.send(
+          JSON.stringify(
+            requestId
+              ? { type: 'event', channel, data: payload, clientId: ws.clientId }
+              : { type: 'event', channel, data: payload },
+          ),
+        )
+        continue
+      }
       const connectionStableId = ws.stableClientId ?? ws.clientId
       let ownedElsewhere = false
       let ownedByThis = false
@@ -1052,22 +1105,13 @@ export function startWebUiGateway(opts: GatewayOptions): Promise<GatewayHandle> 
         ownedByThis = true
       }
       if (ownedElsewhere) continue
-      const subscriptions = ws.subscriptions.get(channel)
-      const subscriptionScope = { ...scope }
-      delete subscriptionScope.clientId
-      if (!subscriptions?.length) continue
       if (
         !(ownedByThis && !hasUnknownScope) &&
         !subscriptions.some((subscription) => subscriptionMatches(subscription, subscriptionScope))
       )
         continue
       // 普通事件保持原帧形状；仅定向事件附加 clientId，data 原样不改。
-      const frame = JSON.stringify(
-        requestId
-          ? { type: 'event', channel, data: payload, clientId: ws.clientId }
-          : { type: 'event', channel, data: payload },
-      )
-      ws.send(frame)
+      ws.send(JSON.stringify({ type: 'event', channel, data: payload }))
     }
   })
 

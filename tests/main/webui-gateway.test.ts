@@ -91,6 +91,85 @@ describe('webui tls / gateway', () => {
     expect(seen).toHaveLength(1)
   })
 
+  // #69 起(beta.24–29)的回归: 网关按范围键判归属, runId 从不登记 —— 在某条连接的调用里发出的对话状态事件
+  // 被当成归属不明, 发起运行的连接收不到。补上发起连接的身份后网关按「点名」投递。
+  describe('sendToRenderer 给范围事件补上发起连接', () => {
+    /** 在一条连接的宿主调用里执行(经 handleIpc 的包装, 与网关调用同一条路) */
+    async function inHostCall(clientId: string | undefined, fn: () => unknown): Promise<void> {
+      handleIpc('test:host-call', async () => fn())
+      await invokeRegisteredHandler('test:host-call', {
+        webUi: true,
+        principal: 'teacher',
+        surface: 'internal-host',
+        clientId,
+      }, [])
+    }
+
+    it('带范围键的事件在谁的调用里发出就带上谁的连接身份; 不在调用里、或调用里没有连接身份的, 原样', async () => {
+      const seen: Array<[string, unknown]> = []
+      const unsub = addWebUiFanoutListener((ch, payload) => seen.push([ch, payload]))
+      const plain = { taskId: 't1', done: 1 }
+      const inCall = { taskId: 't1', done: 2 }
+      try {
+        sendToRenderer(undefined, 'grading:progress', plain)
+        await inHostCall('conn-1', () => sendToRenderer(undefined, 'grading:progress', inCall))
+        // 调用里等了一步再发出(异步收尾)也补得上
+        await inHostCall('conn-1', () =>
+          Promise.resolve().then(() => sendToRenderer(undefined, 'grading:completed', { taskId: 't1' })),
+        )
+        // 不带范围键的全局事件: 在调用里发出也不补, 照旧发给所有订阅了的连接
+        await inHostCall('conn-1', () =>
+          sendToRenderer(undefined, 'sys:update-progress', { percent: 50 }),
+        )
+        // 自己已经带了连接身份的不覆盖
+        await inHostCall('conn-1', () =>
+          sendToRenderer(undefined, 'teacher-confirm:request', {
+            id: 'c1',
+            sessionId: 's1',
+            clientId: 'conn-2',
+          }),
+        )
+        await inHostCall(undefined, () =>
+          sendToRenderer(undefined, 'grading:progress', { taskId: 't1', done: 3 }),
+        )
+      } finally {
+        unsub()
+      }
+      expect(seen).toEqual([
+        ['grading:progress', { taskId: 't1', done: 1 }],
+        ['grading:progress', { taskId: 't1', done: 2, clientId: 'conn-1' }],
+        ['grading:completed', { taskId: 't1', clientId: 'conn-1' }],
+        ['sys:update-progress', { percent: 50 }],
+        ['teacher-confirm:request', { id: 'c1', sessionId: 's1', clientId: 'conn-2' }],
+        ['grading:progress', { taskId: 't1', done: 3 }],
+      ])
+      // 补身份是另抄一份, 不改调用方手里的事件对象
+      expect(plain).toEqual({ taskId: 't1', done: 1 })
+      expect(inCall).toEqual({ taskId: 't1', done: 2 })
+    })
+
+    it('sessionId / runId / agentId 开头的事件同样补; 不是对象的事件原样', async () => {
+      const seen: Array<[string, unknown]> = []
+      const unsub = addWebUiFanoutListener((ch, payload) => seen.push([ch, payload]))
+      try {
+        await inHostCall('conn-1', () => sendToRenderer(undefined, 'ai:chat-stream', { sessionId: 's1', delta: '你' }))
+        await inHostCall('conn-1', () => sendToRenderer(undefined, 'x:run', { runId: 'r1' }))
+        await inHostCall('conn-1', () => sendToRenderer(undefined, 'x:agent', { agentId: 'main' }))
+        await inHostCall('conn-1', () => sendToRenderer(undefined, 'dsh-im:closed', undefined))
+        await inHostCall('conn-1', () => sendToRenderer(undefined, 'x:text', 'done'))
+      } finally {
+        unsub()
+      }
+      expect(seen).toEqual([
+        ['ai:chat-stream', { sessionId: 's1', delta: '你', clientId: 'conn-1' }],
+        ['x:run', { runId: 'r1', clientId: 'conn-1' }],
+        ['x:agent', { agentId: 'main', clientId: 'conn-1' }],
+        ['dsh-im:closed', undefined],
+        ['x:text', 'done'],
+      ])
+    })
+  })
+
   it('HTTPS 网关：无令牌 GET 401，有令牌 WSS 可调用', async () => {
     const tls = await ensureWebUiTls(tmpDir)
     handleIpc('agent:list', async () => ({ pong: true }))
@@ -338,7 +417,7 @@ describe('webui tls / gateway', () => {
     })
 
     const body = Buffer.from('roster-bytes')
-    const saved = await new Promise<{ status: number; json: { success: boolean; path: string; name: string } }>(
+    const saved = await new Promise<{ status: number; json: { success: boolean; fileId: string; name: string } }>(
       (resolve, reject) => {
         const req = http.request(
           {

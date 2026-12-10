@@ -8,7 +8,7 @@
 // 前序增量(带前序 runId),再登记本次 runId 发本次增量。
 // =============================================================
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   runAgent: vi.fn(),
@@ -94,5 +94,62 @@ describe('runAgentStreaming — 排队期运行隔离', () => {
     gate.resolve({ status: 'success', output: '单独运行内容' })
     await p
     expect(chunks.some((c) => c.includes('单独运行内容'))).toBe(true)
+  })
+})
+
+// 网关据此把状态事件定向发给发起这次运行的连接(#69 起 beta.24–29 的回归: 带 runId 的状态事件谁都收不到)
+describe('status-tracking — 状态事件点名发起这次运行的连接', () => {
+  const sent = () => mocks.sendToRenderer.mock.calls.map((c) => [c[1], c[2]])
+
+  afterEach(() => {
+    clearActiveRunId('main')
+  })
+
+  it('run 开始时登记了发起连接: 这一次的状态事件都带上它的连接身份', () => {
+    setActiveRunId('main', 'run-1', 'conn-1')
+    sendAgentStatus(undefined, 'main', 'running', { output: '你' })
+    sendAgentStatus(undefined, 'main', 'idle')
+    expect(sent()).toEqual([
+      [
+        'agent:status-update',
+        { agentId: 'main', status: 'running', source: 'ui', runId: 'run-1', clientId: 'conn-1', output: '你' },
+      ],
+      ['agent:status-update', { agentId: 'main', status: 'idle', source: 'ui', runId: 'run-1', clientId: 'conn-1' }],
+    ])
+  })
+
+  it('没有发起连接的运行(定时任务 / 渠道触发): 不带连接身份', () => {
+    setActiveRunId('main', 'run-2')
+    sendAgentStatus(undefined, 'main', 'running')
+    expect(sent()).toEqual([
+      ['agent:status-update', { agentId: 'main', status: 'running', source: 'ui', runId: 'run-2' }],
+    ])
+  })
+
+  it('运行结束清掉登记: 之后的状态事件不再点名任何连接', () => {
+    setActiveRunId('main', 'run-1', 'conn-1')
+    clearActiveRunId('main')
+    sendAgentStatus(undefined, 'main', 'idle')
+    expect(sent()).toEqual([['agent:status-update', { agentId: 'main', status: 'idle', source: 'ui' }]])
+  })
+
+  it('同一个角色换了连接发起的下一次运行: 点名的是新的连接', () => {
+    setActiveRunId('main', 'run-1', 'conn-1')
+    clearActiveRunId('main')
+    setActiveRunId('main', 'run-2', 'conn-2')
+    sendAgentStatus(undefined, 'main', 'running')
+    expect(sent()[0]?.[1]).toMatchObject({ runId: 'run-2', clientId: 'conn-2' })
+  })
+
+  it('没传发起连接时清掉上一次的登记(不把上一次的连接当成这一次的)', () => {
+    setActiveRunId('main', 'run-1', 'conn-1')
+    setActiveRunId('main', 'run-2')
+    sendAgentStatus(undefined, 'main', 'running')
+    expect(sent()[0]?.[1]).toEqual({
+      agentId: 'main',
+      status: 'running',
+      source: 'ui',
+      runId: 'run-2',
+    })
   })
 })
