@@ -79,7 +79,8 @@ interface TaskImage {
   height: number
 }
 
-function safeFileName(name: string, fallback: string, ext: string): string {
+/** 文件名里的非法字符换成下划线、去掉结尾的点与空格,空了用 fallback。页面导出与对话工具导出共用。 */
+export function safeFileName(name: string, fallback: string, ext: string): string {
   const cleaned = name
     // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional filename guard
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
@@ -591,14 +592,14 @@ export class PrintService {
     }
   }
 
-  async exportPdf(
-    taskId: string,
-    options: GradingPrintOptions,
-    ownerClientId = 'local',
-  ): Promise<GradingDownloadTask> {
+  /**
+   * 批阅痕迹 PDF 的内容(不落盘)。页面导出走受控下载,对话工具把它写进会话产出目录——
+   * 渲染是同一份(ADR 0023)。
+   */
+  async renderAnnotatedPdf(taskId: string, options: GradingPrintOptions): Promise<Uint8Array> {
     const task = await gradingService.getTask(taskId)
     const { model, spec } = await this.documentFor(task, options)
-    const pdf = await this.trackTask(
+    return this.trackTask(
       this.withTaskWindow(model, (window) =>
         window.webContents.printToPDF({
           printBackground: true,
@@ -608,6 +609,15 @@ export class PrintService {
         }),
       ),
     )
+  }
+
+  async exportPdf(
+    taskId: string,
+    options: GradingPrintOptions,
+    ownerClientId = 'local',
+  ): Promise<GradingDownloadTask> {
+    const task = await gradingService.getTask(taskId)
+    const pdf = await this.renderAnnotatedPdf(taskId, options)
     const dir = await fsp.mkdtemp(path.join(this.options.tempRoot, 'ea-download-'))
     const name = safeFileName(options.fileName || `${task.name}-批阅痕迹`, '批阅痕迹', '.pdf')
     const filePath = path.join(dir, name)

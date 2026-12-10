@@ -18,6 +18,7 @@ import {
   pickFiles,
   pickFolder,
   saveAs,
+  uploadBrowserFiles,
 } from '../../../src/renderer/lib/dialog'
 import { setWebUiCapabilities, setWebUiRuntime } from '../../../src/renderer/lib/runtime-env'
 
@@ -345,6 +346,65 @@ describe('pickFileRefs — 要交给主进程的文件引用(桌面给路径, �
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     await expect(pickFileRefs({})).resolves.toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('uploadBrowserFiles — 拖进来 / 粘贴进来的文件走同一条上传通道(ADR 0023)', () => {
+  const ok = (fileId: string) => ({ ok: true, status: 200, json: async () => ({ success: true, fileId }) })
+
+  it('逐个 POST /upload, 返回与 pickFileRefs 同形的 { name, fileId };显示名可以另起', async () => {
+    setWebUiRuntime(true)
+    const a = new File(['a'], '作业1.jpg', { type: 'image/jpeg' })
+    const b = new File(['b'], 'image.png', { type: 'image/png' })
+    const fetchMock = vi.fn().mockResolvedValueOnce(ok('f_drop_1111111111')).mockResolvedValueOnce(ok('f_drop_2222222222'))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(
+      uploadBrowserFiles([{ file: a, name: '作业1.jpg' }, { file: b, name: '粘贴图片-2.png' }]),
+    ).resolves.toEqual([
+      { name: '作业1.jpg', fileId: 'f_drop_1111111111' },
+      { name: '粘贴图片-2.png', fileId: 'f_drop_2222222222' },
+    ])
+    const [, first] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const [, second] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(first.body).toBe(a)
+    expect(second.body).toBe(b)
+    // 上传时带的原文件名就是显示名: 主进程与提示里看到的都是它
+    expect((second.headers as Record<string, string>)['X-Filename']).toBe(
+      encodeURIComponent('粘贴图片-2.png'),
+    )
+  })
+
+  it('没有文件就不发请求', async () => {
+    setWebUiRuntime(true)
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(uploadBrowserFiles([])).resolves.toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('其中一个传不上去: 整批报错, 不留下半截', async () => {
+    setWebUiRuntime(true)
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok('f_drop_1111111111'))
+      .mockResolvedValueOnce({ ok: false, status: 413, text: async () => 'max 209715200 bytes' })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(
+      uploadBrowserFiles([
+        { file: new File(['a'], 'a.jpg'), name: 'a.jpg' },
+        { file: new File(['b'], 'b.jpg'), name: 'b.jpg' },
+      ]),
+    ).rejects.toThrow('200 MB')
+  })
+
+  it('不走桥的运行没有这条上传通道: 明确拒绝, 不假装成功', async () => {
+    setWebUiRuntime(false)
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(
+      uploadBrowserFiles([{ file: new File(['a'], 'a.jpg'), name: 'a.jpg' }]),
+    ).rejects.toThrow('不支持')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

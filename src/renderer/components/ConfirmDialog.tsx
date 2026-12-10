@@ -42,6 +42,15 @@ interface ConfirmDialogProps {
   /** 是否可取消(默认 true)。false 时隐藏取消按钮,Esc/遮罩不关闭 —
    * 用于"必须完成"的收尾引导(如备份恢复后重启,取消会让内存旧态覆盖恢复数据)。 */
   dismissible?: boolean
+  /**
+   * 可选的第三个按钮(如「同意，这次剩下的也交给你」，ADR 0023):单独一行,排在取消与确认前面。
+   * 它是比「确认」更大的许可,所以打开时不聚焦它——必须是特意去点的。
+   */
+  extraActionText?: string
+  /** 第三个按钮下的一行小字(说明范围);与 onExtraAction 同时传才出现 */
+  extraActionHint?: string
+  /** 第三个按钮的动作,与 extraActionText 同时传才出现这个按钮。返回 promise 时同样进入「处理中」。 */
+  onExtraAction?: ConfirmCallback
 }
 
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
@@ -59,16 +68,21 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   dismissible = true,
+  extraActionText,
+  extraActionHint,
+  onExtraAction,
 }: ConfirmDialogProps) {
   const confirmRef = useRef<HTMLButtonElement>(null)
+  const extraRef = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   // 每次打开算一段;上一段没落定的 promise 不得改这一段的状态
   const sessionRef = useRef(0)
 
-  const confirm = (): void => {
+  // 确认与第三个按钮共用一段「处理中」:框里的动作一次只做一个
+  const runAction = (action: () => unknown, what: string): void => {
     if (busy) return
     const session = sessionRef.current
-    const result = onConfirm()
+    const result = action()
     if (!isThenable(result)) return
     setBusy(true)
     const settle = () => {
@@ -76,13 +90,17 @@ export function ConfirmDialog({
     }
     void Promise.resolve(result).then(settle, (err: unknown) => {
       settle()
-      console.error('[ConfirmDialog] onConfirm rejected:', errText(err))
+      console.error(`[ConfirmDialog] ${what} rejected:`, errText(err))
     })
   }
+  const confirm = (): void => runAction(onConfirm, 'onConfirm')
+  const extra = (): void => runAction(() => onExtraAction?.(), 'onExtraAction')
 
   // 键盘事件经 ref 调最新的回调和最新的处理中状态
   const confirmRefLatest = useRef(confirm)
   confirmRefLatest.current = confirm
+  const extraRefLatest = useRef(extra)
+  extraRefLatest.current = extra
   const onCancelRef = useRef(onCancel)
   onCancelRef.current = onCancel
 
@@ -98,9 +116,14 @@ export function ConfirmDialog({
         if (dismissible) onCancelRef.current()
       } else if (e.key === 'Enter') {
         e.preventDefault()
+        const active = document.activeElement
+        // 第三个按钮按原生语义:焦点在它上时 Enter 触发它自己(它不在自动聚焦里)
+        if (active === extraRef.current) {
+          extraRefLatest.current()
+          return
+        }
         // 防呆: 焦点在取消按钮时 Enter 应取消(原生语义),不全局劫持成
         // onConfirm(危险删除误确认);其余情况(含自动聚焦确认按钮)仍确认。
-        const active = document.activeElement
         if (dismissible && active instanceof HTMLButtonElement && active !== confirmRef.current) {
           onCancelRef.current()
           return
@@ -117,6 +140,7 @@ export function ConfirmDialog({
   if (!open) return null
 
   const confirmVariant = variant === 'danger' ? 'danger' : 'primary'
+  const showExtra = Boolean(extraActionText && onExtraAction)
 
   return (
     <div
@@ -146,6 +170,25 @@ export function ConfirmDialog({
         >
           {message}
         </p>
+        {showExtra && (
+          <div className="mb-4">
+            <Button
+              ref={extraRef}
+              variant="outline"
+              size="sm"
+              fullWidth
+              loading={busy}
+              onClick={extra}
+            >
+              {extraActionText}
+            </Button>
+            {extraActionHint && (
+              <p className="mt-1.5 text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                {extraActionHint}
+              </p>
+            )}
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           {dismissible && (
             <Button variant="secondary" size="sm" onClick={onCancel}>

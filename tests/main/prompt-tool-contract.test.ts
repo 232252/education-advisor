@@ -26,6 +26,7 @@ vi.mock('../../src/main/services/settings-service', () => ({
 }))
 
 import yaml from 'yaml'
+import { gradingManageTools } from '../../src/main/services/eaa/tools/grading-manage-tools'
 import { getToolsByCapability } from '../../src/main/services/eaa/tools/registry'
 import { labReadTools, labWriteTools } from '../../src/main/services/eaa/tools/lab-tools'
 import {
@@ -100,6 +101,7 @@ describe('提示词声明的 eaa_* 工具必须真实可用（R2-02）', () => {
   it('内建技能声明的工具都真实存在', () => {
     const known = new Set<string>([
       ...getToolsByCapability(['all', 'delete']).map((t) => (t as AgentTool).name as string),
+      ...gradingManageTools.map((t) => t.name),
       ...labReadTools.map((t) => t.name),
       ...labWriteTools.map((t) => t.name),
       ...[labListApplicationsTool, labDecideApplicationTool].map((t) => t.name),

@@ -47,6 +47,7 @@ import {
   gradingFromFilesTool,
   gradingSetStrategyTool,
   gradingPublishTool,
+  gradingManageTools,
   labCheckExperimentTool,
   labFillGapsTool,
   labGetUnitTool,
@@ -57,6 +58,22 @@ import {
   labDecideApplicationTool,
   labListApplicationsTool,
 } from '../../src/main/services/eaa-tools'
+import {
+  EAA_GRADING_TOOLS,
+  pluginForToolName,
+} from '../../src/main/services/dsh/eaa-tools-contract'
+
+const GRADING_MANAGE_NAMES = [
+  'eaa_grading_update_task',
+  'eaa_grading_update_rubric',
+  'eaa_grading_assign_paper',
+  'eaa_grading_merge_papers',
+  'eaa_grading_start',
+  'eaa_grading_regrade',
+  'eaa_grading_abort',
+  'eaa_grading_export',
+  'eaa_grading_delete_task',
+]
 
 describe('getToolsByCapability — 通配符', () => {
   it('"all" 返回全部安全工具(14个,不含删除)', () => {
@@ -277,6 +294,57 @@ describe('getToolsByCapability — 应用管理独立授权 (ADR 0016)', () => {
     const holders = agents.filter((block) => /^ +- app_(read|manage)\b/m.test(block))
     expect(holders).toHaveLength(1)
     expect(holders[0]?.split('\n')[0]).toBe('main')
+  })
+})
+
+describe('getToolsByCapability — 批改管理独立授权 (ADR 0023)', () => {
+  const names = (capabilities: string[]) => getToolsByCapability(capabilities).map((t) => t.name)
+  const isManage = (name: string) => GRADING_MANAGE_NAMES.includes(name)
+
+  it('grading_write 只含九个批改管理工具,不隐含批改的读工具与建任务', () => {
+    expect(names(['grading_write'])).toEqual([...gradingManageTools].map((t) => t.name))
+    expect(names(['grading_write'])).toEqual(GRADING_MANAGE_NAMES)
+    expect(names(['grading_write'])).not.toContain('eaa_grading_overview')
+    expect(names(['grading_write'])).not.toContain('eaa_grading_from_files')
+  })
+
+  it('read / write / all / delete / grading 都不隐式授予批改管理', () => {
+    for (const capability of ['read', 'write', 'all', '*', 'delete', 'grading']) {
+      for (const name of names([capability])) {
+        expect(isManage(name), `${capability} → ${name}`).toBe(false)
+      }
+    }
+    for (const tool of gradingManageTools) {
+      expect(allEAATools).not.toContain(tool)
+      expect(dangerousEAATools).not.toContain(tool)
+    }
+  })
+
+  it('config/agents.yaml: 只有 main 声明了 grading_write', () => {
+    const raw = readFileSync(path.join(process.cwd(), 'config', 'agents.yaml'), 'utf8')
+    const agents = raw.split(/\n  - id: /).slice(1)
+    const holders = agents.filter((block) => /^ +- grading_write\b/m.test(block))
+    expect(holders).toHaveLength(1)
+    expect(holders[0]?.split('\n')[0]).toBe('main')
+  })
+
+  it('九个工具都归批改插件那条连接(与批改读写同一个 MCP server)', () => {
+    for (const name of GRADING_MANAGE_NAMES) {
+      expect(EAA_GRADING_TOOLS).toContain(name)
+      expect(pluginForToolName(name).serverName, name).toBe('grading')
+    }
+  })
+
+  it('main 拿得到批改管理工具,拿不到删除学生', () => {
+    const toolNames = getToolsByCapability([
+      'read',
+      'grading',
+      'grading_write',
+      'lab_read',
+      'lab_write',
+    ]).map((t) => t.name)
+    for (const name of GRADING_MANAGE_NAMES) expect(toolNames).toContain(name)
+    expect(toolNames).not.toContain('eaa_delete_student')
   })
 })
 

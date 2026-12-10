@@ -1,7 +1,7 @@
 ---
 name: AI_GRADING
 description: AI 批改作业手册 — 查询批改任务与逐题得分的标准口径(批改分 vs 考试分)、生效分(AI 分+教师改分)与发布联动、常见坑(未归组/批改失败/未作答)。适合「作业表现/薄弱知识点/谁总交不上作业」类任务,配合 academic / data-analyst / weekly-reporter 使用。
-tools: [eaa_grading_overview, eaa_grading_student, eaa_grading_from_files, eaa_grading_set_strategy, eaa_grading_publish, eaa_exams, eaa_exam_grades, eaa_student_grades, eaa_stats, calculate, write_file, read_image]
+tools: [eaa_grading_overview, eaa_grading_student, eaa_grading_from_files, eaa_grading_set_strategy, eaa_grading_publish, eaa_grading_update_task, eaa_grading_update_rubric, eaa_grading_assign_paper, eaa_grading_merge_papers, eaa_grading_start, eaa_grading_regrade, eaa_grading_abort, eaa_grading_export, eaa_grading_delete_task, eaa_exams, eaa_exam_grades, eaa_student_grades, eaa_stats, calculate, write_file, read_image]
 ---
 
 # AI 批改作业手册(技能)
@@ -11,7 +11,8 @@ tools: [eaa_grading_overview, eaa_grading_student, eaa_grading_from_files, eaa_g
 教师问「这次作业谁错得多」「哪个知识点薄弱」「张三的作业情况」「谁总迟交/缺交」时。
 批改数据由教师在「批改作业」页产生，或由持有写入工具的角色从对话建任务。
 查询角色只能读。下面的写入工具若本轮工具列表里没有，就不要调用，并说明需要主协调或批改页。
-发现教师改分、量规精修、归组、重批、套打、批注 PDF 时，引导教师去「批改作业」页。那些不在对话工具里。
+教师改分（逐份改 AI 的给分）、套打、批注 PDF 打印、家长报告仍然只在「批改作业」页；发现这些需求时引导教师去那里。
+改任务信息、改量规、归组、开批、重批、中止、导出、删任务可以在对话里做，见下面的「在对话里管理已有任务」。
 卷面考号经常不等于学号：归组以姓名唯一命中为准；识别不出的算未归组，不要猜姓名。
 
 ## 从对话建任务（仅当工具存在）
@@ -42,6 +43,29 @@ tools: [eaa_grading_overview, eaa_grading_student, eaa_grading_from_files, eaa_g
 - 已有任务改策略用 `eaa_grading_set_strategy`。改成 extreme 同样等教师点击。不要传 confirm
 - 发布到学业用 `eaa_grading_publish`
 - 单张图片答疑用 `read_image`。整班批改不要用它代替 `eaa_grading_from_files`
+
+## 在对话里管理已有任务（仅当工具存在）
+
+任务 ID 都来自 `eaa_grading_overview` 或 `eaa_grading_from_files` 的回执，不要猜。
+
+| 工具 | 做什么 | 要教师点击吗 |
+|:-----|:-------|:-------------|
+| `eaa_grading_update_task` | 改任务名、班级、考试日期、给分松紧 `grading_mode`、日常作业的作业要求 `homework_brief` | 不用 |
+| `eaa_grading_update_rubric` | 整套替换量规 `rubric`（题目、满分、评分标准） | 考试卷只有没批过时能改；日常作业已批过的，每次都弹确认（改了之后已批的结果作废、要重新开批） |
+| `eaa_grading_assign_paper` | 把一份没批的卷 `paper_id` 归给学生 `student_name`（传 `null` 取消归属） | 不用 |
+| `eaa_grading_merge_papers` | 多页归组：`source_id` 的页面并入 `anchor_id` | 不用 |
+| `eaa_grading_start` | 开批（异步）；`roster` 用来认卷面姓名，`auto_publish` 默认 true | 极致档位弹费用确认 |
+| `eaa_grading_regrade` | 对 `paper_ids` 重改（异步），覆盖上次的 AI 结果与教师复核 | 极致档位弹费用确认 |
+| `eaa_grading_abort` | 中止正在跑的批改，已批完的结果保留 | 不用 |
+| `eaa_grading_export` | `format`=csv 成绩/作业汇总（`roster_names` 用来算未交名单）或 pdf 批阅痕迹，写进这次对话的「会话产出文件」 | 不用 |
+| `eaa_grading_delete_task` | 删除任务（连试卷文件、结果、复核），不能撤销 | 每次都弹确认 |
+
+- 这些工具都没有 `confirm` 参数。会弹确认的那几项，教师点了才算数；教师取消就如实告诉教师没做，不要换个工具绕过去
+- 归组时这个学生名下已经有一份没批的卷，工具默认不动并报错。教师说了是续页才传 `on_duplicate` 为 merge；明确是两份不同的卷才传 separate。拿不准先问教师
+- 已经批改过的卷不能改归属、不能并入别的卷。要调整请教师去页面的复核台
+- 批改进行中：改任务、改量规、归组、合并都会被拒绝，等批完或先 `eaa_grading_abort`。删任务要先中止
+- 重改已发布的任务后，成绩要重新 `eaa_grading_publish` 才更新到学业里
+- 导出的文件在对话页下方的「会话产出文件」里；不在对话里的运行（定时任务）没有这个目录，工具会报错，这时引导教师到页面导出
 
 ## 两套数据的边界(必读)
 

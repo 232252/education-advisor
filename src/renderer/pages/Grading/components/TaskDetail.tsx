@@ -38,6 +38,7 @@ import { useGradingMarksPrint } from '../hooks/useGradingMarksPrint'
 import { progressPercent } from '../lib/progress'
 import { CompletionCard } from './CompletionCard'
 import { ExtremeAiConfirmDialog, useExtremeStrategyGate } from './ExtremeAiConfirm'
+import { HomeworkBriefField } from './HomeworkBriefField'
 import { HomeworkSummaryCard } from './HomeworkSummaryCard'
 import { PapersTable } from './PapersTable'
 import { ReviewWorkbench } from './ReviewWorkbench'
@@ -679,16 +680,15 @@ export function TaskDetail({
               </select>
             </label>
           )}
-          {/* 教师写的作业要求只在建任务时用过一次,详情页要能看到自己写了什么 */}
-          {homework && task.homeworkBrief && (
-            <p className="w-full break-words text-xs text-gray-600 dark:text-gray-300">
-              {tr(
-                'page.grading.homework.briefLine',
-                { brief: task.homeworkBrief },
-                '作业要求：{brief}',
-              )}
-            </p>
-          )}
+          {/* 日常作业的作业要求: 详情页看得到自己写了什么, 也能直接改(ADR 0023) */}
+          <HomeworkBriefField
+            taskId={task.id}
+            homework={homework}
+            brief={task.homeworkBrief}
+            grading={task.status === 'grading'}
+            busy={busy}
+            onUpdateTask={onUpdateTask}
+          />
         </div>
 
         {/* 本班在读名单为空:显式警告,不再静默回退全校 */}

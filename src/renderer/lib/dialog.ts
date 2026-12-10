@@ -75,11 +75,17 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
-async function uploadBrowserFile(file: File): Promise<string> {
+async function uploadBrowserFile(file: File, name = file.name): Promise<string> {
+  if (!isWebUiRuntime()) {
+    // 拖进来 / 粘贴进来的文件只有内容、没有主机路径, 只能走上传通道; 不走桥的运行没有这条通道
+    throw new Error(
+      t('toast.chat.attachmentUnsupported', '当前环境不支持拖拽或粘贴文件，请用回形针选择文件'),
+    )
+  }
   const token = readWebUiToken()
   const headers: Record<string, string> = {
     'Content-Type': 'application/octet-stream',
-    'X-Filename': encodeURIComponent(file.name),
+    'X-Filename': encodeURIComponent(name),
     'X-EA-Client-Id': getWebUiClientId(),
   }
   if (token) headers['X-EA-Token'] = token
@@ -130,6 +136,20 @@ interface UploadedFile {
   fileId: string
 }
 
+/**
+ * 把页面上已经拿到的文件(拖进来的、粘贴进来的)经同一条上传通道交给主进程(ADR 0023):
+ * 与回形针选出来的一样只拿得到不透明 fileId。name 是显示名(粘贴的图片都叫 image.png, 由调用方另起)。
+ */
+export async function uploadBrowserFiles(
+  items: readonly { file: File; name: string }[],
+): Promise<UploadedFile[]> {
+  const uploaded: UploadedFile[] = []
+  for (const item of items) {
+    uploaded.push({ name: item.name, fileId: await uploadBrowserFile(item.file, item.name) })
+  }
+  return uploaded
+}
+
 async function pickViaBrowser(
   multiple: boolean,
   filters?: FileDialogFilter[],
@@ -139,11 +159,7 @@ async function pickViaBrowser(
     accept: acceptFromFilters(filters),
   })
   if (files.length === 0) return []
-  const uploaded: UploadedFile[] = []
-  for (const file of files) {
-    uploaded.push({ name: file.name, fileId: await uploadBrowserFile(file) })
-  }
-  return uploaded
+  return uploadBrowserFiles(files.map((file) => ({ file, name: file.name })))
 }
 
 function baseName(filePath: string): string {

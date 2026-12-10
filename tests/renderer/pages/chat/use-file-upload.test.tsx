@@ -17,22 +17,27 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const readFile = vi.fn()
 
-vi.mock('../../../../src/renderer/lib/dialog', () => ({ pickFileRefs: vi.fn() }))
+vi.mock('../../../../src/renderer/lib/dialog', () => ({
+  pickFileRefs: vi.fn(),
+  uploadBrowserFiles: vi.fn(),
+}))
 vi.mock('../../../../src/renderer/lib/ipc-client', () => ({
   getAPI: () => ({ sys: { readFile } }),
   errText: (err: unknown) => (err instanceof Error ? err.message : String(err)),
 }))
 
-import { pickFileRefs } from '../../../../src/renderer/lib/dialog'
+import { pickFileRefs, uploadBrowserFiles } from '../../../../src/renderer/lib/dialog'
 import { useFileUpload } from '../../../../src/renderer/pages/Chat/hooks/useFileUpload'
 import { toast } from '../../../../src/renderer/stores/toastStore'
 
 const pickFileRefsMock = vi.mocked(pickFileRefs)
+const uploadBrowserFilesMock = vi.mocked(uploadBrowserFiles)
 const META_ONLY = { metaOnly: true }
 
 beforeEach(() => {
   vi.clearAllMocks()
   pickFileRefsMock.mockResolvedValue([])
+  uploadBrowserFilesMock.mockResolvedValue([])
   readFile.mockReset()
 })
 
@@ -183,5 +188,134 @@ describe('useFileUpload — 选择与移除', () => {
     // 多选: 一条进度、一条汇总, 不是每个文件各来一条
     expect(info).toHaveBeenCalledTimes(1)
     expect(success).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useFileUpload — 拖进来 / 粘贴进来的文件(ADR 0023)', () => {
+  const pending = (body: string, realName: string, type: string, displayName: string) => ({
+    file: new File([body], realName, { type }),
+    name: displayName,
+  })
+  const quietToasts = () => ({
+    info: vi.spyOn(toast, 'info').mockImplementation(() => 0 as never),
+    success: vi.spyOn(toast, 'success').mockImplementation(() => 0 as never),
+    error: vi.spyOn(toast, 'error').mockImplementation(() => 0 as never),
+  })
+
+  it('拖进来的照片: 走上传通道拿到 fileId, 之后与回形针选的完全一样(只取大小、不读内容)', async () => {
+    const fileId = `f_${'E'.repeat(32)}`
+    uploadBrowserFilesMock.mockResolvedValue([{ name: '作业2.jpg', fileId }])
+    readFile.mockResolvedValue({
+      success: true,
+      path: fileId,
+      name: '作业2.jpg',
+      size: 2_048_000,
+      mimeType: 'image/jpeg',
+    })
+    const toasts = quietToasts()
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.addDroppedFiles([pending('bytes', '作业2.jpg', 'image/jpeg', '作业2.jpg')])
+    })
+    expect(uploadBrowserFilesMock).toHaveBeenCalledTimes(1)
+    expect(readFile).toHaveBeenCalledWith(fileId, META_ONLY)
+    expect(lastFiles(result)).toEqual([
+      { name: '作业2.jpg', path: fileId, size: 2_048_000, content: '', mimeType: 'image/jpeg' },
+    ])
+    const said = [...toasts.info.mock.calls, ...toasts.success.mock.calls].map((c) => String(c[0])).join(' | ')
+    expect(said).toContain('作业2.jpg')
+    expect(said).not.toContain(fileId)
+  })
+
+  it('粘贴的图片: 列表里是起好的显示名, 交给主进程的是上传得到的 fileId', async () => {
+    const fileId = `f_${'F'.repeat(32)}`
+    uploadBrowserFilesMock.mockResolvedValue([{ name: '粘贴图片-1.png', fileId }])
+    readFile.mockResolvedValue({ success: true, path: fileId, size: 900, mimeType: 'image/png' })
+    quietToasts()
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.addDroppedFiles([pending('bytes', 'image.png', 'image/png', '粘贴图片-1.png')])
+    })
+    expect(lastFiles(result)).toEqual([
+      { name: '粘贴图片-1.png', path: fileId, size: 900, content: '', mimeType: 'image/png' },
+    ])
+  })
+
+  it('拖进来的文本文件: 读内容', async () => {
+    const fileId = `f_${'9'.repeat(32)}`
+    uploadBrowserFilesMock.mockResolvedValue([{ name: '笔记.txt', fileId }])
+    readFile.mockResolvedValue({ success: true, path: fileId, name: '笔记.txt', size: 6, content: '你好', mimeType: 'text/plain' })
+    quietToasts()
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.addDroppedFiles([pending('你好', '笔记.txt', 'text/plain', '笔记.txt')])
+    })
+    expect(readFile).toHaveBeenCalledWith(fileId)
+    expect(lastFiles(result)).toEqual([{ name: '笔记.txt', path: fileId, size: 6, content: '你好', mimeType: 'text/plain' }])
+  })
+
+  it('什么都没有: 不上传、不读、不提示', async () => {
+    const toasts = quietToasts()
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.addDroppedFiles([])
+    })
+    expect(uploadBrowserFilesMock).not.toHaveBeenCalled()
+    expect(readFile).not.toHaveBeenCalled()
+    expect(toasts.info).not.toHaveBeenCalled()
+    expect(lastFiles(result)).toEqual([])
+  })
+
+  it('上传失败: 一条失败提示说清原因, 已有的附件不受影响', async () => {
+    const pickedId = `f_${'A'.repeat(32)}`
+    pickFileRefsMock.mockResolvedValue([{ name: '答卷.pdf', fileId: pickedId }])
+    readFile.mockResolvedValue({ success: true, path: pickedId, size: 10, mimeType: 'application/pdf' })
+    const toasts = quietToasts()
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.handleUpload()
+    })
+    uploadBrowserFilesMock.mockRejectedValue(new Error('文件太大：网页版单个文件最大 200 MB'))
+    await act(async () => {
+      await result.current.addDroppedFiles([pending('bytes', '作业2.jpg', 'image/jpeg', '作业2.jpg')])
+    })
+    expect(toasts.error).toHaveBeenCalledTimes(1)
+    expect(String(toasts.error.mock.calls[0]?.[0])).toContain('200 MB')
+    expect(lastFiles(result).map((f) => f.name)).toEqual(['答卷.pdf'])
+  })
+
+  it('拖进来的文件夹: 提示怎么处理, 不去上传文件夹', async () => {
+    const toasts = quietToasts()
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.handleDrop({
+        uploads: [pending('bytes', '作业2.jpg', 'image/jpeg', '作业2.jpg')],
+        skippedFolders: ['九班作业'],
+      })
+    })
+    expect(uploadBrowserFilesMock).toHaveBeenCalledTimes(1)
+    const said = toasts.info.mock.calls.map((c) => String(c[0])).join(' | ')
+    expect(said).toContain('九班作业')
+    expect(said).toContain('zip')
+  })
+
+  it('拖进来的文件与回形针选的可以并存', async () => {
+    const pickedId = `f_${'1'.repeat(32)}`
+    const droppedId = `f_${'2'.repeat(32)}`
+    pickFileRefsMock.mockResolvedValue([{ name: '答卷.pdf', fileId: pickedId }])
+    uploadBrowserFilesMock.mockResolvedValue([{ name: '作业2.jpg', fileId: droppedId }])
+    readFile.mockImplementation(async (_locator: string, _opts?: unknown) => ({ success: true, size: 5 }))
+    quietToasts()
+    const { result } = renderHook(() => useFileUpload())
+    await act(async () => {
+      await result.current.handleUpload()
+    })
+    await act(async () => {
+      await result.current.addDroppedFiles([pending('bytes', '作业2.jpg', 'image/jpeg', '作业2.jpg')])
+    })
+    expect(lastFiles(result).map((f) => [f.name, f.path])).toEqual([
+      ['答卷.pdf', pickedId],
+      ['作业2.jpg', droppedId],
+    ])
   })
 })

@@ -45,6 +45,11 @@ export function updateCurrentHostCallContext(patch: Partial<WebUiInvokeContext>)
   if (context) Object.assign(context, patch)
 }
 
+/** 在一份指定的宿主调用上下文里执行（测试用：不经网关也能带着连接身份与会话号调服务）。 */
+export function runWithHostCallContext<T>(context: WebUiInvokeContext, fn: () => T): T {
+  return hostCallContext.run(context, fn)
+}
+
 export function registerSendHandler(channel: string, fn: SendHandler): void {
   registerRpcSendHandler(channel, fn as unknown as (event: unknown, ...args: unknown[]) => void)
   if (legacyIpcEnabled) {

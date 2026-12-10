@@ -1,13 +1,20 @@
 // =============================================================
 // 输入区 (composer) — 已上传文件列表 + 自动增高输入框 + 发送/停止
+// 拖进来 / 粘贴进来的文件(ADR 0023): 这里只接住事件、交给 useFileUpload(上传与读取在那里)。
 // =============================================================
 
 import { Paperclip } from 'lucide-react'
-import { memo, type RefObject, useEffect } from 'react'
+import { memo, type RefObject, useCallback, useEffect, useState } from 'react'
 import { Button } from '../../../components/Button'
 import { useT } from '../../../i18n'
 import { cn } from '../../../lib/ui-utils'
 import type { UploadedFile } from '../lib/chat-message'
+import {
+  type DropPayload,
+  type PendingUpload,
+  pendingFromClipboard,
+  pendingFromDataTransfer,
+} from '../lib/dropped-files'
 import { SlashCommandMenu } from './SlashCommandMenu'
 
 interface ComposerProps {
@@ -27,6 +34,10 @@ interface ComposerProps {
   queuedCount: number
   /** 紧凑布局：左右留白收窄（外面还有顶栏与底部标签栏） */
   compact?: boolean
+  /** 把文件拖到输入区松手(收下的文件 + 没法收的文件夹) */
+  onDropFiles?: (payload: DropPayload) => void
+  /** 往输入框里粘贴图片或文件 */
+  onPasteFiles?: (items: PendingUpload[]) => void
 }
 
 /** 底部输入区：文件上传 + 多行输入 + 发送/停止按钮 */
@@ -45,8 +56,12 @@ export const Composer = memo(function Composer({
   onStop,
   queuedCount,
   compact = false,
+  onDropFiles,
+  onPasteFiles,
 }: ComposerProps) {
   const { t } = useT()
+  const [dragging, setDragging] = useState(false)
+
   // 输入框自动增高：1→6 行平滑增长，超过 6 行才滚动（发送后清空也会复位）
   // input 作为触发器依赖：内容变化(含发送后 setInput(''))时重新调整高度
   // biome-ignore lint/correctness/useExhaustiveDependencies: input 是有意触发器，effect 体内通过 inputRef 读取 DOM
@@ -56,6 +71,38 @@ export const Composer = memo(function Composer({
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`
   }, [input])
+
+  // 拖着东西经过输入区: 不拦的话浏览器会离开应用、自己打开这个文件
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault()
+    setDragging(true)
+  }, [])
+  // 在输入区内部的子元素之间移动也会触发 dragleave: 只在真的离开输入区时收掉提示
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+    setDragging(false)
+  }, [])
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      // 同上; 没接拖放的调用方也不让浏览器把文件打开
+      e.preventDefault()
+      setDragging(false)
+      onDropFiles?.(pendingFromDataTransfer(e.dataTransfer))
+    },
+    [onDropFiles],
+  )
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent) => {
+      if (!onPasteFiles) return
+      const items = pendingFromClipboard(e.clipboardData)
+      if (items.length === 0) return
+      // 剪贴板里同时有文字(从别的软件里连图带字复制)时让文字照常粘进去, 只把文件接走;
+      // 只有文件时拦掉默认行为 —— 否则浏览器会把文件名当文字贴进输入框
+      if (!e.clipboardData.getData('text/plain')) e.preventDefault()
+      onPasteFiles(items)
+    },
+    [onPasteFiles],
+  )
 
   return (
     <div
@@ -70,7 +117,24 @@ export const Composer = memo(function Composer({
         </div>
       )}
       <div className="flex gap-3">
-        <div className="relative flex-1 flex flex-col gap-2 bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-xl px-3 py-2 focus-within:border-blue-500 dark:focus-within:border-blue-400/60 focus-within:ring-2 focus-within:ring-blue-500/15 dark:focus-within:ring-blue-400/10 transition-all duration-200 shadow-sm">
+        <div
+          data-drop-zone=""
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={cn(
+            'relative flex-1 flex flex-col gap-2 bg-white border border-gray-300 dark:bg-surface-elevated dark:border-white/[0.08] rounded-xl px-3 py-2 focus-within:border-blue-500 dark:focus-within:border-blue-400/60 focus-within:ring-2 focus-within:ring-blue-500/15 dark:focus-within:ring-blue-400/10 transition-all duration-200 shadow-sm',
+            dragging && 'border-blue-400 dark:border-blue-400/60',
+          )}
+        >
+          {dragging && (
+            <div
+              data-testid="composer-drop-hint"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-blue-400 bg-blue-50/95 dark:bg-blue-500/10 text-sm text-blue-800 dark:text-blue-200"
+            >
+              {t('page.chat.composer.dropHint', '松开即可添加附件')}
+            </div>
+          )}
           <SlashCommandMenu
             input={input}
             onSelect={(line) => {
@@ -133,6 +197,7 @@ export const Composer = memo(function Composer({
               value={input}
               onChange={(e) => onInputChange(e.target.value)}
               onKeyDown={onKeyDown}
+              onPaste={handlePaste}
               placeholder={placeholder}
               rows={1}
               ref={inputRef}

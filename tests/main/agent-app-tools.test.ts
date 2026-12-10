@@ -290,18 +290,35 @@ describe('app_set_setting', () => {
 
 describe('远程访问的写操作:先确认再执行', () => {
   const cases = [
-    { tool: remoteStartTool, method: 'start', detail: '开启远程访问' },
-    { tool: remoteStopTool, method: 'stop', detail: '关闭远程访问' },
-    { tool: remoteDisconnectTool, method: 'revoke', detail: '断开当前控制者并作废配对' },
-    { tool: remotePairTool, method: 'pair', detail: '生成配对二维码(在电脑端显示)' },
-    { tool: remoteKeyCreateTool, method: 'keyCreate', detail: '生成访问钥匙(二维码在电脑端显示)' },
-    { tool: remoteKeyRevokeTool, method: 'keyRevoke', detail: '作废访问钥匙' },
+    { tool: remoteStartTool, method: 'start', input: { kind: 'remote-control', detail: '开启远程访问' } },
+    { tool: remoteStopTool, method: 'stop', input: { kind: 'remote-control', detail: '关闭远程访问' } },
+    {
+      tool: remoteDisconnectTool,
+      method: 'revoke',
+      input: { kind: 'remote-control', detail: '断开当前控制者并作废配对' },
+    },
+    {
+      tool: remotePairTool,
+      method: 'pair',
+      input: { kind: 'remote-control', detail: '生成配对二维码(在电脑端显示)' },
+    },
+    {
+      tool: remoteKeyCreateTool,
+      method: 'keyCreate',
+      input: { kind: 'remote-control', detail: '生成访问钥匙(二维码在电脑端显示)' },
+    },
+    // 作废钥匙是删除类: 对话里委托了也每次问(ADR 0023)
+    {
+      tool: remoteKeyRevokeTool,
+      method: 'keyRevoke',
+      input: { kind: 'remote-control', detail: '作废访问钥匙', alwaysAsk: true },
+    },
   ] as const
 
-  for (const { tool, method, detail } of cases) {
+  for (const { tool, method, input } of cases) {
     it(`${tool.name}: 确认类型是 remote-control,确认之后才调用 ${method}()`, async () => {
       const result = await exec(tool)
-      expect(mocks.confirm).toHaveBeenCalledWith({ kind: 'remote-control', detail }, undefined)
+      expect(mocks.confirm).toHaveBeenCalledWith(input, undefined)
       expect(mocks[method]).toHaveBeenCalledTimes(1)
       expect(mocks.confirm.mock.invocationCallOrder[0]).toBeLessThan(
         mocks[method].mock.invocationCallOrder[0] as number,
@@ -316,6 +333,14 @@ describe('远程访问的写操作:先确认再执行', () => {
       expect(mocks.fanout).not.toHaveBeenCalled()
     })
   }
+
+  it('六个写操作里只有作废访问钥匙标了「每次都问」(删除类不给委托)', async () => {
+    for (const { tool } of cases) await exec(tool)
+    const alwaysAsked = mocks.confirm.mock.calls.map(
+      ([input]) => (input as { alwaysAsk?: boolean }).alwaysAsk === true,
+    )
+    expect(alwaysAsked).toEqual([false, false, false, false, false, true])
+  })
 
   it('配对:只通知电脑端弹面板,返回值里没有配对码', async () => {
     mocks.pair.mockResolvedValue({ code: 'PAIR-CODE-XYZ' })

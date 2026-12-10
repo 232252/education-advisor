@@ -17,6 +17,7 @@ import { ChatCompactBar } from './components/ChatCompactBar'
 import { ChatToolbar } from './components/ChatToolbar'
 import { Composer } from './components/Composer'
 import { ContextStatusBar } from './components/ContextStatusBar'
+import { DelegationNotice } from './components/DelegationNotice'
 import { MessageList } from './components/MessageList'
 import { SessionFilesPanel } from './components/SessionFilesPanel'
 import { SessionSidebar } from './components/SessionSidebar'
@@ -68,8 +69,9 @@ export function ChatPage() {
   // Agent 列表（从 agentStore 获取;初始加载由 App 级 bootstrap 负责,见 App.tsx）
   const agents = useAgentStore((s) => s.agents)
 
-  // 文件上传（选择/读取/移除已上传文件）
-  const { uploadedFiles, setUploadedFiles, handleUpload, removeFile } = useFileUpload()
+  // 文件上传（选择/读取/移除已上传文件; 拖进来与粘贴进来的走同一条上传通道, ADR 0023）
+  const { uploadedFiles, setUploadedFiles, handleUpload, handleDrop, addDroppedFiles, removeFile } =
+    useFileUpload()
 
   useEffect(() => {
     const enabledAgents = agents.filter((a) => a.enabled)
@@ -507,6 +509,9 @@ export function ChatPage() {
           lastModel={lastModel}
         />
 
+        {/* 本次对话里哪些事不再逐次确认（有委托才显示，ADR 0023） */}
+        <DelegationNotice sessionId={sessionId} />
+
         {/* 消息区 */}
         <MessageList
           messages={messages}
@@ -545,6 +550,8 @@ export function ChatPage() {
           uploadedFiles={uploadedFiles}
           onUpload={handleUpload}
           onRemoveFile={removeFile}
+          onDropFiles={handleDrop}
+          onPasteFiles={addDroppedFiles}
           onSend={handleSend}
           onStop={handleStop}
           queuedCount={queuedCount}

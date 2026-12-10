@@ -11,8 +11,8 @@
 //   const dir = tempDir('ea-thing-')                        // 默认:当前用例结束后删
 //   const dir = await tempDirAsync('ea-thing-')
 //   const shared = tempDir('ea-suite-', { scope: 'file' })   // 整个测试文件跑完再删
-//   //  在 describe 顶层建、多个用例共用,或在 import 阶段(mock 的 getPath)就被用到的目录,
-//   //  必须用 'file':默认作用域的目录在第一个用例结束后就没了。
+//   //  在 describe 顶层或 beforeAll 里建、多个用例共用,或在 import 阶段(mock 的 getPath)就被用到的目录,
+//   //  必须用 'file':默认作用域的目录在第一个用例结束后就没了(之后被测代码再往里写,目录又会出现,留到整轮结束才被补删)。
 //   import { fileTmpDir } from '<rel>/helpers/temp-dir'
 //   path.join(fileTmpDir(), 'cron-guard-test')               // 代替测试里直接写的 os.tmpdir():
 //   //                                                        本文件专用的根,文件跑完连带下面的东西一起删

@@ -292,6 +292,8 @@ export const CHANNEL_ACCESS_POLICY = {
   // 教师确认 / Agent 提问
   [IPC.IPC_TEACHER_CONFIRM_REQUEST]: 'business-write',
   [IPC.IPC_TEACHER_CONFIRM_RESPOND]: 'business-write',
+  [IPC.IPC_TEACHER_CONFIRM_LIST_DELEGATIONS]: 'business-write',
+  [IPC.IPC_TEACHER_CONFIRM_REVOKE]: 'business-write',
   [IPC.IPC_AGENT_QUESTION_REQUEST]: 'business-write',
   [IPC.IPC_AGENT_QUESTION_RESPOND]: 'business-write',
 

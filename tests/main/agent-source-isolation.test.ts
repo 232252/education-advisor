@@ -32,6 +32,8 @@ const mocks = await vi.hoisted(async () => {
     abortCallCount: 0,
     unsubscribeFn: vi.fn(),
     agentTimeoutMins: 5,
+    /** 最近一次运行挂给 dsh 的工具(tool-bridge 替身记下来) */
+    mountedTools: [] as { name?: string; execute?: (id: string, params: never, signal?: AbortSignal) => Promise<unknown> }[],
   }
 })
 
@@ -60,14 +62,17 @@ vi.mock('../../src/main/services/dsh/agent-facade', () => ({
 vi.mock('../../src/main/services/dsh/tool-bridge', () => ({
   ensureActiveEaaToolBridge: async () => ({ port: 1, patchDir: '', close: async () => {} }),
   pluginProcessEnv: () => ({}),
-  mountEaaAgentTools: async (_opts: unknown) => ({
-    serverName: 'eaa-test',
-    patchPath: '/tmp/test.patch.yml',
-    toolNameMap: {},
-    pluginEndpoints: [],
-    endpoint: { url: 'http://127.0.0.1:1/mcp/x', token: 't', toolCount: 0 },
-    release: async () => {},
-  }),
+  mountEaaAgentTools: async (opts: { tools?: typeof mocks.mountedTools }) => {
+    mocks.mountedTools = opts.tools ?? []
+    return {
+      serverName: 'eaa-test',
+      patchPath: '/tmp/test.patch.yml',
+      toolNameMap: {},
+      pluginEndpoints: [],
+      endpoint: { url: 'http://127.0.0.1:1/mcp/x', token: 't', toolCount: 0 },
+      release: async () => {},
+    }
+  },
 }))
 vi.mock('../../src/main/services/dsh/runtime', () => ({
   getDshRuntimeCwd: () => mocks.userDataDir,
@@ -140,6 +145,12 @@ vi.mock('../../src/main/services/settings-service', () => ({
 import { agentService } from '../../src/main/services/agent-service'
 import { agentEvents } from '../../src/main/services/agent/agent-events'
 import { handleIpc, invokeRegisteredHandler } from '../../src/main/ipc/handle'
+import {
+  resetTeacherConfirmForTests,
+  resolveTeacherConfirm,
+  setTeacherConfirmSender,
+  type TeacherConfirmRequest,
+} from '../../src/main/services/teacher-confirm'
 import type { AgentStatusPayload } from '@shared/types'
 
 const tmpRoot = path.dirname(mocks.userDataDir)
@@ -162,8 +173,8 @@ afterAll(async () => {
   vi.restoreAllMocks()
 })
 
-/** 注入测试 agent 配置(复用 finally-abort 测试的注入方式) */
-function injectTestAgent(id: string) {
+/** 注入测试 agent 配置(复用 finally-abort 测试的注入方式); capabilities 缺省为空(不挂带确认的工具) */
+function injectTestAgent(id: string, capabilities: string[] = []) {
   const agents = (agentService as unknown as { agents: Map<string, unknown> }).agents
   agents.set(id, {
     id,
@@ -173,7 +184,7 @@ function injectTestAgent(id: string) {
     enabled: true,
     modelTier: 'low_cost',
     schedule: [],
-    capabilities: [],
+    capabilities,
     riskThresholds: undefined,
   })
   const agentStatus = (agentService as unknown as { agentStatus: Map<string, unknown> })
@@ -342,6 +353,100 @@ describe('状态事件点名发起这次运行的连接', () => {
       expect(scoped.every((p) => p.clientId === undefined)).toBe(true)
     } finally {
       events.stop()
+      cleanup()
+    }
+  })
+})
+
+// dsh 是独立子进程: 工具经 MCP(主进程里的 HTTP 服务)调回来执行, 不在发起这次运行的调用的上下文里。
+// 挂工具时把这次运行的上下文绑给每个工具 —— 不然教师确认拿不到发起连接与会话号, 委托永远登记不上
+// (第 4 批在真实窗口里走查时照出来: 确认请求只有 id / kind / detail)。
+describe('挂给 dsh 的工具带着这次运行的调用上下文', () => {
+  type MountedTool = {
+    name?: string
+    execute: (id: string, params: never, signal?: AbortSignal) => Promise<unknown>
+  }
+  const quickRun = () => {
+    agentMockState.promptImpl = () => Promise.resolve()
+    agentMockState.waitForIdleImpl = () => Promise.resolve()
+  }
+  /** 教师确认一弹出就取消, 记下请求 */
+  function confirmSink(): TeacherConfirmRequest[] {
+    const requests: TeacherConfirmRequest[] = []
+    setTeacherConfirmSender((req) => {
+      requests.push(req)
+      void resolveTeacherConfirm(req.id, false)
+    })
+    return requests
+  }
+  const mounted = (name: string): MountedTool => {
+    const tool = (mocks.mountedTools as MountedTool[]).find((t) => t.name === name)
+    if (!tool) throw new Error(`挂给 dsh 的工具里没有 ${name}(共 ${mocks.mountedTools.length} 个)`)
+    return tool
+  }
+
+  it('在某条连接的对话里发起的运行: 工具调回来时教师确认请求点名这条连接、带着会话号与运行号, 可以委托', async () => {
+    const id = 'test-run-tools-bound'
+    const cleanup = injectTestAgent(id, ['app_manage'])
+    quickRun()
+    mocks.mountedTools = []
+    const requests = confirmSink()
+    handleIpc('test:run-in-chat', async () =>
+      agentService.runAgent(id, '把远程访问关掉', makeFakeWindow() as never, undefined, 'ui', {
+        chatSessionId: 'sess-chat',
+      }),
+    )
+    try {
+      await invokeRegisteredHandler(
+        'test:run-in-chat',
+        { webUi: true, principal: 'teacher', surface: 'internal-host', clientId: 'conn-chat' },
+        [],
+      )
+      // MCP 调回来时不在这条连接的调用里(测试自己就不在任何宿主调用里)
+      await expect(mounted('remote_stop').execute('call-1', {} as never)).rejects.toThrow(
+        '教师取消了远程访问操作',
+      )
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({
+        kind: 'remote-control',
+        clientId: 'conn-chat',
+        sessionId: 'sess-chat',
+        runId: expect.stringMatching(/^run_/),
+        canDelegate: true,
+      })
+    } finally {
+      resetTeacherConfirmForTests()
+      cleanup()
+    }
+  })
+
+  it('不在任何连接的调用里发起的运行(定时任务 / 渠道触发): 工具照旧没有上下文, 确认请求点不了名、不能委托', async () => {
+    const id = 'test-run-tools-unbound'
+    const cleanup = injectTestAgent(id, ['app_manage'])
+    quickRun()
+    mocks.mountedTools = []
+    const requests = confirmSink()
+    try {
+      await agentService.runAgent(
+        id,
+        '定时把远程访问关掉',
+        makeFakeWindow() as never,
+        undefined,
+        'channel',
+      )
+      await expect(mounted('remote_stop').execute('call-1', {} as never)).rejects.toThrow(
+        '教师取消了远程访问操作',
+      )
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({
+        kind: 'remote-control',
+        clientId: undefined,
+        sessionId: undefined,
+        runId: undefined,
+        canDelegate: false,
+      })
+    } finally {
+      resetTeacherConfirmForTests()
       cleanup()
     }
   })
