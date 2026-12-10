@@ -49,6 +49,16 @@ export const EAA_GRADING_TOOLS = [
   'eaa_grading_from_files',
   'eaa_grading_set_strategy',
   'eaa_grading_publish',
+  // 批改管理(能力域 grading_write, ADR 0023): 与批改读写同一条插件连接
+  'eaa_grading_update_task',
+  'eaa_grading_update_rubric',
+  'eaa_grading_assign_paper',
+  'eaa_grading_merge_papers',
+  'eaa_grading_start',
+  'eaa_grading_regrade',
+  'eaa_grading_abort',
+  'eaa_grading_export',
+  'eaa_grading_delete_task',
 ] as const
 
 export const EAA_LAB_TOOLS = [

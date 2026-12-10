@@ -335,8 +335,12 @@ export const IPC_REMOTE_ACCESS_SHOW_PANEL = 'remote:show-panel'
 
 /** 对话工具等待教师点击确认（主→渲染） */
 export const IPC_TEACHER_CONFIRM_REQUEST = 'teacher-confirm:request'
-/** 教师点了确认或取消（渲染→主） */
+/** 教师点了确认或取消（渲染→主）；第三个参数 true 是同时点了「这次剩下的也交给你」 */
 export const IPC_TEACHER_CONFIRM_RESPOND = 'teacher-confirm:respond'
+/** 列出这个连接在这个对话里已经交给 AI 的确认类型（渲染→主） */
+export const IPC_TEACHER_CONFIRM_LIST_DELEGATIONS = 'teacher-confirm:list-delegations'
+/** 收回这个连接在这个对话里的委托（渲染→主） */
+export const IPC_TEACHER_CONFIRM_REVOKE = 'teacher-confirm:revoke-delegation'
 
 /** dsh 运行时向教师提问（主→渲染，澄清类，非危险工具审批） */
 export const IPC_AGENT_QUESTION_REQUEST = 'agent-question:request'

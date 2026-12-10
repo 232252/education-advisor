@@ -219,6 +219,28 @@ describe('TaskDetail — 日常作业模式', () => {
     expect(screen.queryByText(/^作业要求：/)).toBeNull()
   })
 
+  it('作业要求可以直接改: 保存走 onUpdateTask, 与对话里改是同一个入口(ADR 0023)', async () => {
+    const { onUpdateTask } = setup(
+      taskOf({ kind: 'homework', homeworkBrief: '课本第 42 页 1–8 题', status: 'ready' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: '修改作业要求' }))
+    // 详情页上还有量规编辑器的输入框: 按预填的内容找到作业要求那一个
+    fireEvent.change(screen.getByDisplayValue('课本第 42 页 1–8 题'), { target: { value: '课本第 43 页' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(onUpdateTask).toHaveBeenCalledWith('grading-1', { homeworkBrief: '课本第 43 页' })
+  })
+
+  it('批改进行中: 作业要求看得见、改不了', () => {
+    setup(taskOf({ kind: 'homework', homeworkBrief: '课本第 42 页', status: 'grading' }))
+    expect(screen.getByText('作业要求：课本第 42 页')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '修改作业要求' })).toBeNull()
+  })
+
+  it('考试卷不出「作业要求」这一块', () => {
+    setup(taskOf({ kind: undefined }))
+    expect(screen.queryByRole('button', { name: '添加作业要求' })).toBeNull()
+  })
+
   it('窄屏下标题按内容宽度占位,不被徽标和按钮挤成一个字', () => {
     setup(taskOf({ kind: 'homework' }))
     const title = screen.getByRole('heading', { name: '练习册第 12 页' })

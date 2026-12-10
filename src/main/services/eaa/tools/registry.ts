@@ -17,6 +17,7 @@ import {
 } from './class-tools'
 import { addEventTool, revertEventTool } from './event-tools'
 import { importGradesTool } from './grade-import-tools'
+import { gradingManageTools } from './grading-manage-tools'
 import { gradingOverviewTool, gradingStudentTool } from './grading-tools'
 import {
   gradingFromFilesTool,
@@ -189,6 +190,9 @@ export function getToolsByCapability(capabilities: string[]): AnyAgentTool[] {
       labListApplicationsTool,
     ],
     lab_write: [labImportSourceTool, labFillGapsTool, labUpsertItemTool, labDecideApplicationTool],
+    // 批改管理同样是独立授权域,只授予 main:管理「批改作业」页里已有的任务
+    // (改量规、归组、开批、重批、中止、导出、删除)。不隐含 grading 的读工具,grading 也不隐含它(ADR 0023)。
+    grading_write: [...gradingManageTools],
     // 应用管理同样是独立授权域,只授予 main:读(app_status)不含写,写(app_manage)也不含读。
     app_read: [...appReadTools],
     app_manage: [...appManageTools],

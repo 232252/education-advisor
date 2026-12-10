@@ -41,6 +41,7 @@ import { startGrading } from './grading-pipeline'
 import { gradingService } from './grading-service'
 import { identifyUnassignedPapers } from './identify-papers'
 import { parseRosterFile } from './roster-file'
+import { mergeRosters } from './roster-merge'
 import { extractRubricFromSamples } from './rubric-extract'
 
 export interface GradingAutopilotInput {
@@ -78,27 +79,6 @@ export interface GradingAutopilotInput {
 }
 
 // ===== 花名册 =====
-
-/** 文件花名册 + eaa 学生名单合并去重(姓名为准,别名并集,文件在前保持顺序) */
-function mergeRosters(
-  fromFiles: StudentCandidate[],
-  fromBridge: StudentCandidate[],
-): StudentCandidate[] {
-  const byName = new Map<string, StudentCandidate>()
-  for (const s of [...fromFiles, ...fromBridge]) {
-    const existing = byName.get(s.name)
-    if (!existing) {
-      byName.set(s.name, {
-        name: s.name,
-        aliases: s.aliases && s.aliases.length > 0 ? [...s.aliases] : undefined,
-      })
-      continue
-    }
-    const aliases = [...new Set([...(existing.aliases ?? []), ...(s.aliases ?? [])])]
-    existing.aliases = aliases.length > 0 ? aliases : undefined
-  }
-  return [...byName.values()]
-}
 
 /** eaa 学生名单(可按班级名过滤) */
 export async function loadRoster(className?: string): Promise<StudentCandidate[]> {
@@ -274,6 +254,7 @@ export async function runGradingAutopilot(
   if (strategy === 'extreme' && input.extremeConfirmed !== true) {
     await requireTeacherConfirm({ kind: 'extreme-grading', detail: name }, signal)
   }
+  // 文件花名册在前、eaa 学生名单在后, 合并去重(见 roster-merge)
   const roster = mergeRosters(fromFiles, await loadRoster(input.className))
 
   // ===== 建任务: 从这里开始失败不丢任务 =====

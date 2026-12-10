@@ -18,6 +18,7 @@ export {
 } from './eaa/tools/class-tools'
 export { addEventTool, revertEventTool } from './eaa/tools/event-tools'
 export { importGradesTool } from './eaa/tools/grade-import-tools'
+export { gradingManageTools } from './eaa/tools/grading-manage-tools'
 export {
   gradingFromFilesTool,
   gradingPublishTool,

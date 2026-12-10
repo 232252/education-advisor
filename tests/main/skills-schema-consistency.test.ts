@@ -35,6 +35,9 @@ vi.mock('../../src/main/services/settings-service', () => ({
 }))
 
 const { allEAATools } = await import('../../src/main/services/eaa/tools/registry')
+const { gradingManageTools } = await import(
+  '../../src/main/services/eaa/tools/grading-manage-tools'
+)
 const { labReadTools, labWriteTools } = await import('../../src/main/services/eaa/tools/lab-tools')
 const { labDecideApplicationTool, labListApplicationsTool } = await import(
   '../../src/main/services/eaa/tools/lab-application-tools'
@@ -58,6 +61,7 @@ const REPO_ROOT = path.resolve(__dirname, '../..')
 /** 全量工具目录(含工厂创建的 agent 工具,统一起见 catalog 用假 deps 构建) */
 const catalog = [
   ...allEAATools,
+  ...gradingManageTools,
   ...labReadTools,
   ...labWriteTools,
   labListApplicationsTool,
@@ -72,7 +76,7 @@ const catalog = [
       validateTarget: () => null,
       isDelegationInProgress: () => false,
       runDelegatedTask: async () => ({}) as never,
-      abortDelegatedAgent: () => {},
+      abortDelegatedAgent: async () => true,
     },
     { sourceAgentId: 'main' },
   ),

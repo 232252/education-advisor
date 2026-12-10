@@ -54,6 +54,7 @@ import { runContinuationLoop } from './continuation'
 import { createEventCollector } from './event-collector'
 import { memoryService } from './memory-service'
 import { assertPrivacyReadyForRun, isAutoAnonymizeEnabled, PrivacyGuard } from './privacy-guard'
+import { bindRunHostContext } from './run-host-context'
 import {
   clearActiveRunId,
   clearActiveRunSource,
@@ -209,9 +210,12 @@ async function executeAgentRunInner(
   // 运行的增量(隐私隔离);finally 清除。
   const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
   updateCurrentHostCallContext({ runId, agentId: id, sessionId: options?.chatSessionId })
+  // 这次运行的宿主调用上下文(连接身份、会话号、运行号): dsh 子进程调回工具时不在这次调用里,
+  // 挂工具时绑给每个工具(bindRunHostContext) —— 教师确认与工具里发出的事件据此点名发起连接
+  const runHostContext = getCurrentHostCallContext()
   // 发起这次运行的连接(宿主调用上下文里的 clientId): 网关按它把状态事件定向发回去;
   // 排队中的运行出队时仍在自己发起者的调用上下文里, 不会记成别人的
-  setActiveRunId(id, runId, getCurrentHostCallContext()?.clientId)
+  setActiveRunId(id, runId, runHostContext?.clientId)
 
   // ── 隐私自动脱敏(fail-closed) ──
   // 开启 privacy.enabled + autoAnonymize 但隐私引擎未解锁 → 直接失败,
@@ -369,7 +373,10 @@ async function executeAgentRunInner(
   try {
     await ensureEaaToolsOnSdkProfile()
     await ensureActiveEaaToolBridge({ patchDir: getDshRuntimeCwd() })
-    toolMount = await mountEaaAgentTools({ label: id, tools })
+    toolMount = await mountEaaAgentTools({
+      label: id,
+      tools: bindRunHostContext(tools, runHostContext),
+    })
     skillDir = dshVisibleSkillDir(getDshSdkHome() || join(getDshRuntimeCwd(), 'dsh-sdk-home'), id)
     materializeDshSkills({
       destDir: skillDir,

@@ -1,13 +1,15 @@
 // =============================================================
 // 文件上传 hook — 选择文件 → 读取内容 → 维护已上传列表
+// 拖进来 / 粘贴进来的文件(ADR 0023)先经与回形针相同的上传通道拿到 fileId, 之后走同一条路。
 // =============================================================
 
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { tr, useT } from '../../../i18n'
-import { pickFileRefs } from '../../../lib/dialog'
+import { type PickedFileRef, pickFileRefs, uploadBrowserFiles } from '../../../lib/dialog'
 import { errText, getAPI } from '../../../lib/ipc-client'
 import { toast } from '../../../stores/toastStore'
 import type { UploadedFile } from '../lib/chat-message'
+import type { DropPayload, PendingUpload } from '../lib/dropped-files'
 
 /** 只取大小、不读内容的: 扫描件 / 照片 / 压缩包, 以及二进制的工作簿(发给模型的只有路径) */
 const BINARY_OR_SHEET = /\.(pdf|zip|jpe?g|png|webp|bmp|xlsx|xls)$/i
@@ -40,53 +42,12 @@ export function useFileUpload() {
   const { t } = useT()
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
 
-  // 选文件并读取内容（文本/代码读内容; PDF/zip/照片/工作簿只取大小,不灌进上下文）
-  const handleUpload = async () => {
-    try {
-      const picked = await pickFileRefs({
-        filters: [
-          {
-            name: t('page.chat.upload.filterName', '文本/代码/图片/表格/试卷'),
-            extensions: [
-              'txt',
-              'md',
-              'json',
-              'yaml',
-              'yml',
-              'csv',
-              'xlsx',
-              'xls',
-              'html',
-              'xml',
-              'js',
-              'ts',
-              'tsx',
-              'jsx',
-              'py',
-              'rs',
-              'go',
-              'java',
-              'c',
-              'cpp',
-              'h',
-              'sh',
-              'sql',
-              'log',
-              'png',
-              'jpg',
-              'jpeg',
-              'gif',
-              'svg',
-              'webp',
-              'bmp',
-              'pdf',
-              'zip',
-            ],
-          },
-          { name: t('page.chat.upload.allFiles', '所有文件'), extensions: ['*'] },
-        ],
-      })
-      if (picked.length === 0) return
+  /**
+   * 选出来 / 拖进来 / 粘贴进来的文件引用走同一条路: 按原文件名判类型, 二进制只取大小, 文本读内容。
+   * 回形针给的是 pickFileRefs 的结果, 另两种是上传通道(uploadBrowserFiles)的结果, 形状相同。
+   */
+  const ingest = useCallback(
+    async (picked: PickedFileRef[]) => {
       // 类型按原文件名判断; 交给主进程的定位符原样留着 —— 桌面(不走桥)是 { name, path } 的 path,
       // 走 Web 桥(手机、局域网浏览器、同样走桥的桌面主窗口)是 { name, fileId } 的 fileId。
       // 主进程在把对话交给模型之前把 fileId 换成上传暂存文件的真实路径(services/webui/upload-refs.ts)。
@@ -185,16 +146,109 @@ export function useFileUpload() {
           }),
         )
       }
+    },
+    [t],
+  )
+
+  // 选文件并读取内容（文本/代码读内容; PDF/zip/照片/工作簿只取大小,不灌进上下文）
+  const handleUpload = useCallback(async () => {
+    try {
+      const picked = await pickFileRefs({
+        filters: [
+          {
+            name: t('page.chat.upload.filterName', '文本/代码/图片/表格/试卷'),
+            extensions: [
+              'txt',
+              'md',
+              'json',
+              'yaml',
+              'yml',
+              'csv',
+              'xlsx',
+              'xls',
+              'html',
+              'xml',
+              'js',
+              'ts',
+              'tsx',
+              'jsx',
+              'py',
+              'rs',
+              'go',
+              'java',
+              'c',
+              'cpp',
+              'h',
+              'sh',
+              'sql',
+              'log',
+              'png',
+              'jpg',
+              'jpeg',
+              'gif',
+              'svg',
+              'webp',
+              'bmp',
+              'pdf',
+              'zip',
+            ],
+          },
+          { name: t('page.chat.upload.allFiles', '所有文件'), extensions: ['*'] },
+        ],
+      })
+      if (picked.length === 0) return
+      await ingest(picked)
     } catch (err) {
       console.error('[Chat] File upload failed:', err)
       toast.error(t('toast.chat.fileSelectFailed'))
     }
-  }
+  }, [ingest, t])
+
+  /**
+   * 拖进来 / 粘贴进来的文件: 先经与回形针相同的上传通道拿到 fileId(页面上的文件只有内容、没有主机路径),
+   * 之后与选出来的文件完全一样 —— 主进程在交给模型之前把 fileId 换成暂存路径(ADR 0022)。
+   */
+  const addDroppedFiles = useCallback(
+    async (items: PendingUpload[]) => {
+      if (items.length === 0) return
+      try {
+        await ingest(await uploadBrowserFiles(items))
+      } catch (err) {
+        console.error('[Chat] Dropped file upload failed:', err)
+        toast.error(`${t('toast.chat.addAttachmentFailed', '添加附件失败')}: ${errText(err)}`)
+      }
+    },
+    [ingest, t],
+  )
+
+  /** 松手: 文件夹拖不进来, 先说清楚怎么处理, 再上传收下的文件 */
+  const handleDrop = useCallback(
+    (payload: DropPayload) => {
+      if (payload.skippedFolders.length > 0) {
+        toast.info(
+          tr(
+            'toast.chat.dropFolderSkipped',
+            { names: payload.skippedFolders.join('、') },
+            '拖进来的文件夹没法直接添加：{names}。请压缩成 zip，或在电脑上用回形针选',
+          ),
+        )
+      }
+      return addDroppedFiles(payload.uploads)
+    },
+    [addDroppedFiles],
+  )
 
   // 移除已上传文件（按索引）
   const removeFile = (idx: number) => {
     setUploadedFiles((prev) => prev.filter((_, i) => i !== idx))
   }
 
-  return { uploadedFiles, setUploadedFiles, handleUpload, removeFile }
+  return {
+    uploadedFiles,
+    setUploadedFiles,
+    handleUpload,
+    handleDrop,
+    addDroppedFiles,
+    removeFile,
+  }
 }

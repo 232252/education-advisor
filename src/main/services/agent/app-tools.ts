@@ -126,13 +126,22 @@ export const appSetSettingTool: AgentTool<typeof appSetSettingParams> = {
   },
 }
 
-/** 写操作共用的两步:教师确认 → 执行。取消时 requireTeacherConfirm 抛错,后面的动作不会发生。 */
+/**
+ * 写操作共用的两步:教师确认 → 执行。取消时 requireTeacherConfirm 抛错,后面的动作不会发生。
+ * alwaysAsk: 作废访问钥匙这类删除类的子操作,教师点过「这次剩下的也交给你」也照样每次问(ADR 0023)。
+ */
 async function remoteAction(
   signal: AbortSignal | undefined,
   detail: string,
   run: () => Promise<unknown>,
+  opts?: { alwaysAsk?: boolean },
 ): Promise<RemoteAccessStatus> {
-  await requireTeacherConfirm({ kind: 'remote-control', detail }, signal)
+  await requireTeacherConfirm(
+    opts?.alwaysAsk === true
+      ? { kind: 'remote-control' as const, detail, alwaysAsk: true }
+      : { kind: 'remote-control' as const, detail },
+    signal,
+  )
   await run()
   return remoteAccessService.getStatus()
 }
@@ -221,10 +230,18 @@ export const remoteKeyRevokeTool: AgentTool<typeof remoteActionParams> = {
   name: 'remote_key_revoke',
   label: '作废访问钥匙',
   description:
-    '作废访问钥匙:扫过这把钥匙的手机立即断开、再也连不上。应用弹出教师确认;取消则钥匙保持有效。',
+    '作废访问钥匙:扫过这把钥匙的手机立即断开、再也连不上。应用弹出教师确认;取消则钥匙保持有效。' +
+    '这是删除类的操作,即使教师在本次对话里点过「这次剩下的也交给你」,也照样每次确认。',
   parameters: remoteActionParams,
   execute: async (_toolCallId, _params, signal) => {
-    const status = await remoteAction(signal, '作废访问钥匙', () => remoteAccessService.keyRevoke())
+    const status = await remoteAction(
+      signal,
+      '作废访问钥匙',
+      () => remoteAccessService.keyRevoke(),
+      {
+        alwaysAsk: true,
+      },
+    )
     return jsonResult({ accessKeyPresent: status.accessKey.present }, '已确认作废访问钥匙')
   },
 }
