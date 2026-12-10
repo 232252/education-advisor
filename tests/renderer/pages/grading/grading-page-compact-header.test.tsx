@@ -105,6 +105,10 @@ describe('GradingPage 紧凑布局 — 选了任务就不出页头', () => {
     expect(screen.queryByRole('button', { name: '刷新' })).toBeNull()
     expect(screen.queryByRole('button', { name: '完全交给 AI' })).toBeNull()
     expect(screen.queryByRole('button', { name: '新建任务' })).toBeNull()
+    // 分栏的左栏 (任务列表) 留空藏着: 不出列表, 也不走上下堆叠 (堆叠会在详情顶上多出一条灰色分隔)
+    expect(screen.queryByTestId('grading-task-list')).toBeNull()
+    expect(screen.queryByRole('button', { name: /期中卷/ })).toBeNull()
+    expect(screen.queryByTestId('split-pane-stacked')).toBeNull()
   })
 
   it('反馈条照旧贴在最上面、在详情之前', () => {
@@ -120,6 +124,33 @@ describe('GradingPage 紧凑布局 — 选了任务就不出页头', () => {
     expect(above(error, notice)).toBe(true)
     // 反馈条自带关闭
     expect(error.parentElement?.contains(screen.getByRole('button', { name: '关闭' }))).toBe(true)
+  })
+
+  it('平板转屏 (紧凑 → 桌面 → 紧凑): 任务详情不重挂载', () => {
+    // 改卷改到一半转个屏, 正在复核的那一份和没保存的改分都在任务详情里 (ADR 0025)
+    state.grading = gradingWith({ detail: task })
+    const rendered = renderPage()
+    const detailBefore = screen.getByTestId('grading-detail-stub')
+
+    state.compact = false
+    rendered.rerender(
+      <MemoryRouter>
+        <GradingPage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: /期中卷/ })).toBeTruthy()
+    expect(screen.getByTestId('grading-detail-stub')).toBe(detailBefore)
+    expect(screen.queryByTestId('grading-detail-pane')).toBeNull()
+
+    state.compact = true
+    rendered.rerender(
+      <MemoryRouter>
+        <GradingPage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTestId('grading-detail-pane')).toBeTruthy()
+    expect(screen.queryByTestId('grading-task-list')).toBeNull()
+    expect(screen.getByTestId('grading-detail-stub')).toBe(detailBefore)
   })
 })
 

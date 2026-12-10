@@ -1,16 +1,22 @@
 // =============================================================
-// 紧凑布局 — 视口窄于 768px（手机、窄窗口）时为真
+// 紧凑布局 — 视口窄于 1024px（手机、平板竖屏、窄窗口）时为真
 //
 // 判据只看宽度，不看触屏、也不看是不是远程面：手机经远程访问拿到的是桌面的
 // 同一份渲染产物，窄窗口里的浏览器、分屏的平板走的是同一条分支。
 // 桌面窗口最小宽度是 1024（src/main/bootstrap/window.ts），走不到这里，
 // 所以外壳与各页面的桌面写法逐字节保留（ADR 0015）。
+// 断点原是 767px：768–1023 的平板竖屏落在桌面布局里，侧边栏占掉近三分之一、
+// 主从两栏各剩一百多像素；现在竖屏平板也走紧凑布局（ADR 0025）。
 // =============================================================
 
 import { useSyncExternalStore } from 'react'
 
-/** 与 globals.css 的紧凑布局媒体查询、verify:webui:boot 的判据是同一条，改要三处一起改。 */
-export const COMPACT_MEDIA_QUERY = '(max-width: 767px)'
+/**
+ * 与 globals.css、ToastContainer.css 的紧凑布局媒体查询是同一条，改要一起改
+ * （tests/renderer/hooks/use-compact-layout.test.tsx 钉着这几处一致）。
+ * 上限 1023：再宽一像素就撞上桌面窗口的最小宽度 1024。
+ */
+export const COMPACT_MEDIA_QUERY = '(max-width: 1023px)'
 
 let queryList: MediaQueryList | null = null
 const listeners = new Set<() => void>()
@@ -42,7 +48,7 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-/** 视口窄于 768px 时为真；跨过断点（旋转、拖窗口）时自动更新。 */
+/** 视口窄于 1024px 时为真；跨过断点（旋转、拖窗口）时自动更新。 */
 export function useCompactLayout(): boolean {
   return useSyncExternalStore(subscribe, isCompactViewport, () => false)
 }

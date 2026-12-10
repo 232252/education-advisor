@@ -43,7 +43,7 @@ export function Tabs<K extends string>({
   size = 'md',
   className,
 }: TabsProps<K>) {
-  // 紧凑布局（窄于 768px）下页签横向可滚、不折行：四五个页签在手机上放不下一行
+  // 紧凑布局（窄于 1024px）下页签横向可滚、不折行：四五个页签在手机上放不下一行
   const compact = useCompactLayout()
   const focusTab = (key: K) => {
     document.getElementById(`${idPrefix}-tab-${key}`)?.focus()

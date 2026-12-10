@@ -18,7 +18,7 @@ import { useCompactLayout } from '../../hooks/useCompactLayout'
 import { useLocateTarget } from '../../hooks/useLocateTarget'
 import { tr, useT } from '../../i18n'
 import { getAPI } from '../../lib/ipc-client'
-import { btnStyle } from '../../lib/ui-utils'
+import { btnStyle, cn } from '../../lib/ui-utils'
 import { useClassStore } from '../../stores/class/store'
 import { useGradingCompletionStore } from '../../stores/gradingCompletionStore'
 import { useStudentStore } from '../../stores/student/store'
@@ -253,22 +253,28 @@ export function GradingPage() {
 
       <div className="flex flex-1 overflow-hidden">
         {grading.detail ? (
-          compact ? (
-            <div
-              className="flex h-full w-full min-w-0 flex-col overflow-hidden"
-              data-testid="grading-detail-pane"
-            >
-              {taskDetail}
-            </div>
-          ) : (
-            // 任务列表 | 详情 可拖动分栏(占比记忆,双击复位)
-            <SplitPane storageKey="grading.pageSplit" defaultRatio={0.38} className="h-full w-full">
+          // 任务列表 | 详情 可拖动分栏(占比记忆,双击复位)。
+          // 紧凑布局下选了任务就整屏看详情、不出列表 (ADR 0024): 做法是把分栏的左栏留空藏起来,
+          // 而不是另铺一层 —— 两种布局下任务详情是同一个元素、在同一个位置上,
+          // 平板转屏换外壳时它 (连同正在复核的那一份、没保存的改分) 不重挂载 (ADR 0025)
+          <SplitPane
+            storageKey="grading.pageSplit"
+            defaultRatio={0.38}
+            className="h-full w-full"
+            hideLeft={compact}
+          >
+            {compact ? null : (
               <div className="h-full overflow-y-auto border-r border-gray-200 px-6 py-4 dark:border-white/[0.06]">
                 {taskList}
               </div>
-              <div className="flex h-full flex-col overflow-hidden">{taskDetail}</div>
-            </SplitPane>
-          )
+            )}
+            <div
+              className={cn('flex h-full flex-col overflow-hidden', compact && 'w-full min-w-0')}
+              data-testid={compact ? 'grading-detail-pane' : undefined}
+            >
+              {taskDetail}
+            </div>
+          </SplitPane>
         ) : (
           <div
             className={

@@ -546,11 +546,17 @@ export function TaskDetail({
       >
         ←
       </button>
-      {/* 窄屏(紧凑布局)下标题按内容宽度占位: 放不下的是后面的徽标和按钮,它们换行,
+      {/* 紧凑布局下标题按内容宽度占位: 放不下的是后面的徽标和按钮,它们换行,
             标题不被挤成一个字;超长标题留在返回键这一行里截断。
-            宽屏下标题至少占十个字宽: 操作按钮多(重试失败 / 复核 / 导出 / 发布…)时同样让按钮换行,
-            1384 宽的窗口里它曾被挤成「1…」 */}
-      <h2 className="flex-1 truncate text-sm font-semibold max-md:max-w-[calc(100%-3rem)] max-md:flex-auto md:min-w-[10rem]">
+            桌面布局下标题至少占十个字宽: 操作按钮多(重试失败 / 复核 / 导出 / 发布…)时同样让按钮换行,
+            1384 宽的窗口里它曾被挤成「1…」。
+            跟着 useCompactLayout 走, 不借 Tailwind 的 md 断点 (平板竖屏是紧凑布局, 断点见 ADR 0025) */}
+      <h2
+        className={cn(
+          'flex-1 truncate text-sm font-semibold',
+          compact ? 'max-w-[calc(100%-3rem)] flex-auto' : 'min-w-[10rem]',
+        )}
+      >
         {task.name}
       </h2>
       {homework && (
