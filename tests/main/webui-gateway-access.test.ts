@@ -96,7 +96,7 @@ class Client {
 const readHandler = vi.fn(async () => ({ rows: [] }))
 const writeHandler = vi.fn(async () => ({ success: true }))
 const hostHandler = vi.fn(async () => ({ accessToken: 'must-not-leak' }))
-const restartHandler = vi.fn(async () => ({ success: true }))
+const restartHandler = vi.fn(async (_event: unknown) => ({ success: true }))
 const sendHandler = vi.fn()
 
 beforeAll(async () => {
@@ -364,6 +364,219 @@ describe('WebUI gateway principal authorization', () => {
       await first.close()
       await second.close()
     }
+  })
+
+  // #69 起(beta.24–29)的回归: 归属判定要求事件里的每个范围键都登记过发起者, 而 runId 从不登记 ——
+  // 对话状态事件带 runId, 于是发起运行的连接一条也收不到(对话页停在「…」)。
+  // 确认请求在真实链路上不带 runId(工具执行时没有调用上下文); 下面带 runId 的确认请求是防线, 不是复现。
+  describe('点名了发起连接的范围事件', () => {
+    const subscribed = (c: Client, channel: string) =>
+      c.waitFor((f) => f.type === 'subscribed' && f.channel === channel)
+
+    it('对话状态事件的真实形态(agentId + runId + 发起连接): 发起连接收得到, 另一条同样订阅了的连接收不到', async () => {
+      const first = new Client(gw.port)
+      const second = new Client(gw.port)
+      await Promise.all([first.open(), second.open()])
+      try {
+        first.subscribe('agent:status-update')
+        second.subscribe('agent:status-update')
+        await subscribed(first, 'agent:status-update')
+        await subscribed(second, 'agent:status-update')
+        await first.invoke('agent:run-manual', ['main', '你好', [], 'sess-1'])
+        const secondAt = second.frames.length
+        const firstAt = first.frames.length
+        fanoutWebUi('agent:status-update', {
+          agentId: 'main',
+          status: 'running',
+          source: 'ui',
+          runId: 'run-1',
+          clientId: first.clientId,
+        })
+        const frame = await first.waitFor(
+          (f) => f.type === 'event' && f.channel === 'agent:status-update',
+          firstAt,
+        )
+        expect(frame.data).toMatchObject({ status: 'running', runId: 'run-1' })
+        // 普通事件保持原帧形状(不在帧上附加 clientId)
+        expect(frame).not.toHaveProperty('clientId')
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(second.frames.slice(secondAt)).toEqual([])
+      } finally {
+        await first.close()
+        await second.close()
+      }
+    })
+
+    it('点名的连接订阅范围与事件对不上时不送(订阅范围仍然是硬条件)', async () => {
+      const owner = new Client(gw.port)
+      await owner.open()
+      try {
+        owner.subscribe('agent:status-update', { sessionId: '别的对话' })
+        await subscribed(owner, 'agent:status-update')
+        const at = owner.frames.length
+        fanoutWebUi('agent:status-update', {
+          agentId: 'main',
+          status: 'running',
+          runId: 'run-1',
+          sessionId: 'sess-1',
+          clientId: owner.clientId,
+        })
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(owner.frames.slice(at)).toEqual([])
+      } finally {
+        await owner.close()
+      }
+    })
+
+    it('点名的是别的连接: 这条连接即使订阅范围完全对得上也不收', async () => {
+      const owner = new Client(gw.port)
+      const other = new Client(gw.port)
+      await Promise.all([owner.open(), other.open()])
+      try {
+        other.subscribe('agent:status-update', { runId: 'run-2' })
+        await subscribed(other, 'agent:status-update')
+        const otherAt = other.frames.length
+        fanoutWebUi('agent:status-update', {
+          agentId: 'main',
+          status: 'running',
+          runId: 'run-2',
+          clientId: owner.clientId,
+        })
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(other.frames.slice(otherAt)).toEqual([])
+      } finally {
+        await owner.close()
+        await other.close()
+      }
+    })
+
+    it('确认请求带 runId 时仍送到归属连接(运行号没登记, 按归属判会卡住)', async () => {
+      const owner = new Client(gw.port)
+      const other = new Client(gw.port)
+      await Promise.all([owner.open(), other.open()])
+      try {
+        owner.subscribe('teacher-confirm:request')
+        other.subscribe('teacher-confirm:request')
+        await subscribed(owner, 'teacher-confirm:request')
+        await subscribed(other, 'teacher-confirm:request')
+        const ownerAt = owner.frames.length
+        const otherAt = other.frames.length
+        fanoutWebUi('teacher-confirm:request', {
+          id: 'confirm-run-1',
+          kind: 'lab-write',
+          clientId: owner.clientId,
+          sessionId: 'sess-1',
+          runId: 'run-1',
+          canDelegate: false,
+        })
+        const frame = await owner.waitFor(
+          (f) => f.channel === 'teacher-confirm:request',
+          ownerAt,
+        )
+        expect(frame.data).toMatchObject({ id: 'confirm-run-1', runId: 'run-1' })
+        // 定向的交互请求照旧在帧上带 clientId
+        expect(frame.clientId).toBe(owner.clientId)
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(other.frames.slice(otherAt)).toEqual([])
+      } finally {
+        await owner.close()
+        await other.close()
+      }
+    })
+
+    it('发起连接已经断开: 点名的事件不转发给别的连接', async () => {
+      const gone = new Client(gw.port)
+      const other = new Client(gw.port)
+      await Promise.all([gone.open(), other.open()])
+      const goneId = gone.clientId
+      await gone.close()
+      try {
+        other.subscribe('agent:status-update')
+        await subscribed(other, 'agent:status-update')
+        const at = other.frames.length
+        fanoutWebUi('agent:status-update', {
+          agentId: 'main',
+          status: 'running',
+          runId: 'run-1',
+          clientId: goneId,
+        })
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(other.frames.slice(at)).toEqual([])
+      } finally {
+        await other.close()
+      }
+    })
+
+    it('只要点了名(负载里带 clientId)就只发给点名的连接, 哪怕没有别的范围键', async () => {
+      const first = new Client(gw.port)
+      const second = new Client(gw.port)
+      await Promise.all([first.open(), second.open()])
+      try {
+        first.subscribe('grading:completed')
+        second.subscribe('grading:completed')
+        await subscribed(first, 'grading:completed')
+        await subscribed(second, 'grading:completed')
+        const secondAt = second.frames.length
+        fanoutWebUi('grading:completed', { probe: 1, clientId: first.clientId })
+        await first.waitFor((f) => f.channel === 'grading:completed')
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(second.frames.slice(secondAt)).toEqual([])
+      } finally {
+        await first.close()
+        await second.close()
+      }
+    })
+
+    it('只点了名、没有别的范围键, 而点名的连接已经断开: 丢掉, 不转发给任何连接', async () => {
+      const gone = new Client(gw.port)
+      const other = new Client(gw.port)
+      await Promise.all([gone.open(), other.open()])
+      const goneId = gone.clientId
+      await gone.close()
+      try {
+        other.subscribe('grading:completed')
+        await subscribed(other, 'grading:completed')
+        const at = other.frames.length
+        fanoutWebUi('grading:completed', { probe: 2, clientId: goneId })
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(other.frames.slice(at)).toEqual([])
+      } finally {
+        await other.close()
+      }
+    })
+
+    it('确认请求带 runId 但没点名连接: 只有一条连接时照旧送到它', async () => {
+      const owner = new Client(gw.port)
+      await owner.open()
+      try {
+        owner.subscribe('teacher-confirm:request')
+        await subscribed(owner, 'teacher-confirm:request')
+        const at = owner.frames.length
+        fanoutWebUi('teacher-confirm:request', { id: 'confirm-cron', kind: 'lab-write', runId: 'run-cron' })
+        const frame = await owner.waitFor((f) => f.channel === 'teacher-confirm:request', at)
+        expect(frame.data).toMatchObject({ id: 'confirm-cron', runId: 'run-cron' })
+      } finally {
+        await owner.close()
+      }
+    })
+
+    it('不点名的全局事件照旧发给每条订阅了的连接', async () => {
+      const first = new Client(gw.port)
+      const second = new Client(gw.port)
+      await Promise.all([first.open(), second.open()])
+      try {
+        first.subscribe('grading:completed')
+        second.subscribe('grading:completed')
+        await subscribed(first, 'grading:completed')
+        await subscribed(second, 'grading:completed')
+        fanoutWebUi('grading:completed', { probe: 1 })
+        await first.waitFor((f) => f.channel === 'grading:completed')
+        await second.waitFor((f) => f.channel === 'grading:completed')
+      } finally {
+        await first.close()
+        await second.close()
+      }
+    })
   })
 
   it('确认/提问按目标 clientId 定向，其他连接不能应答', async () => {

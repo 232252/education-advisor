@@ -33,6 +33,11 @@ export interface AgentStatusPayload {
   source?: AgentRunSource
   /** 本次运行的唯一标识(运行隔离用,渠道流式订阅据此过滤排队期前序增量);无在途运行时缺省 */
   runId?: string
+  /**
+   * 发起这次运行的连接身份(网关分配的稳定连接号): 网关据此把状态事件定向发回给它。
+   * 定时任务 / 渠道触发的运行没有发起连接, 缺省;渲染层不用管这个字段。
+   */
+  clientId?: string
   output?: string
   toolCall?: { name: string; args: unknown }
   toolResult?: { name: string; isError: boolean; preview?: string }

@@ -17,7 +17,7 @@ import {
 } from '@shared/agent-output-markers'
 import type { AgentConfig, AgentExecution, AgentRunSource, AgentStatus } from '@shared/types'
 import type { BrowserWindow } from 'electron'
-import { updateCurrentHostCallContext } from '../../ipc/handle'
+import { getCurrentHostCallContext, updateCurrentHostCallContext } from '../../ipc/handle'
 import { errText } from '../../utils/err-text'
 import { log, logChat } from '../../utils/logger'
 import { resolveApiKey, selectModelForRun } from '../agent-model-selector'
@@ -209,7 +209,9 @@ async function executeAgentRunInner(
   // 运行的增量(隐私隔离);finally 清除。
   const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
   updateCurrentHostCallContext({ runId, agentId: id, sessionId: options?.chatSessionId })
-  setActiveRunId(id, runId)
+  // 发起这次运行的连接(宿主调用上下文里的 clientId): 网关按它把状态事件定向发回去;
+  // 排队中的运行出队时仍在自己发起者的调用上下文里, 不会记成别人的
+  setActiveRunId(id, runId, getCurrentHostCallContext()?.clientId)
 
   // ── 隐私自动脱敏(fail-closed) ──
   // 开启 privacy.enabled + autoAnonymize 但隐私引擎未解锁 → 直接失败,

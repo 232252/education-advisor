@@ -35,7 +35,11 @@ const mocks = await vi.hoisted(async () => {
   }
 })
 
-vi.mock('electron', () => ({ app: { getPath: mocks.getPath, isPackaged: false } }))
+// ipcMain.handle 给本文件里的 handleIpc 用(测试里借它造出「某条连接的宿主调用」这个上下文)
+vi.mock('electron', () => ({
+  app: { getPath: mocks.getPath, isPackaged: false },
+  ipcMain: { handle: vi.fn(), on: vi.fn() },
+}))
 
 // Agent mock: prompt 由测试外部控制 resolve 时机(模拟长任务中途被 abort)
 const agentMockState = {
@@ -56,7 +60,7 @@ vi.mock('../../src/main/services/dsh/agent-facade', () => ({
 vi.mock('../../src/main/services/dsh/tool-bridge', () => ({
   ensureActiveEaaToolBridge: async () => ({ port: 1, patchDir: '', close: async () => {} }),
   pluginProcessEnv: () => ({}),
-  mountEaaAgentTools: async (opts) => ({
+  mountEaaAgentTools: async (_opts: unknown) => ({
     serverName: 'eaa-test',
     patchPath: '/tmp/test.patch.yml',
     toolNameMap: {},
@@ -135,6 +139,7 @@ vi.mock('../../src/main/services/settings-service', () => ({
 
 import { agentService } from '../../src/main/services/agent-service'
 import { agentEvents } from '../../src/main/services/agent/agent-events'
+import { handleIpc, invokeRegisteredHandler } from '../../src/main/ipc/handle'
 import type { AgentStatusPayload } from '@shared/types'
 
 const tmpRoot = path.dirname(mocks.userDataDir)
@@ -291,5 +296,53 @@ describe('M0: abort 来源隔离', () => {
     const exec = await runPromise
     expect(exec?.status).toBe('aborted')
     cleanup()
+  })
+})
+
+// 网关按事件里的连接身份把状态事件定向发给发起这次运行的连接(#69 起 beta.24–29 的回归: 带 runId
+// 的状态事件谁都收不到, 对话页停在「…」)。发起连接取自运行开始时宿主调用上下文里的 clientId。
+describe('状态事件点名发起这次运行的连接', () => {
+  const quickRun = () => {
+    agentMockState.promptImpl = () => Promise.resolve()
+    agentMockState.waitForIdleImpl = () => Promise.resolve()
+  }
+
+  it('在某条连接的调用里发起的运行: 这一次带 runId 的状态事件都带这条连接的 clientId', async () => {
+    const id = 'test-run-owner'
+    const cleanup = injectTestAgent(id)
+    const events = collectEvents(id)
+    quickRun()
+    handleIpc('test:run-from-connection', async () =>
+      agentService.runAgent(id, '你好', makeFakeWindow() as never, undefined, 'ui'),
+    )
+    try {
+      await invokeRegisteredHandler(
+        'test:run-from-connection',
+        { webUi: true, principal: 'teacher', surface: 'internal-host', clientId: 'conn-owner' },
+        [],
+      )
+      const scoped = events.payloads.filter((p) => p.runId !== undefined)
+      expect(scoped.length).toBeGreaterThan(0)
+      expect(scoped.every((p) => p.clientId === 'conn-owner')).toBe(true)
+    } finally {
+      events.stop()
+      cleanup()
+    }
+  })
+
+  it('不在任何连接的调用里发起的运行(定时任务 / 渠道触发): 状态事件不带 clientId', async () => {
+    const id = 'test-run-no-owner'
+    const cleanup = injectTestAgent(id)
+    const events = collectEvents(id)
+    quickRun()
+    try {
+      await agentService.runAgent(id, '定时指令', makeFakeWindow() as never, undefined, 'channel')
+      const scoped = events.payloads.filter((p) => p.runId !== undefined)
+      expect(scoped.length).toBeGreaterThan(0)
+      expect(scoped.every((p) => p.clientId === undefined)).toBe(true)
+    } finally {
+      events.stop()
+      cleanup()
+    }
   })
 })
