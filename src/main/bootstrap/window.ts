@@ -53,15 +53,41 @@ export function resolveAppIcon(): string | Electron.NativeImage | undefined {
   return appIcon
 }
 
+/**
+ * 桌面布局需要的最小内容区。紧凑布局的断点是 1023px (ADR 0025), 电脑窗口再窄也不该掉进去;
+ * tests/main/main-window-min-content.test.ts 钉着这里的宽度始终比那个断点宽。
+ */
+export const MIN_CONTENT_WIDTH = 1024
+export const MIN_CONTENT_HEIGHT = 640
+
+/**
+ * 按建窗口时量到的边框, 把最小尺寸从「内容区」换算成「外框」。
+ *
+ * minWidth / minHeight 是外框尺寸: Windows 上扣掉边框之后内容区只有 1008px —— 窗口拖到最窄
+ * (小笔记本上贴到半屏, 正好被夹到最小宽度) 时页面会掉进紧凑布局, 侧边栏换成底部标签栏。
+ * 用量到的边框而不是写死的数: 各平台、各主题的边框不一样, 建窗口时窗口被夹小过也不影响
+ * (夹小的是外框和内容区一起)。边框只在建窗口的这一刻量 —— 建好之后再改尺寸会和页面加载抢先后。
+ */
+export function ensureDesktopMinimumSize(
+  win: Pick<Electron.BrowserWindow, 'getSize' | 'getContentSize' | 'setMinimumSize'>,
+): void {
+  const [outerWidth, outerHeight] = win.getSize()
+  const [contentWidth, contentHeight] = win.getContentSize()
+  win.setMinimumSize(
+    MIN_CONTENT_WIDTH + Math.max(0, outerWidth - contentWidth),
+    MIN_CONTENT_HEIGHT + Math.max(0, outerHeight - contentHeight),
+  )
+}
+
 /** 创建纯 Web 主窗口：无 preload/contextBridge，保留 Electron 沙箱。 */
 export function createMainWindow(
   appIcon: string | Electron.NativeImage | undefined,
 ): BrowserWindow {
-  return new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1400,
     height: 900,
-    minWidth: 1024,
-    minHeight: 640,
+    minWidth: MIN_CONTENT_WIDTH,
+    minHeight: MIN_CONTENT_HEIGHT,
     title: 'Education Advisor',
     ...(appIcon ? { icon: appIcon } : {}),
     webPreferences: {
@@ -74,4 +100,6 @@ export function createMainWindow(
     autoHideMenuBar: true,
     show: false,
   })
+  ensureDesktopMinimumSize(win)
+  return win
 }

@@ -7,7 +7,7 @@
 // =============================================================
 
 import { render } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearWindowApi, setWindowApi } from '../helpers/window-api'
 
 const layout = vi.hoisted(() => ({ compact: false }))
@@ -34,6 +34,10 @@ beforeEach(() => {
     ai: { listProviders: listProvidersMock, listModels: listModelsMock },
     settings: { get: settingsGetMock },
   })
+})
+
+afterEach(() => {
+  clearWindowApi()
 })
 
 import { ModelSelector } from '../../../src/renderer/components/ModelSelector'
