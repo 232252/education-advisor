@@ -11,6 +11,7 @@ import type { ExtractedRubricQuestion } from '@shared/api/grading'
 import { questionKind, SAMPLE_PICK_EXTENSIONS } from '@shared/grading-helpers'
 import type { PresetMark, RubricQuestion } from '@shared/types'
 import { useState } from 'react'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { tr, useT } from '../../../i18n'
 import { pickFileRefs } from '../../../lib/dialog'
 import { getAPI } from '../../../lib/ipc-client'
@@ -36,6 +37,8 @@ function nextQuestionId(value: RubricQuestion[]): string {
 
 export function RubricEditor({ value, onChange }: RubricEditorProps) {
   const { t } = useT()
+  // 紧凑布局下每题上下堆叠 (ADR 0024): 「题目 + 题类 + 满分」一行在手机上放不下
+  const compact = useCompactLayout()
   const [extracting, setExtracting] = useState(false)
   const [confirmOverwrite, setConfirmOverwrite] = useState(false)
   const [extractError, setExtractError] = useState<string | null>(null)
@@ -185,127 +188,156 @@ export function RubricEditor({ value, onChange }: RubricEditorProps) {
       {value.length === 0 && (
         <p className="text-xs text-gray-400 dark:text-gray-500">{t('page.grading.rubric.empty')}</p>
       )}
-      {value.map((q, index) => (
-        <div
-          key={q.id}
-          className="flex items-start gap-2 rounded-lg border border-gray-200 p-2 dark:border-white/10"
-        >
-          <span className="w-6 pt-1.5 text-center text-xs text-gray-400">{index + 1}</span>
-          <div className="flex-1 space-y-1.5">
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={q.title}
-                onChange={(e) => patchQuestion(q.id, { title: e.target.value })}
-                placeholder={t('page.grading.rubric.titlePlaceholder')}
-                className={`${INPUT_BASE} flex-1`}
-              />
-              <select
-                value={q.type ?? questionKind(q)}
-                onChange={(e) =>
-                  patchQuestion(q.id, {
-                    type: e.target.value as RubricQuestion['type'],
-                  })
-                }
-                title={t(
-                  'page.grading.rubric.kindTitle',
-                  '题类：客观题只标✓/✗/得分，主观题才出页边批注',
-                )}
-                aria-label={t('page.grading.rubric.kindTitle', '题类')}
-                className={`${INPUT_BASE} w-24`}
-              >
-                <option value="subjective">
-                  {t('page.grading.rubric.kindSubjective', '主观')}
-                </option>
-                <option value="objective">{t('page.grading.rubric.kindObjective', '客观')}</option>
-              </select>
-              <input
-                type="number"
-                value={q.fullMark}
-                min={0}
-                step={1}
-                onChange={(e) => {
-                  // 防呆: 清空输入 Number('')=0 会静默把满分塌成 0(总分随之归零)。
-                  // 空串/非法/负数不上抛,保留原值;合法非负数才更新。
-                  const raw = e.target.value
-                  if (raw.trim() === '') return
-                  const v = Number(raw)
-                  if (!Number.isFinite(v) || v < 0) return
-                  patchQuestion(q.id, { fullMark: v })
-                }}
-                title={t('page.grading.rubric.fullMark')}
-                aria-label={t('page.grading.rubric.fullMark')}
-                className={`${INPUT_BASE} w-20`}
-              />
-            </div>
-            <textarea
-              value={q.referenceAnswer ?? ''}
-              onChange={(e) => patchQuestion(q.id, { referenceAnswer: e.target.value })}
-              placeholder={t('page.grading.rubric.referencePlaceholder')}
-              rows={2}
-              className={`${INPUT_BASE} w-full resize-y`}
-            />
-            <div className="space-y-1">
-              {(q.presetMarks ?? []).map((m, mi) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: 评分点无稳定 id，同题内顺序即身份
-                <div key={`${q.id}-m-${mi}`} className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    value={m.points}
-                    step={1}
-                    onChange={(e) => {
-                      // batch68: 清空 Number('')=0 会把 -2 扣分点静默变 0
-                      // (cleanPresetMarks 只滤 NaN 不滤 0,落盘保留)。
-                      // 与满分守卫同口径: 空串/非有限不上抛,保留原值。
-                      const raw = e.target.value
-                      if (raw.trim() === '') return
-                      const v = Number(raw)
-                      if (!Number.isFinite(v)) return
-                      updateMark(q.id, mi, { points: v })
-                    }}
-                    title={t('page.grading.rubric.markPoints')}
-                    aria-label={t('page.grading.rubric.markPoints')}
-                    className={`${INPUT_BASE} w-16`}
-                  />
-                  <input
-                    type="text"
-                    value={m.note}
-                    onChange={(e) => updateMark(q.id, mi, { note: e.target.value })}
-                    placeholder={t('page.grading.rubric.markNote')}
-                    className={`${INPUT_BASE} flex-1`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeMark(q.id, mi)}
-                    className={cn(btnStyle('ghost'), '!px-1.5 text-red-500')}
-                    aria-label={t('page.grading.rubric.removeMark')}
-                    title={t('page.grading.rubric.removeMark')}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() => addMark(q.id)}
-                className={cn(btnStyle('ghost'), 'text-xs')}
-              >
-                + {t('page.grading.rubric.addMark')}
-              </button>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => removeQuestion(q.id)}
-            className={cn(btnStyle('ghost'), '!px-2 text-red-500')}
-            aria-label={t('page.grading.rubric.remove')}
-            title={t('page.grading.rubric.remove')}
+      {value.map((q, index) => {
+        const titleInput = (
+          <input
+            type="text"
+            value={q.title}
+            onChange={(e) => patchQuestion(q.id, { title: e.target.value })}
+            placeholder={t('page.grading.rubric.titlePlaceholder')}
+            className={`${INPUT_BASE} min-w-0 ${compact ? 'w-full' : 'flex-1'}`}
+          />
+        )
+        const kindSelect = (
+          <select
+            value={q.type ?? questionKind(q)}
+            onChange={(e) =>
+              patchQuestion(q.id, {
+                type: e.target.value as RubricQuestion['type'],
+              })
+            }
+            title={t(
+              'page.grading.rubric.kindTitle',
+              '题类：客观题只标✓/✗/得分，主观题才出页边批注',
+            )}
+            aria-label={t('page.grading.rubric.kindTitle', '题类')}
+            className={`${INPUT_BASE} w-24`}
           >
-            ×
-          </button>
-        </div>
-      ))}
-      <div className="flex items-center justify-between">
+            <option value="subjective">{t('page.grading.rubric.kindSubjective', '主观')}</option>
+            <option value="objective">{t('page.grading.rubric.kindObjective', '客观')}</option>
+          </select>
+        )
+        const fullMarkInput = (
+          <input
+            type="number"
+            value={q.fullMark}
+            min={0}
+            step={1}
+            onChange={(e) => {
+              // 防呆: 清空输入 Number('')=0 会静默把满分塌成 0(总分随之归零)。
+              // 空串/非法/负数不上抛,保留原值;合法非负数才更新。
+              const raw = e.target.value
+              if (raw.trim() === '') return
+              const v = Number(raw)
+              if (!Number.isFinite(v) || v < 0) return
+              patchQuestion(q.id, { fullMark: v })
+            }}
+            title={t('page.grading.rubric.fullMark')}
+            aria-label={t('page.grading.rubric.fullMark')}
+            className={`${INPUT_BASE} w-20`}
+          />
+        )
+        return (
+          <div
+            key={q.id}
+            className="flex items-start gap-2 rounded-lg border border-gray-200 p-2 dark:border-white/10"
+          >
+            <span className="w-6 pt-1.5 text-center text-xs text-gray-400">{index + 1}</span>
+            {/* min-w-0: 伸缩项默认不肯收缩到内容的最小宽度以下, 输入框的最小宽度又比手机宽, 整行就向右溢出 */}
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {compact ? (
+                <>
+                  {titleInput}
+                  <div className="flex gap-2">
+                    {kindSelect}
+                    {fullMarkInput}
+                  </div>
+                </>
+              ) : (
+                <div className="flex gap-2">
+                  {titleInput}
+                  {kindSelect}
+                  {fullMarkInput}
+                </div>
+              )}
+              <textarea
+                value={q.referenceAnswer ?? ''}
+                onChange={(e) => patchQuestion(q.id, { referenceAnswer: e.target.value })}
+                placeholder={t('page.grading.rubric.referencePlaceholder')}
+                rows={2}
+                className={`${INPUT_BASE} w-full resize-y`}
+              />
+              <div className="space-y-1">
+                {(q.presetMarks ?? []).map((m, mi) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 评分点无稳定 id，同题内顺序即身份
+                  <div key={`${q.id}-m-${mi}`} className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      value={m.points}
+                      step={1}
+                      onChange={(e) => {
+                        // batch68: 清空 Number('')=0 会把 -2 扣分点静默变 0
+                        // (cleanPresetMarks 只滤 NaN 不滤 0,落盘保留)。
+                        // 与满分守卫同口径: 空串/非有限不上抛,保留原值。
+                        const raw = e.target.value
+                        if (raw.trim() === '') return
+                        const v = Number(raw)
+                        if (!Number.isFinite(v)) return
+                        updateMark(q.id, mi, { points: v })
+                      }}
+                      title={t('page.grading.rubric.markPoints')}
+                      aria-label={t('page.grading.rubric.markPoints')}
+                      className={`${INPUT_BASE} w-16`}
+                    />
+                    <input
+                      type="text"
+                      value={m.note}
+                      onChange={(e) => updateMark(q.id, mi, { note: e.target.value })}
+                      placeholder={t('page.grading.rubric.markNote')}
+                      className={`${INPUT_BASE} min-w-0 flex-1`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeMark(q.id, mi)}
+                      className={cn(
+                        btnStyle('ghost'),
+                        '!px-1.5 text-red-500',
+                        compact && 'min-w-10',
+                      )}
+                      aria-label={t('page.grading.rubric.removeMark')}
+                      title={t('page.grading.rubric.removeMark')}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => addMark(q.id)}
+                  className={cn(btnStyle('ghost'), 'text-xs')}
+                >
+                  + {t('page.grading.rubric.addMark')}
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => removeQuestion(q.id)}
+              className={cn(btnStyle('ghost'), '!px-2 text-red-500', compact && 'min-w-10')}
+              aria-label={t('page.grading.rubric.remove')}
+              title={t('page.grading.rubric.remove')}
+            >
+              ×
+            </button>
+          </div>
+        )
+      })}
+      {/* 紧凑布局下操作竖排: 横排时按钮挤在左边一小条里 */}
+      <div
+        className={
+          compact ? 'flex flex-col items-start gap-2' : 'flex items-center justify-between'
+        }
+      >
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={addQuestion} className={btnStyle('ghost')}>
             + {t('page.grading.rubric.addQuestion')}

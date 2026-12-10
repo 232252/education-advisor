@@ -245,6 +245,88 @@ const COMPACT_MEASURE = `(() => {
  * 再点开几个抽屉 / 详情, 断言它们铺在该铺的地方 (页面里的抽屉盖不到顶栏与标签栏)。
  * EA_PROBE_SHOTS=1 时每一屏截图到 tmp/mobile-shots/, 供人眼核对。
  */
+/**
+ * 紧凑布局扫描走查批改页子状态用的虚构任务 (ADR 0024): 待复核的考试卷, 一份已批、一份未归组 (带卷面识别留痕)。
+ * 姓名、分数都是占位, 不是真实数据。
+ */
+const PROBE_GRADING_TASK_ID = 'grading-probe-compact'
+/** 1×1 像素的 PNG: 复核台要读到一张真图才排得出卷面那一块 */
+const PROBE_PAPER_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+
+/** 逐路由扫描先看批改页的空列表; 走子状态之前才把虚构任务列出来 */
+let probeGradingListed = false
+
+function probeGradingTask(): Record<string, unknown> {
+  const paperFile = { name: 'p-1.png', storedName: 'p-1.png', mime: 'image/png', bytes: PROBE_PAPER_PNG.length }
+  return {
+    id: PROBE_GRADING_TASK_ID,
+    name: 'probe compact review',
+    semester: '2026-2027-1',
+    status: 'review',
+    gradingMode: 'normal',
+    gradingStrategy: 'standard',
+    kind: 'exam',
+    rubric: [
+      { id: 'q-1', title: 'Q1', fullMark: 10, order: 1, type: 'objective', referenceAnswer: 'A' },
+      {
+        id: 'q-2',
+        title: 'Q2',
+        fullMark: 10,
+        order: 2,
+        type: 'subjective',
+        referenceAnswer: 'steps',
+        presetMarks: [{ points: -3, note: 'formula' }, { points: -2, note: 'calc' }],
+      },
+    ],
+    papers: [
+      {
+        id: 'p-1',
+        studentName: 'probe-student-a',
+        files: [paperFile],
+        uploadedAt: '2026-12-10T00:00:00.000Z',
+        status: 'graded',
+        ai: {
+          questions: [{ questionId: 'q-1', score: 10 }, { questionId: 'q-2', score: 7, confidence: 'medium', evidence: 'evidence', deductions: [{ points: 3, reason: 'formula' }] }],
+          totalScore: 17,
+          model: { provider: 'probe', model: 'probe' },
+          finishedAt: '2026-12-10T00:00:00.000Z',
+        },
+      },
+      {
+        id: 'p-2',
+        studentName: null,
+        files: [paperFile],
+        uploadedAt: '2026-12-10T00:00:00.000Z',
+        status: 'unassigned',
+        identity: { name: 'probe-b', number: '02', candidates: ['probe-student-a'], readAt: '2026-12-10T00:00:00.000Z' },
+      },
+    ],
+    createdAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: '2026-12-10T00:00:00.000Z',
+  }
+}
+
+/**
+ * 批改页的子状态 (新建抽屉之外) 要有任务数据。探针的应用不拉起整条批改链路 (模型、管线、打印窗口),
+ * 也不往数据目录写东西: 只登记三个只读通道, 数据是内存里的那份虚构任务。
+ * 真实的列表 / 详情另有主进程用例; 这里不登记任何写通道, 探针点不出真东西。
+ */
+async function registerProbeGradingReadHandlers(): Promise<void> {
+  const [{ handleIpc }, IPC] = await Promise.all([
+    import('../../src/main/ipc/handle'),
+    import('../../src/shared/ipc-channels'),
+  ])
+  handleIpc(IPC.IPC_GRADING_LIST, async () => ({ success: true, data: probeGradingListed ? [probeGradingTask()] : [] }))
+  handleIpc(IPC.IPC_GRADING_GET, async (_event, taskId: string) => {
+    if (taskId !== PROBE_GRADING_TASK_ID) throw new Error('probe task not found')
+    return { success: true, data: probeGradingTask() }
+  })
+  handleIpc(IPC.IPC_GRADING_READ_FILE, async (_event, taskId: string, storedName: string) => {
+    if (taskId !== PROBE_GRADING_TASK_ID || storedName !== 'p-1.png') throw new Error('文件不属于该批改任务')
+    return { success: true, data: { mime: 'image/png', base64: PROBE_PAPER_PNG.toString('base64') } }
+  })
+}
+
 async function sweepCompactRoutes(window: BrowserWindow, shotsDir: string | undefined): Promise<Record<string, any>> {
   const webContents = window.webContents
   const failures: string[] = []
@@ -366,6 +448,67 @@ async function sweepCompactRoutes(window: BrowserWindow, shotsDir: string | unde
       if (!(await click('[data-testid="page-back"]'))) failures.push(`student profile@${label}: back button missing`)
       await sleep(400)
     }
+
+    // 批改页的子状态 (ADR 0024): 新建抽屉 / 任务详情 / 「更多操作」展开 / 复核台 / 只看卷面
+    probeGradingListed = true
+    await webContents.executeJavaScript(`window.location.hash = "#/grading"`)
+    await sleep(900)
+    await dismissToasts()
+    if (!(await click('[data-testid="grading-create-open"]'))) {
+      failures.push(`grading create sheet@${label}: trigger missing`)
+    } else {
+      await sleep(500)
+      const createSheet = await measure()
+      judge(`grading create sheet@${label}`, createSheet)
+      // 新建抽屉与页面里的其他抽屉一样: 铺满顶栏与标签栏之间的内容区
+      if (!(createSheet.dialog && createSheet.topbar && createSheet.tabbarBox && Math.abs(createSheet.dialog.top - createSheet.topbar.bottom) <= 1 && Math.abs(createSheet.dialog.bottom - createSheet.tabbarBox.top) <= 1)) {
+        failures.push(`grading create sheet@${label}: sheet must fill the content area between top bar and tab bar: ${JSON.stringify({ dialog: createSheet.dialog, topbar: createSheet.topbar, tabbarBox: createSheet.tabbarBox })})`)
+      }
+      await shot(`grading-create-${label}`)
+      await click('[data-testid="grading-create-sheet"] [data-testid="sheet-back"]')
+      await sleep(300)
+    }
+    if (!(await click('[data-testid="grading-task-list"] li button'))) {
+      failures.push(`grading detail@${label}: no task to open (probe task not listed?)`)
+    } else {
+      await sleep(900)
+      const detail = await measure()
+      judge(`grading detail@${label}`, detail)
+      // 选了任务就不出页头: 页面里只剩外壳顶栏那一个 h1 (不看文案, 哪种语言都成立)
+      const pageHeadings = (await webContents.executeJavaScript(`document.querySelectorAll('h1').length`)) as number
+      if (pageHeadings !== 1) failures.push(`grading detail@${label}: the page header must give way to the task detail (found ${pageHeadings} h1, expected just the shell title)`)
+      await shot(`grading-detail-${label}`)
+      if (!(await click('[data-testid="grading-detail-more-toggle"]'))) {
+        failures.push(`grading more actions@${label}: toggle missing`)
+      } else {
+        await sleep(400)
+        judge(`grading detail (more actions)@${label}`, await measure())
+        await shot(`grading-detail-more-${label}`)
+      }
+      if (!(await click('[data-testid="grading-review-open"]'))) {
+        failures.push(`grading review@${label}: open button missing`)
+      } else {
+        await sleep(900)
+        const review = await measure()
+        judge(`grading review@${label}`, review)
+        // 底栏固定在底部: 贴着标签栏上沿, 不跟着逐题给分滚走
+        const bottomBar = (await webContents.executeJavaScript(`(() => { const element = document.querySelector('[data-testid="review-bottom-bar"]'); if (!element) return null; const rect = element.getBoundingClientRect(); return { top: Math.round(rect.top), bottom: Math.round(rect.bottom) }; })()`)) as { top: number; bottom: number } | null
+        if (!bottomBar || !review.tabbarBox || Math.abs(bottomBar.bottom - review.tabbarBox.top) > 1) {
+          failures.push(`grading review@${label}: bottom bar must sit right above the tab bar: ${JSON.stringify({ bottomBar, tabbarBox: review.tabbarBox })}`)
+        }
+        await shot(`grading-review-${label}`)
+        if (!(await click('[data-testid="review-scan-expand"]'))) {
+          failures.push(`grading review (paper only)@${label}: expand button missing`)
+        } else {
+          await sleep(400)
+          judge(`grading review (paper only)@${label}`, await measure())
+          await shot(`grading-review-paper-only-${label}`)
+        }
+      }
+      await click('[data-testid="grading-detail-header"] button')
+      await sleep(300)
+    }
+    probeGradingListed = false
   }
   return { failures, pages, shots }
 }
@@ -977,6 +1120,7 @@ async function run(): Promise<Record<string, unknown>> {
   registerBackupHandlers(win)
   registerSysHandlers(win)
   registerDshImHandlers(win)
+  await registerProbeGradingReadHandlers()
   // Load the real repository agents.yaml. Full init also starts MCP/schedulers,
   // which is unnecessary for this boot/data-plane probe and can open channels.
   await agents.loadAgents()

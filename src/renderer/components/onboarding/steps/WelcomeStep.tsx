@@ -5,6 +5,7 @@
 
 import { Sparkles } from 'lucide-react'
 import type { RefObject } from 'react'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { useT } from '../../../i18n'
 import type { WizardStepDef } from '../StepIndicator'
 
@@ -21,6 +22,7 @@ interface WelcomeStepProps {
 
 export function WelcomeStep({ steps, onSkip, onStart, primaryBtnRef }: WelcomeStepProps) {
   const { t } = useT()
+  const compact = useCompactLayout()
   return (
     <div className="text-center py-4">
       <div className="flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-500 text-white shadow-lg shadow-blue-500/25 mx-auto mb-4">
@@ -43,9 +45,27 @@ export function WelcomeStep({ steps, onSkip, onStart, primaryBtnRef }: WelcomeSt
               key={s.key}
               className="rounded-xl border border-gray-200/70 dark:border-white/[0.06] bg-gray-50/60 dark:bg-white/[0.03] p-3.5 text-center"
             >
-              <Icon size={20} className="mx-auto text-blue-500 dark:text-blue-400 mb-2" />
+              {/* 手机上三张卡片并排, 每张扣掉留白只有约 60 像素, 文字放不下: 序号挪到图标的角标上,
+                  文字只剩「创建班级」。留在文字里会折成「1. 创建班 / 级」, 「3. 启用 Agent」还会把「启用」拆开
+                  (浏览器不知道中文词的边界, text-wrap: balance 也救不了)。 */}
+              {compact ? (
+                <div className="relative mx-auto mb-2 w-5">
+                  <Icon size={20} className="text-blue-500 dark:text-blue-400" />
+                  <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] leading-none font-semibold text-white">
+                    {i + 1}
+                  </span>
+                </div>
+              ) : (
+                <Icon size={20} className="mx-auto text-blue-500 dark:text-blue-400 mb-2" />
+              )}
               <div className="text-xs font-semibold text-gray-700 dark:text-gray-200">
-                {i + 1}. {s.label}
+                {compact ? (
+                  s.label
+                ) : (
+                  <>
+                    {i + 1}. {s.label}
+                  </>
+                )}
               </div>
             </div>
           )
