@@ -29,6 +29,7 @@ import {
 } from '../../../components/print/GradingMarksDocument'
 import { OverlayPrintDocument } from '../../../components/print/OverlayPrintDocument'
 import { PrintOverlay } from '../../../components/print/PrintOverlay'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { useIpcSubscription } from '../../../hooks/useIpcSubscription'
 import { tr, useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
@@ -133,6 +134,9 @@ export function TaskDetail({
   const [confirmReplace, setConfirmReplace] = useState(false)
   const [progress, setProgress] = useState<GradingProgressEvent | null>(null)
   const [reviewingPaperId, setReviewingPaperId] = useState<string | null>(null)
+  // 紧凑布局: 头部操作分主次, 次操作点「更多操作」才展开 (ADR 0024)
+  const compact = useCompactLayout()
+  const [moreOpen, setMoreOpen] = useState(false)
   // 试卷那一节: 批完汇报卡的「去试卷表处理」滚到这里
   const papersRef = useRef<HTMLElement>(null)
   // 本班名单为空时教师显式选择「显示全校」;默认严格限定本班,不再静默回退全校
@@ -374,207 +378,262 @@ export function TaskDetail({
     setReviewingPaperId(null)
   }
 
-  return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* 头部: 名称 + 状态徽章 + 操作 */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-white/[0.06]">
-        <button
-          type="button"
-          onClick={onClose}
-          className={cn(btnStyle('ghost'), '!px-2')}
-          aria-label={t('page.grading.detail.back')}
+  // 头部的操作各写一份, 两种布局共用: 桌面全排在头部 (顺序见 return 里);
+  // 紧凑布局分主次 —— 主操作留在头部, 次操作与删除收进「更多操作」(ADR 0024)
+  const markReadyButton = task.status === 'draft' && task.papers.length > 0 && (
+    <button
+      type="button"
+      onClick={() => void onSetStatus(task.id, 'ready')}
+      disabled={busy}
+      className={btnStyle('primary')}
+    >
+      {t('page.grading.detail.markReady')}
+    </button>
+  )
+  const backToDraftButton = task.status === 'ready' && (
+    <button
+      type="button"
+      onClick={() => void onSetStatus(task.id, 'draft')}
+      disabled={busy}
+      className={btnStyle('secondary')}
+    >
+      {t('page.grading.detail.backToDraft')}
+    </button>
+  )
+  const runButton = canRun && (
+    <button
+      type="button"
+      onClick={() => void onRunGrading(task.id, roster)}
+      disabled={busy}
+      className={btnStyle('primary')}
+    >
+      {task.status === 'review' && failedCount > 0
+        ? t('page.grading.run.retryFailed')
+        : t('page.grading.run.start')}
+    </button>
+  )
+  const abortButton = running && (
+    <button
+      type="button"
+      onClick={() => void onAbortGrading(task.id)}
+      disabled={busy}
+      className={btnStyle('danger')}
+    >
+      {t('page.grading.run.abort')}
+    </button>
+  )
+  const reviewButton = reviewable && (
+    <button
+      type="button"
+      onClick={() => setReviewingPaperId(reviewablePapers[0]?.id ?? null)}
+      data-testid="grading-review-open"
+      className={btnStyle('primary')}
+    >
+      {t('page.grading.review.open')}
+    </button>
+  )
+  const exportGroup = reviewablePapers.length > 0 && (
+    <>
+      <button
+        type="button"
+        onClick={() => void marksPrint.printPapers(task, reviewablePapers, printOrder)}
+        disabled={busy || marksPrint.loading}
+        className={btnStyle('secondary')}
+        title={t('page.grading.exportMarksTitle', '把卷面批注与得分导出为可打印 PDF')}
+      >
+        {marksPrint.loading
+          ? t('page.grading.exportMarksLoading', '正在准备打印…')
+          : t('page.grading.exportMarks', '导出批阅痕迹')}
+      </button>
+      <label
+        className="flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300"
+        title={t('page.grading.printOrder.title', '导出/连打时的试卷顺序(按姓名发卷或按上传顺序)')}
+      >
+        {t('page.grading.printOrder.label', '打印顺序')}
+        <select
+          value={printOrder}
+          onChange={(e) => setPrintOrder(e.target.value as PrintOrder)}
+          disabled={busy || marksPrint.loading}
+          className="min-w-0 cursor-pointer bg-transparent font-medium outline-none"
         >
-          ←
-        </button>
-        {/* 窄屏(紧凑布局)下标题按内容宽度占位: 放不下的是后面的徽标和按钮,它们换行,
+          <option value="name-asc">{t('page.grading.printOrder.nameAsc', '姓名升序')}</option>
+          <option value="name-desc">{t('page.grading.printOrder.nameDesc', '姓名降序')}</option>
+          <option value="upload-asc">{t('page.grading.printOrder.uploadAsc', '上传顺序')}</option>
+        </select>
+      </label>
+      <button
+        type="button"
+        onClick={() => void exportSummaryCsv()}
+        disabled={busy || marksPrint.exportingCsv}
+        className={btnStyle('secondary')}
+        title={
+          homework
+            ? t(
+                'page.grading.exportCsv.homeworkTitle',
+                '已交/未交、按题情况、订正清单与讲评建议导出为 CSV(Excel 直开)',
+              )
+            : t(
+                'page.grading.exportCsv.title',
+                '逐题得分/总分/批语与班级统计导出为 CSV(Excel 直开)',
+              )
+        }
+      >
+        {marksPrint.exportingCsv
+          ? t('page.grading.exportCsv.doing', '导出中…')
+          : homework
+            ? t('page.grading.exportCsv.homeworkLabel', '导出作业汇总')
+            : t('page.grading.exportCsv.label', '导出成绩汇总')}
+      </button>
+    </>
+  )
+  // 日常作业不发布成绩(只出作业汇总),所以没有发布按钮
+  const publishButton = !homework &&
+    (task.status === 'review' || task.status === 'published') &&
+    reviewablePapers.length > 0 && (
+      <button
+        type="button"
+        onClick={() => void onPublish(task.id)}
+        disabled={busy}
+        className={btnStyle('primary')}
+      >
+        {task.status === 'published' ? t('page.grading.republish') : t('page.grading.publish')}
+      </button>
+    )
+  const unpublishButton = task.status === 'published' && (
+    <button
+      type="button"
+      onClick={() => void onSetStatus(task.id, 'review')}
+      disabled={busy}
+      className={btnStyle('secondary')}
+      title={t('page.grading.unpublishTitle')}
+    >
+      {t('page.grading.unpublish')}
+    </button>
+  )
+  const deleteControl = confirmDelete ? (
+    <span className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={async () => {
+          const ok = await onDeleteTask(task.id)
+          if (ok) onClose()
+        }}
+        disabled={busy}
+        className={btnStyle('danger')}
+      >
+        {t('common.confirm')}
+      </button>
+      <button type="button" onClick={() => setConfirmDelete(false)} className={btnStyle('ghost')}>
+        {t('common.cancel')}
+      </button>
+    </span>
+  ) : (
+    <button
+      type="button"
+      onClick={() => setConfirmDelete(true)}
+      className={cn(btnStyle('ghost'), 'text-red-500')}
+    >
+      {t('page.grading.detail.delete')}
+    </button>
+  )
+  const headerTitle = (
+    <>
+      <button
+        type="button"
+        onClick={onClose}
+        className={cn(btnStyle('ghost'), '!px-2', compact && 'min-w-10')}
+        aria-label={t('page.grading.detail.back')}
+      >
+        ←
+      </button>
+      {/* 窄屏(紧凑布局)下标题按内容宽度占位: 放不下的是后面的徽标和按钮,它们换行,
             标题不被挤成一个字;超长标题留在返回键这一行里截断。
             宽屏下标题至少占十个字宽: 操作按钮多(重试失败 / 复核 / 导出 / 发布…)时同样让按钮换行,
             1384 宽的窗口里它曾被挤成「1…」 */}
-        <h2 className="flex-1 truncate text-sm font-semibold max-md:max-w-[calc(100%-3rem)] max-md:flex-auto md:min-w-[10rem]">
-          {task.name}
-        </h2>
-        {homework && (
-          <span className="rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800 dark:bg-teal-500/15 dark:text-teal-200">
-            {t('page.grading.kind.homework', '日常作业')}
-          </span>
-        )}
-        <span
-          className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLS[task.status]}`}
-        >
-          {t(TASK_STATUS_KEYS[task.status])}
+      <h2 className="flex-1 truncate text-sm font-semibold max-md:max-w-[calc(100%-3rem)] max-md:flex-auto md:min-w-[10rem]">
+        {task.name}
+      </h2>
+      {homework && (
+        <span className="rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800 dark:bg-teal-500/15 dark:text-teal-200">
+          {t('page.grading.kind.homework', '日常作业')}
         </span>
-        {task.status === 'draft' && task.papers.length > 0 && (
-          <button
-            type="button"
-            onClick={() => void onSetStatus(task.id, 'ready')}
-            disabled={busy}
-            className={btnStyle('primary')}
-          >
-            {t('page.grading.detail.markReady')}
-          </button>
-        )}
-        {task.status === 'ready' && (
-          <button
-            type="button"
-            onClick={() => void onSetStatus(task.id, 'draft')}
-            disabled={busy}
-            className={btnStyle('secondary')}
-          >
-            {t('page.grading.detail.backToDraft')}
-          </button>
-        )}
-        {canRun && (
-          <button
-            type="button"
-            onClick={() => void onRunGrading(task.id, roster)}
-            disabled={busy}
-            className={btnStyle('primary')}
-          >
-            {task.status === 'review' && failedCount > 0
-              ? t('page.grading.run.retryFailed')
-              : t('page.grading.run.start')}
-          </button>
-        )}
-        {running && (
-          <button
-            type="button"
-            onClick={() => void onAbortGrading(task.id)}
-            disabled={busy}
-            className={btnStyle('danger')}
-          >
-            {t('page.grading.run.abort')}
-          </button>
-        )}
-        {reviewable && (
-          <button
-            type="button"
-            onClick={() => setReviewingPaperId(reviewablePapers[0]?.id ?? null)}
-            className={btnStyle('primary')}
-          >
-            {t('page.grading.review.open')}
-          </button>
-        )}
-        {reviewablePapers.length > 0 && (
-          <>
+      )}
+      <span
+        className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLS[task.status]}`}
+      >
+        {t(TASK_STATUS_KEYS[task.status])}
+      </span>
+    </>
+  )
+  return (
+    <div className="flex h-full flex-col overflow-hidden">
+      {/* 头部: 名称 + 状态徽章 + 操作。紧凑布局下标题一行、主操作一行, 次操作点「更多操作」才展开 (ADR 0024) */}
+      {compact ? (
+        <div
+          data-testid="grading-detail-header"
+          className="space-y-2 border-b border-gray-200 px-4 py-3 dark:border-white/[0.06]"
+        >
+          <div className="flex items-center gap-2">{headerTitle}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            {markReadyButton}
+            {runButton}
+            {abortButton}
+            {reviewButton}
+            {publishButton}
             <button
               type="button"
-              onClick={() => void marksPrint.printPapers(task, reviewablePapers, printOrder)}
-              disabled={busy || marksPrint.loading}
-              className={btnStyle('secondary')}
-              title={t('page.grading.exportMarksTitle', '把卷面批注与得分导出为可打印 PDF')}
-            >
-              {marksPrint.loading
-                ? t('page.grading.exportMarksLoading', '正在准备打印…')
-                : t('page.grading.exportMarks', '导出批阅痕迹')}
-            </button>
-            <label
-              className="flex items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300"
-              title={t(
-                'page.grading.printOrder.title',
-                '导出/连打时的试卷顺序(按姓名发卷或按上传顺序)',
-              )}
-            >
-              {t('page.grading.printOrder.label', '打印顺序')}
-              <select
-                value={printOrder}
-                onChange={(e) => setPrintOrder(e.target.value as PrintOrder)}
-                disabled={busy || marksPrint.loading}
-                className="cursor-pointer bg-transparent font-medium outline-none"
-              >
-                <option value="name-asc">{t('page.grading.printOrder.nameAsc', '姓名升序')}</option>
-                <option value="name-desc">
-                  {t('page.grading.printOrder.nameDesc', '姓名降序')}
-                </option>
-                <option value="upload-asc">
-                  {t('page.grading.printOrder.uploadAsc', '上传顺序')}
-                </option>
-              </select>
-            </label>
-            <button
-              type="button"
-              onClick={() => void exportSummaryCsv()}
-              disabled={busy || marksPrint.exportingCsv}
-              className={btnStyle('secondary')}
-              title={
-                homework
-                  ? t(
-                      'page.grading.exportCsv.homeworkTitle',
-                      '已交/未交、按题情况、订正清单与讲评建议导出为 CSV(Excel 直开)',
-                    )
-                  : t(
-                      'page.grading.exportCsv.title',
-                      '逐题得分/总分/批语与班级统计导出为 CSV(Excel 直开)',
-                    )
-              }
-            >
-              {marksPrint.exportingCsv
-                ? t('page.grading.exportCsv.doing', '导出中…')
-                : homework
-                  ? t('page.grading.exportCsv.homeworkLabel', '导出作业汇总')
-                  : t('page.grading.exportCsv.label', '导出成绩汇总')}
-            </button>
-          </>
-        )}
-        {/* 日常作业不发布成绩(只出作业汇总),所以没有发布按钮 */}
-        {!homework &&
-          (task.status === 'review' || task.status === 'published') &&
-          reviewablePapers.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void onPublish(task.id)}
-              disabled={busy}
-              className={btnStyle('primary')}
-            >
-              {task.status === 'published'
-                ? t('page.grading.republish')
-                : t('page.grading.publish')}
-            </button>
-          )}
-        {task.status === 'published' && (
-          <button
-            type="button"
-            onClick={() => void onSetStatus(task.id, 'review')}
-            disabled={busy}
-            className={btnStyle('secondary')}
-            title={t('page.grading.unpublishTitle')}
-          >
-            {t('page.grading.unpublish')}
-          </button>
-        )}
-        {confirmDelete ? (
-          <span className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={async () => {
-                const ok = await onDeleteTask(task.id)
-                if (ok) onClose()
+              onClick={() => {
+                // 删除的两段式确认 (确认 / 取消) 就在下面那一块里: 确认框开着时收起它 = 作废这次确认。
+                // 不收起的话这个按钮像失灵了; 收起了却留着开着的确认框, 下次一开就是「确认」。
+                if (confirmDelete) setConfirmDelete(false)
+                setMoreOpen((open) => !open)
               }}
-              disabled={busy}
-              className={btnStyle('danger')}
+              aria-expanded={moreOpen}
+              aria-controls="grading-detail-more-actions"
+              data-testid="grading-detail-more-toggle"
+              className={btnStyle('secondary')}
             >
-              {t('common.confirm')}
+              {moreOpen
+                ? t('page.grading.detail.lessActions', '收起操作')
+                : t('page.grading.detail.moreActions', '更多操作')}
             </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(false)}
-              className={btnStyle('ghost')}
+          </div>
+          {moreOpen && (
+            <div
+              id="grading-detail-more-actions"
+              data-testid="grading-detail-more-actions"
+              className="flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 p-2 dark:bg-white/[0.04]"
             >
-              {t('common.cancel')}
-            </button>
-          </span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(true)}
-            className={cn(btnStyle('ghost'), 'text-red-500')}
-          >
-            {t('page.grading.detail.delete')}
-          </button>
-        )}
-      </div>
+              {backToDraftButton}
+              {exportGroup}
+              {unpublishButton}
+              {deleteControl}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div
+          data-testid="grading-detail-header"
+          className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-white/[0.06]"
+        >
+          {headerTitle}
+          {markReadyButton}
+          {backToDraftButton}
+          {runButton}
+          {abortButton}
+          {reviewButton}
+          {exportGroup}
+          {publishButton}
+          {unpublishButton}
+          {deleteControl}
+        </div>
+      )}
 
       <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
         {/* 元信息 */}
+        {/* 带下拉的几块 (班级 / 批改口径 / 批改模式) 要能收缩, 放不下时下拉换到标签下一行:
+            下拉的宽度跟着最长那个选项走, 英文界面 375 宽时「Grading strategy」那一块宽 367 像素、右边超出面板;
+            硬挤在一行里选中的文字会被裁。中文手机上与桌面都放得下, 不变。 */}
         <div className="flex flex-wrap items-center gap-1.5">
           {metaChip(t('page.grading.task.semester'), task.semester)}
           {metaChip(t('page.grading.task.date'), task.examDate)}
@@ -582,7 +641,7 @@ export function TaskDetail({
             metaChip(t('page.grading.task.class'), task.className)
           ) : (
             <label
-              className="flex items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300"
+              className="flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300"
               title={t(
                 'page.grading.task.classScopeTitle',
                 '试卷归属与姓名识别默认只用该班级在读学生；不选则用全校名单',
@@ -599,7 +658,7 @@ export function TaskDetail({
                   })
                 }}
                 disabled={busy}
-                className="cursor-pointer bg-transparent font-medium outline-none"
+                className="min-w-0 cursor-pointer bg-transparent font-medium outline-none"
               >
                 <option value="">{t('page.grading.task.classAll', '全校名单')}</option>
                 {classOptions.map((c) => (
@@ -629,7 +688,7 @@ export function TaskDetail({
             metaChip(t('page.grading.mode.label'), t(TASK_MODE_KEYS[gradingMode]))
           ) : (
             <label
-              className="flex items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300"
+              className="flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300"
               title={t(
                 'page.grading.mode.title',
                 '给分松紧口径，影响 AI 批改的扣分尺度；改动后对之后的批改/重改生效',
@@ -640,7 +699,7 @@ export function TaskDetail({
                 value={gradingMode}
                 onChange={(e) => void onUpdateTask(task.id, { gradingMode: e.target.value })}
                 disabled={busy}
-                className="cursor-pointer bg-transparent font-medium outline-none"
+                className="min-w-0 cursor-pointer bg-transparent font-medium outline-none"
               >
                 <option value="normal">{t('page.grading.mode.normal', '正常')}</option>
                 <option value="strict">{t('page.grading.mode.strict', '严格')}</option>
@@ -652,7 +711,7 @@ export function TaskDetail({
             metaChip(t('page.grading.strategy.label'), t(TASK_STRATEGY_KEYS[gradingStrategy]))
           ) : (
             <label
-              className="flex items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300"
+              className="flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300"
               title={t(
                 'page.grading.strategy.title',
                 '批改流程档位：调用次数与准确率的权衡；改动后对之后的批改/重改生效',
@@ -665,7 +724,7 @@ export function TaskDetail({
                   extremeGate.requestChange(e.target.value as typeof gradingStrategy)
                 }
                 disabled={busy}
-                className="cursor-pointer bg-transparent font-medium outline-none"
+                className="min-w-0 cursor-pointer bg-transparent font-medium outline-none"
               >
                 <option value="fast">{t('page.grading.strategy.fast', '快改 · 整卷一次')}</option>
                 <option value="standard">

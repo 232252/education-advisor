@@ -191,42 +191,46 @@ export function GradingPage() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <PageHeader
-        title={t('page.grading.title')}
-        subtitle={t('page.grading.subtitle')}
-        actions={
-          <>
-            <button
-              type="button"
-              onClick={() => void grading.loadTasks()}
-              aria-label={t('common.refresh')}
-              className={btnStyle('ghost')}
-            >
-              {t('common.refresh')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setAutopilotOpen(true)}
-              title={t(
-                'page.grading.autopilot.actionTitle',
-                '选好作业交给 AI：建任务、认标准、认人、开批，批完通知你',
-              )}
-              className={btnStyle('secondary')}
-              data-testid="grading-autopilot-open"
-            >
-              {t('page.grading.autopilot.title', '完全交给 AI')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              aria-label={t('page.grading.add')}
-              className={btnStyle('primary')}
-            >
-              + {t('page.grading.add')}
-            </button>
-          </>
-        }
-      />
+      {/* 紧凑布局下选了任务就不出页头: 详情头部自带返回与标题, 页头叠在上面要占约 170 像素 (ADR 0024) */}
+      {!(compact && grading.detail) && (
+        <PageHeader
+          title={t('page.grading.title')}
+          subtitle={t('page.grading.subtitle')}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => void grading.loadTasks()}
+                aria-label={t('common.refresh')}
+                className={btnStyle('ghost')}
+              >
+                {t('common.refresh')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutopilotOpen(true)}
+                title={t(
+                  'page.grading.autopilot.actionTitle',
+                  '选好作业交给 AI：建任务、认标准、认人、开批，批完通知你',
+                )}
+                className={btnStyle('secondary')}
+                data-testid="grading-autopilot-open"
+              >
+                {t('page.grading.autopilot.title', '完全交给 AI')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                aria-label={t('page.grading.add')}
+                data-testid="grading-create-open"
+                className={btnStyle('primary')}
+              >
+                + {t('page.grading.add')}
+              </button>
+            </>
+          }
+        />
+      )}
 
       {/* 反馈条 */}
       {grading.errorMsg && (

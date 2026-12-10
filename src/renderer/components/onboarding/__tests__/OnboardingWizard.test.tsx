@@ -8,6 +8,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const navigate = vi.fn()
+const layoutState = vi.hoisted(() => ({ compact: false }))
+vi.mock('../../../hooks/useCompactLayout', () => ({
+  useCompactLayout: () => layoutState.compact,
+}))
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
   return { ...actual, useNavigate: () => navigate }
@@ -66,6 +70,7 @@ beforeEach(() => {
   agentListMock.mockResolvedValue([])
   agentToggleMock.mockResolvedValue({ success: true })
   listProvidersMock.mockResolvedValue([{ id: 'openai', hasApiKey: true }])
+  layoutState.compact = false
   setupApi()
 })
 
@@ -80,6 +85,39 @@ describe('OnboardingWizard — 触发检测', () => {
     await waitFor(() => {
       expect(screen.getByText('欢迎使用 Education Advisor')).toBeDefined()
     })
+  })
+
+  // 手机 (390 宽) 上三张卡片并排, 每张扣掉留白只有 61 像素: 「1. 创建班级」被折成「1. 创建班 / 级」,
+  // 「3. 启用 Agent」折起来还会把「启用」拆开 (浏览器不知道中文词的边界)。
+  // 紧凑布局下序号挪到图标的角标上, 文字只剩「创建班级」——放得下。
+  it('欢迎页步骤卡片: 桌面上序号在文字里', async () => {
+    layoutState.compact = false
+    renderWizard()
+    await waitFor(() => {
+      expect(screen.getByText('欢迎使用 Education Advisor')).toBeDefined()
+    })
+    expect(screen.getByText('1. 创建班级')).toBeDefined()
+    expect(screen.getByText('3. 启用 Agent')).toBeDefined()
+    expect(screen.queryByText('创建班级')).toBeNull()
+    expect(screen.queryByText('1')).toBeNull()
+  })
+
+  it('欢迎页步骤卡片: 紧凑布局下序号在图标的角标上, 文字不带序号', async () => {
+    layoutState.compact = true
+    renderWizard()
+    await waitFor(() => {
+      expect(screen.getByText('欢迎使用 Education Advisor')).toBeDefined()
+    })
+    expect(screen.queryByText('1. 创建班级')).toBeNull()
+    for (const label of ['创建班级', '添加学生', '启用 Agent']) {
+      expect(screen.getByText(label), label).toBeDefined()
+    }
+    // 角标是圆的, 压在图标右上角
+    for (const n of [1, 2, 3]) {
+      const badge = screen.getByText(String(n))
+      expect(badge.className).toMatch(/\brounded-full\b/)
+      expect(badge.parentElement?.querySelector('svg')).not.toBeNull()
+    }
   })
 
   it('已有完成标记 → 不渲染', async () => {
