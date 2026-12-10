@@ -1123,6 +1123,18 @@ async function run(): Promise<Record<string, unknown>> {
   })
   assert.equal(win.webContents.getLastWebPreferences().preload, undefined)
   assert.equal(win.webContents.getLastWebPreferences().nodeIntegration, false)
+  // 下面的冒烟 (rendererUiSmoke) 找的是桌面外壳的侧边栏。窗口按外框 1100×800 建, 扣掉边框后内容区剩多少取决于
+  // runner 的窗口边框; 紧凑布局的断点已提到 1023px (ADR 0025), 内容区一旦不到 1024, 侧边栏就不在了。
+  // 先把「外框换算出来的内容区」记进日志 (取证用), 再赶在页面开始加载之前把内容区钉成桌面窗口的尺寸
+  // (建好之后再改尺寸会和页面加载抢先后, 所以放在 loadURL 之前)。
+  console.log(`${marker}: same-origin window built as 1100x800 outer -> content ${win.getContentSize().join('x')} before pinning`)
+  win.setContentSize(1100, 800)
+  const pinnedContentSize = win.getContentSize()
+  assert.deepEqual(
+    pinnedContentSize,
+    [1100, 800],
+    `${marker}: same-origin window must be pinned to a desktop-sized 1100x800 content area before load (got ${pinnedContentSize.join('x')})`,
+  )
   win.webContents.on('console-message', (event) => {
     const message = String(event.message || '')
     if (isErrorLevel(event.level)) rendererErrors.push(message)
@@ -1621,7 +1633,21 @@ async function run(): Promise<Record<string, unknown>> {
         return null;
       };
       const out = {};
-      const entry = document.querySelector('aside [data-testid="remote-access-entry"]');
+      // 侧边栏里的入口要等: 外壳与能力位 (网关 hello 之后才有) 有一样还没到, 这个查询就是 null。
+      // 以前不等、直接取 —— 没等到只剩一句「Cannot read properties of null (reading 'querySelector')」,
+      // 看不出是外壳不对 (内容区太窄、走了紧凑布局) 还是还没渲染出来。
+      const entry = await until(() => document.querySelector('aside [data-testid="remote-access-entry"]'), 30000);
+      if (!entry) {
+        out.entryMissing = {
+          innerWidth,
+          innerHeight,
+          viewport: document.documentElement.dataset.viewport ?? null,
+          sidebar: Boolean(document.querySelector('aside nav')),
+          tabbar: Boolean(document.querySelector('[data-testid="compact-tabbar"]')),
+          hash: location.hash,
+        };
+        return out;
+      }
       out.entryFirstInToolRow = Boolean(entry && entry.parentElement && entry.parentElement.firstElementChild === entry);
       entry.querySelector('button').click();
       const panel = await until(() => document.querySelector('[data-testid="remote-access-panel"]'), 8000);

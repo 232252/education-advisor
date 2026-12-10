@@ -57,6 +57,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   分栏 3 条、模型选择器 4 条、密钥输入 4 条、批改页 1 条（平板转屏任务详情不重挂载）；原 `compact-shell.test.tsx` 的 5 条并进
   外壳那份用例，文件删掉。变异检查 26 条全部杀掉（跑前跑后 `src` 与 `tests` 的指纹一致）；另把外壳改成「只在 768 以下才走紧凑布局」
   跑启动探针，红在「1023px 视口必须用紧凑外壳」上——断点两侧的断言与新加的平板视口看得见。
+- **CI 第一轮照出来的**：Windows runner 上启动探针红在渲染层冒烟（取不到侧边栏里的入口，只剩一句类型错误）；
+  同一份代码在本机与另外两个平台的 runner 上是绿的。冒烟改成等入口、超时带诊断，探针窗口的桌面尺寸写成断言。
 - **全量门禁**：全量 1209 个测试文件 / 10022 条通过（另 11 条跳过、2 个文件跳过），私有临时目录残留 0；typecheck / lint / doc:check /
   ipc:contract / prompt:lint / privacy:gate / build 绿；check:bundle 绿（入口 405.3KB / 上限 410.2KB，没有涨）；`verify:webui:boot` PASS——
   紧凑布局 14 条路由 × 3 个视口（390×844、375×667、820×1180 平板竖屏）加抽屉与详情共 57 屏，内容区最窄 100%、页面都撑满内容区高度；
