@@ -9,8 +9,17 @@
 // =============================================================
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EAAStudent, GradingTask } from '../../../../src/shared/types'
+
+// 紧凑布局缺省关着 (与没有 matchMedia 的环境一致); 标题那两条用例自己切
+const layout = vi.hoisted(() => ({ compact: false }))
+vi.mock('../../../../src/renderer/hooks/useCompactLayout', () => ({
+  useCompactLayout: () => layout.compact,
+}))
+afterEach(() => {
+  layout.compact = false
+})
 
 const mocks = vi.hoisted(() => ({
   progressCb: null as null | ((event: unknown) => void),
@@ -241,18 +250,23 @@ describe('TaskDetail — 日常作业模式', () => {
     expect(screen.queryByRole('button', { name: '添加作业要求' })).toBeNull()
   })
 
-  it('窄屏下标题按内容宽度占位,不被徽标和按钮挤成一个字', () => {
+  it('紧凑布局下标题按内容宽度占位,不被徽标和按钮挤成一个字', () => {
+    // 平板竖屏也是紧凑布局 (ADR 0025): 这条窄屏写法跟着 useCompactLayout 走, 不借 Tailwind 的 md 断点
+    layout.compact = true
     setup(taskOf({ kind: 'homework' }))
     const title = screen.getByRole('heading', { name: '练习册第 12 页' })
-    expect(title.className).toContain('max-md:flex-auto')
+    expect(title.className.split(/\s+/)).toContain('flex-auto')
     // 超长标题在这一行内截断(留出返回键的位置),不把后面的徽标顶出去
-    expect(title.className).toContain('max-md:max-w-[calc(100%-3rem)]')
+    expect(title.className.split(/\s+/)).toContain('max-w-[calc(100%-3rem)]')
+    expect(title.className).not.toContain('min-w-[10rem]')
   })
 
-  it('宽屏下标题至少占十个字宽: 操作按钮多时让按钮换行, 不把标题挤成「1…」', () => {
+  it('桌面布局下标题至少占十个字宽: 操作按钮多时让按钮换行, 不把标题挤成「1…」', () => {
     setup(taskOf({ kind: 'homework' }))
     const title = screen.getByRole('heading', { name: '练习册第 12 页' })
-    expect(title.className.split(/\s+/)).toContain('md:min-w-[10rem]')
+    expect(title.className.split(/\s+/)).toContain('min-w-[10rem]')
+    expect(title.className.split(/\s+/)).not.toContain('flex-auto')
+    expect(title.className).not.toContain('max-w-[calc(100%-3rem)]')
   })
 
   it('复核态改标准: 先出现确认,确认后才走换标准重批', () => {

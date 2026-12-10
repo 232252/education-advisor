@@ -16,14 +16,16 @@
   pointer-events: none;
 }
 
-/* 紧凑布局 (ADR 0015): 贴屏幕右上角的 toast 正好压住外壳顶栏的按钮与标题, 而且宽度接近整屏。
-   挪到顶栏 (48px) 下面、两侧留边; --ea-vv-top 是页面被放大时可视视口的偏移。 */
-@media (max-width: 767px) {
+/* 紧凑布局 (ADR 0015; 断点提到 1023px 见 ADR 0025): 贴屏幕右上角的 toast 正好压住外壳顶栏的按钮与标题, 而且宽度接近整屏。
+   挪到顶栏 (48px) 下面、两侧留边; --ea-vv-top 是页面被放大时可视视口的偏移。
+   最宽 24rem: 手机上照旧接近整屏 (390 宽的屏是 366px, 还没到这条线);
+   平板竖屏上靠右停在顶栏下面, 不铺成近 800px 的长条把页头整行盖住。 */
+@media (max-width: 1023px) {
   .toast-container {
     top: calc(var(--ea-vv-top, 0px) + 3.5rem);
     right: 12px;
-    left: 12px;
-    max-width: none;
+    width: calc(100% - 24px);
+    max-width: 24rem;
   }
 }
 

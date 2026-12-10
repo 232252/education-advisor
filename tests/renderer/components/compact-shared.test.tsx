@@ -160,3 +160,56 @@ describe('桌面布局下这些共用件保持原样', () => {
     expect(screen.queryByTestId('split-pane-stacked')).toBeNull()
   })
 })
+
+describe('SplitPane — 左栏不显示 (紧凑布局下选了详情就整屏看详情, ADR 0025)', () => {
+  const pane = (hideLeft: boolean) => (
+    <SplitPane storageKey="test.split.hide" defaultRatio={0.38} hideLeft={hideLeft}>
+      <p>左栏</p>
+      <p>右栏</p>
+    </SplitPane>
+  )
+  /** 根下三个盒子的类名: 左栏、分隔条、右栏 */
+  const boxes = (container: HTMLElement): string[][] =>
+    [...(container.firstElementChild?.children ?? [])].map((el) => el.className.split(/\s+/))
+
+  it('紧凑布局: 右栏独占, 左栏与分隔条藏着, 不上下堆叠', () => {
+    layout.compact = true
+    const { container } = render(pane(true))
+    expect(screen.queryByTestId('split-pane-stacked')).toBeNull()
+    const [left, separator, right] = boxes(container)
+    expect(left).toContain('hidden')
+    expect(separator).toContain('hidden')
+    expect(right).toEqual(['min-w-0', 'flex-1', 'overflow-hidden'])
+    // 藏起来的左栏不占宽度, 分隔条不进 Tab 序
+    const [leftBox, separatorBox] = [...(container.firstElementChild?.children ?? [])]
+    expect((leftBox as HTMLElement).getAttribute('style')).toBeNull()
+    expect(separatorBox.getAttribute('tabindex')).toBe('-1')
+  })
+
+  it('跨过断点 (平板转屏): 外壳换回去, 右栏还是原来那个元素、还在原来的位置上', () => {
+    layout.compact = true
+    const { container, rerender } = render(pane(true))
+    const rightBefore = screen.getByText('右栏').parentElement
+    layout.compact = false
+    rerender(pane(false))
+    expect(screen.getByText('右栏').parentElement).toBe(rightBefore)
+    expect(screen.getByText('右栏').parentElement?.parentElement).toBe(container.firstElementChild)
+    const [left, separator] = boxes(container)
+    expect(left).not.toContain('hidden')
+    expect(separator).not.toContain('hidden')
+  })
+
+  it('桌面布局的结构与类名钉住 (不给 hideLeft 时逐字节不变)', () => {
+    layout.compact = false
+    const { container } = render(pane(false))
+    const root = container.firstElementChild as HTMLElement
+    expect(root.className).toBe('flex min-w-0 overflow-hidden')
+    const [left, separator, right] = boxes(container)
+    expect(left.join(' ')).toBe('min-w-0 shrink-0 overflow-hidden')
+    expect(right.join(' ')).toBe('min-w-0 flex-1 overflow-hidden')
+    expect(separator.join(' ')).toBe(
+      'w-1.5 shrink-0 cursor-col-resize bg-gray-200 transition-colors hover:bg-blue-300 dark:bg-white/[0.08] dark:hover:bg-blue-500/50',
+    )
+    expect(separator).not.toContain('hidden')
+  })
+})

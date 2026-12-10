@@ -167,6 +167,11 @@ async function main() {
     const narrowest = compact.pages.reduce((worst, page) => (page.contentRatio < worst.contentRatio ? page : worst), compact.pages[0])
     const shortest = compact.pages.reduce((worst, page) => ((page.contentHeightRatio ?? 1) < (worst.contentHeightRatio ?? 1) ? page : worst), compact.pages[0])
     console.log(`[webui-boot-probe] compact layout: PASS (${compact.routes.length} routes x ${compact.viewports.length} viewports [${compact.viewports.map((pair) => pair.join('x')).join(', ')}] + drawers/details = ${compact.pages.length} screens; narrowest content ${narrowest.name} ${(narrowest.contentRatio * 100).toFixed(1)}%; shortest page ${shortest.name} ${((shortest.contentHeightRatio ?? 1) * 100).toFixed(0)}% of the content area height; screenshots=${compact.screenshots})`)
+    // 断点两侧 (ADR 0025): 父进程再认一遍, 不只信探针自己那句断言
+    const breakpoint = result.browser.viewports
+    assert(breakpoint?.tabletPortrait?.shell === 'compact', `Parent check: ${breakpoint?.tabletPortrait?.width}px viewport (widest tablet portrait) did not use the compact shell`)
+    assert(breakpoint?.narrowestDesktop?.shell === 'desktop', `Parent check: ${breakpoint?.narrowestDesktop?.width}px viewport (desktop window minimum width) did not use the desktop shell`)
+    console.log(`[webui-boot-probe] compact breakpoint: PASS (${breakpoint.tabletPortrait.compactQuery}; ${breakpoint.tabletPortrait.width}x${breakpoint.tabletPortrait.height} -> compact shell, ${breakpoint.narrowestDesktop.width}x${breakpoint.narrowestDesktop.height} -> desktop shell)`)
     console.log(`[webui-boot-probe] backup ZIP: PASS (${result.business.backupZip.bytes} bytes, header=${result.business.backupZip.header.map((byte) => byte.toString(16).padStart(2, '0')).join(' ')})`)
     console.log('[webui-boot-probe] default internal-host-uploads + sys:read-file: PASS (opaque path, content matched, no host path)')
     const helloObserver = result.business.rendererHelloSnapshot.observer

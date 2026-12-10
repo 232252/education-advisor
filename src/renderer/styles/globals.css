@@ -395,10 +395,11 @@ body {
   }
 }
 
-/* ─── 紧凑布局（视口窄于 768px：手机经远程访问、窄窗口里的浏览器）───
- * 断点与 hooks/useCompactLayout、verify:webui:boot 的判据是同一条，改要三处一起改。
- * 桌面窗口最窄 1024px，走不到这段（ADR 0015）。本段不在 @layer 里，盖得过 Tailwind 的工具类。 */
-@media (max-width: 767px) {
+/* ─── 紧凑布局（视口窄于 1024px：手机经远程访问、平板竖屏、窄窗口里的浏览器）───
+ * 断点与 hooks/useCompactLayout、ToastContainer.css 是同一条，改要一起改。
+ * 桌面窗口最窄 1024px，走不到这段（ADR 0015；断点从 767px 提到 1023px 见 ADR 0025）。
+ * 本段不在 @layer 里，盖得过 Tailwind 的工具类。 */
+@media (max-width: 1023px) {
   html {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;

@@ -18,6 +18,11 @@ interface SplitPaneProps {
   minRatio?: number
   maxRatio?: number
   className?: string
+  /**
+   * 左栏不显示 (紧凑布局下选了详情就整屏看详情)。左右两栏与分隔条都还在, 只是左栏与分隔条藏起来 ——
+   * 右栏在两种布局下是同一个元素、在同一个位置上, 跨过断点 (平板转屏) 时它里面的东西不重挂载 (ADR 0025)。
+   */
+  hideLeft?: boolean
   /** 恰好两栏: [左, 右] */
   children: [ReactNode, ReactNode]
 }
@@ -48,6 +53,7 @@ export function SplitPane({
   minRatio = 0.2,
   maxRatio = 0.8,
   className,
+  hideLeft = false,
   children,
 }: SplitPaneProps) {
   const { t } = useT()
@@ -98,8 +104,9 @@ export function SplitPane({
     }
   }, [dragging, ratio, storageKey])
 
-  // 紧凑布局（窄于 768px）：左右分栏放不下，也拖不动——改成上下堆叠、整页滚动
-  if (compact) {
+  // 紧凑布局（窄于 1024px）：左右分栏放不下，也拖不动——改成上下堆叠、整页滚动。
+  // 左栏本来就藏着 (hideLeft) 的不堆叠: 走下面的结构, 右栏才与桌面布局是同一个元素
+  if (compact && !hideLeft) {
     return (
       <div
         ref={containerRef}
@@ -115,7 +122,10 @@ export function SplitPane({
 
   return (
     <div ref={containerRef} className={cn('flex min-w-0 overflow-hidden', className)}>
-      <div className="min-w-0 shrink-0 overflow-hidden" style={{ width: `${ratio * 100}%` }}>
+      <div
+        className={cn('min-w-0 shrink-0 overflow-hidden', hideLeft && 'hidden')}
+        style={hideLeft ? undefined : { width: `${ratio * 100}%` }}
+      >
         {children[0]}
       </div>
       <div
@@ -124,7 +134,7 @@ export function SplitPane({
         aria-valuenow={Math.round(ratio * 100)}
         aria-valuemin={Math.round(minRatio * 100)}
         aria-valuemax={Math.round(maxRatio * 100)}
-        tabIndex={0}
+        tabIndex={hideLeft ? -1 : 0}
         onMouseDown={(e) => {
           // 左键起拖;双击复位由 onDoubleClick 处理
           if (e.button === 0) setDragging(true)
@@ -144,6 +154,7 @@ export function SplitPane({
         onDoubleClick={() => setRatio(clampRatio(defaultRatio, minRatio, maxRatio))}
         className={cn(
           'w-1.5 shrink-0 cursor-col-resize bg-gray-200 transition-colors hover:bg-blue-300 dark:bg-white/[0.08] dark:hover:bg-blue-500/50',
+          hideLeft && 'hidden',
           dragging && 'bg-blue-400 dark:bg-blue-500',
         )}
         title={t('common.splitPane.hint', '拖动或方向键调整分栏宽度 · 双击复位')}

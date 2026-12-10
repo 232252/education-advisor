@@ -158,6 +158,24 @@ async function stopRelayProcesses(): Promise<void> {
 /** 紧凑布局逐页扫描要走的全部路由 (ADR 0015)。 */
 const COMPACT_ROUTES = ['/dashboard', '/chat', '/students', '/academics', '/classes', '/grading', '/lab', '/agents', '/models', '/skills', '/scheduler', '/privacy', '/reports', '/settings'] as const
 
+/** 紧凑布局逐页扫描的视口: 两档手机, 加一档平板竖屏 (iPad Air, ADR 0025)。 */
+const COMPACT_VIEWPORTS = [
+  [390, 844],
+  [375, 667],
+  [820, 1180],
+] as const
+
+/**
+ * 紧凑布局的判据直接从渲染层源码里读 (hooks/useCompactLayout 的 COMPACT_MEDIA_QUERY):
+ * 探针扫的断点与产品用的是同一条, 改断点时这里不用跟着改 (ADR 0025)。
+ */
+async function readCompactMediaQuery(): Promise<string> {
+  const source = await readFile(path.join(repoRoot, 'src', 'renderer', 'hooks', 'useCompactLayout.ts'), 'utf8')
+  const query = /export const COMPACT_MEDIA_QUERY = '([^']+)'/.exec(source)?.[1]
+  assert.ok(query, `${marker}: COMPACT_MEDIA_QUERY not found in src/renderer/hooks/useCompactLayout.ts`)
+  return query
+}
+
 /** 在页面里量当前这一屏:横向溢出、内容区占比、输入框字号、外壳形态。 */
 const COMPACT_MEASURE = `(() => {
   const root = document.documentElement;
@@ -202,8 +220,9 @@ const COMPACT_MEASURE = `(() => {
     const rect = element.getBoundingClientRect();
     return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), height: Math.round(rect.height) };
   };
-  // 页面根节点的高度链: 页面要撑满内容区 (输入框贴底、列表自己滚动都靠它)
-  const page = main ? main.querySelector(':scope > main > .page-enter > *') : null;
+  // 页面根节点的高度链: 页面要撑满内容区 (输入框贴底、列表自己滚动都靠它)。
+  // 内容区就是页面出口那层 <main> (紧凑布局下带 compact-content 标记), 两种布局共用同一个元素 (ADR 0025)。
+  const page = main ? main.querySelector(':scope > .page-enter > *') : null;
   const pageRect = page ? page.getBoundingClientRect() : null;
   const heightChain = [];
   for (let node = page; node && node !== shell && heightChain.length < 8; node = node.parentElement) {
@@ -234,7 +253,7 @@ const COMPACT_MEASURE = `(() => {
 })()`
 
 /**
- * 紧凑布局逐页扫描 (ADR 0015): 手机尺寸下把每个路由走一遍, 每一屏硬断言 ——
+ * 紧凑布局逐页扫描 (ADR 0015): 手机与平板竖屏尺寸下把每个路由走一遍, 每一屏硬断言 ——
  *   ① 没有横向溢出 (被横向滚动容器裁掉的不算)
  *   ② 内容区宽度 ≥ 视口的 90% (只查「文档不溢出」的话, 侧栏把内容挤没了也能过)
  *   ③ 可见的输入控件字号 ≥ 16px (iOS 上小于 16px 一聚焦就放大整页)
@@ -394,7 +413,7 @@ async function sweepCompactRoutes(window: BrowserWindow, shotsDir: string | unde
     document.head.append(style);
   })()`)
 
-  for (const [width, height] of [[390, 844], [375, 667]] as const) {
+  for (const [width, height] of COMPACT_VIEWPORTS) {
     window.setContentSize(width, height)
     await sleep(350)
     for (const route of COMPACT_ROUTES) {
@@ -797,7 +816,7 @@ async function probeHttpsBrowser(options: {
     assert.ok(certificateChecks.some((check) => check.accepted), 'exact HTTPS certificate must be accepted')
     assert.ok(certificateChecks.some((check) => !check.accepted && check.hostname === 'localhost'), 'certificate verifier must record the rejected hostname mismatch')
 
-    async function measureViewport(width: number, height: number): Promise<Record<string, any>> {
+    async function measureViewport(width: number, height: number, compactQuery: string): Promise<Record<string, any>> {
       browserWindow!.setContentSize(width, height)
       // Hidden windows can throttle rAF; a short settle also covers the 200ms
       // sidebar transition while preserving the same loaded Renderer document.
@@ -820,8 +839,11 @@ async function probeHttpsBrowser(options: {
         return {
           innerWidth, innerHeight, clientWidth: root.clientWidth, clientHeight: root.clientHeight,
           documentScrollWidth: root.scrollWidth, bodyScrollWidth: document.body.scrollWidth,
-          overflowPixels, mobileMedia: matchMedia('(max-width: 767px)').matches,
-          desktopMedia: matchMedia('(min-width: 1024px)').matches, offenders,
+          overflowPixels, compactMedia: matchMedia(${JSON.stringify(compactQuery)}).matches,
+          desktopMedia: matchMedia('(min-width: 1024px)').matches,
+          compactShell: Boolean(document.querySelector('[data-testid="compact-shell"]')),
+          desktopSidebar: Boolean(document.querySelector('aside nav')),
+          offenders,
         };
       })()`)
       assert.equal(measured.innerWidth, width)
@@ -829,15 +851,38 @@ async function probeHttpsBrowser(options: {
       return measured
     }
 
-    const mobile = await measureViewport(390, 844)
-    assert.equal(mobile.mobileMedia, true, '390px viewport must match the mobile CSS breakpoint')
-    const desktop = await measureViewport(1280, 800)
+    // 紧凑布局的判据与产品用的是同一条: 探针按它算出断点两侧的宽度, 不在这里另写一个数
+    const compactQuery = await readCompactMediaQuery()
+    // 形如 (max-width: 1023px): 取出那个数, 断点两侧的宽度按它算
+    const compactMaxWidth = Number(/(\d+)px\)$/.exec(compactQuery)?.[1])
+    // 平板竖屏 (768–1023) 必须落在紧凑布局里: 以前断点是 767px, iPad 竖屏拿到的是被侧边栏挤压的桌面布局 (ADR 0025)
+    assert.ok(Number.isInteger(compactMaxWidth) && compactMaxWidth >= 1023, `${marker}: compact breakpoint ${compactQuery} does not cover tablet portrait widths (768-1023px)`)
+
+    const mobile = await measureViewport(390, 844, compactQuery)
+    assert.equal(mobile.compactMedia, true, '390px viewport must match the compact CSS breakpoint')
+    assert.equal(mobile.compactShell, true, '390px viewport must use the compact shell')
+    const desktop = await measureViewport(1280, 800, compactQuery)
     assert.equal(desktop.desktopMedia, true, '1280px viewport must match the desktop CSS breakpoint')
+    assert.equal(desktop.compactShell, false, '1280px viewport must not use the compact shell')
+    assert.equal(desktop.desktopSidebar, true, '1280px viewport must render the desktop sidebar')
     if (mobile.overflowPixels > 0 || desktop.overflowPixels > 0) {
       throw new Error(`${marker}: renderer horizontal overflow detected: ${JSON.stringify({ mobile, desktop })}`)
     }
 
-    // 手机尺寸逐页扫描 (ADR 0015)。截图是给人眼核对用的, 只在 EA_PROBE_SHOTS=1 时开:
+    // 断点两侧 (ADR 0025): 判据写到多宽, 多宽就还是紧凑外壳; 再宽一像素 —— 正是桌面窗口的最小宽度 —— 是桌面外壳。
+    const tabletPortrait = await measureViewport(compactMaxWidth, 800, compactQuery)
+    assert.equal(tabletPortrait.compactMedia, true, `${compactMaxWidth}px viewport must match the compact CSS breakpoint`)
+    assert.equal(tabletPortrait.compactShell, true, `${compactMaxWidth}px viewport (widest tablet portrait) must use the compact shell`)
+    assert.equal(tabletPortrait.desktopSidebar, false, `${compactMaxWidth}px viewport must not render the desktop sidebar`)
+    if (tabletPortrait.overflowPixels > 0) {
+      throw new Error(`${marker}: renderer horizontal overflow detected at ${compactMaxWidth}px: ${JSON.stringify(tabletPortrait)}`)
+    }
+    const narrowestDesktop = await measureViewport(compactMaxWidth + 1, 800, compactQuery)
+    assert.equal(narrowestDesktop.compactMedia, false, `${compactMaxWidth + 1}px viewport must not match the compact CSS breakpoint`)
+    assert.equal(narrowestDesktop.compactShell, false, `${compactMaxWidth + 1}px viewport (desktop window minimum width) must not use the compact shell`)
+    assert.equal(narrowestDesktop.desktopSidebar, true, `${compactMaxWidth + 1}px viewport must render the desktop sidebar`)
+
+    // 手机与平板竖屏尺寸逐页扫描 (ADR 0015)。截图是给人眼核对用的, 只在 EA_PROBE_SHOTS=1 时开:
     // 隐藏窗口画不出东西, 那就把窗口挪到屏幕外显示出来。
     const shotsRequested = process.env.EA_PROBE_SHOTS === '1'
     const shotsDir = shotsRequested ? path.join(process.cwd(), 'tmp', 'mobile-shots') : undefined
@@ -848,7 +893,7 @@ async function probeHttpsBrowser(options: {
     }
     let compact: Record<string, any>
     try {
-      compact = await withTimeout(sweepCompactRoutes(browserWindow, shotsDir), 'compact layout sweep', 240_000)
+      compact = await withTimeout(sweepCompactRoutes(browserWindow, shotsDir), 'compact layout sweep', 360_000)
     } finally {
       if (shotsRequested && !browserWindow.isDestroyed()) browserWindow.hide()
     }
@@ -901,10 +946,13 @@ async function probeHttpsBrowser(options: {
       viewports: {
         mobile: { width: 390, height: 844, overflowPixels: mobile.overflowPixels },
         desktop: { width: 1280, height: 800, overflowPixels: desktop.overflowPixels },
+        // 断点两侧 (ADR 0025): 最宽的平板竖屏是紧凑外壳, 再宽一像素是桌面外壳
+        tabletPortrait: { width: compactMaxWidth, height: 800, compactQuery, shell: tabletPortrait.compactShell ? 'compact' : 'other', overflowPixels: tabletPortrait.overflowPixels },
+        narrowestDesktop: { width: compactMaxWidth + 1, height: 800, shell: narrowestDesktop.desktopSidebar ? 'desktop' : 'other' },
       },
       compact: {
         status: 'PASS',
-        viewports: [[390, 844], [375, 667]],
+        viewports: COMPACT_VIEWPORTS.map((pair) => [...pair]),
         routes: [...COMPACT_ROUTES],
         pages: compact.pages.map((page: Record<string, any>) => ({ name: page.name, title: page.title, contentRatio: page.contentRatio, contentHeightRatio: page.contentHeightRatio, clippedWideElements: page.wideElements })),
         screenshots: compact.shots.length,
@@ -1075,6 +1123,18 @@ async function run(): Promise<Record<string, unknown>> {
   })
   assert.equal(win.webContents.getLastWebPreferences().preload, undefined)
   assert.equal(win.webContents.getLastWebPreferences().nodeIntegration, false)
+  // 下面的冒烟 (rendererUiSmoke) 找的是桌面外壳的侧边栏。窗口按外框 1100×800 建, 扣掉边框后内容区剩多少取决于
+  // runner 的窗口边框; 紧凑布局的断点已提到 1023px (ADR 0025), 内容区一旦不到 1024, 侧边栏就不在了。
+  // 先把「外框换算出来的内容区」记进日志 (取证用), 再赶在页面开始加载之前把内容区钉成桌面窗口的尺寸
+  // (建好之后再改尺寸会和页面加载抢先后, 所以放在 loadURL 之前)。
+  console.log(`${marker}: same-origin window built as 1100x800 outer -> content ${win.getContentSize().join('x')} before pinning`)
+  win.setContentSize(1100, 800)
+  const pinnedContentSize = win.getContentSize()
+  assert.deepEqual(
+    pinnedContentSize,
+    [1100, 800],
+    `${marker}: same-origin window must be pinned to a desktop-sized 1100x800 content area before load (got ${pinnedContentSize.join('x')})`,
+  )
   win.webContents.on('console-message', (event) => {
     const message = String(event.message || '')
     if (isErrorLevel(event.level)) rendererErrors.push(message)
@@ -1573,7 +1633,21 @@ async function run(): Promise<Record<string, unknown>> {
         return null;
       };
       const out = {};
-      const entry = document.querySelector('aside [data-testid="remote-access-entry"]');
+      // 侧边栏里的入口要等: 外壳与能力位 (网关 hello 之后才有) 有一样还没到, 这个查询就是 null。
+      // 以前不等、直接取 —— 没等到只剩一句「Cannot read properties of null (reading 'querySelector')」,
+      // 看不出是外壳不对 (内容区太窄、走了紧凑布局) 还是还没渲染出来。
+      const entry = await until(() => document.querySelector('aside [data-testid="remote-access-entry"]'), 30000);
+      if (!entry) {
+        out.entryMissing = {
+          innerWidth,
+          innerHeight,
+          viewport: document.documentElement.dataset.viewport ?? null,
+          sidebar: Boolean(document.querySelector('aside nav')),
+          tabbar: Boolean(document.querySelector('[data-testid="compact-tabbar"]')),
+          hash: location.hash,
+        };
+        return out;
+      }
       out.entryFirstInToolRow = Boolean(entry && entry.parentElement && entry.parentElement.firstElementChild === entry);
       entry.querySelector('button').click();
       const panel = await until(() => document.querySelector('[data-testid="remote-access-panel"]'), 8000);

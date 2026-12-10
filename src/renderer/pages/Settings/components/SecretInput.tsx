@@ -4,6 +4,7 @@
 // =============================================================
 
 import { useState } from 'react'
+import { useCompactLayout } from '../../../hooks/useCompactLayout'
 import { useT } from '../../../i18n'
 import { cn, INPUT_SM } from '../../../lib/ui-utils'
 
@@ -29,6 +30,7 @@ export function SecretInput({
   className,
 }: SecretInputProps) {
   const { t } = useT()
+  const compact = useCompactLayout()
   const [revealed, setRevealed] = useState(false)
   return (
     <div className={cn('flex items-center gap-1.5', className)}>
@@ -47,8 +49,12 @@ export function SecretInput({
         <button
           type="button"
           onClick={() => setRevealed((r) => !r)}
-          // 窄屏(紧凑布局)下不低于 40px —— 手机上原样只有十几像素高,点不着(ADR 0015)
-          className="text-[10px] text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 px-1.5 transition-colors max-md:min-h-10 max-md:px-2.5"
+          // 紧凑布局(手机、平板竖屏)下不低于 40px —— 手机上原样只有十几像素高,点不着(ADR 0015)。
+          // 跟着 useCompactLayout 走, 不借 Tailwind 的 max-md: —— 平板竖屏已经过了 md, 却是紧凑布局(ADR 0025)
+          className={cn(
+            'text-[10px] text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors',
+            compact ? 'min-h-10 px-2.5' : 'px-1.5',
+          )}
         >
           {revealed
             ? t('page.settings.secret.hide', '隐藏')
