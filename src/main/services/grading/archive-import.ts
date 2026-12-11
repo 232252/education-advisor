@@ -447,14 +447,23 @@ async function convertToJpegPages(
   nextSeq: () => number,
 ): Promise<Array<{ path: string; name: string }>> {
   const label = source.name?.trim() || path.basename(source.path)
-  const stat = await fsp.stat(source.path)
-  if (stat.size > MAX_ENTRY_BYTES) {
-    throw new Error(`文件超过 ${MAX_ENTRY_BYTES / 1024 / 1024}MB 上限: ${label}`)
-  }
   // 选解码器要看扩展名: 逻辑名不一定带, 带了就按逻辑名, 没带按路径;
   // 报错时教师看到的始终是逻辑名 (没带扩展名的那一次, 报的不该是路径上的文件名)
   const routed = path.extname(label) ? label : source.path
-  const pages = await transcodeImageToJpeg(await fsp.readFile(source.path), routed, { label })
+  // 同一份 FileHandle 上先看大小再读 (与 sys:read-file 同一种写法): 路径在两次系统调用之间被替换,
+  // 也换不掉已经打开的那个文件
+  const file = await fsp.open(source.path, 'r')
+  let data: Buffer
+  try {
+    const stats = await file.stat()
+    if (stats.size > MAX_ENTRY_BYTES) {
+      throw new Error(`文件超过 ${MAX_ENTRY_BYTES / 1024 / 1024}MB 上限: ${label}`)
+    }
+    data = await file.readFile()
+  } finally {
+    await file.close()
+  }
+  const pages = await transcodeImageToJpeg(data, routed, { label })
   await fsp.mkdir(convertDir, { recursive: true })
   const base = stripExt(label)
   const out: Array<{ path: string; name: string }> = []
