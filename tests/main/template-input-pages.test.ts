@@ -22,7 +22,8 @@ const fixtureBytes = (folder: 'heic' | 'tiff', name: string): Buffer =>
 
 describe('templateInputPages — 母版标定的输入', () => {
   it('HEIC: 转成一张 JPEG 页, 名字变成 .jpg', async () => {
-    const [page] = await templateInputPages('C:\\卷子\\答案卷.HEIC', fixtureBytes('heic', 'quadrant.heic'), 8)
+    // 最后一段分隔符用当前平台的 (Linux / macOS 的 path 不认反斜杠, 写死 `C:\卷子\答案卷.HEIC` 只在 Windows 上过)
+    const [page] = await templateInputPages(path.join('C:\\卷子', '答案卷.HEIC'), fixtureBytes('heic', 'quadrant.heic'), 8)
     expect(page.mime).toBe('image/jpeg')
     expect(page.name).toBe('答案卷.jpg')
     const meta = await sharp(page.buf).metadata()
