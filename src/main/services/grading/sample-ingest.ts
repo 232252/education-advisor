@@ -1,7 +1,8 @@
 // =============================================================
 // Sample Ingest — 样卷文件统一摄取(输入格式兼容面)
-// 图片 / PDF / docx / md / txt / xlsx / xls / csv / yaml / zip:
-//   - 图片与 PDF 出图,docx 抽正文文本 + 内嵌图片(word/media);
+// 图片 / HEIC / TIFF / PDF / docx / md / txt / xlsx / xls / csv / yaml / zip:
+//   - 图片与 PDF 出图;HEIC / TIFF 先转成 JPEG 页(image-transcode)再出图;
+//     docx 抽正文文本 + 内嵌图片(word/media);
 //   - 表格(xlsx/xls/csv)经 SheetJS sheet_to_csv 序列化为 Markdown
 //     表格文本(表格出文本比出图省 token 且更准);
 //   - yaml 原样文本;zip 经 unzipEntries 解开(深度 1 层)成员按
@@ -16,7 +17,9 @@
 
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { CONVERTIBLE_IMAGE_EXTENSIONS, isConvertibleImageName } from '@shared/image-formats'
 import { pdfToPageJpegs, unzipEntries } from './archive-import'
+import { transcodeImageToJpeg } from './image-transcode'
 import { downscaleToAiJpeg } from './media-prep'
 
 export interface IngestImage {
@@ -54,10 +57,14 @@ export function isImageExt(ext: string): boolean {
   return ext in IMAGE_MIME
 }
 
-/** 样卷摄取支持的扩展名(图片/PDF/docx/表格/文本/zip) */
+/** 要先转成 JPEG 才能用的图: 手机原图 (HEIC / HEIF) 与扫描件 (TIFF) */
+const CONVERTIBLE_EXTS = new Set<string>(CONVERTIBLE_IMAGE_EXTENSIONS.map((ext) => `.${ext}`))
+
+/** 样卷摄取支持的扩展名(图片/HEIC/TIFF/PDF/docx/表格/文本/zip) */
 export function isSampleExt(ext: string): boolean {
   return (
     isImageExt(ext) ||
+    CONVERTIBLE_EXTS.has(ext) ||
     ext === '.pdf' ||
     ext === '.docx' ||
     SHEET_EXTS.has(ext) ||
@@ -67,10 +74,11 @@ export function isSampleExt(ext: string): boolean {
 }
 
 /** 内部分派类型(zip 成员与顶层文件共用同一路由) */
-type SampleKind = 'image' | 'pdf' | 'docx' | 'xlsx' | 'text' | 'zip'
+type SampleKind = 'image' | 'convertible' | 'pdf' | 'docx' | 'xlsx' | 'text' | 'zip'
 
 function extToKind(ext: string): SampleKind | null {
   if (isImageExt(ext)) return 'image'
+  if (CONVERTIBLE_EXTS.has(ext)) return 'convertible'
   if (ext === '.pdf') return 'pdf'
   if (ext === '.docx') return 'docx'
   if (SHEET_EXTS.has(ext)) return 'xlsx'
@@ -110,6 +118,37 @@ function isZipMagic(buf: Buffer): boolean {
   return buf.length >= 4 && buf.toString('latin1', 0, 4) === 'PK\x03\x04'
 }
 
+/** TIFF 的两种字节序: II*\0 (小端) / MM\0* (大端) */
+function isTiffMagic(buf: Buffer): boolean {
+  if (buf.length < 4) return false
+  const head = buf.toString('latin1', 0, 4)
+  return head === 'II*\x00' || head === 'MM\x00*'
+}
+
+/** HEIF 容器 (HEIC 照片): 第 4–8 字节是 ftyp, 后面跟着品牌 */
+function isHeifMagic(buf: Buffer): boolean {
+  if (buf.length < 12 || buf.toString('latin1', 4, 8) !== 'ftyp') return false
+  const brands = [
+    'heic',
+    'heix',
+    'hevc',
+    'heim',
+    'heis',
+    'hevm',
+    'hevs',
+    'mif1',
+    'msf1',
+    'avif',
+    'avis',
+  ]
+  // 主品牌 + 兼容品牌列表 (在 ftyp box 里, 每 4 字节一个; 只看前 64 字节足够)
+  const end = Math.min(buf.length, 64)
+  for (let at = 8; at + 4 <= end; at += 4) {
+    if (brands.includes(buf.toString('latin1', at, at + 4))) return true
+  }
+  return false
+}
+
 /** .xls 的 OLE2 复合文档魔数(D0 CF 11 E0) */
 function isOle2Magic(buf: Buffer): boolean {
   return (
@@ -134,6 +173,8 @@ export function sniffSampleKind(buf: Buffer): SampleKind | null {
   if (buf.length >= 5 && buf.toString('latin1', 0, 5) === '%PDF-') return 'pdf'
   const imageMime = sniffImageMime(buf)
   if (imageMime) return 'image'
+  // 手机原图 / 扫描件: 魔数认出来就归到转码那一步 (扩展名缺失或误标时靠它纠正)
+  if (isHeifMagic(buf) || isTiffMagic(buf)) return 'convertible'
   // batch70: OLE2 复合文档(.xls) — isOle2Magic 已定义原未被调用,
   // 无扩展名/误标 .bin 的真 .xls 报"不支持",误标 .txt 经 GBK 兜底
   // 成乱码喂模型。与 .xls 正路 extToKind 同归类 xlsx。
@@ -342,7 +383,7 @@ async function ingestBuffer(
   const kind = extToKind(ext) ?? sniffSampleKind(buf)
   if (!kind) {
     throw new Error(
-      `不支持的样卷格式: ${label}(支持 jpg/png/webp/bmp/pdf/docx/xlsx/xls/csv/md/txt/yaml/zip)`,
+      `不支持的样卷格式: ${label}(支持 jpg/png/webp/bmp/heic/tif/pdf/docx/xlsx/xls/csv/md/txt/yaml/zip)`,
     )
   }
   try {
@@ -382,6 +423,15 @@ async function dispatchKind(
   switch (kind) {
     case 'image': {
       await pushImage(buf, IMAGE_MIME[ext] ?? sniffImageMime(buf) ?? 'image/jpeg')
+      break
+    }
+    case 'convertible': {
+      // 手机原图 / 扫描件: 与试卷导入同一个转换入口, 转出来的 JPEG 页再按入模口径降采样。
+      // 扩展名不可靠时 (按魔数纠正过来的) 由魔数决定走哪条解码。
+      const format = isConvertibleImageName(label) ? undefined : isTiffMagic(buf) ? 'tiff' : 'heic'
+      for (const page of await transcodeImageToJpeg(buf, label, { format })) {
+        await pushImage(page.jpeg, 'image/jpeg')
+      }
       break
     }
     case 'pdf': {

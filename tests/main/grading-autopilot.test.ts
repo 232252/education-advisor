@@ -324,6 +324,18 @@ describe('runGradingAutopilot — 文件夹', () => {
     expect(batches.every((b) => b.files.length === 1)).toBe(true)
   })
 
+  it('手机原图 (HEIC) 与扫描件 (TIFF) 也当作业 (导入时转成 JPEG), 按文件名自然顺序排进去', async () => {
+    const dir = await makeFolder(['1.jpg', 'IMG_0002.HEIC', 'IMG_0001.heic', '扫描件.tiff', '说明.txt'])
+    await runGradingAutopilot({ ...(await examInput()), homeworkPaths: [dir] })
+    const batches = mocks.importPapers.mock.calls[0]?.[1] as Array<{
+      files: Array<{ path: string }>
+    }>
+    const names = batches.map((b) => path.basename(b.files[0]?.path ?? ''))
+    // 汉字与字母谁先谁后随系统排序规则变, 只钉「都在」和两张照片之间的自然顺序
+    expect([...names].sort()).toEqual(['1.jpg', 'IMG_0001.heic', 'IMG_0002.HEIC', '扫描件.tiff'].sort())
+    expect(names.indexOf('IMG_0001.heic')).toBeLessThan(names.indexOf('IMG_0002.HEIC'))
+  })
+
   it('文件与文件夹可以混着给; 同一个文件只导入一次', async () => {
     const dir = await makeFolder(['1.jpg', '2.jpg'])
     const explicit = path.join(dir, '2.jpg')

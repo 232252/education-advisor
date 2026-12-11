@@ -48,6 +48,8 @@ const LAZY_IMPORTS: Record<string, LazyImport> = {
   yaml: { names: ['parse'] },
   xlsx: { names: [] },
   'pdfjs-dist/legacy/build/pdf.mjs': { names: [] },
+  // tiff-decoder 是 import().then((mod) => mod.default) 的写法, 扫描认不出读的名字, 手写在这里
+  sharp: { names: ['default'] },
 }
 
 function sourceFiles(dir: string): string[] {
@@ -180,9 +182,13 @@ describe('懒加载的外部包:原生 import() 的命名空间上,源码里读�
     expect(scanned).toEqual(Object.keys(LAZY_IMPORTS).sort())
   })
 
-  it('扫描认得出现在所有的写法:每处要么接了变量、要么解构,不然读的名字就漏了(electron-updater 是 import().then() 的写法,走 default)', () => {
+  it('扫描认得出现在所有的写法:每处要么接了变量、要么解构,不然读的名字就漏了(electron-updater 与 sharp 是 import().then() 的写法,走 default)', () => {
+    // 这两处读的名字扫描不出来,所以要核对的名字在 LAZY_IMPORTS 里手写(下面逐包那一条会在干净的 Node 子进程里真的 import 一遍)
     const blind = allSites().filter((site) => !site.receiver && site.destructured.length === 0)
-    expect(blind.map((site) => `${site.file} ${site.pkg}`)).toEqual(['services/updater-lazy.ts electron-updater'])
+    expect(blind.map((site) => `${site.file} ${site.pkg}`)).toEqual([
+      'services/grading/transcode/tiff-decoder.ts sharp',
+      'services/updater-lazy.ts electron-updater',
+    ])
   })
 
   it('前提:electron-updater 的 autoUpdater 在原生 import() 的命名空间上拿不到,只挂在 default(module.exports)上 —— 所以加载器走 default', async () => {

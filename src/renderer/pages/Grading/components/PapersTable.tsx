@@ -11,6 +11,7 @@ import {
   matchPaperFilesToStudents,
   rubricFullMark,
 } from '@shared/grading-helpers'
+import { isConvertibleImageName, PAPER_IMPORT_EXTENSIONS } from '@shared/image-formats'
 import type { EAAStudent, GradingTask } from '@shared/types'
 import { useMemo, useState } from 'react'
 import { useCompactLayout } from '../../../hooks/useCompactLayout'
@@ -38,9 +39,14 @@ interface PapersTableProps {
   onIdentify?: () => void
 }
 
-const IMAGE_FILTERS = [
-  { name: 'Papers', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'pdf', 'zip'] },
-]
+/** 选择文件的框: 与主进程的白名单是同一份清单(手机原图 heic、扫描件 tif 导入时转成 JPEG) */
+const IMAGE_FILTERS = [{ name: 'Papers', extensions: [...PAPER_IMPORT_EXTENSIONS] }]
+
+/** 导入中按钮上的字(显式枚举, i18n 静态收集可识别, 不用模板动态键) */
+const IMPORTING_KEYS = {
+  plain: 'page.grading.papers.importing',
+  converting: 'page.grading.papers.importingConverting',
+} as const
 
 /** 试卷状态 → i18n 键(显式枚举,i18n 静态收集可识别,不用模板动态键) */
 const PAPER_STATUS_KEYS = {
@@ -66,6 +72,14 @@ export function PapersTable({
 }: PapersTableProps) {
   const { t } = useT()
   const [importing, setImporting] = useState(false)
+  // 这次导入里有没有要转码的 (手机原图 / 扫描件): 有的话要多等一两秒一张, 按钮上说出来
+  const [importingMode, setImportingMode] = useState<keyof typeof IMPORTING_KEYS>('plain')
+  const startImport = (files: { name: string }[]): void => {
+    setImportingMode(
+      files.some((file) => isConvertibleImageName(file.name)) ? 'converting' : 'plain',
+    )
+    setImporting(true)
+  }
   // 重改两段式确认(覆盖上次 AI 结果与复核,需显式确认;同 TaskDetail.confirmDelete 惯例)
   const [confirmRegradeId, setConfirmRegradeId] = useState<string | null>(null)
   // 指派到「已有试卷的学生」时的三选(并入续页/另立一份/取消)
@@ -101,7 +115,7 @@ export function PapersTable({
     // 归组按原文件名: 桌面给路径、网页版给上传得到的 fileId, 同一套规则
     const files = await pickFileRefs({ filters: IMAGE_FILTERS, properties: ['openFile'] })
     if (files.length === 0) return
-    setImporting(true)
+    startImport(files.map((file) => ({ name: file.name })))
     await onImport(task.id, groupPaperImportFiles(files))
     setImporting(false)
   }
@@ -109,7 +123,7 @@ export function PapersTable({
   const handleImportMerged = async () => {
     const files = await pickFileRefs({ filters: IMAGE_FILTERS, properties: ['openFile'] })
     if (files.length === 0) return
-    setImporting(true)
+    startImport(files.map((file) => ({ name: file.name })))
     await onImport(task.id, [{ files }])
     setImporting(false)
   }
@@ -465,7 +479,7 @@ export function PapersTable({
           className={btnStyle('primary')}
           title={task.status === 'review' ? t('page.grading.papers.importReviewTitle') : undefined}
         >
-          {importing ? t('page.grading.papers.importing') : t('page.grading.papers.import')}
+          {importing ? t(IMPORTING_KEYS[importingMode]) : t('page.grading.papers.import')}
         </button>
         <button
           type="button"

@@ -16,16 +16,14 @@ import { errText } from '../../utils/err-text'
 import { log } from '../../utils/logger'
 import { resolveModel } from '../pi-ai/model-utils'
 import { settingsService } from '../settings-service'
-import { pdfToPageJpegs } from './archive-import'
 import { apiKeyFor, isVisionModel, resolveGradingModelIds } from './grading-pipeline'
 import { gradingService } from './grading-service'
 import { completeGradingCall } from './llm-call'
 import { toAiJpeg } from './media-prep'
 import { detectQuadForBuffer } from './page-quad-detect'
 import { buildLocatePrompt, parseLocateResponse } from './staged-pipeline'
+import { templateInputPages } from './template-input-pages'
 
-/** 允许的样卷图片扩展名(与试卷导入一致) */
-const ALLOWED_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp'])
 /** 样卷页数上限 */
 const MAX_TEMPLATE_PAGES = 8
 /** 定位输出预算 */
@@ -83,34 +81,11 @@ async function calibrateOverlayTemplateInner(
   const pending: Array<{ storedName: string; buf: Buffer }> = []
   let seq = 0
   for (const p of imagePaths) {
-    const ext = path.extname(p).toLowerCase()
-    if (ext !== '.pdf' && !ALLOWED_EXTS.has(ext)) {
-      throw new Error(`不支持的样卷类型 ${ext}(支持 jpg/png/webp/bmp/pdf)`)
-    }
     const stat = await fsp.stat(p)
     if (!stat.isFile()) throw new Error(`不是文件: ${p}`)
     const buf = await fsp.readFile(p)
-    const pages: Array<{ buf: Buffer; mime: string; name: string }> =
-      ext === '.pdf'
-        ? (await pdfToPageJpegs(buf, path.basename(p), MAX_TEMPLATE_PAGES)).map((jpeg, i) => ({
-            buf: jpeg,
-            mime: 'image/jpeg',
-            name: `${path.basename(p).replace(/\.[a-z0-9]+$/i, '')}-p${i + 1}.jpg`,
-          }))
-        : [
-            {
-              buf,
-              mime:
-                ext === '.png'
-                  ? 'image/png'
-                  : ext === '.webp'
-                    ? 'image/webp'
-                    : ext === '.bmp'
-                      ? 'image/bmp'
-                      : 'image/jpeg',
-              name: path.basename(p),
-            },
-          ]
+    // 图片直读; PDF 一页一图; HEIC / TIFF 转成 JPEG 页 (手机拍的样卷、扫描仪出的样卷)
+    const pages = await templateInputPages(p, buf, MAX_TEMPLATE_PAGES)
     for (const pg of pages) {
       seq++
       if (seq > MAX_TEMPLATE_PAGES) {

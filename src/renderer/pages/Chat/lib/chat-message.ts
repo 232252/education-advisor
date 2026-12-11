@@ -65,7 +65,8 @@ const MAX_FILE_CONTENT_LENGTH = 32 * 1024
 const EXCEL_EXT = /\.(xlsx|xls)$/i
 const EXCEL_MIME =
   /spreadsheet|excel|application\/vnd\.ms-excel|application\/vnd\.openxmlformats-officedocument\.spreadsheetml/i
-const GRADING_ASSET = /\.(pdf|zip|jpe?g|png|webp|bmp)$/i
+/** 试卷 / 作业扫描件: 含手机原图 (heic) 与扫描件 (tif) —— 模型经 read_image 看, 主进程在那边转码 */
+const GRADING_ASSET = /\.(pdf|zip|jpe?g|png|webp|bmp|heic|heif|tiff?)$/i
 
 function isExcelUpload(file: UploadedFile): boolean {
   return EXCEL_EXT.test(file.name) || EXCEL_EXT.test(file.path) || EXCEL_MIME.test(file.mimeType)
@@ -104,7 +105,9 @@ export function buildFinalText(text: string, uploadedFiles: UploadedFile[]): str
     if (isGradingAsset(f)) {
       // P2-8: 图片类附件提示可用 read_image 直接查看(视觉模型已注入该工具;
       // 纯文本模型没有此工具,措辞保持条件式避免误导)
-      const isImage = f.mimeType.startsWith('image/') || /\.(jpe?g|png|webp|bmp|gif)$/i.test(f.name)
+      const isImage =
+        f.mimeType.startsWith('image/') ||
+        /\.(jpe?g|png|webp|bmp|gif|heic|heif|tiff?)$/i.test(f.name)
       const visionHint = isImage
         ? `需要查看图片内容时,若你的工具列表里有 read_image,可直接传入上述绝对路径查看(能识别卷面文字与图形);没有该工具则只基于路径与教师描述工作。\n`
         : ''

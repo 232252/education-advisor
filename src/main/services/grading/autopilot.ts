@@ -26,6 +26,7 @@ import {
   GRADING_TASK_KINDS,
   type StudentCandidate,
 } from '@shared/grading-helpers'
+import { PAPER_IMPORT_EXTENSIONS } from '@shared/image-formats'
 import type {
   GradingStrategy,
   GradingStrictness,
@@ -129,16 +130,13 @@ function toRubric(
 
 // ===== 作业路径: 文件夹展开 =====
 
-/** 文件夹里当作业的文件类型(与试卷导入的白名单同口径; pdf/zip 导入时再展开) */
-export const HOMEWORK_FOLDER_EXTENSIONS: ReadonlySet<string> = new Set([
-  '.jpg',
-  '.jpeg',
-  '.png',
-  '.webp',
-  '.bmp',
-  '.pdf',
-  '.zip',
-])
+/**
+ * 文件夹里当作业的文件类型——与试卷导入是同一份清单(shared/image-formats):
+ * pdf / zip 导入时再展开, HEIC / TIFF 导入时转成 JPEG。
+ */
+export const HOMEWORK_FOLDER_EXTENSIONS: ReadonlySet<string> = new Set(
+  PAPER_IMPORT_EXTENSIONS.map((ext) => `.${ext}`),
+)
 
 /** 文件名的自然顺序: 2.jpg 排在 10.jpg 前面; 大小写不敏感; 实在分不出先后按字典序定死 */
 export function comparePaperFileNames(a: string, b: string): number {
