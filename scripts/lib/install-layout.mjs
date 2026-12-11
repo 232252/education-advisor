@@ -73,10 +73,16 @@ export const APP_KEEP_ROOTS = [
   'cross-spawn',
   'debug',
   // The yuanbao channel codec (adapters/yuanbao/codec.ts) imports it from the
-  // main bundle, and the channel adapters are registered at startup. It is in
-  // the dsh archive closure too, so without a keep root it would only exist
+  // main bundle, and the channel adapters are registered at startup. It is in the
+  // dsh archive closure too, so without a keep root it would only exist
   // after the first-launch extract and the app would die on require().
   'protobufjs',
+  // HEIC / TIFF import (ADR 0026) decodes TIFF with a lazy `import('sharp')` from
+  // the main process, at any time after startup — including on the very first
+  // import, before the dsh runtime archive has been extracted. sharp is in the
+  // dsh archive closure too, so without a keep root it would be dropped from
+  // app.asar and the first TIFF import would report a missing component.
+  'sharp',
 ]
 
 /** Present in node_modules for some builds, never shipped (size or on-demand zip). */

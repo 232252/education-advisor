@@ -39,6 +39,12 @@ export default defineConfig({
     lib: {
       entry: {
         index: resolve(import.meta.dirname, 'src/main/index.ts'),
+        // HEIC 解码的工作线程入口 (ADR 0026): heic-decoder.ts 按产物名 './heic-worker.cjs' 起线程,
+        // 与 index 各自是完整的一份 (cjs 不拆共享 chunk)。
+        'heic-worker': resolve(
+          import.meta.dirname,
+          'src/main/services/grading/transcode/heic-worker.ts',
+        ),
       },
       formats: ['cjs'],
     },
@@ -54,6 +60,9 @@ export default defineConfig({
         // pdfjs-dist 子路径(legacy/build/pdf.mjs)经动态 import 引入
         /^pdfjs-dist(\/|$)/,
         /^@napi-rs\/canvas(\/|$)/,
+        // HEIC 解码 (ADR 0026): 线程里按包内路径 require libheif-js 的加载器、再喂 wasmBinary,
+        // 不能让打包器把它内联进来 (内联后按包内相对路径读 wasm 的那套逻辑就不对了)。
+        /^libheif-js(\/|$)/,
       ],
     },
     target: 'node24',

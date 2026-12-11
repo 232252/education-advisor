@@ -14,9 +14,10 @@
 
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { PAPER_IMAGE_EXTENSIONS } from '@shared/image-formats'
 import type { GradingPaper, GradingTask, PaperFile } from '@shared/types'
 import { log } from '../../utils/logger'
-import { expandImportBatches, withTempDir } from './archive-import'
+import { expandImportBatches, unsupportedTypeError, withTempDir } from './archive-import'
 import {
   MAX_FILENAME_BYTES,
   mimeFromExt,
@@ -25,8 +26,11 @@ import {
   utf8ByteLength,
 } from './task-guards'
 
-/** 允许的扫描件扩展名(pdf/zip 已在 expandImportBatches 展开为图片) */
-const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp'])
+/**
+ * 允许的扫描件扩展名。到这一步的已经全是能直接入库的图: pdf / zip / HEIC / TIFF 都在
+ * expandImportBatches 里变成了 JPEG 页(手机原图与扫描件的转换也在那一步, ADR 0026)。
+ */
+const ALLOWED_IMAGE_EXTS = new Set(PAPER_IMAGE_EXTENSIONS.map((ext) => `.${ext}`))
 /** 单个文件上限 25MB(扫描件合理上限;超限多半是选错文件) */
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 /** 单任务试卷份数上限 */
@@ -103,9 +107,7 @@ export function createPaperIntake(deps: PaperIntakeDeps) {
                   throw new Error('文件路径不能为空')
                 }
                 const ext = path.extname(f.path).toLowerCase()
-                if (!ALLOWED_IMAGE_EXTS.has(ext)) {
-                  throw new Error(`不支持的文件类型 ${ext}(支持 jpg/png/webp/bmp/pdf/zip)`)
-                }
+                if (!ALLOWED_IMAGE_EXTS.has(ext)) throw unsupportedTypeError(f.path)
                 const stat = await fsp.stat(f.path)
                 if (!stat.isFile()) throw new Error(`不是文件: ${f.path}`)
                 if (stat.size > MAX_FILE_BYTES) {

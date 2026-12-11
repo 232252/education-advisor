@@ -5,6 +5,8 @@
 //   1. 扫描件(每页一张内嵌 JPEG): 原字节直通,零再压缩;
 //   2. 电子排版/Flate 图/图文混排: pdfjs 逐页栅格化为 JPEG(pdf-rasterize);
 //   3. pdfjs 都打不开的损坏件: 裸抽内嵌 JPEG 兜底,抽不到才报错。
+// HEIC / TIFF(顶层的与 zip 里的): 导入时转成 JPEG 页(image-transcode, ADR 0026),
+// 多页 TIFF 的各页进同一份卷。转换放在这一步,试卷导入的各条路(手动 / 合并 / 完全交给 AI)都走得到。
 // 批次口径: PDF 每页一批(多学生合并 PDF 拆份);zip 散图按文件名归组保留。
 // 纯函数 + 落临时文件,供 grading-service.importPapers 与对话批改工具复用。
 // =============================================================
@@ -15,10 +17,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 import { groupPaperImportPaths } from '@shared/grading-helpers'
+import { isConvertibleImageName, PAPER_IMAGE_EXTENSIONS } from '@shared/image-formats'
+import { transcodeImageToJpeg } from './image-transcode'
 import { openPdf } from './pdf-rasterize'
 
-const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp'])
+const IMAGE_EXTS = new Set(PAPER_IMAGE_EXTENSIONS.map((ext) => `.${ext}`))
 const MAX_ZIP_FILES = 500
+/** 单个文件上限(zip 成员与顶层的 HEIC / TIFF 都按它卡) */
 const MAX_ENTRY_BYTES = 25 * 1024 * 1024
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024
 const MIN_JPEG_BYTES = 8 * 1024
@@ -27,6 +32,14 @@ const MIN_JPEG_BYTES = 8 * 1024
  * 200 页渲染耗时约 1s/页,超限报错文案引导拆分后再导入。
  */
 const MAX_PDF_PAGES = 200
+
+/** 「不支持的文件类型」里列出的格式(各入口用同一句) */
+const SUPPORTED_TYPES_TEXT = 'jpg/png/webp/bmp/heic/tif/pdf/zip'
+
+export function unsupportedTypeError(file: string): Error {
+  const ext = path.extname(file).toLowerCase()
+  return new Error(`不支持的文件类型 ${ext || '(无扩展名)'}(支持 ${SUPPORTED_TYPES_TEXT})`)
+}
 
 export function isZipPath(p: string): boolean {
   return path.extname(p).toLowerCase() === '.zip'
@@ -300,6 +313,24 @@ export async function materializePaperBatches(
         if (IMAGE_EXTS.has(mExt)) {
           const dest = await writeBuf(m.data, mExt || '.jpg', zipDisplayName(m.name))
           zipImages.push(dest)
+        } else if (isConvertibleImageName(m.name)) {
+          // 手机原图 / 扫描件: 转成 JPEG 页 (原先这类成员被悄悄跳过)。
+          // 单页的当散图, 与 jpg 成员同一条路; 多页 TIFF 的各页进同一份卷 (与顶层同一个口径, ADR 0026)。
+          const displayName = zipDisplayName(m.name)
+          const pages = await transcodeImageToJpeg(m.data, displayName)
+          // 落盘名不带原来的扩展名 (原文件不保留, 变成的是 .jpg)
+          const label = stripExt(displayName)
+          if (pages.length === 1) {
+            zipImages.push(await writeBuf(pages[0].jpeg, '.jpg', label))
+          } else {
+            const logicalBase = batchTag ? `${batchTag}-${label}` : label
+            const files: Array<{ path: string; name: string }> = []
+            for (const [i, page] of pages.entries()) {
+              const dest = await writeBuf(page.jpeg, '.jpg', `${label}-p${i + 1}`)
+              files.push({ path: dest, name: `${logicalBase}-p${i + 1}.jpg` })
+            }
+            batches.push({ files })
+          }
         } else if (mExt === '.pdf') {
           // 每页一批: 多学生合并 PDF 拆成 N 份单页卷,归组交给 identify 管线
           const pages = await pdfToPageJpegs(m.data, m.name)
@@ -335,7 +366,7 @@ export async function materializePaperBatches(
     } else if (IMAGE_EXTS.has(ext)) {
       looseImages.push(src)
     } else {
-      throw new Error(`不支持的文件类型 ${ext || '(无扩展名)'}(支持 jpg/png/webp/bmp/pdf/zip)`)
+      throw unsupportedTypeError(src.path)
     }
   }
 
@@ -352,7 +383,8 @@ export async function materializePaperBatches(
 }
 
 /**
- * 把已分好的导入批次展开: zip/pdf 变成图片批次,纯图片批次原样保留。
+ * 把已分好的导入批次展开: zip/pdf 变成图片批次, HEIC / TIFF 变成 JPEG 页, 其余图片批次原样保留。
+ * 同一批里的文件保持原来的先后顺序。
  */
 export async function expandImportBatches(
   batches: Array<{ files: Array<{ path: string; name?: string }> }>,
@@ -366,14 +398,21 @@ export async function expandImportBatches(
   // batch106: startSeq 由调用方按任务既有批次前缀推算 — 跨次补录导入
   // 原每次归零产出相同 b1- 逻辑名,identify 页键跨导入碰撞串卷。
   let batchSeq = startSeq
+  // 转出来的 JPEG 页都写进同一个子目录, 序号在整个调用里递增 — 两批里的同名 HEIC 不会互相覆盖
+  const convertDir = path.join(tmpDir, 'converted')
+  let convertSeq = 0
   for (const batch of batches) {
     const archives: Array<{ path: string; name?: string }> = []
-    const images: Array<{ path: string; name?: string }> = []
+    const entries: Array<
+      | { kind: 'image'; file: { path: string; name?: string } }
+      | { kind: 'convert'; file: { path: string; name?: string } }
+    > = []
     for (const f of batch.files) {
       const ext = path.extname(f.path).toLowerCase()
       if (ext === '.zip' || ext === '.pdf') archives.push(f)
-      else if (IMAGE_EXTS.has(ext)) images.push(f)
-      else throw new Error(`不支持的文件类型 ${ext || '(无扩展名)'}(支持 jpg/png/webp/bmp/pdf/zip)`)
+      else if (isConvertibleImageName(f.path)) entries.push({ kind: 'convert', file: f })
+      else if (IMAGE_EXTS.has(ext)) entries.push({ kind: 'image', file: f })
+      else throw unsupportedTypeError(f.path)
     }
     if (archives.length > 0) {
       batchSeq++
@@ -382,9 +421,49 @@ export async function expandImportBatches(
       // 防两批同名 PDF 的 base::page 键碰撞致续页归组串卷。
       out.push(...(await materializePaperBatches(archives, batchDir, `b${batchSeq}`)))
     }
-    if (images.length > 0) out.push({ files: images })
+    if (entries.length > 0) {
+      const files: Array<{ path: string; name?: string }> = []
+      for (const entry of entries) {
+        if (entry.kind === 'image') {
+          files.push(entry.file)
+          continue
+        }
+        files.push(...(await convertToJpegPages(entry.file, convertDir, () => ++convertSeq)))
+      }
+      out.push({ files })
+    }
   }
   if (out.length === 0) throw new Error('没有可导入的试卷图片')
+  return out
+}
+
+/**
+ * 把一份 HEIC / TIFF 转成 JPEG 页, 写进 convertDir。
+ * 逻辑名的扩展名跟着变成 .jpg (原文件不保留); 多页的按 `-pN` 起名, 与 PDF 拆页同一口径。
+ */
+async function convertToJpegPages(
+  source: { path: string; name?: string },
+  convertDir: string,
+  nextSeq: () => number,
+): Promise<Array<{ path: string; name: string }>> {
+  const label = source.name?.trim() || path.basename(source.path)
+  const stat = await fsp.stat(source.path)
+  if (stat.size > MAX_ENTRY_BYTES) {
+    throw new Error(`文件超过 ${MAX_ENTRY_BYTES / 1024 / 1024}MB 上限: ${label}`)
+  }
+  // 选解码器要看扩展名: 逻辑名不一定带, 带了就按逻辑名, 没带按路径;
+  // 报错时教师看到的始终是逻辑名 (没带扩展名的那一次, 报的不该是路径上的文件名)
+  const routed = path.extname(label) ? label : source.path
+  const pages = await transcodeImageToJpeg(await fsp.readFile(source.path), routed, { label })
+  await fsp.mkdir(convertDir, { recursive: true })
+  const base = stripExt(label)
+  const out: Array<{ path: string; name: string }> = []
+  for (const [index, page] of pages.entries()) {
+    const name = pages.length === 1 ? `${base}.jpg` : `${base}-p${index + 1}.jpg`
+    const dest = path.join(convertDir, `c${nextSeq()}-${safeName(name)}`)
+    await fsp.writeFile(dest, page.jpeg)
+    out.push({ path: dest, name })
+  }
   return out
 }
 

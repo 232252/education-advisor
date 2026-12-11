@@ -4,6 +4,7 @@
 // 标定后全班痕迹位统一走模板坐标,学生卷无需逐份定位。
 // =============================================================
 
+import { CONVERTIBLE_IMAGE_EXTENSIONS, PAPER_IMAGE_EXTENSIONS } from '@shared/image-formats'
 import { useEffect, useState } from 'react'
 import { tr, useT } from '../../i18n'
 import { type PickedFileRef, pickFileRefs } from '../../lib/dialog'
@@ -45,7 +46,12 @@ export function TemplateCalibrateDialog({ taskId, onClose, onDone }: TemplateCal
     // 选出来的文件引用: 桌面给路径, 网页版(含桌面主窗口)给上传得到的 fileId, 原样交给主进程
     const picked = await pickFileRefs({
       title: t('page.grading.overlay.tplPickTitle', '选择样卷图片(1-8 页)'),
-      filters: [{ name: 'Images & PDF', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'pdf'] }],
+      filters: [
+        {
+          name: 'Images & PDF',
+          extensions: [...PAPER_IMAGE_EXTENSIONS, ...CONVERTIBLE_IMAGE_EXTENSIONS, 'pdf'],
+        },
+      ],
     })
     if (picked.length > 0) setFiles(picked.slice(0, 8))
   }

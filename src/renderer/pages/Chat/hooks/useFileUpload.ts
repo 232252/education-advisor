@@ -11,8 +11,8 @@ import { toast } from '../../../stores/toastStore'
 import type { UploadedFile } from '../lib/chat-message'
 import type { DropPayload, PendingUpload } from '../lib/dropped-files'
 
-/** 只取大小、不读内容的: 扫描件 / 照片 / 压缩包, 以及二进制的工作簿(发给模型的只有路径) */
-const BINARY_OR_SHEET = /\.(pdf|zip|jpe?g|png|webp|bmp|xlsx|xls)$/i
+/** 只取大小、不读内容的: 扫描件 / 照片(含 iPhone 原图 heic、扫描件 tif) / 压缩包, 以及二进制的工作簿(发给模型的只有路径) */
+const BINARY_OR_SHEET = /\.(pdf|zip|jpe?g|png|webp|bmp|heic|heif|tiff?|xlsx|xls)$/i
 
 /**
  * 读一个文本/代码文件。调用本身抛错(通道没了 / 预加载坏了)时转成失败信封 ——
@@ -34,6 +34,8 @@ function mimeOf(fileName: string): string {
   if (ext === 'webp') return 'image/webp'
   if (ext === 'bmp') return 'image/bmp'
   if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg'
+  if (ext === 'heic' || ext === 'heif') return 'image/heic'
+  if (ext === 'tif' || ext === 'tiff') return 'image/tiff'
   return 'application/octet-stream'
 }
 
@@ -189,6 +191,10 @@ export function useFileUpload() {
               'svg',
               'webp',
               'bmp',
+              'heic',
+              'heif',
+              'tif',
+              'tiff',
               'pdf',
               'zip',
             ],

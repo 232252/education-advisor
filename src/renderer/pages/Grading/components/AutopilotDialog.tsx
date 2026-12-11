@@ -13,6 +13,7 @@
 
 import type { GradingAutopilotOutcome, GradingAutopilotRequest } from '@shared/api/grading'
 import { SAMPLE_PICK_EXTENSIONS } from '@shared/grading-helpers'
+import { PAPER_IMPORT_EXTENSIONS } from '@shared/image-formats'
 import type { GradingStrategy, GradingTaskKind } from '@shared/types'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tr, useT } from '../../../i18n'
@@ -66,9 +67,8 @@ const STAGE_ADVICE_KEYS = {
   run: 'page.grading.autopilot.advice.run',
 } as const
 
-const HOMEWORK_FILTERS = [
-  { name: 'Homework', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'pdf', 'zip'] },
-]
+/** 与试卷导入是同一份清单(手机原图 heic、扫描件 tif 导入时转成 JPEG) */
+const HOMEWORK_FILTERS = [{ name: 'Homework', extensions: [...PAPER_IMPORT_EXTENSIONS] }]
 const SAMPLE_FILTERS = [{ name: 'Sample papers', extensions: [...SAMPLE_PICK_EXTENSIONS] }]
 
 function monthDay(): string {
