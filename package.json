@@ -101,7 +101,7 @@
     "@napi-rs/canvas": "^1.2.1",
     "@smithy/node-http-handler": "4.13.0",
     "better-sqlite3": "^13.2.0",
-    "cross-spawn": "^7.1.2",
+    "cross-spawn": "^8.0.0",
     "electron-updater": "^6.8.11",
     "imapflow": "^2.12.2",
     "libheif-js": "1.23.7",
