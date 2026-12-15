@@ -5,13 +5,17 @@
 // → 折叠的「高级」(dsh 路由映射)
 // 常用的设置都排在长列表上面;只有服务商区等它自己的加载,别的不等——
 // 列表加载卡住时整页不能只剩「当前模型」卡和几个灰块(2026-12-08)。
+// 服务商区三种状态分开画(2026-12-15): 加载中(骨架) / 没加载出来(原因 + 重试) / 正常。
+// 首次启动时清单要等运行组件解压完,没加载出来不能画成「没有匹配的服务商」。
+// 「服务商」旁有「添加服务商」(还有没配置的时):点了切到「未配置」页签——以前唯一的入口
+// 是折叠行,新用户找不到「添加厂商的地方」。
 // 数据/动作: hooks/useModelsData.ts
 // UI 块: components/CurrentModelCard / GradingModelCard / ProviderFilterBar / ProviderRow /
 //        ProviderFoldRow / ProviderEditor / AgentRuntimeConfig
 // =============================================================
 
 import type { ProviderInfo } from '@shared/types'
-import { Fragment, useCallback, useMemo, useState } from 'react'
+import { Fragment, useCallback, useMemo, useRef, useState } from 'react'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
@@ -41,6 +45,7 @@ export function ModelsPage() {
   const {
     providers,
     loading,
+    providersErrorText,
     expandedProvider,
     modelsMap,
     modelsLoading,
@@ -148,6 +153,44 @@ export function ModelsPage() {
   const folded = foldable && !unconfiguredOpen
   const toggleFold = useCallback(() => setUnconfiguredOpen((open) => !open), [])
 
+  /** 清单没加载出来(运行组件没解压完 / 模型目录读不出来):原因 + 重试 */
+  const renderLoadFailed = () => (
+    <div
+      role="alert"
+      data-testid="providers-load-failed"
+      className={cn(
+        'flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-500/20 px-4 py-3 text-sm text-amber-800 dark:border-amber-400/30 dark:text-amber-300',
+      )}
+    >
+      <span className="min-w-0 flex-1 break-words">
+        {tr(
+          'page.models.list.loadFailed',
+          { reason: providersErrorText ?? '' },
+          '服务商清单没加载出来：{reason}',
+        )}
+      </span>
+      <button
+        type="button"
+        onClick={loadProviders}
+        className={cn(btnStyle('secondary'), 'shrink-0 whitespace-nowrap', compact && 'min-h-10')}
+      >
+        {t('common.retry', '重试')}
+      </button>
+    </div>
+  )
+
+  /** 还有没配置、没隐藏的服务商,「添加服务商」才有地方可去 */
+  const canAddProvider = providers.some((p) => !p.hasApiKey && !p.hidden)
+  // 一家都没配置(全新安装):给一句怎么配的提示;配过一家之后就不再啰嗦
+  const firstRun = providers.length > 0 && !providers.some((p) => p.hasApiKey)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  /** 「添加服务商」= 切到「未配置」页签(这个页签下不折)、清空搜索词、聚焦搜索框 */
+  const handleAddProvider = useCallback(() => {
+    setSearchTerm('')
+    setFilter('unconfigured')
+    searchRef.current?.focus()
+  }, [setSearchTerm, setFilter])
+
   return (
     <div className="h-full overflow-y-auto animate-fade-in">
       <PageHeader
@@ -156,6 +199,7 @@ export function ModelsPage() {
         actions={
           <>
             <input
+              ref={searchRef}
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -225,14 +269,49 @@ export function ModelsPage() {
                   <CardSkeleton key={`provider-${i}`} />
                 ))}
               </div>
+            ) : providersErrorText && providers.length === 0 ? (
+              /* 清单没加载出来:写明原因 + 重试。以前这里画的是「没有匹配的服务商」,
+                 和「真的没有」长得一模一样(2026-12-15 真机:解压完成前进模型页) */
+              <div>
+                <h2 className="mb-3 text-sm font-medium text-gray-500 dark:text-gray-400">
+                  {t('page.models.list.title', '服务商')}
+                </h2>
+                {renderLoadFailed()}
+              </div>
             ) : (
               <>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-sm font-medium text-gray-500 dark:text-gray-400">
-                    {t('page.models.list.title', '服务商')}
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-medium text-gray-500 dark:text-gray-400">
+                      {t('page.models.list.title', '服务商')}
+                    </h2>
+                    {canAddProvider && (
+                      <button
+                        type="button"
+                        onClick={handleAddProvider}
+                        data-testid="add-provider"
+                        className={cn(
+                          btnStyle('secondary'),
+                          'text-xs whitespace-nowrap',
+                          compact && 'min-h-10',
+                        )}
+                      >
+                        {t('page.models.list.addProvider', '添加服务商')}
+                      </button>
+                    )}
+                  </div>
                   <ProviderFilterBar counts={filterCounts} filter={filter} onChange={setFilter} />
                 </div>
+                {/* 刷新失败但手里的清单还在:原因写在清单上方 */}
+                {providersErrorText && <div className="mb-3">{renderLoadFailed()}</div>}
+                {firstRun && (
+                  <p className="mb-3 text-sm text-gray-500 dark:text-gray-400">
+                    {t(
+                      'page.models.list.firstRunHint',
+                      '还没有配置服务商。点「添加服务商」选一家，填上 API Key，再点「测试连接」保存。',
+                    )}
+                  </p>
+                )}
                 {listedProviders.length === 0 ? (
                   <EmptyState
                     icon="🔍"

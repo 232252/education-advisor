@@ -8,6 +8,15 @@ import { AlertTriangle, Bot, CheckCircle2, School, UserPlus } from 'lucide-react
 import { type RefObject, useEffect, useState } from 'react'
 import { useT } from '../../../i18n'
 import { getAPI } from '../../../lib/ipc-client'
+import { arrayOrThrow } from '../../../lib/ipc-envelope'
+
+/**
+ * 列服务商的调用多久没回, 就先按「没配置」画提醒卡。
+ * 2026-12-15 起这次调用会等运行组件解压完(首次启动: SSD + 内存盘约 10 秒, 机械盘加杀毒更久)。
+ * 向导只在全新的数据上出现, 等待期间几乎总是「没配置」;走得快的新用户点了「开始使用」,
+ * 配置模型的入口就错过了。结果回来再按真实结果纠正。
+ */
+export const DONE_MODEL_CHECK_OPTIMISTIC_MS = 1500
 
 /** 完成页摘要数据 */
 export interface OnboardingSummary {
@@ -34,20 +43,21 @@ export function DoneStep({ summary, onFinish, onGoModels, primaryBtnRef }: DoneS
   const [hasModel, setHasModel] = useState<boolean | null>(null)
   useEffect(() => {
     let cancelled = false
-    getAPI()
-      .ai.listProviders()
+    // 清单迟迟不回(首次启动在解压运行组件): 先按「没配置」画, 结果回来再纠正
+    const optimistic = setTimeout(() => {
+      if (!cancelled) setHasModel((current) => current ?? false)
+    }, DONE_MODEL_CHECK_OPTIMISTIC_MS)
+    arrayOrThrow(getAPI().ai.listProviders(), 'onboarding.done')
       .then((providers) => {
         if (cancelled) return
-        const usable = (providers as Array<{ hasApiKey?: boolean; id?: string }>).some(
-          (p) => p.hasApiKey,
-        )
-        setHasModel(usable)
+        setHasModel(providers.some((p) => p.hasApiKey))
       })
       .catch(() => {
-        if (!cancelled) setHasModel(null)
+        // 查不出来不等于配好了: 卡留在乐观兜底决定的状态上(到点先画), 不撤
       })
     return () => {
       cancelled = true
+      clearTimeout(optimistic)
     }
   }, [])
   return (

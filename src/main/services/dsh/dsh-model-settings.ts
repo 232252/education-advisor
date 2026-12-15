@@ -13,7 +13,9 @@ import {
   type DshCatalogModel,
   ensureDshCatalogReady,
   getDshCatalogSource,
+  isDshCatalogInjected,
 } from './dsh-model-catalog'
+import { retryDshRuntime, waitForDshRuntimeReady } from './dsh-runtime-gate'
 import {
   dshCredentialEnvName,
   dshRouteKey,
@@ -40,6 +42,28 @@ export function configureDshModelSettings(profileDir: string): void {
 
 export function getDshSdkProfileDir(): string {
   return sdkProfileDir
+}
+
+/**
+ * 列服务商 / 列模型等「随包运行组件解压完」的上限。
+ * 打包态的官方模型目录在首次启动才从随包 zip 解出来(app-lifecycle),解压完之前读到的
+ * 是空目录——2026-12-15 真机复现:全新安装第 5 秒进模型页,「没有匹配的服务商」,
+ * 第 9 秒解压完页面也不恢复。SSD + 内存盘约 10 秒;机械盘加杀毒逐文件扫描要慢得多。
+ * 留上限是怕解压挂死:到点回一句「还在准备中」,界面给「重试」,不让人干等。
+ */
+export const DSH_CATALOG_WAIT_MS = 180_000
+
+/** 等运行组件就绪;失败 / 超时都报出原因,不拿空目录当「没有服务商」 */
+async function awaitDshRuntimeForCatalog(): Promise<void> {
+  let state = await waitForDshRuntimeReady(DSH_CATALOG_WAIT_MS)
+  if (state.state === 'failed') {
+    // 上一次解压失败:先再解一次,界面上的「重试」才真的能成(磁盘满后腾出了空间、组件包被杀毒扣下后放回来)
+    const again = retryDshRuntime()
+    if (again) state = await again
+  }
+  if (state.state === 'idle' || state.state === 'ready') return
+  if (state.state === 'failed') throw new Error(`模型运行组件没有准备好：${state.error}`)
+  throw new Error('模型运行组件还在准备中（首次启动要解压一次），请稍后点「重试」')
 }
 
 function keyedProviderIds(): Set<string> {
@@ -132,6 +156,7 @@ function nonNegative(value: number | undefined, fallback: number): number {
 }
 
 export async function listDshProviders(): Promise<ProviderInfo[]> {
+  await awaitDshRuntimeForCatalog()
   const catalog = await ensureDshCatalogReady()
   const catalogProviders = catalog.listProviders()
   const profile = sdkProfileDir ? readLlmProviders(sdkProfileDir) : {}
@@ -183,11 +208,17 @@ export async function listDshProviders(): Promise<ProviderInfo[]> {
   for (const [id, entries] of Object.entries(modelsSlice()?.customModels ?? {})) {
     if (Array.isArray(entries) && entries.length > 0) add(id, id, 0)
   }
+  // 运行时就绪了却一家都没有:随包目录随包 42 家,空的不是「没数据」,是目录没读出来
+  // (文件缺失或加载失败,上面已打过 warn)。报出来,界面才不会画「没有匹配的服务商」。
+  if (out.length === 0 && !isDshCatalogInjected()) {
+    throw new Error('模型目录没有读出来，请点「重试」；还不行请重新安装应用')
+  }
   return out
 }
 
 export async function listDshModels(providerId: string): Promise<ModelInfo[]> {
   if (!providerId) return []
+  await awaitDshRuntimeForCatalog()
   const catalog = await ensureDshCatalogReady()
   const catalogModels = catalog.listModels(providerId)
   const profile = sdkProfileDir ? readLlmProviders(sdkProfileDir) : {}

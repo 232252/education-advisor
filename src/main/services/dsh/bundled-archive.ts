@@ -73,19 +73,11 @@ export function dshSdkEntry(root: string): string | undefined {
   return existsSync(entry) ? entry : undefined
 }
 
-let runtimeGate: Promise<void> = Promise.resolve()
+// 解压任务什么时候算完、结果是什么,由 dsh-runtime-gate 记(2026-12-15 起带上成败与原因);
+// 这里转出同名函数,既有调用点(装载 SDK、连接中心)不用改。
+export { setDshRuntimeGate, waitForDshRuntime } from './dsh-runtime-gate'
+
 let imGate: Promise<string | undefined> = Promise.resolve(undefined)
-
-export function setDshRuntimeGate(pending: Promise<void>): void {
-  runtimeGate = pending.then(
-    () => undefined,
-    () => undefined,
-  )
-}
-
-export function waitForDshRuntime(): Promise<void> {
-  return runtimeGate
-}
 
 export function setDshImGate(pending: Promise<string | undefined>): void {
   imGate = pending

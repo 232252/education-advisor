@@ -8,6 +8,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useIpcQuery } from '../../../hooks/useIpcQuery'
 import { tr } from '../../../i18n'
 import { errText, getAPI } from '../../../lib/ipc-client'
+import { arrayOrThrow, failureReason } from '../../../lib/ipc-envelope'
 import { toast } from '../../../stores/toastStore'
 import { countProviders, filterProviders, type ProviderFilter } from '../lib/providers-filter'
 import { useProviderModelsCache } from './useProviderModelsCache'
@@ -44,14 +45,24 @@ export function useModelsData() {
   const {
     data: providersData,
     loading,
+    error: providersError,
     reload: loadProviders,
-  } = useIpcQuery<ProviderInfo[]>(() => getAPI().ai.listProviders(), {
-    loadingMode: 'initial',
-    scope: 'Models',
-    deps: [loadAllProviderModels],
-    onData: (data) => loadAllProviderModels(data),
-  })
+  } = useIpcQuery<ProviderInfo[]>(
+    () => arrayOrThrow(getAPI().ai.listProviders(), 'ai:list-providers'),
+    {
+      loadingMode: 'initial',
+      scope: 'Models',
+      deps: [loadAllProviderModels],
+      onData: (data) => loadAllProviderModels(data),
+      // 失败由服务商区自己画(原因 + 重试),不用通用的 toast
+      onError: (err) => console.error('[Models] load failed:', err),
+    },
+  )
   const providers = providersData ?? EMPTY_PROVIDERS
+  // 最近一次加载失败的原因;加载开始即清空。界面据此画「没加载出来 + 重试」,不画「没有匹配的服务商」
+  const providersErrorText = providersError
+    ? failureReason(providersError, tr('error.unknown', {}))
+    : null
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
   const [apiKeyInputs, setApiKeyInputs] = useState<Record<string, string>>({})
   const [testResults, setTestResults] = useState<Record<string, ProviderTestState>>({})
@@ -337,6 +348,7 @@ export function useModelsData() {
   return {
     providers,
     loading,
+    providersErrorText,
     expandedProvider,
     modelsMap,
     modelsLoading,

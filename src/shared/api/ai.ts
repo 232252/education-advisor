@@ -6,7 +6,11 @@
 import type { ModelInfo, ProviderInfo, StreamEvent, TestConnectionResult } from '@shared/types'
 
 export interface AiAPI {
-  listProviders: () => Promise<ProviderInfo[]>
+  /**
+   * 成功是数组;失败(运行组件没准备好 / 模型目录读不出来)是失败信封。
+   * 渲染层经 arrayOrThrow 解包——别把失败信封当数组用(2026-12-15)。
+   */
+  listProviders: () => Promise<ProviderInfo[] | { success: false; error?: string }>
   listModels: (providerId: string) => Promise<ModelInfo[]>
   getDshRoute: () => Promise<{ provider: string; model: string; reasoningEffort?: string } | null>
   selectDshRoute: (selection: {

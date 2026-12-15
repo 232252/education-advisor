@@ -16,13 +16,11 @@ import { handleIpc } from '../handle'
 
 export function registerAIProviderHandlers(): void {
   // ----- 列出 DSH 目录中的 Provider（含 profile 额外路由） -----
-  handleIpc(
-    IPC.IPC_AI_LIST_PROVIDERS,
-    async () => {
-      return await listDshProviders()
-    },
-    () => [],
-  )
+  // 失败回默认的失败信封,不兜底成空数组:空数组在模型页上就是「没有匹配的服务商」,
+  // 和「真的没有」长得一模一样(2026-12-15 首次启动解压完成前进模型页,真机复现)。
+  handleIpc(IPC.IPC_AI_LIST_PROVIDERS, async () => {
+    return await listDshProviders()
+  })
 
   // ----- 列出指定 Provider 在 DSH 目录 / profile 中的模型 -----
   handleIpc(IPC.IPC_AI_LIST_MODELS, (_e, providerId: string) => listDshModels(providerId), {

@@ -28,6 +28,7 @@ import { DashboardStatsRow } from './components/DashboardStatsRow'
 import { DashboardToolbar } from './components/DashboardToolbar'
 import { DoctorCard } from './components/DoctorCard'
 import { EaaInfoCard } from './components/EaaInfoCard'
+import { GettingStartedCard } from './components/GettingStartedCard'
 import { MaintenanceActionsCard } from './components/MaintenanceActionsCard'
 import { MemoCard } from './components/MemoCard'
 import { PeriodSummaryCard } from './components/PeriodSummaryCard'
@@ -174,6 +175,8 @@ export function DashboardPage() {
       />
       <div className={cn('space-y-6', compact && 'space-y-4 p-4', !compact && 'p-6')}>
         <LoadFailedBanner errors={allErrors} onRetry={handleRefresh} />
+        {/* 数据还是空的(没有班级 / 没配模型)时告诉新用户下一步去哪;做完哪项消哪项 */}
+        <GettingStartedCard classCount={classList.length} refreshKey={memoRefreshKey} />
 
         {isGrades ? (
           <AcademicDashboardBody

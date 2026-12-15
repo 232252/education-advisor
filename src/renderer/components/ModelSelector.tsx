@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCompactLayout } from '../hooks/useCompactLayout'
 import { useT } from '../i18n'
 import { getAPI } from '../lib/ipc-client'
+import { arrayOrThrow } from '../lib/ipc-envelope'
 import { cn } from '../lib/ui-utils'
 import { toast } from '../stores/toastStore'
 
@@ -109,15 +110,15 @@ export function ModelSelector({
 
   useEffect(() => {
     let cancelled = false
-    getAPI()
-      .ai.listProviders()
-      .then(async (data: ProviderInfo[]) => {
+    // 首次启动时这次调用会等运行组件解压完;解压失败回失败信封,走下面的 catch
+    arrayOrThrow(getAPI().ai.listProviders(), 'ModelSelector')
+      .then(async (data) => {
         if (cancelled) return
 
         // 显示所有有模型的 provider（不再按 hasApiKey 过滤）
         // 排除被用户隐藏的 provider
         // 这样即使没配置 API Key，用户也能看到可用的 provider 列表
-        const allWithModels = data.filter((p: ProviderInfo) => p.modelCount > 0 && !p.hidden)
+        const allWithModels = data.filter((p) => p.modelCount > 0 && !p.hidden)
         const configured = allWithModels.filter((p: ProviderInfo) => p.hasApiKey)
         setProviders(allWithModels)
 

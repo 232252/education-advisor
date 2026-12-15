@@ -56,6 +56,11 @@ export function isDshCatalogSettled(): boolean {
   return injected !== null || settledGeneration === catalogGeneration
 }
 
+/** 目录是不是单测 / 宿主注入的(注入的目录为空是测试自己的事, 不按「读不出来」报) */
+export function isDshCatalogInjected(): boolean {
+  return injected !== null
+}
+
 export function getDshCatalogSource(): DshCatalogSource {
   if (injected) return injected
   return loadRuntimeCatalog()

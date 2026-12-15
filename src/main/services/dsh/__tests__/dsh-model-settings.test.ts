@@ -1,10 +1,11 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { configureDshCatalogSource } from '../dsh-model-catalog'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { configureDshCatalogRoot, configureDshCatalogSource } from '../dsh-model-catalog'
 import {
   configureDshModelSettings,
+  DSH_CATALOG_WAIT_MS,
   dshModelAcceptsImages,
   getDshCurrentRoute,
   listDshModels,
@@ -12,8 +13,19 @@ import {
   selectDshRoute,
   syncDshProviderCredential,
 } from '../dsh-model-settings'
+import { getDshRuntimeState, resetDshRuntimeGate, setDshRuntimeGate } from '../dsh-runtime-gate'
 import { configureDshCredentials } from '../provider-patch'
 import { mergeUncataloguedRouteModel, readLlmProviders } from '../provider-profile-patch'
+
+type GateResult = { ok: true; root: string } | { ok: false; error: string }
+
+function deferredGate() {
+  let resolve!: (value: GateResult) => void
+  const promise = new Promise<GateResult>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
 
 const glm = {
   id: 'glm-5.3-flash',
@@ -70,6 +82,9 @@ describe('dsh-model-settings', () => {
 
   afterEach(async () => {
     configureDshCatalogSource(null)
+    configureDshCatalogRoot('')
+    resetDshRuntimeGate()
+    vi.useRealTimers()
     configureDshCredentials(null)
     configureDshModelSettings('')
     if (dir) await rm(dir, { recursive: true, force: true })
@@ -87,6 +102,111 @@ describe('dsh-model-settings', () => {
     expect(models).toHaveLength(1)
     expect(models[0]?.id).toBe('glm-5.3-flash')
     expect(models[0]?.providerId).toBe('zai-coding-cn')
+  })
+
+  // ---- 首次启动: 清单要等运行组件解压完(2026-12-15) ----
+  // 真机复现: 全新安装第 5 秒进模型页, 清单是空的; 第 9 秒解压完, 页面也不恢复。
+
+  it('运行组件还在解压: 列服务商等着, 解压完才读目录(不拿空目录当「没有服务商」', async () => {
+    const gate = deferredGate()
+    setDshRuntimeGate(gate.promise)
+
+    let settled: unknown
+    const pending = listDshProviders().then((list) => {
+      settled = list
+      return list
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(settled).toBeUndefined()
+
+    gate.resolve({ ok: true, root: dir })
+    expect((await pending).map((p) => p.id)).toEqual(['zai-coding-cn', 'minimax-cn'])
+  })
+
+  it('运行组件还在解压: 列模型同样等着', async () => {
+    const gate = deferredGate()
+    setDshRuntimeGate(gate.promise)
+
+    let settled = false
+    const pending = listDshModels('zai-coding-cn').then((models) => {
+      settled = true
+      return models
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    gate.resolve({ ok: true, root: dir })
+    expect((await pending).map((m) => m.id)).toEqual(['glm-5.3-flash'])
+  })
+
+  it('解压失败: 列服务商报出原因, 不回空清单', async () => {
+    setDshRuntimeGate(
+      Promise.resolve<GateResult>({ ok: false, error: '组件压缩包校验失败，请重新安装应用' }),
+    )
+    await expect(listDshProviders()).rejects.toThrow(
+      '模型运行组件没有准备好：组件压缩包校验失败，请重新安装应用',
+    )
+    await expect(listDshModels('zai-coding-cn')).rejects.toThrow('组件压缩包校验失败')
+  })
+
+  it('解压一直没完(超过上限): 报「还在准备中」, 不回空清单; 上限是 3 分钟', async () => {
+    expect(DSH_CATALOG_WAIT_MS).toBe(180_000)
+    vi.useFakeTimers()
+    setDshRuntimeGate(new Promise<GateResult>(() => {}))
+
+    const pending = listDshProviders()
+    const assertion = expect(pending).rejects.toThrow('还在准备中')
+    await vi.advanceTimersByTimeAsync(DSH_CATALOG_WAIT_MS - 1000)
+    // 上限之前还没回: 既没成功也没失败
+    let done = false
+    void pending.then(
+      () => {
+        done = true
+      },
+      () => {
+        done = true
+      },
+    )
+    await Promise.resolve()
+    expect(done).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await assertion
+  })
+
+  it('解压失败后再列清单: 先再解一次; 这次成了就照常列, 还失败就报原因', async () => {
+    let attempt = 0
+    const retry = vi.fn(async () => {
+      attempt += 1
+      return attempt >= 2
+        ? ({ ok: true, root: dir } as GateResult)
+        : ({ ok: false, error: '组件解压失败：ENOSPC' } as GateResult)
+    })
+    setDshRuntimeGate(
+      Promise.resolve<GateResult>({ ok: false, error: '组件解压失败：ENOSPC' }),
+      retry,
+    )
+
+    // 第一次: 再解一次还是不行 → 报原因
+    await expect(listDshProviders()).rejects.toThrow('组件解压失败：ENOSPC')
+    expect(retry).toHaveBeenCalledTimes(1)
+    // 第二次: 再解一次成了 → 照常列
+    expect((await listDshProviders()).map((p) => p.id)).toEqual(['zai-coding-cn', 'minimax-cn'])
+    expect(retry).toHaveBeenCalledTimes(2)
+  })
+
+  it('装配时没给「再解一次」的办法(只等结果): 失败就是失败, 不会凭空多出一次解压', async () => {
+    setDshRuntimeGate(Promise.resolve<GateResult>({ ok: false, error: 'x' }))
+    await expect(listDshModels('zai-coding-cn')).rejects.toThrow('模型运行组件没有准备好：x')
+    expect(getDshRuntimeState()).toEqual({ state: 'failed', error: 'x' })
+  })
+
+  it('运行时就绪了但模型目录读不出来(不是注入的目录): 按失败报出来, 不回空清单', async () => {
+    configureDshCatalogSource(null)
+    configureDshCatalogRoot(dir) // 临时目录里没有 node_modules/@earendil-works/pi-ai
+    await expect(listDshProviders()).rejects.toThrow('模型目录')
   })
 
   it('writes the current route back into the official profile document', async () => {
