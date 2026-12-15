@@ -10,7 +10,21 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 > [`CHANGELOG.md`](https://github.com/232252/education-advisor/blob/main/CHANGELOG.md)
 > in its own repository. Cross-reference both when troubleshooting.
 
-## [Unreleased]
+## [3.3.7-beta.35] — 2026-12-15
+
+> **给教师的一页导读**：这一版修的是**全新安装第一次打开时模型页是空的、找不到添加模型的地方**。
+> **① 以前的现象**：装完第一次打开就点「模型」，看到的是「全部 (0) … 没有匹配的服务商」，等一会儿也不出来，要点「刷新」才有。
+> **② 原因**：安装包里的模型目录要等第一次打开时才解压好（约 131 MB、一万多个文件），以前模型页不等它解压完就去读。
+> **③ 现在**：模型页先显示「加载中」，解压完清单自己出来（本机 Windows 实测约 17 秒，Linux 测试机 5–10 秒；
+> 等到第 10 秒会先看到一句「服务商列表加载了 10 秒还没出来」，清单出来后它自己消失，不用点重试；
+> 超过 3 分钟报「还在准备中」并给「重试」）。
+> **④ 解压出问题时**：模型页写明原因并给「重试」，点了会再解一次，不用重装、不用重启。
+> **⑤ 添加服务商有了按钮**：模型页「服务商」旁边多了「添加服务商」，点了直接切到「未配置」页签、光标落在搜索框里；
+> 点开一家、填 API Key、点「测试连接」就保存。
+> **⑥ 首页多了「开始使用」卡**：没有班级时提醒「去导入」学生名单，没配模型时提醒「去配置」；做完一项消一项，
+> 可以点「不再提示」。
+> **装之前要知道**：预发布版应用里的「检查更新」不一定提示，需要到 GitHub 的 Releases 页下载安装包手动安装
+> （Windows 选 `Education-Advisor-Setup.exe`；Gitee 镜像放不下安装包，要来 GitHub 下）。
 
 ### Fixed
 
@@ -51,14 +65,30 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **在 214 上复现与验证**：那台机器其实是 Ubuntu 26.10，用的是官方 Linux AppImage、虚拟显示器和独立的用户数据目录
   （机器上旧的应用数据全程没碰）。修复版的验证是把本机构建的 `dist/` 换进解开的 AppImage。五轮走查：抢跑（启动后
   立刻进模型页）、慢盘（临时目录放机械盘，解压约 10.6 秒）走完向导、组件压缩包改名、运行中放回去点「重试」、
-  1280 / 820 / 390 × 中英文截图与尺寸。Windows 特有的因素（杀毒软件扫描上万个解压出来的文件、中文用户目录、
-  OneDrive 重定向）没有在真机上验。
+  1280 / 820 / 390 × 中英文截图与尺寸。
+- **本机 Windows 真包**（`npm run package:installer` 本机构建、未签名，独立的 `--user-data-dir`，自己日常用的应用数据没碰）：
+  启动后立刻进模型页，运行组件 +17.2 秒解压完成；+11.9 秒时页面上是既有的「服务商列表加载了 10 秒还没出来」，
+  +17 秒清单自己出来（主进程日志 `ai:list-providers took 16052ms`——在等解压）；组件压缩包改名后 +2.0 秒出失败卡
+  （写明缺的是哪个文件）；运行中把压缩包放回去、点卡片上的「重试」，+14.6 秒恢复，不用重启；走完引导向导点
+  「去配置模型」，清单直接就在。中文用户目录、OneDrive 重定向、第三方杀毒软件没有覆盖。
 - **官网 v3.3.3 对照**（同一台机器）：模型页首屏是一大块「未检测到 Ollama」，服务商清单（40 家）在第二屏以下，同样
   没有「添加服务商」；向导完成页写着「已添加学生：未配置」。这一批的修复不包含 v3.3.3。
-- **验证里踩的两个坑**：① 变异脚本第一版只在最后统一还原，前一条动过的文件会叠在后一条上面——「添加服务商」不切页签
+- **验证里踩的三个坑**：① 变异脚本第一版只在最后统一还原，前一条动过的文件会叠在后一条上面——「添加服务商」不切页签
   那条记了 5 个用例红，其中 4 个是上一条（加载器不给出失败原因）弄红的；改成每条跑完立刻还原后 24 条重跑，每条只红在
   对应用例上。② 本机主检出的 `node_modules` 里缺 `libheif-js`（第 7 批新加的依赖，工作树里有、主检出没装），
-  全量测试有 7 个文件因此加载失败；从工作树拷过来之后全绿。
+  全量测试有 7 个文件因此加载失败；从工作树拷过来之后全绿。③ 「点重试」的走查第一次没点到按钮：走查脚本先跳回模型页，
+  跳页本身就是一次新的列清单调用，抢在点击之前把清单拉了回来（日志里是 `clicked: no-card`）；改成不离开页面、
+  直接点卡片里的按钮之后才真的点到。
+
+### Known issues
+
+- **官网下载按钮给的仍是 v3.3.3**（9 月 12 日的版本）：那一版的模型页最上面是「本地模型 Ollama」一大块、写着「未检测到 Ollama」，
+  服务商清单在第二屏以下，也没有「添加服务商」。要用上这一版的修复，请从 GitHub Releases 下载预发布版。
+- **首次启动的时长只在两台机器上量过**：Linux 测试机 5–10 秒，本机 Windows 约 17 秒。配置更慢、或装了会逐个扫描
+  解压文件的杀毒软件的电脑会更久——那时模型页会多转一会儿（第 10 秒起有一句提示），超过 3 分钟报「还在准备中」
+  并给「重试」。中文用户目录、OneDrive 重定向的电脑没有测过。如果第一次打开模型页一直不出清单，请把应用数据目录
+  （Windows 上是 `%APPDATA%\Education Advisor`）里 `logs\` 下最新的日志发给我。
+- 对话页的模型下拉在服务商清单没加载出来时，还会弹一条「加载 Provider 列表失败」；它与模型页上的失败卡说的是同一件事。
 
 ## [3.3.7-beta.34] — 2026-12-11
 
@@ -1581,7 +1611,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The `nul` file in the repository root (a Windows reparse-point residue from
   an earlier redirect) is git-ignored but can be safely removed by hand.
 
-[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.34...HEAD
+[Unreleased]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.35...HEAD
+[3.3.7-beta.35]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.34...v3.3.7-beta.35
 [3.3.7-beta.34]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.33...v3.3.7-beta.34
 [3.3.7-beta.33]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.32...v3.3.7-beta.33
 [3.3.7-beta.32]: https://github.com/232252/education-advisor/compare/v3.3.7-beta.31...v3.3.7-beta.32
