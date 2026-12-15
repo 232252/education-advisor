@@ -131,16 +131,20 @@ export async function startApp(): Promise<void> {
   if (app.isPackaged) {
     const userData = app.getPath('userData')
     const resources = process.resourcesPath
-    const runtimeTask = ensureExtractedArchive({
-      manifestPath: join(resources, 'config', 'dsh-runtime.json'),
-      zipDir: join(resources, 'dsh-runtime'),
-      destDir: join(userData, 'dsh-bundles', 'dsh-runtime'),
-      marker: join('node_modules', '@deepseek-ai', 'dsh-scope', 'package.json'),
-    }).then((result) => {
-      if (result.ok) retargetPackagedDsh(result.root)
-      else log('warn', 'main', `[Startup] dsh runtime archive: ${result.error}`)
-    })
-    setDshRuntimeGate(runtimeTask)
+    const extractRuntime = () =>
+      ensureExtractedArchive({
+        manifestPath: join(resources, 'config', 'dsh-runtime.json'),
+        zipDir: join(resources, 'dsh-runtime'),
+        destDir: join(userData, 'dsh-bundles', 'dsh-runtime'),
+        marker: join('node_modules', '@deepseek-ai', 'dsh-scope', 'package.json'),
+      }).then((result) => {
+        if (result.ok) retargetPackagedDsh(result.root)
+        else log('warn', 'main', `[Startup] dsh runtime archive: ${result.error}`)
+        return result
+      })
+    // 结果交给闸门:列服务商 / 列模型要等它,失败时把原因带到界面上(2026-12-15);
+    // 「再解一次」的办法也交给它——解压失败后界面上的「重试」才会真的再解压
+    setDshRuntimeGate(extractRuntime(), extractRuntime)
     const imTask = ensureExtractedArchive({
       manifestPath: join(resources, 'config', 'dsh-im.json'),
       zipDir: join(resources, 'dsh-im'),

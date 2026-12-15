@@ -20,7 +20,7 @@ uncompressed payload.
 
 | Piece | What ships | Why |
 | --- | --- | --- |
-| dsh closure | One STORE zip, `resources/dsh-runtime/dsh-runtime.zip` | The dsh child is stock `node` (`vendor/dsh-node`, pinned 26.13.1). It cannot read `app.asar`. A zip is one file for NSIS to write. First launch extracts it under userData and skips the extract when the sha256 is unchanged. |
+| dsh closure | One STORE zip, `resources/dsh-runtime/dsh-runtime.zip` | The dsh child is stock `node` (`vendor/dsh-node`, pinned 26.13.1). It cannot read `app.asar`. A zip is one file for NSIS to write. First launch extracts it under userData and skips the extract when the sha256 is unchanged. **The model catalog only exists after this extract**, so listing providers and models waits for it (up to 3 minutes) and reports a failure with a reason instead of an empty list; a failed extract is retried on the next list call (batch295, ADR 0027). |
 | Connection center | One STORE zip, `resources/dsh-im/dsh-im.zip` | `link:` needs a real directory, so the tree cannot stay inside `app.asar`. Same first-launch extract. |
 | Office PDF | One deflate zip, copied by `afterPack` into `resources/office-kit/` | The kit is already a compressed binary blob (~66 MB). Deflating it once is enough. Do not pre-extract the ~735 files. The copy on the GitHub Release is the repair channel, not a reason to drop it from the installer. |
 | `app.asar` | Main, renderer, and the JS the main process requires | asar is an uncompressed concatenation. The NSIS 7z is what compresses it. |

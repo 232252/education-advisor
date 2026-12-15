@@ -53,3 +53,25 @@ export function unwrapOrThrow<T>(res: IpcEnvelope<T>, fallback: T, label: string
   if (!res.success) throw new IpcEnvelopeError(label, res)
   return res.data === undefined || res.data === null ? fallback : res.data
 }
+
+/**
+ * 给「成功是裸数组、失败是失败信封」的 IPC 用(如 ai:list-providers):
+ * 数组原样给;失败信封转成 IpcEnvelopeError 抛出。
+ * 2026-12-15:这类 IPC 以前靠处理端 `() => []` 兜底,失败到页面上就是「没有匹配的服务商」
+ * (首次启动解压运行组件之前进模型页, 真机复现);处理端改回失败信封后在这里转成失败。
+ */
+export async function arrayOrThrow<T>(
+  call: Promise<T[] | IpcEnvelope<T[]>>,
+  label: string,
+): Promise<T[]> {
+  const res = await call
+  if (Array.isArray(res)) return res
+  throw new IpcEnvelopeError(label, res)
+}
+
+/** 给界面看的「原因」:信封错误取原因本身(不带标签),其它错误取 message;都没有给兜底 */
+export function failureReason(err: unknown, fallback = ''): string {
+  if (err instanceof IpcEnvelopeError) return envelopeFailureText(err.envelope, fallback)
+  if (err instanceof Error && err.message) return err.message
+  return typeof err === 'string' && err ? err : fallback
+}

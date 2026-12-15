@@ -14,6 +14,10 @@
 //     本来就没有服务商时同样是空状态, 但没有这个按钮;
 //  ⑦ 紧凑布局 (ADR 0015): 展开的服务商进全屏抽屉 (role=dialog), 模型表改堆叠卡片,
 //     页面里没有表格; 返回键关抽屉。桌面仍是贴在行下面的编辑卡 + 表格。
+//  ⑧ (2026-12-15 首次启动) 清单没加载出来要像失败: 服务商区写明原因 + 「重试」,
+//     不画「没有匹配的服务商」(真机: 解压完成前进模型页, 空清单一直不恢复);
+//  ⑨ 还有没配置的服务商时, 「服务商」旁有「添加服务商」: 点了切到「未配置」页签、
+//     清空搜索并聚焦搜索框; 一家都没配置时另给一句首次提示。折叠规则不变。
 // =============================================================
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -197,8 +201,8 @@ describe('ModelsPage — 分区与加载', () => {
       mode === 'hang' ? new Promise(() => {}) : Promise.reject(new Error('boom')),
     )
     render(<ModelsPage />)
-    // 第一次加载很快失败:列表没加载出来,之后的每次重试都会重新置「加载中」
-    await screen.findByText('没有匹配的服务商')
+    // 第一次加载很快失败:服务商区写明原因(不再是「没有匹配的服务商」), 之后的每次重试都会重新置「加载中」
+    await screen.findByText('服务商清单没加载出来：boom')
 
     mode = 'hang'
     fireEvent.click(screen.getByRole('button', { name: '刷新' }))
@@ -510,5 +514,129 @@ describe('ModelsPage — 紧凑布局 (ADR 0015)', () => {
     layout.compact = false
     await renderPage()
     expect(foldButton()?.className ?? '').not.toMatch(/\bmin-h-10\b/)
+  })
+})
+
+// ---- 2026-12-15 全新安装首次启动 ----
+// 真机(214, beta.34): 启动第 5.3 秒进模型页, 服务商区「全部 (0) … 没有匹配的服务商」;
+// 第 9.3 秒运行组件解压完, 页面静置 45 秒也不恢复, 点「刷新」才出 42 家。
+describe('ModelsPage — 首次启动: 失败要像失败, 添加要有入口', () => {
+  const providersSection = () => document.querySelector('[data-section="providers"]') as HTMLElement
+  const emptyState = () => screen.queryByText('没有匹配的服务商')
+  const addProviderButton = () => screen.queryByRole('button', { name: '添加服务商' })
+  const firstRunHint = () => screen.queryByText(/还没有配置服务商/)
+  const RUNTIME_ERROR = '模型运行组件没有准备好：组件压缩包校验失败，请重新安装应用'
+
+  it('清单没加载出来(失败信封): 服务商区写明原因并给「重试」, 不画「没有匹配的服务商」', async () => {
+    modelsApiMocks.listProviders.mockResolvedValue({ success: false, error: RUNTIME_ERROR })
+    render(<ModelsPage />)
+
+    expect(await screen.findByText(`服务商清单没加载出来：${RUNTIME_ERROR}`)).toBeTruthy()
+    expect(emptyState()).toBeNull()
+    expect(screen.queryByTestId(/^provider-row-/)).toBeNull()
+    expect(screen.queryByRole('tablist', { name: '服务商筛选' })).toBeNull()
+    // 别的分区不受影响
+    expect(sections()).toEqual(['current', 'grading', 'providers', 'local', 'advanced'])
+    expect(screen.getByRole('heading', { level: 2, name: GRADING_TITLE })).toBeTruthy()
+    expect(screen.getByTestId('local-models-section')).toBeTruthy()
+    // 错误状态在服务商区里, 带重试
+    expect(within(providersSection()).getByRole('button', { name: '重试' })).toBeTruthy()
+  })
+
+  it('点「重试」重新拉清单; 拉到了列表就出来, 错误提示撤掉', async () => {
+    // 页面上「更换模型」下拉自己也拉清单,所以不用「只失败一次」的桩,按开关切
+    let failing = true
+    modelsApiMocks.listProviders.mockImplementation(() =>
+      failing
+        ? Promise.resolve({ success: false, error: RUNTIME_ERROR })
+        : Promise.resolve([providerInfo({ id: 'deepseek', name: 'DeepSeek', hasApiKey: true, modelCount: 3 })]),
+    )
+    render(<ModelsPage />)
+    await screen.findByText(`服务商清单没加载出来：${RUNTIME_ERROR}`)
+    const calls = modelsApiMocks.listProviders.mock.calls.length
+
+    failing = false
+    fireEvent.click(within(providersSection()).getByRole('button', { name: '重试' }))
+    expect(modelsApiMocks.listProviders.mock.calls.length).toBeGreaterThan(calls)
+    await waitFor(() => expect(queryRow('deepseek')).toBeTruthy())
+    expect(screen.queryByText(/服务商清单没加载出来/)).toBeNull()
+  })
+
+  it('一家都没配置: 「服务商」旁有「添加服务商」和一句首次提示; 折叠行照出, 不算空状态', async () => {
+    modelsApiMocks.listProviders.mockResolvedValue([
+      providerInfo({ id: 'anthropic', name: 'Anthropic', modelCount: 1 }),
+    ])
+    render(<ModelsPage />)
+    await screen.findByRole('button', { name: /^未配置的服务商 \(1\)/ })
+
+    expect(addProviderButton()).not.toBeNull()
+    expect(firstRunHint()).not.toBeNull()
+    expect(emptyState()).toBeNull()
+    expect(screen.queryByTestId(/^provider-row-/)).toBeNull()
+  })
+
+  it('点「添加服务商」: 切到「未配置」页签、搜索词清掉并拿焦点、没配置的不再折', async () => {
+    modelsApiMocks.listProviders.mockResolvedValue([
+      ...FIXTURE,
+      providerInfo({ id: 'deepseek', name: 'DeepSeek', modelCount: 3 }),
+    ])
+    await renderPage()
+    // 先打一个搜不到东西的搜索词, 再点「添加服务商」
+    fireEvent.change(searchBox(), { target: { value: 'zzz-no-match' } })
+    await waitFor(() => expect(emptyState()).toBeTruthy())
+
+    fireEvent.click(addProviderButton() as HTMLElement)
+    const unconfiguredTab = within(providersSection()).getByRole('tab', { name: '未配置 (2)' })
+    expect(unconfiguredTab.getAttribute('aria-selected')).toBe('true')
+    expect(searchBox().value).toBe('')
+    expect(document.activeElement).toBe(searchBox())
+    await waitFor(() => expect(rowIds()).toEqual(['provider-row-anthropic', 'provider-row-deepseek']))
+    expect(foldButton()).toBeNull()
+    expect(emptyState()).toBeNull()
+  })
+
+  it('已有服务商配置过: 不再给首次提示, 「添加服务商」照旧在(还能再加一家)', async () => {
+    await renderPage()
+    expect(firstRunHint()).toBeNull()
+    expect(addProviderButton()).not.toBeNull()
+  })
+
+  it('全都配置过(没有可添加的): 不画「添加服务商」', async () => {
+    modelsApiMocks.listProviders.mockResolvedValue([
+      providerInfo({ id: 'openai', name: 'OpenAI', hasApiKey: true, modelCount: 1 }),
+    ])
+    render(<ModelsPage />)
+    await waitFor(() => expect(queryRow('openai')).toBeTruthy())
+    expect(addProviderButton()).toBeNull()
+  })
+
+  it('已隐藏的不算「可添加」: 只剩已配置的和已隐藏的时不画', async () => {
+    modelsApiMocks.listProviders.mockResolvedValue([
+      providerInfo({ id: 'openai', name: 'OpenAI', hasApiKey: true, modelCount: 1 }),
+      providerInfo({ id: 'anthropic', name: 'Anthropic', hidden: true }),
+    ])
+    render(<ModelsPage />)
+    await waitFor(() => expect(queryRow('openai')).toBeTruthy())
+    expect(addProviderButton()).toBeNull()
+  })
+
+  // 高矮 jsdom 量不出来, 只能钉类名; 真实窗口里量过(390 / 820 宽, 见调研文档)
+  it('手机: 「添加服务商」「重试」带 40px 的最小高度(只钉类名)', async () => {
+    layout.compact = true
+    modelsApiMocks.listProviders.mockResolvedValue([
+      providerInfo({ id: 'anthropic', name: 'Anthropic', modelCount: 1 }),
+    ])
+    render(<ModelsPage />)
+    await screen.findByRole('button', { name: /^未配置的服务商 \(1\)/ })
+    expect(addProviderButton()?.className).toMatch(/\bmin-h-10\b/)
+
+    cleanup()
+    modelsApiMocks.listProviders.mockResolvedValue({ success: false, error: RUNTIME_ERROR })
+    render(<ModelsPage />)
+    const retry = (await screen.findByText(`服务商清单没加载出来：${RUNTIME_ERROR}`)).closest(
+      '[role="alert"]',
+    )
+    expect(retry).not.toBeNull()
+    expect(within(retry as HTMLElement).getByRole('button', { name: '重试' }).className).toMatch(/\bmin-h-10\b/)
   })
 })

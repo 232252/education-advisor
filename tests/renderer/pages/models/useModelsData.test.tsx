@@ -135,13 +135,43 @@ describe('useModelsData', () => {
       expect(result.current.listedProviders.map((p) => p.id)).toEqual(['hidden-one'])
     })
 
-    it('listProviders 失败时 toast.error 且 loading=false', async () => {
+    // 2026-12-15:失败不再弹通用 toast——服务商区自己画「没加载出来 + 原因 + 重试」,
+    // 以前失败在页面上就是「没有匹配的服务商」(首次启动解压完成前进模型页, 真机复现)
+    it('listProviders 失败: loading=false、清单为空、给出原因;不弹通用 toast', async () => {
       mocks.listProviders.mockRejectedValue(new Error('ipc down'))
       const { result } = await renderLoaded()
 
       expect(result.current.loading).toBe(false)
       expect(result.current.providers).toEqual([])
-      expect(toastMocks.error).toHaveBeenCalledTimes(1)
+      expect(result.current.providersErrorText).toBe('ipc down')
+      expect(toastMocks.error).not.toHaveBeenCalled()
+    })
+
+    it('listProviders 回失败信封(运行组件没准备好): 同样算失败,原因取信封里的', async () => {
+      mocks.listProviders.mockResolvedValue({
+        success: false,
+        error: '模型运行组件没有准备好：组件压缩包校验失败，请重新安装应用',
+      })
+      const { result } = await renderLoaded()
+
+      expect(result.current.loading).toBe(false)
+      expect(result.current.providers).toEqual([])
+      expect(result.current.providersErrorText).toBe(
+        '模型运行组件没有准备好：组件压缩包校验失败，请重新安装应用',
+      )
+    })
+
+    it('失败之后重新拉到了:原因清掉,清单回来', async () => {
+      mocks.listProviders.mockRejectedValueOnce(new Error('ipc down'))
+      const { result } = await renderLoaded()
+      expect(result.current.providersErrorText).toBe('ipc down')
+
+      mocks.listProviders.mockResolvedValue(FIXTURE)
+      await act(async () => {
+        await result.current.loadProviders()
+      })
+      expect(result.current.providersErrorText).toBeNull()
+      expect(result.current.providers.map((p) => p.id)).toEqual(['openai', 'anthropic', 'hidden-one'])
     })
   })
 
